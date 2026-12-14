@@ -44,7 +44,7 @@ export const RUNNERS = [
   'booking.search', 'booking.reserve', 'booking.cancel', 'booking.modify',
   'attend.apply', 'attend.doc', 'attend.cancel', 'attend.commute',
   'trip.create', 'trip.presave', 'trip.preconfirm', 'trip.postconfirm', 'trip.delete', 'trip.after', 'trip.send', 'trip.lodge',
-  'gongmun.write', 'gongmun.prior', 'gongmun.delete',
+  'gongmun.write', 'gongmun.prior', 'gongmun.delete', 'gongmun.mail', 'gongmun.maildraft',
   'dwr.write',
   'board.standard',
   'ktx.search', 'ktx.seats', 'ktx.open', 'ktx.watch', 'ktx.reserve',

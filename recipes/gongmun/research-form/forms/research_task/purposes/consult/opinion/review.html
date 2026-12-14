@@ -1,0 +1,564 @@
+<style>
+:root{--deep:#0f3858;--blue:#1a4968;--teal:#006c6f;--mint:#e2f3f1;--ink:#172f42;--sub:#476175;--line:#bacdd7;--light:#eff5f8;--paper:#fff;--soft:#f6f9fb;font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif;line-height:1.52;color:var(--ink);font-size:15px}
+html{scroll-padding-top:95px}*{box-sizing:border-box}body{margin:0;background:#eef3f5;color:var(--ink)}h1,h2,h3,p{margin:0}button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;border:1px solid var(--line);background:white;border-radius:7px;font-weight:700;font-size:14px;padding:.63em 1em;color:var(--deep);display:inline-flex;align-items:center;gap:7px;justify-content:center;white-space:nowrap}button:hover{background:#ecf6f5;border-color:var(--teal)}
+button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #158e98;outline-offset:-2px}
+button.primary{background:var(--teal);border-color:var(--teal);color:white}button.primary:hover{background:#005253}
+svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.toolbar{position:sticky;top:0;background:white;z-index:5;border-bottom:1px solid #c6d7df;box-shadow:0 3px 9px #10293808}
+.bar,.wrap{width:min(1220px,96vw);margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.bar{min-height:74px;padding:12px 0}
+.brand{display:flex;align-items:center;gap:14px}
+.brand b{color:white;background:var(--deep);padding:9px 13px;border-radius:5px;font-size:15px}
+.brand .label{font-size:12px;font-weight:700;color:var(--teal)}
+.brand strong{font-size:18px;display:block;line-height:1.38;letter-spacing:-.4px}
+.actions{display:flex;gap:8px}
+.wrap{align-items:flex-start;margin:26px auto 70px;gap:22px}
+main{flex:1;min-width:0}.side{position:sticky;top:97px;width:262px;flex-shrink:0;background:white;border:1px solid #cedee6;border-radius:9px;overflow:hidden}
+.running{padding:18px 20px;background:var(--deep);color:white;font-size:14px}
+#current{display:flex;align-items:baseline;gap:7px;line-height:1.4;font-size:15px;color:#c9dce8}
+#tot{font-size:37px;font-weight:800;color:#fff;font-variant-numeric:tabular-nums}
+.progress{background:#456782;margin:12px 0 9px;height:5px;border-radius:2px}
+.progress div{background:#63ddd1;height:100%;width:0;transition:width .12s;border-radius:2px}
+#progressText{color:#e4f4f7;font-size:13px}
+#sections{padding:5px 14px}
+#sections button{border:none;border-bottom:1px solid #e0eaee;border-radius:0;display:flex;width:100%;padding:12px 4px;justify-content:space-between;gap:8px;text-align:left;white-space:normal;font-size:13px;color:var(--deep)}
+#sections button b:last-child{color:var(--teal);white-space:nowrap;font-variant-numeric:tabular-nums}
+#sections button:last-child{border-bottom:none}
+.sideBottom{display:flex;flex-direction:column;gap:10px;border-top:1px solid #d5e2e8;padding:14px 16px 17px}
+#next{font-size:13px;color:var(--teal);background:#edf8f6;border-color:#bcdfdc}
+#reset{font-size:12px;padding:4px;color:var(--sub);border:none;width:max-content}
+.sideBottom p{font-size:12.5px;color:var(--sub);line-height:1.7;word-break:keep-all}
+.sheet{background:white;border-radius:8px;padding:32px clamp(20px,3vw,44px) 25px;margin:0 auto 24px;border:1px solid #d0dfe6;box-shadow:0 3px 15px #11365104}
+.mast,.sheetfoot,.title,.areahead{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.mast{font-size:14px;font-weight:700;color:var(--deep);padding-bottom:9px;border-bottom:2px solid var(--teal)}
+.mast span:last-child,.title span{color:var(--teal)}
+.title{margin:18px 0 12px}.title h1{font-weight:800;color:var(--deep);font-size:26px;letter-spacing:-.8px;line-height:1.3}.title span{font-weight:700;font-size:14px}
+.meta,.sign{display:grid;border:1px solid var(--line);grid-template-columns:max-content 1.6fr max-content .88fr max-content 1fr;align-items:stretch;margin:12px 0}
+.meta label,.sign>label,.sign>.lab,.comments>b{background:var(--light);color:var(--deep);font-weight:700;display:flex;align-items:center;justify-content:center;font-size:14px;padding:7px 12px;white-space:nowrap}
+.meta label,.sign>.lab,.sign>label{border-right:1px solid var(--line)}
+.meta label:not(:first-child),.sign>.lab{border-left:1px solid var(--line)}
+input[type=text],textarea{background:white;border:none;border-radius:0;min-width:0;padding:7px 8px;font-size:14px;line-height:1.5;width:100%}
+input::placeholder,textarea::placeholder{color:#718291}
+.how{font-size:14px;color:var(--ink);margin:8px 0 3px;word-break:keep-all}
+.how b,.key>b{display:inline-block;min-width:78px;color:var(--deep)}
+.key{display:flex;gap:0;align-items:center;font-size:14px;flex-wrap:wrap}.key span{margin-right:22px;white-space:nowrap}.key span:last-child{margin:0}
+.key strong,.areahead em,.result em{font-weight:700;color:var(--teal);font-style:normal}
+.areahead{margin:21px 0 8px;color:var(--deep)}h2{font-size:20px;letter-spacing:-.45px;line-height:1.35}
+.areahead em{margin-right:6px}.areahead .sub{font-size:14px;color:var(--teal);font-weight:700;white-space:nowrap}.score{min-width:32px;text-align:center;display:inline-block;font-size:17px;color:var(--deep)}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+td,th{border:1px solid var(--line);text-align:center;line-height:1.46}
+th{background:var(--deep);border-color:#728b9d;font-size:13px;font-weight:700;color:white;padding:7px 0}
+td{font-size:15px}tbody tr:nth-child(even){background:var(--soft)}
+.numcol{width:6%}.refcol{width:11%}.markcol{width:6.3%}
+.num{font-weight:700;color:var(--deep);font-size:14px}.ref{color:var(--teal);font-size:13px;white-space:pre-line;word-break:keep-all}
+.text{text-align:left;padding:9px 12px;word-break:keep-all;overflow-wrap:anywhere;letter-spacing:-.2px}
+.eval td{height:60px}.choice{padding:0;position:relative}.choice label{display:flex;align-items:center;justify-content:center;position:absolute;inset:0;cursor:pointer}
+.choice input{width:100%;height:100%;margin:0;position:absolute;inset:0;opacity:0;cursor:pointer}
+.choice span{border:1.3px solid #9cb5c3;border-radius:7px;color:#204862;font-family:Arial,sans-serif;font-size:16px;font-weight:600;width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;background:white;font-variant-numeric:tabular-nums;pointer-events:none}
+.choice:hover{background:#e5f4f3}.choice:hover span{border-color:var(--teal)}
+.choice input:checked+span{border:2px solid var(--teal);background:var(--teal);color:white;font-weight:bold;box-shadow:0 1px 2px #11394816}
+.choice input:focus-visible+span{outline:3px solid #dd8021;outline-offset:2px}
+tr.answered .num{background:#e1f3f0;color:#006263}
+.comments{display:grid;grid-template-columns:17% 1fr;border:1px solid var(--line);border-top:none}
+.comments>b{color:var(--teal);background:var(--mint);border-right:1px solid var(--line);white-space:normal;padding:6px;text-align:center}
+.comments>div{min-width:0}.comments p{font-size:13px;color:var(--sub);padding:6px 11px 2px}
+textarea{display:block;resize:vertical;min-height:64px;padding-left:11px;white-space:pre-wrap;overflow-wrap:anywhere}
+.sheetfoot{font-size:12px;color:var(--sub);border-top:1px solid var(--line);padding-top:9px;margin-top:24px}.sheetfoot b{color:var(--teal)}
+.areahead .hint{font-size:13px;color:var(--sub)}.result td{padding:6px 7px;font-size:14px}.result tr td:first-child{text-align:left;padding-left:12px}
+.result td:last-child{font-weight:700;color:var(--teal)}.result tfoot td{background:var(--mint);color:var(--deep);font-weight:700;font-size:16px}
+#overall{min-height:90px;border:1px solid var(--line)}
+.sign{grid-template-columns:18% 30% 12% 40%;min-height:70px;margin:14px 0 0}.sign input{text-align:center}
+.sigbox{display:flex;align-items:center;justify-content:center;position:relative;padding:4px}
+.sigbox input{flex:1}.sigbox img{max-width:96%;max-height:68px;object-fit:contain}.sigbox [hidden],.sig-actions [hidden],#sigDialog [hidden]{display:none!important}
+.sigbox:focus-visible,#sigPad:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
+.sigbox.over,#sigPad.over{outline:2px dashed var(--teal);outline-offset:-4px;background:#edf9f8}
+.sig-actions{display:flex;justify-content:flex-end;align-items:center;gap:7px;flex-wrap:wrap}
+.sig-actions button{font-size:13px;padding:7px 10px;gap:5px}.sig-actions button:hover{border-color:var(--teal)}
+.sig-actions svg{width:16px;height:16px}
+#sigTools{margin:10px 0 0}#sigTools .types{margin-right:auto;color:var(--sub);font-size:12px}
+#sigDelete{color:#8e382d;border-color:#e4c6bf}#sigDelete:hover{background:#fff5f3}
+#sigHint{margin:6px 0 0;text-align:right;line-height:1.55;color:var(--sub);font-size:12.5px;word-break:keep-all}
+#sigDialog .sig-actions{margin-top:12px;justify-content:start}
+#sigMsg{min-height:2.6em;font-size:14px;line-height:1.5;word-break:keep-all}
+#sigMsg.warn{color:#a14022}#sigDialog .buttons{margin-top:15px}
+#trimLine{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--deep);cursor:pointer}#trimLine input{accent-color:var(--teal);width:16px;height:16px}
+#sigInfo{font-size:12px;color:var(--sub);word-break:keep-all}
+@media screen and (max-width:750px){
+ #sigTools .types{width:100%;text-align:left}.sig-actions{justify-content:flex-start;gap:5px}.sig-actions button{font-size:12px;padding:8px 9px;min-height:38px}
+ #sigHint{text-align:left}#sigDialog{padding:16px}#sigDialog .buttons button{padding:8px 13px}
+}
+@media screen and (max-width:465px){.sig-actions button{flex:1 1 auto}.sig-actions button svg{display:none}#sigTools button{min-width:41%}.sigbox input[type=text]{font-size:13px;padding-left:2px;padding-right:2px}}
+#sigPad{touch-action:none;width:100%;background:white;display:block;border:1px solid #9cb2c1;border-radius:6px;margin:15px 0;cursor:crosshair}
+dialog{width:min(92vw,590px);padding:24px;border:1px solid #aabecb;border-radius:10px;color:var(--deep)}dialog::backdrop{background:#09283c83}
+dialog p{color:var(--sub);font-size:14px;margin-top:7px}dialog .buttons{display:flex;gap:8px;justify-content:end}dialog button:first-child{margin-right:auto}
+#status{position:fixed;z-index:11;bottom:30px;left:50%;transform:translateX(-50%);border-radius:7px;box-shadow:0 3px 20px #13293822;padding:13px 20px;background:var(--deep);color:white;font-weight:bold;font-size:14px;width:max-content;max-width:90vw}
+.mobile,.print{display:none}
+@media screen and (max-width:1030px){
+  .side{display:none}.wrap,.bar{width:96%;max-width:928px;margin-top:0}.wrap{margin-top:18px}
+  .mobile{display:flex;gap:10px;justify-content:space-between;align-items:center;background:var(--deep);color:white;padding:6px 3vw;font-size:13px}.mobile button{padding:2px 9px;font-size:12px}
+  html{scroll-padding-top:128px}.brand .label{display:none}.brand strong{font-size:16px}.brand b{padding:6px 9px}.brand{gap:9px}
+}
+@media screen and (max-width:750px){
+  .brand{display:none}.actions{width:100%;justify-content:space-between;gap:4px}.actions button{flex:1;padding:8px 3px;font-size:13px;gap:4px}.bar{padding:9px 0;min-height:0}
+  .sheet{padding:18px 13px}.mast{font-size:11px}.mast span:last-child{white-space:nowrap}.title,.areahead{flex-wrap:wrap;row-gap:3px}.title h1{font-size:22px}.title span{font-size:13px}
+  .meta{grid-template-columns:25% 75%;gap:0}.meta label:not(:first-child){border-left:none}.meta>*:nth-child(n+3){border-top:1px solid var(--line)}
+  .meta input[type=text]:nth-child(n+3){border-top:1px solid var(--line)}.how{font-size:13px}.key{font-size:12px;gap:4px 8px}.key span{margin:0}.key>b{display:none}
+  .areahead h2{font-size:17px}.areahead .sub{font-size:13px}.areahead .score{min-width:20px;font-size:15px}
+  .eval,.eval tbody{display:block}.eval colgroup,.eval thead{display:none}.eval tbody{border:1px solid var(--line);border-radius:6px 6px 0 0;overflow:hidden}
+  .eval tbody tr{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);padding:12px;gap:5px}
+  .eval tr:first-child{border:none}.eval td{border:none;display:block;height:auto}.num,.ref{align-self:center;text-align:left;grid-row:1}.num{background:none!important;grid-column:1}.num::after{content:'번'}
+  .ref{grid-column:2/-1;white-space:normal;text-align:right}.ref::before{content:'검토 위치  '}.text{grid-column:1/-1;padding:4px 0 6px;font-size:15px}.eval td.choice{height:42px}
+  .choice span{width:100%;height:100%}.comments{display:block}.comments>b{border-right:none}.result td,.result th{font-size:12px;padding:5px 1px}.result tr td:first-child{padding-left:5px}
+  .sign{grid-template-columns:30% 70%}.sign .lab{border-left:none;border-top:1px solid var(--line)}.sigbox{border-top:1px solid var(--line);min-height:64px}.sign>label{white-space:normal;text-align:center}
+}
+@media print{
+  @page{size:A4 portrait;margin:0}
+  *{print-color-adjust:exact!important;-webkit-print-color-adjust:exact!important}
+  :root{font-size:10pt}body,.wrap,main{display:block;width:100%;margin:0;padding:0;background:white}
+  .toolbar,.side,dialog,#status,.screen,.choice input,button,textarea,input[type=text]{display:none!important}
+  .print{display:block;word-break:break-word;overflow-wrap:anywhere;white-space:pre-wrap}
+  .sheet{width:210mm;min-height:296mm;margin:0 auto;box-shadow:none;border:0;border-radius:0;padding:11mm 16mm 10mm;break-after:page;display:flex;flex-direction:column}
+  .sheet:last-child{break-after:auto}.mast{font-size:10pt;padding-bottom:2mm;border-bottom-width:1pt}
+  .title{margin:5mm 0 3mm}.title h1{font-size:17.5pt}.title span{font-size:10pt}
+  .meta{margin:0 0 2mm;min-height:9mm}.meta label,.comments>b,.sign>.lab,.sign>label{font-size:9.5pt;padding:1mm 2mm}
+  .meta .print,.sign .print{font-size:9.5pt;padding:1mm 1.3mm;align-self:center;text-align:center}
+  .how,.key{font-size:9.5pt;margin:0;line-height:1.6}.how b,.key>b{min-width:19mm}.key span{margin-right:5mm}
+  .areahead{margin:4.7mm 0 1.7mm}h2{font-size:13.3pt;letter-spacing:-.4px}.areahead .sub,.areahead .score{font-size:10.2pt}
+  .areahead .hint{font-size:9pt}.sub .score{width:16mm}
+  .eval th,.result th{font-size:9.4pt;padding:1.3mm 0}.eval td{height:11.8mm}
+  .numcol{width:5.5%}.refcol{width:11.6%}.markcol{width:5.75%}.num{font-size:9.5pt}.ref{font-size:8.9pt}
+  .text{font-size:10pt;line-height:1.39;padding:.65mm 1.65mm;word-break:normal;letter-spacing:-.2px}
+  .choice span{border:1.1pt solid #335970;border-radius:0;width:3.9mm;height:3.9mm;font-size:0!important;background:white!important;box-shadow:none!important}
+  .choice input:checked+span{border:1pt solid #153c53}.choice input:checked+span:after{content:'';box-sizing:border-box;width:1.9mm;height:3.2mm;border-right:.56mm solid black;border-bottom:.56mm solid black;transform:rotate(42deg) translate(-.3mm,-.5mm)}
+  .comments{min-height:21mm;grid-template-columns:17.1% auto}.comments p{font-size:8.9pt;padding:1mm 2mm .3mm}
+  .comments .print{font-size:9.6pt;padding:.4mm 2mm 1mm;line-height:1.44}
+  .sheetfoot{font-size:9pt;padding-top:2mm;margin-top:auto}
+  .result td{font-size:10pt;padding:.65mm 1mm;height:7mm}.result tfoot td{font-size:11pt;height:8mm}
+  #printoverall{font-size:10pt;padding:1.5mm 2mm;border:1px solid var(--line);min-height:19mm}
+  .sign{min-height:16mm;margin-top:3mm}.sigbox{padding:1mm}.sigbox img{width:46mm;max-height:11.5mm;max-width:100%;margin:0}#printsignature[hidden],#sigTools,#sigHint{display:none!important}
+  tr,.sign,.areahead,.comments,.sheetfoot{break-inside:avoid}
+}
+.bar{min-height:66px;padding:10px 0}
+.brand .sheetmark{display:grid;place-items:center;color:var(--teal);background:var(--mint);border-radius:8px;width:39px;height:39px}
+.brand .sheetmark svg{width:24px;height:24px}
+.brand strong{letter-spacing:-.5px;font-size:19px;color:var(--deep);word-break:keep-all;text-wrap:balance}
+.brand .label{font-weight:500;letter-spacing:-.25px;color:var(--sub)}
+.tabs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(222px,1fr);width:min(1220px,96vw);margin:0 auto;gap:5px;overflow-x:auto;scrollbar-width:thin}
+.tabs button{border:1px solid #dfe7eb;border-bottom:3px solid transparent;position:relative;display:flex;flex-direction:column;gap:3px;align-items:flex-start;justify-content:center;padding:10px 14px 9px;line-height:1.4;background:#f5f8fa;border-radius:8px 8px 0 0;white-space:normal;word-break:keep-all;transition:background .12s}
+.tabs button:hover{background:#ecf6f5;border-color:#bcd9d6}
+.tabs button[aria-selected=true]{background:#e6f5f2;border-color:#b4d8d4;border-bottom-color:var(--teal);color:#073e45}
+.tabs .tabtitle{display:flex;align-items:baseline;gap:8px;font-size:14px;letter-spacing:-.4px;text-align:left}
+.tabs .tabcode{font-weight:800;white-space:nowrap;color:var(--teal);font-size:13px;letter-spacing:-.2px}
+.tabs .tabmeta{display:flex;align-items:center;gap:10px;color:var(--sub);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
+.tabs .changed{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#854209}
+.tabs .changed::before{content:'';display:block;width:6px;height:6px;background:#cb630b;border-radius:100%}
+.tabs .changed[hidden]{display:none}.tabs .tabtitle,.tabs button{min-width:0;max-width:100%}.tabs .tabname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+@media screen{
+ html{scroll-padding-top:155px}.wrap{margin-top:20px}.side{top:151px;max-height:calc(100vh - 164px);overflow:auto}
+ .ref{white-space:pre-line}
+}
+@media screen and (max-width:1110px){
+ .tabs button{padding:9px 8px}.tabs .tabtitle{font-size:13px;gap:5px}.tabs .tabcode{font-size:12.5px}
+}
+@media screen and (max-width:1030px){
+ .bar,.tabs{width:96%;max-width:928px}.tabs{grid-auto-columns:minmax(166px,1fr)}
+ .tabs .tabtitle{align-items:center;justify-content:center}.tabs button{align-items:center}
+ html{scroll-padding-top:181px}.tabs .tabmeta{font-size:11.5px}
+}
+@media screen and (max-width:750px){
+ .bar{padding:7px 0;min-height:0}.tabs button{padding:6px 2px;gap:1px}
+ .tabs{grid-auto-columns:minmax(84px,1fr);gap:3px}.tabs .tabtitle{flex-direction:column;gap:1px;font-size:12px;white-space:nowrap;width:100%}
+ .tabs .tabcode{font-size:12px}.tabs .tabmeta{font-size:10.5px;height:17px;gap:0;white-space:nowrap;letter-spacing:-.45px}
+ .tabs .changed{position:absolute;right:6px;top:9px;font-size:0;gap:0}
+ .wrap{margin-top:10px}.mobile{padding:5px 3vw}.ref{white-space:normal}
+ html{scroll-padding-top:165px}
+}
+@media screen and (max-width:405px){
+ .tabs .tabmeta{font-size:10px;letter-spacing:-.65px}
+ .actions button{font-size:12.5px;padding:7px 1px}
+ .actions svg{width:14px}.tabs .changed{right:4px}
+}
+@media print{.tabs{display:none!important}}
+.mast,.areahead,.sheetfoot,.title,.ref,.result td,#sections span,.bundleItem{overflow-wrap:anywhere}.mast span:last-child{white-space:nowrap}
+.title h1,.areahead h2,#sections span,.bundleItem span{word-break:keep-all;text-wrap:balance}
+@media screen and (min-width:751px){.title span{max-width:46%;flex-shrink:0;text-align:right}}
+@media print{.title{margin:3mm 0 2mm}.title span{max-width:42%;flex-shrink:0}.title h1{font-size:15pt}.text{font-size:9.4pt}.eval td{height:11mm}.areahead{margin:4mm 0 1.4mm}.ref{word-break:normal}}
+#openZip{gap:7px}#fileCount{font-size:11px;border-radius:4px;background:#ffffff29;padding:2px 5px;color:white;font-weight:700;letter-spacing:.4px}
+#sideZip{background:#fff;color:var(--teal);border-color:#8fbcba;font-size:13px}
+#package{width:min(752px,96vw);max-width:96vw;max-height:95vh;max-height:95dvh;overflow:auto;padding:0 24px;border:0;border-radius:13px;color:var(--ink);box-shadow:0 15px 45px #071f3540}
+#package [hidden]{display:none!important}
+#package button{margin:0}#package h2{font-size:21px;letter-spacing:-.6px}
+#package p{font-size:13px;line-height:1.55;word-break:keep-all;margin:4px 0 0}
+#package h3{font-size:15px;color:var(--deep);line-height:1.5}
+#package input[type=checkbox]{width:17px;height:17px;accent-color:var(--teal);flex:none;margin:0}
+#package .zipTop,.headingZ,.slotLine,.footActions,.bundleItem,.fileRow{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.zipTop{padding:20px 0 13px;border-bottom:2px solid var(--teal)}
+#closeZip{font-size:24px;width:32px;height:32px;border:none;align-self:start}
+.zipBlock{padding:12px 0;border-bottom:1px solid #dbe4e8}.headingZ{margin-bottom:7px;min-height:22px}
+.headingZ span{font-size:12px;color:var(--sub)}
+.slotGrid,.reportGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.slot{padding:9px 10px;border:1px solid #c8d8e0;border-radius:7px;min-width:0;background:#f9fbfc}
+.slot.hasFile{background:#f0f9f7;border-color:#a0cfca}.slot.over{border-color:var(--teal);outline:2px dashed var(--teal);background:#e7faf9}
+.slotLine>span{font-weight:700;color:var(--deep);font-size:13.5px;letter-spacing:-.3px;word-break:keep-all}
+.slotLine button{padding:5px 8px;font-size:12px;color:var(--teal);border-color:#adcacb}
+.filenames:empty{display:none}.fileRow{font-size:12px;margin-top:7px;color:var(--sub)}
+.fileRow span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.fileRow small{white-space:nowrap;color:var(--sub);font-size:11px}
+.fileRow button,#toggleAll{font-size:12px;border:none;background:transparent;padding:2px 4px;text-decoration:underline;text-underline-offset:2px;color:var(--teal)}
+.fileRow button{color:#924534}#package .smallNote{color:var(--sub);font-size:12px}
+#package .privacyNote{font-size:12.5px;color:#774b17;background:#fff6e8;border-radius:5px;padding:6px 10px;margin-top:7px}
+.bundleItem{cursor:pointer;justify-content:flex-start;border:1px solid #d5e0e6;border-radius:6px;padding:8px 10px;gap:10px;font-size:13px}
+.bundleItem b{color:var(--teal)}.bundleItem small{font-size:12px;color:var(--sub);display:block;margin-top:1px}.bundleItem:has(:checked){border-color:#86b8b6;background:#f0f9f8}
+.zipFormatRow{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px}
+.zipFormatRow>div{flex:1 1 270px;min-width:0}.zipFormatRow label{font-size:15px;color:var(--deep);font-weight:700}
+#zipFormat{color:var(--deep);font:inherit;font-size:14px;background:white;border-radius:6px;border:1px solid var(--line);padding:8px 12px;cursor:pointer;min-width:155px}
+#zipFormat:focus-visible{outline:2px solid var(--teal)}
+@media screen and (max-width:530px){#zipFormat{width:100%}}
+.zipBottom{padding:12px 0 16px;position:sticky;bottom:0;z-index:1;background:#fff;border-top:1px solid #dbe4e8}
+#zipMessage{font-size:13px;font-weight:700;color:var(--teal);margin-bottom:8px}#zipMessage.warn{color:#a13019}
+#downloadZip{min-width:126px}
+@media screen and (max-width:980px){
+  .brand .sheetmark{display:none}.actions button{padding:.6em .8em;font-size:13px}
+}
+@media screen and (max-width:750px){
+  .actions .zipdesk,.actions svg{display:none}.actions button{flex:1 0 auto;font-size:12px;letter-spacing:-.25px;padding:8px 3px}
+  #openZip{gap:4px}#fileCount{font-size:10px;padding:1px 3px}
+}
+@media screen and (max-width:650px){
+  #package{padding:0 14px}#package h2{font-size:18px}.slotGrid,.reportGrid{grid-template-columns:1fr;gap:6px}
+  .slot{padding:7px 9px}.zipTop{padding:14px 0 10px}.zipBlock{padding:11px 0}
+  .bundleItem{padding:6px 9px}
+  .zipBottom{padding:10px 0}
+  .footActions button{font-size:13px;padding:8px 11px}.footActions #downloadZip{min-width:95px}
+}
+@media screen and (max-width:360px){#fileCount{display:none}.actions button{font-size:11px}}
+@media print{#package,#sideZip{display:none!important}}
+
+#package .slotLine{flex-wrap:wrap;gap:8px}
+#package .slotLine>span{min-height:21px}
+#package .slotActions{display:flex;gap:6px;width:100%}
+#package .slotActions button{flex:1;min-height:32px}
+#package .slotActions button:first-child{background:var(--teal);color:#fff;border-color:var(--teal)}
+#package .slotActions button:first-child:hover{background:#00575c}
+#package .slot:focus-visible{outline:2px solid var(--teal)}
+#package .fileRow{gap:5px;flex-wrap:wrap}
+#package .fileRow span{flex:1 1 114px}
+#package .fileRow .wfGet{color:var(--teal)}
+#writeBox{width:min(704px,95vw);max-width:96vw;max-height:94vh;max-height:94dvh;overflow:auto;padding:0 24px;border:0;border-radius:14px;color:var(--ink);box-shadow:0 17px 56px #0c31494a}
+#writeBox [hidden]{display:none!important}
+#writeBox .wfLine,.wfHead,.wfSignBtns{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}
+#writeBox .wfHead{padding:18px 0 12px;border-bottom:2px solid var(--teal);align-items:center}
+.wfHead span{font-size:12px;color:var(--teal);font-weight:700}
+#writeBox h2{font-size:22px;letter-spacing:-.6px}
+#writeBox h3{font-size:15.5px;color:var(--deep)}
+#writeBox button{margin:0}
+#wfClose{font-size:25px;width:34px;height:34px;border:none;align-self:start}
+#wfGuide{padding:10px 12px;border-radius:6px;line-height:1.6;font-size:13px;background:#edf6f6;color:#254f54;word-break:keep-all;margin:13px 0 0}
+.wfSection{padding:14px 0;border-bottom:1px solid #d4e0e6}
+.wfGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin-top:9px}
+.wfFull{grid-column:1/-1}
+.wfField{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--sub);font-weight:700}
+#writeBox input[type=text],#writeBox textarea{padding:8px 10px;border:1px solid #b9ccd6;border-radius:6px;font:inherit;font-weight:400;font-size:14px;line-height:1.55;color:var(--ink);background:#fff}
+#writeBox textarea{resize:vertical;min-height:60px;max-height:none}
+#writeBox input::placeholder,#writeBox textarea::placeholder{color:#798a94;font-size:13px}
+.wfChoice{margin:0;padding:10px 13px;border-radius:7px;border:1px solid #aecbca}
+.wfChoice legend{color:#174c53;font-weight:700;font-size:14px;padding:0 5px}
+.wfChoice label{display:inline-flex;align-items:center;gap:6px;font-size:14px;cursor:pointer;margin:3px 20px 2px 0}
+.wfChoice input{accent-color:var(--teal);width:17px;height:17px}
+#wfCopy,.wfSignBtns button{font-size:12.6px;padding:6px 10px;color:var(--teal);border-color:#aac8c8}
+#wfSign{margin:8px 0 7px;display:flex;justify-content:center;align-items:center}
+#wfSign img{width:230px;max-width:100%;object-fit:contain;max-height:72px}
+.wfSignBtns{justify-content:flex-start;gap:6px}
+#wfClear{color:#84482b}
+.wfBottom{position:sticky;bottom:0;padding:10px 0 15px;background:white;border-top:1px solid #d4e0e6;z-index:2}
+#wfMsg{font-size:12.5px;color:var(--sub);margin-bottom:9px;word-break:keep-all}
+#wfMsg.warn{color:#a2321c}
+#wfAttach{min-width:135px}
+@media screen and (max-width:560px){
+ #writeBox{padding:0 14px}.wfGrid{grid-template-columns:1fr}.wfHead{flex-wrap:nowrap}
+ #writeBox h2{font-size:19px}#wfGuide{font-size:12.5px}
+ .wfSection{padding:12px 0}#wfCopy,.wfSignBtns button{font-size:12px;padding:6px 7px}
+ #writeBox input[type=text],#writeBox textarea{font-size:16px}
+ #writeBox .wfLine{gap:5px}.wfBottom{padding:9px 0}
+}
+@media print{#writeBox{display:none!important}}
+.official{color:#141b20;font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif;padding:10px 0 12px}
+#writeBox .official h3,.official h3{text-align:center;color:#172735;line-height:1.4;font-size:23px;font-weight:800;letter-spacing:-.65px;margin:12px 0 7px;word-break:keep-all}
+.official h4{color:#253d50;white-space:pre-wrap;margin:18px 0 7px;font-size:17px;font-weight:750;line-height:1.45;letter-spacing:-.35px}
+#writeBox .official p,.official p{font-size:14px;color:#141b20;line-height:1.56;letter-spacing:-.3px;margin:0;word-break:keep-all;overflow-wrap:anywhere;white-space:pre-wrap}
+#writeBox .official .offNote,.official .offNote{text-align:center;color:#455966;margin-bottom:16px;font-size:13.5px}
+.official .offGrid{width:100%;border-spacing:0;border-collapse:collapse;table-layout:fixed;border-top:1.5px solid #253d50;border-bottom:1px solid #8f9da8}
+.official .offGrid th,.official .offGrid td{border:1px solid #b9c6d0;color:#253d50;text-align:center;font-size:13.5px;padding:0;height:39px;vertical-align:middle;line-height:1.35}
+.official .offGrid tr:first-child>*{border-top:1.5px solid #253d50}
+.official .offGrid th{background:#eef2f5;font-weight:700;letter-spacing:-.4px;word-break:keep-all;padding:4px 2px}
+.official .offGrid td{background:#fff}
+.official .offGrid.offEducation tr:not(:last-child)>*{height:34px}
+.official .offGrid.offEducation tr:last-child>*{height:46px}
+.official .offGrid.offWork tr:not(:first-child)>*{height:47px}
+#writeBox .official .offGrid td input[type=text],.official .offGrid td input[type=text]{display:block;min-width:0;width:100%;height:100%;min-height:32px;font-size:13.5px;text-align:center;color:#141b20;background:transparent;padding:5px 3px;border:0;border-radius:0}
+#writeBox .official .offGrid td input[type=text]:focus,.official .offGrid td input[type=text]:focus{outline:2px solid var(--teal);outline-offset:-2px;background:#f4fcfb}
+#writeBox .official .offTerm,.official .offTerm{font-size:14.5px;color:#172735;font-weight:700;margin:8px 0 0}
+#writeBox .official .offDetail,.official .offDetail{padding-left:20px;text-indent:-11px}
+#writeBox .official .offAffirm,.official .offAffirm{margin-top:16px}
+.official .offDecision{margin-top:14px;min-width:0}
+@media screen and (max-width:630px){
+ .official h4{font-size:16px;margin-top:14px}
+ #writeBox .official h3,.official h3{font-size:20px}
+ .official .offGrid,.official .offGrid tbody{width:100%;display:block}
+ .official .offGrid colgroup,.official .offGrid th,.official .offGrid.offEducation tr:first-child,.official .offGrid.offWork tr:first-child{display:none}
+ .official .offGrid tr{display:grid;grid-template-columns:minmax(0,1fr);border-top:1px solid #96aebc}
+ .official .offGrid.offEducation tr:not(:first-child),.official .offGrid.offWork tr:not(:first-child){grid-template-columns:repeat(2,minmax(0,1fr))}
+ .official .offGrid.offEducation tr:last-child td{grid-column:1/-1}
+ .official .offGrid tr:not(:first-child) td,.official .offGrid tr:first-child td,.official .offGrid.offEducation tr td,.official .offGrid.offWork tr td{display:flex;align-items:center;height:auto;min-height:39px;border:1px solid #c8d5dd;border-top:0}
+ .official .offGrid td:before{content:attr(data-label);background:#eef2f5;color:#253d50;align-self:stretch;display:grid;place-items:center;flex:none;width:31%;font-size:12px;font-weight:700;letter-spacing:-.4px;padding:4px;word-break:keep-all}
+ .official .offGrid.offEducation tr:not(:last-child) td,.official .offGrid.offWork tr td{flex-direction:column}
+ .official .offGrid.offEducation tr:not(:last-child) td:before,.official .offGrid.offWork tr td:before{width:100%}
+ #writeBox .official .offGrid td input[type=text]{flex:1;min-height:38px;font-size:16px}
+ .official .offIntro br,.official .offAffirm br{display:none}
+}
+
+#writeBox{width:min(796px,96vw);padding:0 28px}
+#writeBox .wfHead{padding:12px 0 10px}
+#writeBox .wfHead>div{display:flex;gap:13px;align-items:center}
+#writeBox .wfHead h2{font-size:17px}
+#wfGuide{font-size:12.5px;padding:8px 12px;margin:9px 0 8px}
+#writeBox .wfTopActions{justify-content:flex-end}
+#writeBox button#wfCopy{font-size:12px;padding:5px 9px}
+#writeBox .wfOut{display:flex;gap:7px}
+#wfAttach{min-width:101px}
+.wfSignature{padding-top:18px}
+.dateAndName{display:grid;gap:11px;grid-template-columns:1.15fr .88fr 1.42fr}
+.dateAndName>label,.dateAndName .signInline{display:flex;align-items:center;gap:6px;font-size:13px}
+.dateAndName b{white-space:nowrap;color:var(--deep)}
+#writeBox .dateAndName input[type=text],#writeBox .dateAndName input[type=date]{border:none;border-bottom:1px solid #94a8b5;border-radius:0;font-size:13px;padding:7px 3px;min-width:0;width:100%;text-align:center;color:#102938;background:white}
+#writeBox .dateAndName input[type=text]::placeholder{font-size:12px}
+#wfSign{flex:1;min-width:0;margin:0}
+#wfSign img{width:157px;max-height:42px}
+#writeBox .wfSignBtns{margin-top:11px;justify-content:flex-end}
+#writeBox .wfBottom{padding:10px 0 13px}
+#savePDF{border-color:#91babd;color:#006468}
+.bar{gap:8px}.actions{gap:6px}.actions button{padding:.6em .82em}
+@media screen and (max-width:1140px){.bar .brand .label{display:none}.actions button{font-size:13px}}
+@media screen and (max-width:876px){.bar .brand{display:none}.bar .actions{width:100%}.bar .actions button{flex:1 0 auto}}
+@media screen and (max-width:750px){.actions button{font-size:12px;padding:9px 4px}.bar .actions{gap:4px}.actions #fileCount{display:none}}
+@media screen and (max-width:640px){
+ #writeBox{padding:0 14px}
+ .dateAndName{grid-template-columns:1.2fr .8fr}.signInline{grid-column:1/-1}
+ #writeBox .wfHead>div>span{display:none}
+ #writeBox .wfBottom .wfLine{gap:4px;flex-wrap:nowrap}
+ #writeBox .wfOut{gap:4px}#writeBox .wfBottom button{padding:8px 6px;font-size:12px}
+ #wfAttach{min-width:63px}#writeBox .wfTopActions{justify-content:flex-start}
+}
+@media screen and (max-width:420px){.bar .actions button{font-size:11px;letter-spacing:-.5px;padding:9px 2px}.bar .actions{gap:3px}}
+@media screen and (max-width:352px){.bar .actions #print{display:none}}
+
+.infFocus,.infRef,.infDecision{display:flex;align-items:baseline;word-break:keep-all;line-height:1.55}
+.infFocus{color:var(--deep);background:#e9f5f3;border-left:3px solid var(--teal);padding:10px 12px;font-size:14px;font-weight:650;margin:12px 0 9px}
+.infFocus b,.infRef b,.infDecision b{color:var(--teal);min-width:69px}
+.infRef{font-size:12px;color:#435e70;margin:12px 0 5px}
+.infDecision{align-items:center;flex-wrap:wrap;background:#edf6f5;padding:8px 12px;gap:9px 14px;border:1px solid var(--line);border-bottom:0;font-size:14px}
+.infDecision label{cursor:pointer;color:var(--deep);font-weight:600;display:flex;align-items:center;gap:6px;position:relative}
+.infDecision input{opacity:0;position:absolute;width:100%;height:100%;cursor:pointer}
+.infDecision span{display:flex;align-items:center;gap:7px;padding:5px 11px;border:1px solid #b4ccce;border-radius:5px;background:white}
+.infDecision span:before{content:"";width:12px;height:12px;border:1.2px solid #839da3;border-radius:2px}
+.infDecision input:checked+span{color:white;background:var(--teal);border-color:var(--teal)}
+.infDecision input:checked+span:before{content:"";height:10px;width:5px;margin:0 3px;border:solid white;border-width:0 2px 2px 0;transform:translateY(-1.5px) rotate(45deg);border-radius:0}
+.infDecision input:focus-visible+span{outline:2px solid #136996;outline-offset:2px}
+@media(max-width:700px){.infDecision{gap:6px;padding:8px;font-size:12px}.infDecision b{width:100%}.infDecision span{padding:5px 6px}.infFocus,.infRef{display:block}.infFocus b,.infRef b{display:block;margin-bottom:3px}}
+@media print{
+.infFocus,.infRef,.infDecision{display:flex;gap:0;font-size:9pt;line-height:1.3}
+.infFocus{padding:1.3mm 2mm;margin:1.2mm 0;border-left:1mm solid var(--teal)}
+.infRef{font-size:8.2pt;margin:1.5mm 0 0}
+.infFocus b,.infRef b,.infDecision b{display:inline-block;min-width:17mm;width:auto;margin:0}
+.infDecision{padding:1.5mm 3mm;gap:6mm;border:.6pt solid #9eb3be;border-bottom:0}
+.infDecision span,.infDecision input:checked+span{background:transparent;color:#172e40;border:0;padding:0}
+.infDecision span:before,.infDecision input:checked+span:before{content:"";width:3.2mm;height:3.2mm;margin:0;transform:none;border:1pt solid #172e40;border-radius:0}
+.infDecision input:checked+span:after{content:"";position:absolute;top:0.45mm;left:1.18mm;width:1.36mm;height:2.36mm;border-right:1.1pt solid #132e41;border-bottom:1.1pt solid #132e41;transform:rotate(42deg)}
+.sheet:has(.infFocus) .eval td{height:11.1mm}
+.sheet:has(.infFocus) .comments{min-height:19.4mm}
+.sheet:has(.infDecision) .result td{height:6.7mm}
+.sheet:has(.infDecision) .areahead,.sheet:has(.infFocus) .areahead{margin:3.5mm 0 1.4mm}
+}
+#railDocs .railButtons .copyPick,#package .slotActions .copyPick{display:flex;justify-content:center;grid-column:1/-1;gap:5px;align-items:center;border:1.3px dashed #6da3a2;border-radius:6px;color:#006b6a;background:#f6fbfa;font-size:12px;min-height:38px;flex-wrap:wrap;line-height:1.45;padding:6px 4px}
+#railDocs .copyPick svg,#package .copyPick svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+#package .copyPick span,#railDocs .copyPick span{font-weight:400;color:#536e77;font-size:11.5px}
+#railDocs .railButtons .copyPick:hover,#package .slotActions .copyPick:hover,#railDocs .railGroup.over .copyPick,#package .slot.over .copyPick{background:#def4ef;border-color:#007b78}
+#railDocs .railButtons .copyPick:focus-visible{outline:2px solid #006966;outline-offset:1px}
+#railDocs .railNames:not([hidden]){display:block;width:100%;padding:4px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:#036566;background:transparent;border:none;font-size:12px;font-weight:500;text-decoration:underline;text-underline-offset:2px}
+
+#railDocs{margin-top:12px;padding:13px 14px 14px;border:1px solid #cedee6;border-radius:9px;background:white;color:var(--deep)}
+#railDocs .railRow{display:flex;align-items:center;justify-content:space-between;gap:4px}
+#railTitle{font-size:15.5px;line-height:1.5;letter-spacing:-.3px;font-weight:800;color:var(--deep)}
+#railTotal{font-size:12.5px;font-weight:700;color:var(--teal);background:var(--mint);border-radius:5px;padding:2px 8px;font-variant-numeric:tabular-nums}
+.railTop{padding-bottom:8px;border-bottom:1px solid #d2e1e6}
+.railGroup{padding:8px 0 9px}
+.railGroup+.railGroup{border-top:1px solid #e2ebee}
+.railGroup:focus-visible,.railGroup.over{outline:2px dashed var(--teal);outline-offset:1px;border-radius:4px}
+.railGroup.over{background:#ebfaf9}
+.railGroup .railRow{color:var(--deep);font-weight:700;font-size:13px;letter-spacing:-.35px;min-height:20px;line-height:1.4;word-break:keep-all}
+.railInfo{font-size:11.5px;color:var(--teal);font-variant-numeric:tabular-nums;white-space:nowrap}
+.railButtons{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:5px}
+.railButtons button{font-size:12.5px;border:1px solid #a6c7c6;color:var(--teal);border-radius:6px;min-height:31px;gap:4px;padding:4px 5px}
+.railButtons button:first-child{background:var(--teal);color:white;border-color:var(--teal)}
+.railButtons button:first-child:hover{background:#005053}
+.railButtons button:first-child:focus-visible,#sideZip:focus-visible{outline-color:white;outline-offset:-4px}
+.railButtons svg{width:13px;height:13px;stroke-width:1.7}
+#railDocs p{color:var(--sub);font-size:11.8px;line-height:1.55;word-break:keep-all;letter-spacing:-.25px;margin:1px 0 10px}
+#railDocs #sideZip{display:flex;width:100%;background:var(--deep);color:white;border-color:var(--deep);padding:8px}
+#railDocs #sideZip:hover{background:#204e6d}
+@media screen and (min-width:1031px){
+ #rightRail{flex:none;width:262px;position:sticky;top:min(151px,calc(100vh - var(--rail-height,940px) - 14px))}
+ #rightRail .side{position:static;width:100%;top:auto;max-height:none;overflow:hidden}
+ #rightRail #sections button{padding:8px 3px}
+ #rightRail .sideBottom{gap:6px;padding:10px 15px}
+ #rightRail .sideBottom p{line-height:1.5}
+ #rightRail .running{padding:13px 17px}
+ #rightRail .progress{margin:8px 0}
+}
+@media screen and (min-width:1031px) and (max-height:965px){
+ #rightRail #sections button{padding:6px 3px}
+ #rightRail #current{line-height:1.2}
+ #rightRail .running{padding:10px 16px}
+ #rightRail .sideBottom{gap:4px;padding:8px 15px}
+ #rightRail .sideBottom p{font-size:12px;line-height:1.43}
+ #rightRail .railGroup{padding:6px 0}
+ #rightRail #railDocs{margin-top:10px;padding:10px 14px}
+}
+@media screen and (max-width:1030px){
+ .wrap{display:block}
+ #rightRail{position:static;width:100%}
+ #railDocs{margin:0;padding:15px}
+ .railGroups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}
+ .railGroups .railGroup{border:1px solid #d5e4e8;border-radius:7px;padding:10px;background:#f8fbfc}
+ .railButtons button{min-height:38px}
+ #railDocs p{font-size:12.5px}
+ #railDocs #sideZip{min-height:40px;font-size:14px}
+}
+@media screen and (max-width:540px){.railGroups{grid-template-columns:1fr}}
+@media print{#rightRail{display:none!important}}
+
+.sigMemory[hidden],.sigMemory button[hidden]{display:none!important}
+.sigMemory{display:flex;align-items:center;flex-wrap:wrap;gap:7px 12px;margin-top:9px;padding:9px 12px;background:#edf7f6;border:1px solid #d0e5e4;border-radius:6px;font-size:12.8px;line-height:1.5;color:#3c5f64;word-break:keep-all}
+.sigMemory span{flex:1 1 220px}
+.sigMemory button,#writeBox .sigMemory button{font-size:13px;font-weight:650;padding:6px 10px;min-height:32px;border-radius:5px;color:#075650;border:1px solid #8dbeb8}
+.sigMemory .reuseOne,#writeBox .sigMemory .reuseOne{background:#006b6b;color:white;border-color:#006b6b}
+.sigMemory .reuseOne:hover,#writeBox .sigMemory .reuseOne:hover{background:#005454}
+.sigMemory .forgetOne,#writeBox .sigMemory .forgetOne{background:none;border:none;color:#4f656b;font-size:12px;text-decoration:underline;text-underline-offset:3px}
+.comments textarea::placeholder,#overall::placeholder{font-size:13.5px;line-height:1.55;color:#637985;opacity:1}
+.comments textarea{padding:10px 12px}
+@media print{.sigMemory{display:none!important}.comments .print{padding:2mm 2.5mm 1.5mm}}
+
+.sharedBanner{display:flex;align-items:baseline;gap:10px;color:#496571;font-size:13px;line-height:1.55;margin:12px 0 7px;word-break:keep-all}
+.sharedBanner b{color:#006966;background:#e5f4f3;padding:2px 8px;border-radius:4px;white-space:nowrap}
+.sharedBanner+.meta{margin-top:0}
+.sheetfoot .authorLine{flex:1;text-align:center;font-weight:500;min-width:0;overflow-wrap:anywhere}
+.sheetfoot .authorLine:empty{display:none}
+.sheetfoot span:last-child{white-space:nowrap}
+@media screen and (max-width:720px){.sheetfoot{flex-wrap:wrap}.sheetfoot .authorLine{flex:1 0 100%;order:3;text-align:left}.sharedBanner{font-size:12px;gap:7px}}
+@media print{.sharedBanner{display:none!important}.sheetfoot .authorLine{font-size:8.5pt}}
+</style>
+<div class="toolbar">
+  <div class="bar">
+    <div class="brand"><div class="sheetmark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 4H5v17h14V4h-3M9 2h6v4H9zM8 12l3 3 5-6"/></svg></div><div><strong>자문의견서 및 비용지급서류 작성</strong><div class="label">Word · PDF 개별 저장 및 ZIP 일괄 저장</div></div></div>
+    <div class="actions">
+      <input id="file" type="file" accept=".docx" hidden>
+      <button id="open" title="저장한 DOCX를 해당 자문 탭에 불러옵니다"><svg viewBox="0 0 24 24"><path d="M3 18V5h7l2 3h9v3M3 19h16l3-8H6l-3 8z"/></svg>Word 불러오기</button>
+      <button id="print" title="선택한 탭을 인쇄합니다"><svg viewBox="0 0 24 24"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1"/></svg>인쇄</button>
+      <button id="save" title="선택한 탭을 DOCX로 저장합니다"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M3 16v5h18v-5"/></svg>Word 저장</button>
+      <button type="button" id="savePDF" title="현재 자문의견서를 PDF로 저장합니다"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2H5v20h14V8l-6-6v6h6M8 13h8m-8 4h5"/></svg>PDF 저장</button>
+      <button class="primary" id="openZip" aria-haspopup="dialog" title="공통 서류를 첨부하고 선택한 의견서와 함께 ZIP으로 저장합니다"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12l6.4-6.4a4 4 0 015.7 5.7L11 20.4a6 6 0 01-8.5-8.5l9-9M6.5 15.5a2 2 0 002.9 2.8l8-8"/></svg><span>서류<span class="zipdesk"> 작성·첨부</span> · ZIP</span><span id="fileCount">0/4</span></button>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="자문의견서 선택">
+  </nav>
+  <div class="mobile"><span id="mobileStat"></span><button id="mobileNext">미응답 찾기</button></div>
+</div>
+<noscript>이 양식을 내려받은 뒤 Chrome 또는 Edge에서 열어 주세요. 점수를 클릭하고 Word로 저장할 수 있습니다.</noscript>
+<div class="wrap">
+  <main id="pages" role="tabpanel" tabindex="0" aria-labelledby="tab1"></main>
+  <div id="rightRail" class="screen"><aside class="side">
+    <div class="running" aria-live="polite"><span id="tLabel">현재 합계</span><div id="current"><strong id="tot">—</strong> / 100점</div><div class="progress"><div id="line"></div></div><div id="progressText"></div></div>
+    <div id="sections"></div>
+    <div class="sideBottom">
+      <button id="next">미응답 문항 찾기</button>
+      <p>점수를 누르면 바로 합산됩니다. 다시 누르면 선택이 해제됩니다.</p>
+      <p>현재 탭은 Word 또는 PDF로 저장하세요. 여러 건은 아래에서 ZIP으로 모을 수 있습니다.</p>
+
+      <button id="reset">이 탭의 입력 내용 지우기</button>
+    </div>
+  </aside>
+    <section id="railDocs" aria-labelledby="railTitle">
+        <div class="railRow railTop"><h2 id="railTitle">공통 첨부서류</h2><span id="railTotal" aria-live="polite">0 / 4</span></div>
+        <div class="railGroups"><div class="railGroup" id="railGroup0" role="group" tabindex="0" aria-labelledby="railLabel0" aria-describedby="railInfo0">
+           <div class="railRow"><span id="railLabel0">이력서</span><span id="railInfo0" class="railInfo" aria-live="polite"></span></div>
+           <div class="railButtons">
+             <button type="button" id="railWrite0" title="이력서 작성하기" aria-haspopup="dialog" aria-label="이력서 작성하기">작성하기</button>
+             <button type="button" id="railPick0" aria-label="이력서 파일 추가"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>파일 추가</button>
+           </div>
+        </div><div class="railGroup" id="railGroup1" role="group" tabindex="0" aria-labelledby="railLabel1" aria-describedby="railInfo1">
+           <div class="railRow"><span id="railLabel1">개인정보 수집·이용 동의서</span><span id="railInfo1" class="railInfo" aria-live="polite"></span></div>
+           <div class="railButtons">
+             <button type="button" id="railWrite1" title="개인정보 수집·이용 동의서 작성하기" aria-haspopup="dialog" aria-label="개인정보 수집·이용 동의서 작성하기">작성하기</button>
+             <button type="button" id="railPick1" aria-label="개인정보 수집·이용 동의서 파일 추가"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>파일 추가</button>
+           </div>
+        </div><div class="railGroup" id="railGroup2" role="group" tabindex="0" aria-labelledby="railLabel2" aria-describedby="railInfo2"><div class="railRow"><span id="railLabel2">주민등록증 사본</span><span id="railInfo2" class="railInfo" aria-live="polite"></span></div><div class="railButtons"><button type="button" class="copyPick" id="railPick2" aria-label="주민등록증 사본 파일 선택"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 8V5a1 1 0 0 1 1-1H9l2.2 2.5H20a1 1 0 0 1 1 1V9M2.5 9h19l-2 10H4z"/></svg><b>파일 선택</b><span>또는 여기에 끌어놓기</span></button></div><button type="button" class="railNames" id="railNames2" title="첨부파일 확인 및 삭제" hidden></button></div><div class="railGroup" id="railGroup3" role="group" tabindex="0" aria-labelledby="railLabel3" aria-describedby="railInfo3"><div class="railRow"><span id="railLabel3">통장 사본</span><span id="railInfo3" class="railInfo" aria-live="polite"></span></div><div class="railButtons"><button type="button" class="copyPick" id="railPick3" aria-label="통장 사본 파일 선택"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 8V5a1 1 0 0 1 1-1H9l2.2 2.5H20a1 1 0 0 1 1 1V9M2.5 9h19l-2 10H4z"/></svg><b>파일 선택</b><span>또는 여기에 끌어놓기</span></button></div><button type="button" class="railNames" id="railNames3" title="첨부파일 확인 및 삭제" hidden></button></div></div>
+        <p>사본은 파일을 선택하거나 해당 칸에 끌어놓으세요. 사진 붙여넣기도 가능합니다.</p>
+        <button id="sideZip" type="button" aria-haspopup="dialog">첨부 확인 및 ZIP 저장</button>
+    </section>
+    </div>
+</div>
+<div id="fileHome" hidden></div>
+<input id="sigFile" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
+<dialog id="sigDialog" aria-labelledby="sigTitle" aria-describedby="sigMsg">
+  <h2 id="sigTitle">자문위원 서명</h2><p id="sigMsg" role="status" aria-live="polite"></p>
+  <div class="sig-actions"><button id="inPaste">이미지 붙여넣기</button><button id="inFile">서명 파일 불러오기</button></div>
+  <canvas id="sigPad" width="1000" height="250" tabindex="0" aria-label="서명 그리기 및 이미지 미리보기"></canvas>
+  <label id="trimLine" hidden><input type="checkbox" id="trim" checked>이미지 바깥쪽의 흰색·투명 여백 줄이기</label>
+  <p id="sigInfo">PNG, JPG, WebP 파일을 선택할 수 있습니다. 서명은 이 기기에서만 처리됩니다.</p>
+  <div class="buttons"><button id="erase">지우기</button><button id="cancel">취소</button><button id="apply" class="primary">적용</button></div>
+</dialog>
+<dialog id="package" aria-labelledby="zipName" aria-describedby="zipInfo">
+  <div class="zipTop"><div><h2 id="zipName">공통 서류 작성·첨부 및 ZIP 저장</h2><p id="zipInfo">파일은 이 기기에서만 처리합니다. 첨부한 서류는 ZIP에 한 번씩 들어갑니다.</p></div><button type="button" id="closeZip" aria-label="닫고 작성으로 돌아가기">×</button></div>
+  <section class="zipBlock">
+    <div class="headingZ"><h3>공통 첨부서류</h3><span id="numFiles">0개 파일</span></div>
+    <div class="slotGrid"><div class="slot" id="slot0" tabindex="0"><div class="slotLine"><span>전문가 이력서</span><div class="slotActions"><button type="button" id="write0" aria-haspopup="dialog" aria-label="이력서 관련 서류 작성하기">작성하기</button><button type="button" id="pick0" aria-label="이력서 파일 추가">＋ 파일 추가</button></div></div>
+        <input id="chosen0" type="file" aria-label="이력서" accept=".hwp,.hwpx,.docx,.doc,.odt,.pdf,.xls,.xlsx,.jpeg,.jpg,.png,.webp,.heic,.heif,.tiff,.tif,.bmp" multiple hidden><div class="filenames" id="list0"></div></div><div class="slot" id="slot1" tabindex="0"><div class="slotLine"><span>개인정보 수집·이용 동의서</span><div class="slotActions"><button type="button" id="write1" aria-haspopup="dialog" aria-label="개인정보 수집·이용 동의서 관련 서류 작성하기">작성하기</button><button type="button" id="pick1" aria-label="개인정보 수집·이용 동의서 파일 추가">＋ 파일 추가</button></div></div>
+        <input id="chosen1" type="file" aria-label="개인정보 수집·이용 동의서" accept=".hwp,.hwpx,.docx,.doc,.odt,.pdf,.xls,.xlsx,.jpeg,.jpg,.png,.webp,.heic,.heif,.tiff,.tif,.bmp" multiple hidden><div class="filenames" id="list1"></div></div><div class="slot" id="slot2" tabindex="0"><div class="slotLine"><span>주민등록증 사본</span><div class="slotActions"><button type="button" class="copyPick" id="pick2" aria-label="주민등록증 사본 파일 선택"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 8V5a1 1 0 0 1 1-1H9l2.2 2.5H20a1 1 0 0 1 1 1V9M2.5 9h19l-2 10H4z"/></svg><b>파일 선택</b><span>또는 여기에 끌어놓기</span></button></div></div><input id="chosen2" type="file" aria-label="주민등록증 사본" accept=".hwp,.hwpx,.docx,.doc,.odt,.pdf,.xls,.xlsx,.jpeg,.jpg,.png,.webp,.heic,.heif,.tiff,.tif,.bmp" multiple hidden><div class="filenames" id="list2"></div></div><div class="slot" id="slot3" tabindex="0"><div class="slotLine"><span>통장 사본</span><div class="slotActions"><button type="button" class="copyPick" id="pick3" aria-label="통장 사본 파일 선택"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 8V5a1 1 0 0 1 1-1H9l2.2 2.5H20a1 1 0 0 1 1 1V9M2.5 9h19l-2 10H4z"/></svg><b>파일 선택</b><span>또는 여기에 끌어놓기</span></button></div></div><input id="chosen3" type="file" aria-label="통장 사본" accept=".hwp,.hwpx,.docx,.doc,.odt,.pdf,.xls,.xlsx,.jpeg,.jpg,.png,.webp,.heic,.heif,.tiff,.tif,.bmp" multiple hidden><div class="filenames" id="list3"></div></div></div>
+    <p class="smallNote">사진은 해당 칸에 붙여넣을 수 있고, PDF·한글·Word·Excel 파일도 추가할 수 있습니다.</p>
+    <p class="privacyNote">주민등록증과 통장 사본은 제출에 필요하지 않은 개인정보를 가린 뒤 첨부하세요.</p>
+  </section>
+  <section class="zipBlock">
+    <div class="headingZ"><h3>함께 저장할 자문의견서</h3><button id="toggleAll" type="button">전체 선택</button></div>
+    <div class="reportGrid"></div>
+  </section>
+  <section class="zipBlock zipFormatRow">
+    <div><label for="zipFormat">문서 저장 형식</label><p class="smallNote">자문의견서와 직접 작성한 서류에 적용됩니다. 추가한 파일은 원본 그대로 저장됩니다.</p></div>
+    <select id="zipFormat"><option value="docx" selected>Word (.docx)</option><option value="pdf">PDF (.pdf)</option><option value="both">Word + PDF</option></select>
+  </section>
+  <div class="zipBottom">
+    <div id="zipMessage" aria-live="polite"></div>
+    <div class="footActions"><button id="backZip">작성으로 돌아가기</button><button class="primary" id="downloadZip">ZIP 저장</button></div>
+    <p class="smallNote">브라우저 탭을 닫거나 새로고침하면 작성 내용과 첨부 목록이 사라집니다.</p>
+  </div>
+</dialog>
+<dialog id="writeBox" aria-labelledby="wfTitle" aria-describedby="wfGuide">
+  <header class="wfHead"><div><span>공통 첨부서류</span><h2 id="wfTitle">직접 작성</h2></div><button type="button" id="wfClose" aria-label="작성 취소">×</button></header>
+  <p id="wfGuide"></p>
+  <div class="wfLine wfTopActions"><button type="button" id="wfCopy">현재 자문 정보 가져오기</button></div>
+  <div id="wfPage0" hidden><div class="official"><h3>전문가 이력서</h3><p class="offNote">※ 다른 양식으로 작성한 전문가 이력서도 제출하실 수 있습니다.</p><h4>■  인적사항</h4><table class="offGrid offPersonal" aria-label="인적사항"><colgroup><col style="width:14.37%"><col style="width:30.45%"><col style="width:17.82%"><col style="width:37.36%"></colgroup><tbody><tr><th colspan="1" rowspan="1">성명</th><td colspan="1" data-label="성명"><input type="text" autocomplete="off" spellcheck="false" id="wf0name" aria-label="성명"></td><th colspan="1" rowspan="1">주민등록번호</th><td colspan="1" data-label="주민등록번호"><input type="text" autocomplete="off" spellcheck="false" id="wf0rrn" aria-label="주민등록번호" inputmode="tel"></td></tr><tr><th colspan="1" rowspan="1">소속</th><td colspan="1" data-label="소속"><input type="text" autocomplete="off" spellcheck="false" id="wf0affiliation" aria-label="소속"></td><th colspan="1" rowspan="1">직위</th><td colspan="1" data-label="직위"><input type="text" autocomplete="off" spellcheck="false" id="wf0rank" aria-label="직위"></td></tr><tr><th colspan="1" rowspan="1">연락처</th><td colspan="1" data-label="연락처"><input type="text" autocomplete="off" spellcheck="false" id="wf0phone" aria-label="연락처" inputmode="tel"></td><th colspan="1" rowspan="1">이메일</th><td colspan="1" data-label="이메일"><input type="text" autocomplete="off" spellcheck="false" id="wf0email" aria-label="이메일" inputmode="email"></td></tr><tr><th colspan="1" rowspan="1">주소</th><td colspan="3" data-label="주소"><input type="text" autocomplete="off" spellcheck="false" id="wf0address" aria-label="주소"></td></tr></tbody></table><h4>■  학력</h4><table class="offGrid offEducation" aria-label="학력"><colgroup><col style="width:28.16%"><col style="width:25.28%"><col style="width:29.31%"><col style="width:17.25%"></colgroup><tbody><tr><th colspan="1" rowspan="1">재학 기간</th><th colspan="1" rowspan="1">학교명</th><th colspan="1" rowspan="1">전공</th><th colspan="1" rowspan="1">학위</th></tr><tr><td colspan="1" data-label="재학 기간"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu00" aria-label="학력 1행 재학 기간"></td><td colspan="1" data-label="학교명"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu01" aria-label="학력 1행 학교명"></td><td colspan="1" data-label="전공"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu02" aria-label="학력 1행 전공"></td><td colspan="1" data-label="학위"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu03" aria-label="학력 1행 학위"></td></tr><tr><td colspan="1" data-label="재학 기간"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu10" aria-label="학력 2행 재학 기간"></td><td colspan="1" data-label="학교명"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu11" aria-label="학력 2행 학교명"></td><td colspan="1" data-label="전공"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu12" aria-label="학력 2행 전공"></td><td colspan="1" data-label="학위"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu13" aria-label="학력 2행 학위"></td></tr><tr><td colspan="1" data-label="재학 기간"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu20" aria-label="학력 3행 재학 기간"></td><td colspan="1" data-label="학교명"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu21" aria-label="학력 3행 학교명"></td><td colspan="1" data-label="전공"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu22" aria-label="학력 3행 전공"></td><td colspan="1" data-label="학위"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu23" aria-label="학력 3행 학위"></td></tr><tr><td colspan="1" data-label="재학 기간"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu30" aria-label="학력 4행 재학 기간"></td><td colspan="1" data-label="학교명"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu31" aria-label="학력 4행 학교명"></td><td colspan="1" data-label="전공"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu32" aria-label="학력 4행 전공"></td><td colspan="1" data-label="학위"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu33" aria-label="학력 4행 학위"></td></tr><tr><td colspan="1" data-label="재학 기간"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu40" aria-label="학력 5행 재학 기간"></td><td colspan="1" data-label="학교명"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu41" aria-label="학력 5행 학교명"></td><td colspan="1" data-label="전공"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu42" aria-label="학력 5행 전공"></td><td colspan="1" data-label="학위"><input type="text" autocomplete="off" spellcheck="false" id="wf0edu43" aria-label="학력 5행 학위"></td></tr><tr><th colspan="1" rowspan="1">최종 학위논문 제목</th><td colspan="3" data-label="최종 학위논문 제목"><input type="text" autocomplete="off" spellcheck="false" id="wf0thesis" aria-label="최종 학위논문 제목"></td></tr></tbody></table><h4>■  경력</h4><table class="offGrid offWork" aria-label="경력"><colgroup><col style="width:28.16%"><col style="width:20.7%"><col style="width:16.64%"><col style="width:34.5%"></colgroup><tbody><tr><th colspan="1" rowspan="1">근무 기간</th><th colspan="1" rowspan="1">기관명</th><th colspan="1" rowspan="1">직위</th><th colspan="1" rowspan="1">주요 업무</th></tr><tr><td colspan="1" data-label="근무 기간"><input type="text" autocomplete="off" spellcheck="false" id="wf0job00" aria-label="경력 1행 근무 기간"></td><td colspan="1" data-label="기관명"><input type="text" autocomplete="off" spellcheck="false" id="wf0job01" aria-label="경력 1행 기관명"></td><td colspan="1" data-label="직위"><input type="text" autocomplete="off" spellcheck="false" id="wf0job02" aria-label="경력 1행 직위"></td><td colspan="1" data-label="주요 업무"><input type="text" autocomplete="off" spellcheck="false" id="wf0job03" aria-label="경력 1행 주요 업무"></td></tr><tr><td colspan="1" data-label="근무 기간"><input type="text" autocomplete="off" spellcheck="false" id="wf0job10" aria-label="경력 2행 근무 기간"></td><td colspan="1" data-label="기관명"><input type="text" autocomplete="off" spellcheck="false" id="wf0job11" aria-label="경력 2행 기관명"></td><td colspan="1" data-label="직위"><input type="text" autocomplete="off" spellcheck="false" id="wf0job12" aria-label="경력 2행 직위"></td><td colspan="1" data-label="주요 업무"><input type="text" autocomplete="off" spellcheck="false" id="wf0job13" aria-label="경력 2행 주요 업무"></td></tr><tr><td colspan="1" data-label="근무 기간"><input type="text" autocomplete="off" spellcheck="false" id="wf0job20" aria-label="경력 3행 근무 기간"></td><td colspan="1" data-label="기관명"><input type="text" autocomplete="off" spellcheck="false" id="wf0job21" aria-label="경력 3행 기관명"></td><td colspan="1" data-label="직위"><input type="text" autocomplete="off" spellcheck="false" id="wf0job22" aria-label="경력 3행 직위"></td><td colspan="1" data-label="주요 업무"><input type="text" autocomplete="off" spellcheck="false" id="wf0job23" aria-label="경력 3행 주요 업무"></td></tr><tr><td colspan="1" data-label="근무 기간"><input type="text" autocomplete="off" spellcheck="false" id="wf0job30" aria-label="경력 4행 근무 기간"></td><td colspan="1" data-label="기관명"><input type="text" autocomplete="off" spellcheck="false" id="wf0job31" aria-label="경력 4행 기관명"></td><td colspan="1" data-label="직위"><input type="text" autocomplete="off" spellcheck="false" id="wf0job32" aria-label="경력 4행 직위"></td><td colspan="1" data-label="주요 업무"><input type="text" autocomplete="off" spellcheck="false" id="wf0job33" aria-label="경력 4행 주요 업무"></td></tr></tbody></table></div></div><div id="wfPage1" hidden><div class="official"><h3>전문가 자문료 지급 및 개인정보 동의서</h3><h4>■  전문가 인적정보</h4><table class="offGrid offPersonal offConsent" aria-label="전문가 인적정보"><colgroup><col style="width:8.05%"><col style="width:12.65%"><col style="width:27.57%"><col style="width:18.96%"><col style="width:32.77%"></colgroup><tbody><tr><th colspan="2" rowspan="1">성명</th><td colspan="1" data-label="성명"><input type="text" autocomplete="off" spellcheck="false" id="wf1name" aria-label="성명"></td><th colspan="1" rowspan="1">주민등록번호</th><td colspan="1" data-label="주민등록번호"><input type="text" autocomplete="off" spellcheck="false" id="wf1rrn" aria-label="주민등록번호" inputmode="tel"></td></tr><tr><th colspan="1" rowspan="4">직장</th><th colspan="1" rowspan="1">기관명</th><td colspan="1" data-label="기관명"><input type="text" autocomplete="off" spellcheck="false" id="wf1affiliation" aria-label="기관명"></td><th colspan="1" rowspan="1">직장 전화</th><td colspan="1" data-label="직장 전화"><input type="text" autocomplete="off" spellcheck="false" id="wf1officePhone" aria-label="직장 전화" inputmode="tel"></td></tr><tr><th colspan="1" rowspan="1">부서</th><td colspan="1" data-label="부서"><input type="text" autocomplete="off" spellcheck="false" id="wf1dept" aria-label="부서"></td><th colspan="1" rowspan="1">휴대전화</th><td colspan="1" data-label="휴대전화"><input type="text" autocomplete="off" spellcheck="false" id="wf1phone" aria-label="휴대전화" inputmode="tel"></td></tr><tr><th colspan="1" rowspan="1">직위/직급</th><td colspan="1" data-label="직위/직급"><input type="text" autocomplete="off" spellcheck="false" id="wf1rank" aria-label="직위/직급"></td><th colspan="1" rowspan="1">이메일</th><td colspan="1" data-label="이메일"><input type="text" autocomplete="off" spellcheck="false" id="wf1email" aria-label="이메일" inputmode="email"></td></tr><tr><th colspan="1" rowspan="1">주소</th><td colspan="3" data-label="주소"><input type="text" autocomplete="off" spellcheck="false" id="wf1address" aria-label="주소"></td></tr><tr><th colspan="1" rowspan="1">은행</th><th colspan="1" rowspan="1">은행명</th><td colspan="1" data-label="은행명"><input type="text" autocomplete="off" spellcheck="false" id="wf1bank" aria-label="은행명"></td><th colspan="1" rowspan="1">계좌번호(본인)</th><td colspan="1" data-label="계좌번호(본인)"><input type="text" autocomplete="off" spellcheck="false" id="wf1account" aria-label="계좌번호(본인)" inputmode="tel"></td></tr></tbody></table><h4>■  개인정보 동의서</h4><p class="offIntro">(사)한국선급에서 ‘전문가 자문료’ 수당을 지급하기 위하여 다음과 같이 개인정보를 수집하여야 합니다.<br>우리 (사)한국선급이 개인정보를 수집하기 위해서는 「개인정보 보호법」 제15조 내지 제22조에 따라<br>동의를 얻어야 합니다. 이에 다음과 같은 정보 제공에 대하여 동의를 요청합니다.</p><p class="offTerm">1. 개인정보의 수집·이용의 목적</p><p class="offDetail">·  ‘전문가 자문료’ 수당 지급</p><p class="offDetail">·  원천징수 영수증 작성 및 제출(관할 세무서)</p><p class="offTerm">2. 수집하려는 개인정보의 항목</p><p class="offDetail">·  전문가 인적정보 표 항목</p><p class="offTerm">3. 개인정보의 보유기간 및 이용기간</p><p class="offDetail">·  관할 세무서에 제출 후 폐기</p><p class="offTerm">4. 제3자 제공</p><p class="offDetail">·  원천징수 이행 의무자로서 관할 세무서에 원천징수 영수증을 신고</p><p class="offDetail">·  제공정보 : 성명, 주민등록번호, 주소, 자문수당</p><p class="offTerm">5. 개인정보 동의 거부 시</p><p class="offDetail">·  관련 세무법에 따라 과태료가 발생할 수 있습니다.</p><p id="wfDecisionText" class="offAffirm">상기 내용에 대하여 설명을 들었으며, 본인의 의지에 의하여<br>개인정보를 제공하고, 이용 및 제3자 제공에 동의합니다.</p><fieldset class="wfChoice offDecision"><legend>개인정보 수집·이용 및 제3자 제공 동의 여부</legend><label><input type="radio" id="wfYes" name="wfdecision" value="동의함">동의함</label><label><input type="radio" id="wfNo" name="wfdecision" value="동의하지 않음">동의하지 않음</label></fieldset></div></div>
+  <section class="wfSection wfSignature">
+    <div class="dateAndName">
+      <label for="wfDate"><b>작성일</b><input id="wfDate" type="date" autocomplete="off"></label>
+      <label for="wfName"><b>성명</b><input id="wfName" type="text" autocomplete="off" placeholder="성명"></label>
+      <div class="signInline"><label for="wfSignText"><b>서명</b></label>
+      <div id="wfSign" role="group" aria-label="서명 입력" tabindex="0"><input type="text" id="wfSignText" aria-label="서명" placeholder="이름 입력 또는 붙여넣기" autocomplete="off"><img id="wfImage" hidden alt="서명"></div></div>
+    </div>
+    <div class="sigMemory screen" role="group" aria-label="서명 재사용"><button id="wfReuse" class="reuseOne" type="button" hidden>이전 서명 사용</button><button id="wfRemember" type="button" hidden>이 서명 기억</button><span id="wfSignInfo"></span><button id="wfForget" class="forgetOne" type="button" title="이미 서명한 칸은 유지하고 재사용할 서명만 지웁니다" hidden>서명 기억 지우기</button></div><div class="wfSignBtns">
+      <button id="wfDraw">서명 그리기</button><button id="wfPaste">이미지 붙여넣기</button><button id="wfUpload">서명 파일</button><button id="wfClear" hidden>서명 지우기</button>
+    </div>
+  </section>
+  <footer class="wfBottom">
+    <div id="wfMsg" role="status" aria-live="polite"></div>
+    <div class="wfLine"><button id="wfCancel">취소</button><div class="wfOut"><button id="wfWord">Word 저장</button><button id="wfPdf">PDF 저장</button><button id="wfAttach" class="primary">첨부하기</button></div></div>
+  </footer>
+ </dialog>
+<div id="status" role="status" hidden></div>

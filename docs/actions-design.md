@@ -449,6 +449,8 @@ export function registerGongmun(d)
   'gongmun.write' (rec, { files, onStep, onTab, dry }) → writeGongmun(writePlan(rec.kind, { title, body, draft, form, setting, rank, lead, refs } = rec.input, { me, preset: setup, project, today } = rec.preset), { files, onStep, onTab, dry })
   'gongmun.prior' (rec, { projects })  → readPrior({ id, form, title } = rec.input) → priorToPurchase(doc) → orderFromPurchase(…, { me, doc }) · priorProject(doc, ctx.projects)   // 조회(confirm false) — 공문 이력 카드의 구매의뢰: 선행 품의의 본문·첨부를 읽어 구매의뢰 초안·첨부·과제를 돌려준다(2026-10-17)
   'gongmun.delete' (rec)               → deleteTemp(id, { date, today: rec.preset.today })   // confirm — 공문 이력의 임시보관 카드 삭제·작성 취소: 임시보관함에서 그 문서번호 줄만 지우고 다시 읽어 확인(2026-10-27)
+  'gongmun.mail' (rec, { root, outlook }) → sendOutlookMail({ to, cc, subject, body, bodyType, attachments: attachPaths(root ?? bridgeRoot(), 레시피 mail.files 가운데 rec.input.files) }, outlook ?? outlookSettings())   // confirm — 자문 요청 메일(2026-12-14): 레시피에 없는 첨부 이름은 막고 Outlook MCP mail_send 한 번
+  'gongmun.maildraft' (rec, { root, outlook, extras }) → saveOutlookDraft(…)   // 임시저장 버튼으로 확인한다. 받는 사람은 생략할 수 있고, 고정 첨부와 추가 파일은 발송과 같은 순서로 준비하고 정리한다.
   // 'gongmun.setup' 은 2026-10-16 걷어냄(머리 메모)
 // dwr.js
 export function registerDwr(d)
@@ -610,6 +612,8 @@ R&D 의 LLM 작업 둘(2026-10-16 사용자 지정: "+ 누르면 Yaml 파일을 
 | gongmun.write | `{tabId, docId, steps}` | `!r.steps.some((x) => x.ok === false)` |
 | gongmun.prior | `{ok, draft(구매의뢰 초안), purchase, project, files(이름·형식·바이트 — 로그에는 들지 않음), notes, doc}` | `r.ok === true` — 던지면(로그인·모양이 다름) 패널이 문서번호·제목만 넣는다 |
 | gongmun.delete | `{ok, absent(처음부터 목록에 없었음), title}` | `r.ok === true` — 보낸 뒤에도 목록에 있으면 던진다 |
+| gongmun.mail | `{ok, to, cc, subject, attachments}` — Outlook MCP mail_send 의 답 | `r.ok === true` — 서버가 success 로 답했을 때만. 닿지 않음·도구 없음·로그인·거절은 던진다(e.kind down·tool·auth·send) |
+| gongmun.maildraft | `{ok, draftId, webLink, to, cc, subject, attachments}` — Outlook MCP mail_draft 의 답 | `r.ok === true` — 임시보관함에 저장한다. 실패해도 발송을 시도하지 않는다. |
 | dwr.write | `{ok, status(saved·submitted·exists·unverified), row, rowName, note, dialogs}` | `r.ok === true` — 이미 적은 날(exists)·제출 뒤 화면이 안 바뀜(unverified)은 ok false 로 돌아온다. 맞는 업무 줄이 없거나·날짜를 못 옮기거나·저장이 막히거나·다시 읽은 내용이 다르면 던진다 |
 
 어댑터 주입: `register<갈래>(d, deps = {})` — deps 의 키는 실제 함수 이름과 같고 기본값은 src 모듈의 진짜 함수다(테스트는 가짜를 넣는다). 갈래별 테스트 파일은 §9 대로 `actions/test/runners-<갈래>.test.mjs` 다(§8 의 공용 runners.test.mjs 는 없다).

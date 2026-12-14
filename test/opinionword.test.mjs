@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+import { unzipEntries } from '../src/officetext.js';
+import { loadWordBase, opinionWord } from '../src/opinionword.js';
+
+const form = {
+  title: '설계 <기준> & 검토', scope: '본문·부록', imo: false,
+  areas: Array.from({ length: 5 }, (_, k) => ['평가 영역 ' + k, Array.from({ length: 5 }, (_, i) =>
+    ['제' + k + '장 표 ' + i, (5 * k + i + 1) + '. A & B < 3인 경우를 구분했는가?'])]),
+};
+const base = JSON.parse(await readFile(new URL('../recipes/gongmun/research-form/forms/research_task/purposes/consult/opinion/word.json', import.meta.url), 'utf8'));
+const all = (el, tag) => [...el.getElementsByTagName('w:' + tag)];
+const text = (el) => all(el, 't').map(t => t.textContent).join('');
+
+async function generate(input, n, answers) {
+  const blob = await opinionWord(base, input, n, answers);
+  assert.equal(blob.type, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  const files = await unzipEntries(new Uint8Array(await blob.arrayBuffer()));
+  const xml = (name) => new TextDecoder().decode(files.get(name));
+  const doc = new JSDOM(xml('word/document.xml'), { contentType: 'application/xml' }).window.document;
+  const tables = all(doc, 'tbl');
+  const cell = (t, r, c) => all(all(tables[t], 'tr')[r], 'tc')[c];
+  const checked = all(doc, 'sdt').filter(cc => cc.getElementsByTagName('w14:checked')[0].getAttribute('w14:val') === '1');
+  const marks = checked.map(cc => all(cc, 'tag')[0].getAttribute('w:val'));
+  assert.ok(checked.every(cc => text(cc) === '☑'));
+  assert.equal(tables.length, 9);
+  assert.equal(all(doc, 'pageBreakBefore').length, 2);
+  assert.equal(all(doc, 'pgSz')[0].getAttribute('w:w'), '11906');
+  return { files, xml, doc, cell, marks };
+}
+
+test('배포용 DOCX는 자문 번호와 25문항을 반영하고 0~4점 선택 칸 및 답변 칸을 비워 둔다', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => new Response(await readFile(url)));
+  assert.deepEqual(await loadWordBase(), base);
+  const { files, xml, doc, cell, marks } = await generate(form, 12);
+  assert.equal(all(doc, 'sdt').length, 125);
+  assert.equal(all(doc, 'tag')[0].getAttribute('w:val'), 'Part12_Q01_0');
+  assert.equal(all(doc, 'tag').at(-1).getAttribute('w:val'), 'Part12_Q25_4');
+  assert.deepEqual(marks, []);
+  assert.match(xml('word/header1.xml'), /\[자문12\]\s+자문의견서/);
+  assert.match(xml('word/footer1.xml'), /NUMPAGES/);
+  assert.match(xml('docProps/core.xml'), /설계 &lt;기준&gt; &amp; 검토/);
+  assert.doesNotMatch(xml('word/document.xml'), /\{\{|선적 전|IMO|배터리/);
+  assert.equal(files.has('word/media/image1.png'), false);
+  for (const [k, [label, questions]] of form.areas.entries()) {
+    assert.ok(text(cell(6, k + 1, 0)).includes(label));
+    for (const [j, [where, question]] of questions.entries()) {
+      assert.equal(text(cell(k + 1, j + 1, 1)), where);
+      assert.equal(text(cell(k + 1, j + 1, 2)), question);
+    }
+    assert.equal(text(cell(k + 1, 6, 1)), '');
+  }
+  assert.equal(text(cell(7, 0, 0)), '');
+  assert.equal(text(cell(8, 0, 3)), '');
+});
+
+test('IMO가 첫 건이어도 제출 판단을 따로 저장하고 0점과 미응답, 줄바꿈, 서명 이미지를 구분한다', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const title = '해상 물류 분야의 국제기준 관련 개정 검토 자료와 여러 회기의 논의에 관한 정보문서';
+  const { xml, doc, files, marks, cell } = await generate({ ...form, imo: true, title }, 1, {
+    scores: [4, 3, 2, 4, 3, 0, null], name: '검토자', affiliation: '소속', date: '2026-12-14',
+    decision: '재검토 필요', notes: ['<근거>\n수정안'], overall: 'A & B {{number}}', ink: 'data:image/png;base64,' + png,
+  });
+  assert.equal(all(doc, 'sdt').length, 128);
+  assert.ok(text(doc).includes(title));
+  assert.deepEqual(marks, ['Part1_Q01_4', 'Part1_Q02_3', 'Part1_Q03_2', 'Part1_Q04_4', 'Part1_Q05_3', 'Part1_Q06_0', 'INFDecision_2']);
+  assert.equal(text(cell(6, 1, 3)), '16점');
+  assert.equal(text(cell(6, 2, 3)), '0*점');
+  assert.equal(text(cell(6, 6, 3)), '16*점');
+  assert.equal(text(cell(1, 6, 1)), '<근거>수정안');
+  assert.equal(all(cell(1, 6, 1), 'br').length, 1);
+  assert.equal(text(cell(7, 0, 0)), 'A & B {{number}}');
+  assert.equal(text(cell(0, 0, 3)), '검토자');
+  assert.equal(text(cell(8, 0, 1)), '검토자');
+  assert.equal(all(cell(8, 0, 3), 'drawing').length, 1);
+  assert.match(xml('word/_rels/document.xml.rels'), /Target="media\/image1.png"/);
+  assert.equal(Buffer.from(files.get('word/media/image1.png')).toString('base64'), png);
+});
+
+test('웹에서 응답한 일반 양식도 총점 100점을 기록하고 서명을 다른 건에서 복사하지 않는다', async () => {
+  const { marks, cell, files } = await generate(form, 3, { scores: Array(25).fill(4), signature: '본인 서명' });
+  assert.equal(marks.length, 25);
+  assert.equal(text(cell(6, 6, 3)), '100점');
+  assert.equal(text(cell(8, 0, 3)), '본인 서명');
+  assert.equal(files.has('word/media/image1.png'), false);
+});

@@ -76,17 +76,21 @@ function make({ result = RESULT, plan = { fake: 'plan' }, spec = ACTIONS } = {})
 }
 
 console.log('등록');
-t('gongmun.write 를 등록한다 — 같은 디스패처에 두 번은 throw. 공문 갈래는 다섯 종류뿐(구매의뢰 order 는 출장과 외부활동 사이 — 레시피 RECIPE.order 의 차례)이고 모두 gongmun.write 로 돈다', () => {
+t('공문 실행기는 한 번씩 등록한다. 공문 작성은 gongmun.write 로, 메일 발송과 임시저장은 각각의 실행기로 돈다', () => {
   const { d } = make();
-  assert.throws(() => registerGongmun(d), /gongmun\.delete 는 이미 등록/, '셋(delete·prior·write)을 등록하고 delete 가 먼저다');
+  assert.throws(() => registerGongmun(d), /gongmun\.delete 는 이미 등록/, 'delete 가 먼저다');
   const ids = ['gongmun.purchase', 'gongmun.edu', 'gongmun.trip', 'gongmun.allowance', 'gongmun.consult', 'gongmun.order', 'gongmun.outside'];
   // 선행 품의 읽기(prior — 조회, 2026-10-17 "이것도 명세서를 만든 다음에 러너로")는 레시피의 목적이 아니라 목적들 뒤에 서고 실행기가 다르다(gongmun.prior).
   // 임시보관 공문 삭제(delete — 확인 있음, 2026-10-27 "삭제 기능이 없다.. 임시공문 작성 중인것도 삭제 같이")도 목적이 아니라 그 뒤(gongmun.delete).
-  assert.deepEqual(ACTIONS.domains.gongmun.kinds, ['purchase', 'edu', 'trip', 'allowance', 'consult', 'order', 'outside', 'prior', 'delete']);
-  assert.deepEqual(Object.keys(ACTIONS.actions).filter((id) => id.startsWith('gongmun.')), [...ids, 'gongmun.prior', 'gongmun.delete']);
+  assert.deepEqual(ACTIONS.domains.gongmun.kinds, ['purchase', 'edu', 'trip', 'allowance', 'consult', 'order', 'outside', 'prior', 'delete', 'mail', 'maildraft']);
+  assert.deepEqual(Object.keys(ACTIONS.actions).filter((id) => id.startsWith('gongmun.')), [...ids, 'gongmun.prior', 'gongmun.delete', 'gongmun.mail', 'gongmun.maildraft']);
   for (const id of ids) assert.equal(ACTIONS.actions[id].runner, 'gongmun.write', id);
   assert.deepEqual([ACTIONS.actions['gongmun.prior'].runner, ACTIONS.actions['gongmun.prior'].confirm, ACTIONS.actions['gongmun.prior'].llm], ['gongmun.prior', false, false]);
   assert.deepEqual([ACTIONS.actions['gongmun.delete'].runner, ACTIONS.actions['gongmun.delete'].confirm, ACTIONS.actions['gongmun.delete'].llm, ACTIONS.actions['gongmun.delete'].effect], ['gongmun.delete', true, false, 'write']);
+  for (const id of ['gongmun.mail', 'gongmun.maildraft']) {
+    const { runner, confirm, llm, effect } = ACTIONS.actions[id];
+    assert.deepEqual([runner, confirm, llm, effect], [id, true, false, 'write']);
+  }
 });
 t('공문 설정은 따로 된 행위가 아니라 종류마다의 사전설정 setup 이다(저장소 gongmunPreset, 없으면 관문이 막는다 — 채우던 채팅 칸은 2026-10-09 에 뺐다)', () => {
   for (const id of ['gongmun.purchase', 'gongmun.edu', 'gongmun.trip', 'gongmun.allowance', 'gongmun.consult', 'gongmun.order', 'gongmun.outside']) {
@@ -386,6 +390,122 @@ await ta('작성일을 모르면 빈 글로 넘긴다(실행기가 오늘에서 
   await assert.rejects(d.run(record, { confirmed: record.hash }), /그대로 있습니다/);
   assert.deepEqual(asked, [['HER-2026-000751', { date: '', today: '2026-10-27' }]]);
   assert.equal(log.at(-1).ok, false);
+});
+
+console.log('갈래 메일(gongmun.mail — 자문 요청 메일, 2026-12-14 "여기서 자문 요청 메일을 보낼 수 있도록 해줘")');
+// 고정 첨부가 있는 레시피 — consult 의 mail 만 바꿔 넣는다(진짜 레시피의 고정 첨부와 따로).
+const MAIL_RECIPE = { purposes: { consult: { mail: { subject: 's', body: 'b', bodyType: 'text', cc: [], draft: false,
+  files: [{ name: '자문의뢰서.hwp', path: 'recipes/gongmun/research-form/forms/research_task/purposes/consult/files/자문의뢰서.hwp', size: 1000 }] } } } };
+const MAIL_INPUT = { purpose: 'consult', to: ['expert@univ.ac.kr'], cc: ['admin@krs.co.kr'], subject: '[자문 요청] 절연 설계', body: '홍길동 님께', bodyType: 'text', files: ['자문의뢰서.hwp'] };
+await ta('확인 없이는 돌지 않고, 누르면 레시피의 고정 첨부를 저장소 위치 + path 로 바꿔 sendMail 한 번 — 서버 설정은 ctx.outlook · 로그 한 줄', async () => {
+  const log = [];
+  const sent = [];
+  const d = createDispatcher({ spec: ACTIONS, log: (e) => log.push(e), now: () => NOW });
+  registerGongmun(d, { recipe: MAIL_RECIPE, sendMail: async (m, o) => { sent.push([m, o]); return { ok: true, to: m.to, cc: m.cc, subject: m.subject, attachments: ['자문의뢰서.hwp'] }; },
+    bridgeRoot: async () => { throw new Error('ctx.root 가 있으면 묻지 않는다'); }, outlookSettings: async () => { throw new Error('ctx.outlook 이 있으면 묻지 않는다'); } });
+  const { record } = d.build('gongmun.mail', { input: MAIL_INPUT, preset: { me: '김거화', setup: null, today: '2026-12-14' } });
+  await assert.rejects(d.run(record, {}), /확인 없이 실행할 수 없습니다/);
+  assert.deepEqual(sent, []);
+  const outlook = { url: 'http://localhost:5001/mcp', userEmail: '' };
+  const res = await d.run(record, { confirmed: record.hash, root: 'E:\\dev\\kr_ext_workspace', outlook, text: '자문 요청 메일' });
+  assert.equal(res.ok, true);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0][0].attachments, [{ name: '자문의뢰서.hwp', path: 'E:\\dev\\kr_ext_workspace\\recipes\\gongmun\\research-form\\forms\\research_task\\purposes\\consult\\files\\자문의뢰서.hwp' }]);
+  assert.deepEqual([sent[0][0].to, sent[0][0].cc, sent[0][0].subject, sent[0][0].bodyType, sent[0][1]], [MAIL_INPUT.to, MAIL_INPUT.cc, MAIL_INPUT.subject, 'text', outlook]);
+  assert.deepEqual([log.at(-1).kind, log.at(-1).ok, log.at(-1).data.record.action], ['gongmun', true, 'gongmun.mail']);
+});
+await ta('레시피에 없는 첨부 이름·메일 주소가 아닌 받는 사람은 ActionError 로 막고 보내지 않는다 · 첨부가 없으면 저장소 위치를 묻지 않는다 · 틀이 없는 갈래는 관문이 막는다', async () => {
+  const sent = [];
+  let asked = 0;
+  const d = createDispatcher({ spec: ACTIONS, log: () => {}, now: () => NOW });
+  registerGongmun(d, { recipe: MAIL_RECIPE, sendMail: async (m) => { sent.push(m); return { ok: true }; }, bridgeRoot: async () => { asked++; return 'E:\\x'; }, outlookSettings: async () => ({ url: 'u', userEmail: '' }) });
+  const run = (input) => { const { record } = d.build('gongmun.mail', { input: { ...MAIL_INPUT, ...input }, preset: { me: null, setup: null, today: '2026-12-14' } }); return d.run(record, { confirmed: record.hash }); };
+  await rejects(run({ files: ['C:\\Windows\\win.ini'] }), /레시피\(consult\/mail\.yaml\)에 없습니다/);
+  await rejects(run({ to: ['홍길동'] }), /홍길동 는 메일 주소가 아닙니다/);
+  assert.deepEqual(sent, []);
+  assert.equal(asked, 0);
+  await run({ files: [] });
+  assert.equal(asked, 0, '첨부가 없으면 로컬 다리에 묻지 않는다');
+  assert.deepEqual(sent[0].attachments, []);
+  assert.throws(() => d.build('gongmun.mail', { input: { ...MAIL_INPUT, purpose: 'purchase' }, preset: { me: null, setup: null } }), ActionError);
+  assert.throws(() => d.build('gongmun.mail', { input: { ...MAIL_INPUT, to: [] }, preset: { me: null, setup: null } }), ActionError, '받는 사람이 없으면 관문이 막는다');
+});
+
+await ta('올린 파일(extras — 자문 파일 탭의 보고서, 2026-12-14 "보고서에 메일 붙여야지."): 기록에는 이름만, 바이트는 ctx.extras — 다리가 써 준 경로를 고정 첨부 뒤에 싣고 보낸 뒤 묶음을 지운다', async () => {
+  const sent = [];
+  const calls = [];
+  const d = createDispatcher({ spec: ACTIONS, log: () => {}, now: () => NOW });
+  registerGongmun(d, { recipe: MAIL_RECIPE, sendMail: async (m) => { sent.push(m); if (m.subject === '실패') throw new Error('서버가 거절'); return { ok: true, attachments: m.attachments.map((f) => f.name) }; },
+    bridgeRoot: async () => 'E:\\ws', outlookSettings: async () => ({ url: 'u', userEmail: '' }),
+    stashFiles: async (files) => { calls.push(['stash', files.map((f) => f.name)]); return { group: files.length ? 'abcd1234' : '', files: files.map((f) => ({ name: f.name, path: `E:\\ws\\native\\mailstash\\abcd1234\\${f.name}` })) }; },
+    dropStash: async (group) => { calls.push(['drop', group]); } });
+  const extras = [{ name: '보고서 묶음.zip', size: 5 * 1048576, dataUrl: 'data:application/zip;base64,UEs=' }, { name: '소화 설비.pdf', size: 1000, dataUrl: 'data:application/pdf;base64,JVBERg==' }];
+  const run = (input, ctx = {}) => { const { record } = d.build('gongmun.mail', { input: { ...MAIL_INPUT, ...input }, preset: { me: null, setup: null, today: '2026-12-14' } }); return d.run(record, { confirmed: record.hash, ...ctx }).then((r) => [r, record]); };
+  const [res, record] = await run({ extras: extras.map((f) => f.name) }, { extras });
+  assert.equal(res.ok, true);
+  assert.deepEqual(record.input.extras, ['보고서 묶음.zip', '소화 설비.pdf']);
+  assert.ok(!JSON.stringify(record).includes('base64'), '바이트는 기록에 넣지 않는다');
+  assert.deepEqual(sent[0].attachments.map((f) => f.name), ['자문의뢰서.hwp', '보고서 묶음.zip', '소화 설비.pdf']);
+  assert.equal(sent[0].attachments[1].path, 'E:\\ws\\native\\mailstash\\abcd1234\\보고서 묶음.zip');
+  assert.deepEqual(calls, [['stash', ['보고서 묶음.zip', '소화 설비.pdf']], ['drop', 'abcd1234']]);
+  // 못 보내도 써 둔 묶음은 지운다
+  calls.length = 0;
+  await assert.rejects(run({ subject: '실패', extras: ['소화 설비.pdf'] }, { extras }), /서버가 거절/);
+  assert.deepEqual(calls, [['stash', ['소화 설비.pdf']], ['drop', 'abcd1234']]);
+  // 이름이 ctx 에 없거나 한도를 넘으면 다리도 서버도 부르지 않는다
+  calls.length = 0;
+  sent.length = 0;
+  await rejects(run({ extras: ['없는.pdf'] }, { extras }), /첨부 없는\.pdf 의 파일이 ctx\.extras 에 없습니다/);
+  await rejects(run({ extras: ['큰.zip'] }, { extras: [{ name: '큰.zip', size: 26 * 1048576, dataUrl: 'data:application/zip;base64,UEs=' }] }), /큰\.zip 이\(가\) 26\.0MB 입니다 — 첨부 하나 25\.0MB 까지/);
+  await rejects(run({ extras: ['a.zip', 'b.zip'] }, { extras: [{ name: 'a.zip', size: 15 * 1048576, dataUrl: 'data:x;base64,UEs=' }, { name: 'b.zip', size: 15 * 1048576, dataUrl: 'data:x;base64,UEs=' }] }), /첨부의 합이 30\.0MB 입니다 — 모두 25\.0MB 까지/);
+  assert.deepEqual([calls, sent], [[], []]);
+  // 올린 파일이 없으면 다리의 쓰기를 부르지 않는 것과 같다(빈 목록)
+  await run({});
+  assert.deepEqual(calls, [['stash', []], ['drop', '']]);
+});
+
+await ta('메일 임시저장 — 수신자 없이도 HTML 본문과 고정 첨부·추가 파일을 저장한다. 실패해도 발송은 호출하지 않는다', async () => {
+  const log = [], saved = [], dropped = [];
+  const d = createDispatcher({ spec: ACTIONS, log: (e) => log.push(e), now: () => NOW });
+  const preset = { me: null, setup: null, today: '2026-12-14' };
+  const extras = [{ name: '보고서.zip', size: 15.5 * 1048576, dataUrl: 'data:application/zip;base64,UEs=' }];
+  const input = { purpose: 'consult', subject: '서면 자문', body: '<table><tr><td>담당 문건</td></tr></table>', bodyType: 'html', files: MAIL_INPUT.files, extras: ['보고서.zip'] };
+  const ctx = { root: '/app', outlook: { url: 'fake' }, extras };
+  let sent = 0;
+  registerGongmun(d, {
+    recipe: MAIL_RECIPE,
+    sendMail: async () => { sent++; throw new Error('발송하면 안 된다'); },
+    saveDraft: async (m, opts) => {
+      saved.push(m);
+      assert.equal(opts, ctx.outlook);
+      if (m.to.length) throw new Error('저장 실패');
+      return { ok: true, draftId: 'draft-1', webLink: 'https://outlook.office.com/draft-1' };
+    },
+    stashFiles: async (given) => {
+      assert.deepEqual(given, extras);
+      return { group: 'group-1', files: [{ name: '보고서.zip', path: '/tmp/보고서.zip' }] };
+    },
+    dropStash: async (group) => { dropped.push(group); },
+  });
+  const build = (patch = {}) => d.build('gongmun.maildraft', { input: { ...input, ...patch }, preset }).record;
+  for (const key of ['subject', 'body']) assert.throws(() => build({ [key]: '' }), ActionError);
+  const record = build();
+  assert.ok(!JSON.stringify(record).includes('base64'));
+  const run = (r) => d.run(r, { ...ctx, confirmed: r.hash });
+  await assert.rejects(d.run(record, ctx), /확인 없이 실행할 수 없습니다/);
+  await rejects(run(build({ to: ['이름'] })), /메일 주소가 아닙니다/);
+  assert.equal(saved.length, 0);
+  const result = await run(record);
+  assert.equal(result.draftId, 'draft-1');
+  assert.equal(result.webLink, 'https://outlook.office.com/draft-1');
+  assert.deepEqual([saved[0].to, saved[0].cc, saved[0].bodyType, saved[0].body], [[], [], 'html', input.body]);
+  assert.deepEqual(saved[0].attachments.map((f) => f.path), ['/app/' + MAIL_RECIPE.purposes.consult.mail.files[0].path, '/tmp/보고서.zip']);
+  assert.equal(saved[0].bytes, extras[0].size + 1000);
+  assert.deepEqual([log.at(-1).ok, log.at(-1).data.record.action], [true, 'gongmun.maildraft']);
+  await assert.rejects(run(build({ to: MAIL_INPUT.to, cc: MAIL_INPUT.cc })), /저장 실패/);
+  assert.deepEqual([saved[1].to, saved[1].cc], [MAIL_INPUT.to, MAIL_INPUT.cc]);
+  assert.deepEqual(dropped, ['group-1', 'group-1']);
+  assert.equal(sent, 0);
 });
 
 console.log(`\n통과 ${pass}건`);

@@ -226,6 +226,39 @@ console.log('무엇을 남기나 (가짜 claude)');
     assert.deepEqual(await handle({ task: 'ping' }, { log }), { ok: true, pong: true, help: true });
     assert.equal(logged.length, before);
   });
+  await ta('root 는 남기지 않고 이 저장소의 위치를 돌려준다', async () => {
+    const r = await handle({ task: 'root' }, { log });
+    assert.equal(r.ok, true);
+    assert.ok(fs.existsSync(path.join(r.root, 'native', 'host.mjs')), r.root);
+    assert.equal(logged.length, before);
+  });
+  await ta('stash 는 메일에 붙일 파일을 임시 폴더의 묶음에 쓰고 경로를 돌려준다 — 기록에는 이름·크기만, unstash 가 묶음을 지운다(2026-12-14 "보고서에 메일 붙여야지.")', async () => {
+    const { stash, unstash, safeName, pruneStash } = await import('../native/mailstash.mjs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'krs-stash-'));
+    // 이 검사의 기록은 따로 모은다 — 아래 검사들이 세는 기록 수(before)를 건드리지 않게.
+    const mine = [];
+    const deps = { log: (e) => mine.push(e), stash: (m) => stash(m, { dir }), unstash: (m) => unstash(m, { dir }) };
+    const a = await handle({ task: 'stash', name: '화재 위험성 평가 보고서.pdf', base64: Buffer.from('%PDF-1.4 a').toString('base64') }, deps);
+    assert.equal(a.ok, true);
+    assert.deepEqual([path.basename(a.path), path.basename(path.dirname(a.path)), a.size, fs.readFileSync(a.path, 'utf8')], ['화재 위험성 평가 보고서.pdf', a.group, 10, '%PDF-1.4 a']);
+    assert.deepEqual([mine.length, mine.at(-1).task, mine.at(-1).size, 'base64' in mine.at(-1)], [1, 'stash', 10, false], '파일 내용은 기록에 남기지 않는다');
+    // 같은 묶음에 하나 더 — 폴더 밖으로 나가는 이름은 마지막 조각만 쓴다
+    const b = await handle({ task: 'stash', name: '..\\..\\evil.txt', base64: 'aGk=', group: a.group }, deps);
+    assert.deepEqual([b.ok, b.group, path.dirname(b.path)], [true, a.group, path.dirname(a.path)]);
+    assert.equal(path.basename(b.path), 'evil.txt');
+    for (const bad of [{ name: '', base64: 'aGk=' }, { name: 'x.pdf', base64: '' }, { name: '..', base64: 'aGk=' }]) assert.equal((await handle({ task: 'stash', ...bad }, deps)).ok, false);
+    assert.deepEqual([safeName('a<b>:c?.pdf '), safeName('CON.txt'), safeName('폴더/보고서 v1.2.pdf')], ['a_b__c_.pdf', '_CON.txt', '보고서 v1.2.pdf']);
+    // 하루 지난 묶음은 다음 stash 가 치운다
+    pruneStash({ dir, now: Date.now() + 25 * 3600 * 1000 });
+    assert.deepEqual(fs.readdirSync(dir), []);
+    const c = await handle({ task: 'stash', name: 'c.pdf', base64: 'aGk=' }, deps);
+    const logs = mine.length;
+    assert.deepEqual(await handle({ task: 'unstash', group: c.group }, deps), { ok: true });
+    assert.equal(mine.length, logs, 'unstash 는 남기지 않는다');
+    assert.deepEqual(fs.readdirSync(dir), []);
+    assert.equal((await handle({ task: 'unstash', group: '../x' }, deps)).ok, false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   await ta('logs 도 남기지 않고 tail 결과를 돌려준다', async () => {
     const r = await handle({ task: 'logs', limit: 7 }, { log, tail: (n) => [{ n }] });
     assert.deepEqual(r, { ok: true, entries: [{ n: 7 }] });
@@ -262,6 +295,33 @@ console.log('무엇을 남기나 (가짜 claude)');
       assert.match(seen.system, /JSON 객체 하나만 출력합니다/);
     }
   });
+  await ta('자문 서류는 도구·세션·디버그 기록을 끄고 한 번만 묻는다. 결과와 오류 원문은 로그에서 뺀다', async () => {
+    const { runClaude } = await import('../native/host.mjs');
+    const msg = { task: 'consultReceipt', input: '문서 단서 테스트' };
+    const checks = [{ slot: 1, state: 'received', source: 1 }];
+    const entries = [];
+    let calls = 0;
+    const run = (task, input, files) => runClaude(task, input, files, {
+      call: async ({ args, stdin, noDebug }) => {
+        calls++;
+        assert.equal(noDebug, true);
+        assert.ok(args.includes('--safe-mode') && args.includes('--no-session-persistence') && args.includes('--strict-mcp-config'));
+        assert.equal(args[args.indexOf('--tools') + 1], '');
+        assert.ok(stdin.includes(msg.input) && !args.join(' ').includes(msg.input));
+        if (calls > 1) throw Object.assign(new Error('민감한 값'), { detail: { stderr: msg.input } });
+        return { data: { checks, raw: '민감한 값' } };
+      },
+    });
+    const deps = { log: e => entries.push(e), run };
+    assert.deepEqual((await handle(msg, deps)).data, { checks });
+    const failure = await handle(msg, deps);
+    assert.equal(failure.ok, false);
+    assert.equal((await handle({ ...msg, files: [{}] }, deps)).ok, false);
+    assert.equal((await handle({ ...msg, input: '가'.repeat(40_001) }, deps)).ok, false);
+    assert.equal(calls, 2);
+    assert.doesNotMatch(JSON.stringify([entries, failure]), /민감한 값|문서 단서 테스트|received/);
+    assert.deepEqual(entries.map(e => e.ok), [true, false]);
+  });
   await ta('빈 입력도 남긴다', async () => {
     const r = await handle({ task: 'search.room', input: '  ' }, { log, run: async () => assert.fail('부르면 안 됨') });
     assert.equal(r.ok, false);
@@ -269,7 +329,7 @@ console.log('무엇을 남기나 (가짜 claude)');
   });
 }
 
-console.log('작업마다의 한도(src/tasktune.js) — R&D 스냅샷 뽑기·YAML 고치기만 깊게·길게, 나머지는 전과 같다');
+console.log('작업마다의 한도(src/tasktune.js) — R&D 스냅샷 뽑기·YAML 고치기, 자문의견서 작성');
 {
   const { tuneOf, DEFAULT_TUNE, TASK_TUNE } = await import('../src/tasktune.js');
   const pdf = { name: '사업계획서_발췌.pdf', type: 'application/pdf', dataUrl: 'data:application/pdf;base64,JVBERg==' };
@@ -277,7 +337,8 @@ console.log('작업마다의 한도(src/tasktune.js) — R&D 스냅샷 뽑기·Y
   await ta('표에 없는 작업은 기본값 그대로 — low·16000·2만 자·60초/120초(이름이 객체의 내장 속성이어도)', async () => {
     assert.deepEqual(DEFAULT_TUNE, { effort: 'low', maxTokens: 16000, inputMax: 20_000, timeoutMs: 60_000, timeoutFilesMs: 120_000 });
     for (const name of ['search.room', 'attend', 'receipt', 'gongmun.edu', 'constructor', '__proto__']) assert.deepEqual(tuneOf(name), DEFAULT_TUNE, name);
-    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise']);
+    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt']);
+    assert.equal(tuneOf('consultOpinion').inputMax, 80_000);
     // stream 은 API 길(src/ai.js)만 본다 — 다리는 쓰지 않는다. 기본값에는 키가 없다(다른 작업의 본문에 stream 이 들지 않게).
     assert.deepEqual(tuneOf('rnd.revise'), { effort: 'medium', maxTokens: 32000, inputMax: 150_000, timeoutMs: 600_000, timeoutFilesMs: 600_000, stream: true });
     assert.equal('stream' in DEFAULT_TUNE, false);

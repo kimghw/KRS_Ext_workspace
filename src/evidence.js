@@ -43,7 +43,7 @@ const defaultMirror = (marks) => globalThis.chrome?.storage?.local?.set({ [MARKS
 
 /**
  * IndexedDB 에 열쇠-값으로 담는 뒷단. 부를 때마다 열고 닫는다 — 드물게 쓰이고, 열어 둔 채 두면 버전을 올릴 때 걸린다.
- * @returns {{set: Function, delete: Function, all: Function}}
+ * @returns {{get: Function, set: Function, delete: Function, all: Function}}
  */
 export function idbBackend({ idb = globalThis.indexedDB, name = EVIDENCE_DB, store = EVIDENCE_STORE } = {}) {
   const open = () => new Promise((resolve, reject) => {
@@ -67,6 +67,7 @@ export function idbBackend({ idb = globalThis.indexedDB, name = EVIDENCE_DB, sto
     }
   };
   return {
+    get: (key) => run('readonly', (s) => s.get(key)),
     set: (key, value) => run('readwrite', (s) => s.put(value, key)),
     delete: (key) => run('readwrite', (s) => s.delete(key)),
     all: () => run('readonly', (s) => s.getAll()),

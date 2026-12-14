@@ -12,10 +12,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { TASKS as SPEC_TASKS, systemPrompt } from '../src/input.js';
+import { TASKS as SPEC_TASKS, structure, systemPrompt } from '../src/input.js';
 import { tuneOf, DEFAULT_TUNE, limitOf } from '../src/tasktune.js';
 import { gitStatus, gitPull } from './gitsync.mjs';
 import * as helpChat from './helpchat.mjs';
+import { stash as stashFile, unstash as unstashGroup } from './mailstash.mjs';
 
 // 2026-10-05 사용자 지정: "모두 opus 5.5로 변경해줘" — 그 전에는 빨리 답하는 claude-haiku-4-5 였다(2026-10-03).
 const MODEL = 'claude-opus-5-5';
@@ -46,6 +47,8 @@ const TASKS = Object.fromEntries(Object.keys(SPEC_TASKS).map((name) =>
 
 // 확장은 파일을 쓸 수 없다. 다리 쪽 사정(종료 코드, stderr, 모델이 돌려준 원문)은
 // 여기서 남기지 않으면 어디에도 남지 않는다. 날짜별 JSONL 로 쓰고 오래된 것은 지운다.
+/** 이 다리가 선 저장소(native/ 의 위) — root 작업이 돌려준다. */
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOG_DIR = process.env.KRS_BRIDGE_LOG_DIR ||
   path.join(path.dirname(fileURLToPath(import.meta.url)), 'logs');
 const LOG_KEEP_DAYS = 14;
@@ -279,6 +282,10 @@ export function envelopeOf(out) {
  * 그 길은 사용자의 MCP 서버·훅을 띄우느라 시동이 길고, 그것들이 늦으면 같이 기다린다).
  */
 export async function runClaude(task, input, files = [], { lean = false, call = spawnClaude } = {}) {
+  // 자문 회신은 도구 없는 단일 호출만 허용한다. 실패해도 설정·훅을 불러오는 경로로 재시도하지 않는다.
+  if (task === TASKS.consultReceipt) {
+    return call({ ...cliCall(task, input, [], { direct: true }), noDebug: true });
+  }
   let first = null;
   // cli 는 claude 를 부른 차례마다의 시간이다(기록에 남긴다 — 느린 호출이 어디서 걸렸는지 본다). 빠른 길이 안 돼 다시 부르면 둘이다.
   const cli = [];
@@ -309,7 +316,7 @@ export async function runClaude(task, input, files = [], { lean = false, call = 
   }
 }
 
-export function spawnClaude({ args, stdin, env, limitMs, cleanup }) {
+export function spawnClaude({ args, stdin, env, limitMs, cleanup, noDebug = false }) {
   return new Promise((resolve, reject) => {
     // shell 을 쓰면 Windows 에서 인자가 이어붙기만 해서 공백 섞인 프롬프트가 깨진다.
     // claude 는 실제 실행 파일이므로 셸 없이 직접 띄운다.
@@ -320,11 +327,12 @@ export function spawnClaude({ args, stdin, env, limitMs, cleanup }) {
     const seq = ++spawnSeq;
     // CLI 의 디버그 기록을 임시 파일로 받는다 — 느렸거나 실패했을 때만 기록 폴더로 옮겨 두고(keepDebug), 아니면 지운다.
     const debugFile = path.join(os.tmpdir(), `krs-cli-${process.pid}-${startedAt.getTime()}-${seq}.txt`);
-    const child = spawn(CLAUDE_BIN, [...args, '--debug-file', debugFile], { shell: false, windowsHide: true, env });
+    const child = spawn(CLAUDE_BIN, noDebug ? args : [...args, '--debug-file', debugFile], { shell: false, windowsHide: true, env });
     // 출력은 글자로 이어 받는다 — 덩어리마다 따로 풀면 한글 한 자가 두 덩어리에 걸렸을 때 깨진다.
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     const keepDebug = (ms, failed) => {
+      if (noDebug) return {};
       let name = '';
       try {
         if (ms >= SLOW_MS || failed) {
@@ -474,7 +482,8 @@ async function extractText(input, files) {
  * @param {object} msg
  * @param {{ run?: Function, log?: Function, tail?: Function, text?: Function, git?: {status: Function, pull: Function}, help?: {ask: Function, job: Function, cancel: Function} }} [deps] 테스트가 갈아 끼운다
  */
-export async function handle(msg, { run = runClaude, log = writeLog, tail = tailLogs, text = extractText, git = { status: gitStatus, pull: gitPull }, help = helpChat } = {}) {
+export async function handle(msg, { run = runClaude, log = writeLog, tail = tailLogs, text = extractText, git = { status: gitStatus, pull: gitPull }, help = helpChat,
+  stash = stashFile, unstash = unstashGroup } = {}) {
   // help: 이 다리가 Help Chat 을 아는가 — 다른 폴더(옛 사본)의 다리가 등록돼 있으면 없다.
   if (msg?.task === 'ping') return { ok: true, pong: true, help: true };
   if (msg?.task === 'helpJob') return help.job(msg);
@@ -485,6 +494,17 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
     return r;
   }
   if (msg?.task === 'logs') return { ok: true, entries: tail(msg.limit) };
+  // 이 다리가 선 저장소의 위치 — 자문 요청 메일의 고정 첨부(recipes/…/files)를 Outlook MCP(mail_send)에 이 PC 의 경로로 넘길 때 앞에 붙인다(2026-12-14).
+  // 확장은 자기 파일의 디스크 경로를 모른다. 읽기만이라 남기지 않는다.
+  if (msg?.task === 'root') return { ok: true, root: REPO_ROOT };
+  // 메일에 붙일 파일(자문 파일 탭의 보고서 — 확장의 보관함에만 있다)을 이 PC 의 임시 폴더에 써서 경로를 돌려준다(native/mailstash.mjs, 2026-12-14 "보고서에 메일 붙여야지.").
+  // 기록에는 이름과 크기만 남긴다 — 파일 내용은 남기지 않는다. 보낸 뒤 unstash 가 그 묶음을 지운다.
+  if (msg?.task === 'stash') {
+    const r = stash(msg);
+    log({ task: 'stash', ok: !!r.ok, name: clip(String(msg.name || ''), 200), ...(r.ok ? { size: r.size, group: r.group } : { error: r.error }) });
+    return r;
+  }
+  if (msg?.task === 'unstash') return unstash(msg);
   if (msg?.task === 'gitStatus') return git.status();
   if (msg?.task === 'gitPull') {
     const started = Date.now();
@@ -507,12 +527,29 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
     return { ok: false, error: '입력이 비어 있습니다.' };
   }
 
+  // 수신 서류는 패널에서 먼저 읽는다. 원본 파일은 받지 않고 입력·응답·오류 원문 모두 로그에서 제외한다.
+  if (msg.task === 'consultReceipt') {
+    if (msg.files?.length || input.length > task.tune.inputMax) return { ok: false, error: '자문 서류의 판독 정보를 확인하세요.' };
+    const started = Date.now();
+    try {
+      const result = await run(task, input, []);
+      const { data } = structure(msg.task, result.data, { mode: 'execute' });
+      log({ task: msg.task, model: MODEL, ok: true, ms: Date.now() - started, costUsd: result.costUsd });
+      return { ok: true, data, costUsd: result.costUsd };
+    } catch {
+      const error = 'Claude CLI로 서류를 확인하지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.';
+      log({ task: msg.task, model: MODEL, ok: false, ms: Date.now() - started, error });
+      return { ok: false, error };
+    }
+  }
+
   // 첨부(출장 증빙·공문 문서). 모양이 맞는 것만, 여섯 장까지. 기록에는 이름과 크기만 남긴다 — 영수증 그림을 기록 파일에 쌓지 않는다.
   const files = (Array.isArray(msg.files) ? msg.files : [])
     .filter((f) => f && typeof f.dataUrl === 'string' && /^data:[^;]+;base64,/.test(f.dataUrl)).slice(0, 6)
     .map((f) => ({ name: String(f.name || 'file'), type: String(f.type || ''), dataUrl: f.dataUrl }));
   const started = Date.now();
-  const base = { task: msg.task, model: MODEL, input: clip(input, 1500),
+  // 자문 문항은 패널에서 본문을 먼저 추출하므로 호출 기록에 그 내용을 남기지 않는다.
+  const base = { task: msg.task, model: MODEL, input: msg.task === 'consultOpinion' ? `자문 자료 ${input.length}자` : clip(input, 1500),
     ...(files.length ? { files: files.map((f) => `${f.name} (${f.type}, ${Math.round((f.dataUrl.length * 3) / 4 / 1024)}KB)`) } : {}) };
   // 증빙과 공문 문서는 글자를 먼저 뽑는다(TEXT_FIRST) — PDF 는 뽑은 글자만 보내고, 그림은 OCR 글자를 그림과 같이 보낸다. 뽑은 글자는
   // 기록에 남기지 않는다(어떻게 읽었는지 read 만 남긴다).

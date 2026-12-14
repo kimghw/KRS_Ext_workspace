@@ -1620,7 +1620,8 @@ console.log('공문 탭');
     assert.equal(doc.getElementById('gmMore'), null, '접는 읽은 내용 확인 칸은 없다');
     assert.equal(read.closest('#gmWorkspaceBody'), doc.getElementById('gmWorkspaceBody'), '읽은 내용은 작성 내용·공문과 한 카드의 탭이다');
     for (const id of ['gmSource', 'gmMoreFields', 'gmItems', 'gmCut']) assert.equal(doc.getElementById(id).closest('#gmReadView'), read, id);
-    assert.deepEqual([...doc.querySelectorAll('#gmViewTabs [data-gm-view]')].map((b) => b.textContent), ['공문', '작성 내용', '읽은 내용'], '2026-10-12 사용자 지정 차례');
+    // 메일 탭은 메일 틀이 있는 갈래(자문)에서만 선다(2026-12-14) — 구매에서는 숨어 있다.
+    assert.deepEqual([...doc.querySelectorAll('#gmViewTabs [data-gm-view]')].filter((x) => !x.hidden).map((x) => x.textContent), ['공문', '작성 내용', '읽은 내용'], '2026-10-12 사용자 지정 차례');
     assert.ok(doc.getElementById('gmDoc').compareDocumentPosition(read) & window.Node.DOCUMENT_POSITION_FOLLOWING, '읽은 내용 칸은 맨 뒤 — 비교작성의 오른쪽');
     assert.equal(doc.getElementById('gmCompare').closest('.gm-workspace-head'), doc.getElementById('gmViewTabs').parentElement, '비교작성 단추는 탭 옆');
     assert.ok(!doc.body.classList.contains('compare-tab'), '사이드패널 — 비교작성 탭이 아니다');
@@ -1748,7 +1749,7 @@ console.log('공문 탭');
     const readTab = doc.getElementById('gmViewRead');
     const body = doc.getElementById('gmWorkspaceBody');
     assert.equal(doc.getElementById('gmViewTabs').getAttribute('role'), 'tablist');
-    assert.deepEqual([...doc.querySelectorAll('#gmViewTabs [role="tab"]')].map((b) => b.textContent), ['공문', '작성 내용', '읽은 내용'], '공문이 맨 앞');
+    assert.deepEqual([...doc.querySelectorAll('#gmViewTabs [role="tab"]')].filter((x) => !x.hidden).map((x) => x.textContent), ['공문', '작성 내용', '읽은 내용'], '공문이 맨 앞(메일 탭은 자문에서만)');
     for (const [tab, panel] of [[draft, doc.getElementById('gmDraft')], [documentTab, doc.getElementById('gmDoc')], [readTab, doc.getElementById('gmReadView')]]) {
       assert.equal(tab.getAttribute('role'), 'tab');
       assert.equal(tab.getAttribute('aria-controls'), panel.id);
@@ -2043,7 +2044,7 @@ console.log('공문 탭');
     assert.equal(doc.getElementById('gmVars').closest('details'), doc.getElementById('gmTplBox'), '양식 칸 말고 다른 접힘 안에 있지 않다');
     assert.deepEqual([...doc.querySelectorAll('#gmVars .gm-var-label')].map((n) => n.textContent), ['공통', '구매', '품목마다', '꾸밈']);
     assert.ok(doc.querySelector('#gmVars button[data-ins="{품목요지}"]')?.title.length > 0, '뜻은 툴팁');
-    assert.equal(doc.querySelectorAll('#gmVars code.gm-var').length, 2, '{이름:은}·{이름?} 은 꼴이라 누르지 않는다');
+    assert.equal(doc.querySelectorAll('#gmVars code.gm-var').length, 3, '{이름:은}·{이름?}·{이름~}(2026-12-14) 은 꼴이라 누르지 않는다');
     const body = doc.getElementById('gmTplBody');
     const was = body.value;
     body.focus();
@@ -3488,6 +3489,82 @@ console.log('공문 탭 — 부분 골라 캡처(2026-10-08 "탭이 아니라 �
     assert.equal(doc.getElementById('gmDropLead').textContent, '교육 견적서(수강료 화면) 더 넣기');
   });
   Object.assign(globalThis, { OffscreenCanvas: kept.canvas, createImageBitmap: kept.bitmap, File: kept.file });
+}
+
+console.log('공문 탭 — 글 붙여넣기(2026-12-14 사용자 지정: "여기 이력 복사해서 붙여 넣기도 되도록 해줘"): 파일 칸에 초점이 있어도, 엑셀 표의 그림이 딸려 와도 글로 읽는다');
+{
+  const asked = [];
+  const fetchImpl = async (url, init) => {
+    if (!String(url).includes('api.anthropic.com')) throw new Error('offline');
+    const body = JSON.parse(init.body);
+    const props = Object.keys(body.output_config.format.schema.properties);
+    const content = body.messages[0].content;
+    asked.push({ props, input: JSON.stringify(content), images: Array.isArray(content) ? content.filter((c) => c.type === 'image').length : 0 });
+    const record = props.includes('parts')
+      // 자문위원은 자문 건(cases — 2026-12-14 자문 건 표)으로 읽고, 자문위원·소속직위 칸은 그 표에서 센다(consultAuto).
+      ? { docType: 'other', cases: [{ name: '조민철', org: 'KOMSA', title: '부장' }, { name: '박혜리', org: 'KMI', title: '실장' }, { name: '최정환', org: '한국해양대학교', title: '교수' }], summary: '자문위원 명단 3명' }
+      : { reason: '과제의 IMO 문서 작성에 외부 전문가의 검토가 필요함', purpose: 'IMO 문서 검토' };
+    return { ok: true, status: 200, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(record) }] }) };
+  };
+  const saved = {
+    mode: 'gongmun', gongmunKind: 'consult', apiKey: 'sk-ant-test', myName: '김거화',
+    gongmunPreset: { dept: '연구본부 수소전기추진연구팀', head: '노길태' },
+    gongmunProjects: [{ name: 'MVDC 차단기 개발', alias: '차단기 과제', code: 'RND-20-2026', lead: '박기도', about: '', content: 'MVDC 선내 전력망용 전력변환기 설계·시험', account: '' }],
+  };
+  const { window } = await boot(saved, { fetchImpl });
+  const doc = window.document;
+  const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+  await settle();
+  // 클립보드 — 엑셀에서 복사한 표는 글(탭으로 나뉜 칸)과 그 표의 그림(이름 없는 image.png)이 함께 온다.
+  const paste = (target, text, files = []) => {
+    const ev = new window.Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, 'clipboardData', { value: { files, getData: (type) => (type === 'text/plain' ? text : '') } });
+    target.dispatchEvent(ev);
+    return ev;
+  };
+  const reads = () => asked.filter((a) => a.props.includes('parts'));
+  const readDone = async (n) => {
+    for (let i = 0; i < 40 && reads().length < n; i++) await settle(50);
+    for (let i = 0; i < 40 && doc.getElementById('gmFile').disabled; i++) await settle(50);
+  };
+  const sheet = () => new window.File(['png'], 'image.png', { type: 'image/png' });
+  // 상자를 눌러 파일 고르기를 닫으면 초점이 숨은 파일 칸에 남는다 — 그 칸이 붙여넣기의 대상이 된다.
+  const first = paste(doc.getElementById('gmFile'), 'KOMSA\t조민철\t부장\nKMI\t박혜리\t실장\n한국해양대학교\t최정환\t교수');
+  await readDone(1);
+  t('파일 칸에 초점이 있어도 붙여 넣은 자문위원 명단을 글로 읽는다', () => {
+    assert.ok(first.defaultPrevented);
+    const read = reads()[0];
+    assert.ok(read, `읽기를 부르지 않았다 — ${doc.getElementById('gmStatus').textContent}`);
+    assert.equal(read.images, 0);
+    assert.match(read.input, /KOMSA\\t조민철\\t부장/);
+    assert.equal(doc.querySelector('#gongmun [data-key="expert"]').value, '조민철 · 박혜리 · 최정환');
+    // 자문 내역 탭의 자문 건 표(보기만) · 공문작성 탭 본문의 표 미리보기(2026-12-14 "자문위원 정보를 넣으면 메일이랑 자문내역 공문작성이 추가 되어야지").
+    assert.deepEqual([...doc.querySelectorAll('#gmCases .gm-case-name')].map((n) => n.textContent), ['조민철', '박혜리', '최정환']);
+    assert.match(doc.getElementById('gmCases').textContent, /메일 주소가 없는 자문위원 3명/);
+    assert.ok(!doc.getElementById('gmBodyTables').hidden, '본문의 자문 내용 표를 미리 본다');
+    assert.deepEqual([...doc.querySelectorAll('#gmBodyTables tr')].slice(1, 4).map((tr) => tr.children[1].textContent), ['조민철', '박혜리', '최정환']);
+  });
+  const second = paste(doc.body, '자문 주제\tIMO 정보문서 검토', [sheet()]);
+  await readDone(2);
+  t('엑셀에서 복사한 표 — 딸려 온 그림이 아니라 글을 읽고(앞서 넣은 명단과 함께), 그림을 첨부로 넣지 않는다', () => {
+    assert.ok(second.defaultPrevented);
+    const read = reads()[1];
+    assert.ok(read, `다시 읽지 않았다 — ${doc.getElementById('gmStatus').textContent}`);
+    assert.equal(read.images, 0);
+    assert.match(read.input, /조민철[\s\S]*IMO 정보문서 검토/);
+    assert.doesNotMatch(doc.getElementById('gmSource').textContent, /캡처_/);
+  });
+  const field = doc.querySelector('#gongmun [data-key="subject"]');
+  const typed = paste(field, '냉각 구조 검토', [sheet()]);
+  const shot = paste(doc.body, '', [sheet()]);
+  await readDone(3);
+  t('글 칸 안의 엑셀 글은 여느 붙여넣기로 두고, 글 없는 그림(화면 캡처)은 전처럼 그림으로 읽는다', () => {
+    assert.ok(!typed.defaultPrevented, '글 칸의 붙여넣기를 막지 않는다');
+    assert.ok(shot.defaultPrevented);
+    assert.equal(reads().length, 3, '읽기는 캡처 한 번만 더');
+    assert.equal(reads()[2].images, 1);
+  });
+  await settle(500);
 }
 
 console.log('공문 탭 — 원본 첨부(2026-10-15 사용자 지정: "첨부는 파일 자체로 관리하지만 ocr 해서 이것도 필요한 내용으로 넣는 거지"): 그림·PDF 가 아닌 파일은 파일 그대로 첨부하고 글자를 뽑아 함께 읽는다');
@@ -5436,6 +5513,329 @@ console.log('공문 탭 — 임시보관 공문 삭제(2026-10-27 사용자 지�
     assert.deepEqual(temp, [], 'W 도 지웠다');
     assert.equal(status(), `공문 작성을 취소했습니다 — 쓰던 창을 닫았습니다. eclass 임시보관함의 ${W.id}(문서작성중)도 지웠습니다.`);
     assert.equal(doc.getElementById('gmDone').textContent, '완료');
+  });
+  await settle(500);
+}
+
+console.log('공문 탭 — 자문 갈래의 작성 카드 탭은 자문 내역 · 메일 · 공문작성 · 읽은 내용(2026-12-14 사용자 지정: "자문 내역 으로 두고, 메일 그리고 공문작성 탭을 각각 넣어줘") · 자문 단추에 결재 중인 자문 품의 수("자문탭에는 진행 중인 자문건 수를 넣어줘")');
+{
+  const { blankDraft } = await import('../src/gongmun.js');
+  const Y = new Date().getFullYear();
+  const day = `${Y}-01-05`;
+  const row = (id, title, status, extra = {}) => ({ id: `HER-${Y}-${id}`, form: 'KR_EA_Research_Task', formName: '연구업무품의서', title, name: '김거화', dept: '수소전기추진연구팀', date: day, status, ...extra });
+  const { window } = await boot({
+    mode: 'gongmun', gongmunKind: 'consult', myName: '김거화',
+    gongmunPreset: { dept: '연구본부 수소전기추진연구팀', head: '노길태' },
+    gongmunView: { tab: 'draft', evidenceOpen: true, workspaceOpen: true },
+    gongmunDraft: { consult: { draft: { ...blankDraft('consult'), subject: '절연 설계 검토\n냉각 구조 검토', method: '서면', place: '부산 회의실' }, source: { label: '직접 입력' } } },
+    // 읽어 둔 공문 이력 — 자문 품의 셋(결재 중 둘 · 완료 하나)과 결재 중인 구매 품의 하나.
+    gongmunHist: { at: Date.now(), from: `${Y}-01-01`, to: `${Y}-12-31`, span: 'y0', notes: [], reports: {}, rows: [
+      row('000901', '차단기 과제 수행을 위한 전문가 자문 품의', '진행', { box: 'requested', flow: '3' }),
+      row('000902', 'SSCB 수행을 위한 전문가 자문 품의', '진행', { box: 'requested', flow: '3' }),
+      row('000903', '지난 전문가 자문 품의', '발송', { box: 'finished', flow: '7' }),
+      row('000904', '시험 장비 구매 품의', '진행', { box: 'requested', flow: '3' }),
+    ] },
+  });
+  const doc = window.document;
+  const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+  await settle();
+  const tabs = () => [...doc.querySelectorAll('#gmViewTabs [data-gm-view]')].filter((b) => !b.hidden).map((b) => b.textContent);
+  const kindBtn = (k) => doc.querySelector(`#gmKinds [data-kind="${k}"]`);
+  t('자문 갈래 — 탭 글자가 자문 내역 · 공문작성 이고 메일 탭이 선다(차례는 sidepanel.css 의 .with-mail), 따로 선 메일 칸은 없다', () => {
+    // 자문위원·자문 파일 탭도 선다(같은 날 "여기에 자문위원을 넣는 탭 하고 자문 파일을 올려 놓는 탭 이 있어야 할거 같아") — 보이는 차례는 sidepanel.css 의 .with-consult.
+    assert.deepEqual(tabs(), ['공문작성', '자문 내역', '자문위원', '자문 파일', '메일', '읽은 내용']);
+    assert.ok(doc.getElementById('gmViewTabs').classList.contains('with-consult'));
+    assert.ok(doc.getElementById('gmViewTabs').classList.contains('with-mail'));
+    assert.equal(doc.getElementById('gmMailBox'), null);
+    assert.ok(doc.getElementById('gmMail').hidden, '고르기 전에는 메일 패널이 숨어 있다');
+  });
+  doc.getElementById('gmViewMail').click();
+  await settle();
+  t('메일 탭을 누르면 메일 패널 — 제목·본문을 자문 내역(주제 두 건·서면)과 공문 설정·내 이름으로 채운다', () => {
+    assert.equal(doc.getElementById('gmViewMail').getAttribute('aria-selected'), 'true');
+    assert.ok(!doc.getElementById('gmMail').hidden);
+    assert.ok(doc.getElementById('gmDraft').hidden);
+    assert.equal(doc.getElementById('gmMailSubject').value, '[서면 자문 요청] 절연 설계 검토 외 1건');
+    assert.match(doc.getElementById('gmMailBody').value, /^수신자 제위\n\n안녕하십니까\. 한국선급 수소전기추진연구팀 김거화입니다\./);
+    assert.match(doc.getElementById('gmMailBody').value, /서면 자문을 요청드립니다\./);
+    assert.match(doc.getElementById('gmMailBody').value, /1\. 자문 주제\n {3}1\) 절연 설계 검토\n {3}2\) 냉각 구조 검토\n[\s\S]*3\. 자문 방식: 서면\(1건당 20만원, 2건인 경우 40만원\)\n/);
+    assert.match(doc.getElementById('gmMailNeed').textContent, /받는 사람 메일 주소/);
+  });
+  await ta('자문 메일 템플릿의 제목과 본문을 고쳐 미리 보고 취소하면 작성 중인 메일이 그대로 남는다', async () => {
+    const field = (id) => doc.getElementById(id);
+    const subject = field('gmMailSubject').value;
+    const body = field('gmMailBody').value;
+    field('gmMailTplOpen').click();
+    await settle();
+    assert.ok(field('gmMailTplSubject').value.includes('{자문주제요약}'));
+    assert.ok(field('gmMailTplBody').value.includes('{자문주제목록}'));
+    assert.ok(field('gmMailTplSave'));
+    const edit = (id, value) => {
+      const input = field(id);
+      input.value = value;
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    };
+    edit('gmMailTplSubject', '[검토] {자문주제요약}');
+    edit('gmMailTplBody', '검토할 문건\n{자문주제목록}');
+    field('gmMailTplPreview').click();
+    await settle();
+    assert.equal(field('gmMailTplResultSubject').textContent, '[검토] 절연 설계 검토 외 1건');
+    assert.match(field('gmMailTplResultBody').textContent, /^검토할 문건\n\s*1\) 절연 설계 검토\n\s*2\) 냉각 구조 검토/);
+    field('gmMailTplCancel').click();
+    await settle();
+    assert.equal(field('gmMailSubject').value, subject);
+    assert.equal(field('gmMailBody').value, body);
+  });
+  t('자문 단추에 결재 중인 자문 품의 수(2) — 완료된 자문·다른 갈래의 결재 중 품의는 세지 않는다', () => {
+    assert.equal(kindBtn('consult').querySelector('.gm-kind-count')?.textContent, '2');
+    assert.match(kindBtn('consult').title, /결재 중 2건/);
+    assert.equal(kindBtn('purchase').querySelector('.gm-kind-count'), null);
+  });
+  kindBtn('purchase').click();
+  await settle();
+  t('구매 갈래 — 메일 탭이 숨고 탭 글자는 공문 · 작성 내용 · 읽은 내용으로 돌아온다(초안이 없어 작성 카드는 숨는다)', () => {
+    assert.ok(doc.getElementById('gmViewMail').hidden);
+    assert.ok(!doc.getElementById('gmViewTabs').classList.contains('with-mail'));
+    assert.ok(doc.getElementById('gmViewExperts').hidden && doc.getElementById('gmViewWorks').hidden, '자문위원·자문 파일 탭도 숨는다');
+    assert.ok(!doc.getElementById('gmViewTabs').classList.contains('with-consult'));
+    assert.equal(doc.getElementById('gmViewDoc').textContent, '공문');
+    assert.equal(doc.getElementById('gmViewDraft').textContent, '작성 내용');
+    assert.equal(kindBtn('consult').querySelector('.gm-kind-count')?.textContent, '2', '갈래를 바꿔 다시 그려도 수가 남는다');
+  });
+  kindBtn('consult').click();
+  await settle();
+  t('자문으로 돌아오면 메일 탭이 다시 선다', () => assert.ok(!doc.getElementById('gmViewMail').hidden));
+  await settle(500);
+}
+
+{
+  const { blankDraft } = await import('../src/gongmun.js');
+  const works = Array.from({ length: 4 }, (_, i) => ({ id: 'w' + (i + 1), topic: '주제 ' + (i + 1), manual: true }));
+  const experts = Array.from({ length: 8 }, (_, i) => ({
+    id: 'e' + (i + 5), name: '위원' + (i + 1), org: '연구기관' + (i + 1), title: '직급' + (i + 1),
+    works: works.slice(0, i === 7 ? 3 : 4).map((w) => w.id),
+  }));
+  const cases = experts.flatMap((e) => e.works.map((id) => ({ name: e.name, topic: works.find((w) => w.id === id).topic })));
+  const names = experts.map((e) => e.name).join(' · ');
+  const saved = '직접 작성한 문단\n    (4) 자문위원 : ' + names + '\n    (5) 자 문 료 : 6,200,000원 (건당 200,000원 × 31건)';
+  const { window } = await boot({
+    mode: 'gongmun', gongmunKind: 'consult', myName: '김거화',
+    gongmunPreset: { dept: '수소전기추진연구팀' },
+    gongmunDraft: { consult: {
+      draft: { ...blankDraft('consult'), method: '서면', expert: names, affiliation: '', cases, unit: 200000, fee: 6200000 },
+      body: saved, touched: ['affiliation', 'cases'], consult: { edited: true, seq: 12, works, experts, files: [] },
+    } },
+  });
+  const $ = (id) => window.document.getElementById(id);
+  await new Promise((r) => setTimeout(r, 100));
+  t('이전에 저장한 공문에서 8명의 이름에 소속·직급을 채우고 공문은 31건, 메일은 위원 한 명당 최대 4건의 금액을 예시로 쓴다', () => {
+    assert.equal($('gmBody').value, saved.replace(names, experts.map((e) => e.name + '(' + e.org + ' ' + e.title + ')').join(' · ')));
+    assert.match($('gmMailBody').value, /3\. 자문 방식: 서면\(1건당 20만원, 4건인 경우 80만원\)/);
+    assert.doesNotMatch($('gmMailBody').value, /31건|6,200,000|직급/);
+  });
+}
+
+console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사용자 지정: "여기에 자문위원을 넣는 탭 하고 자문 파일을 올려 놓는 탭 이 있어야 할거 같아 … 어떤 파일에 대한 자문인지.. 병합해서 한건으로 할건지 비용은 얼마로 할건지.. 넣고 자문위원도 복사해서 붙여 넣거나 … 어떤 자문을 할건지 선택") — 두 탭에서 지은 자문 건 표가 자문 내역·메일·공문·첨부로 간다');
+{
+  const { blankDraft } = await import('../src/gongmun.js');
+  const { buildZip } = await import('../src/zip.js');
+  const asked = [];
+  const fetchImpl = async (url, init) => {
+    if (!String(url).includes('api.anthropic.com')) throw new Error('offline');
+    const body = JSON.parse(init.body);
+    const props = Object.keys(body.output_config.format.schema.properties);
+    asked.push({ props, input: JSON.stringify(body.messages[0].content) });
+    const record = props.includes('parts')
+      ? { docType: 'other', cases: [{ name: '백준식', org: 'HD한국조선해양', title: '팀장', email: 'bjs@hd.com' }, { name: '전현진', org: '현대글로비스', title: '책임', email: 'jhj@glovis.net' }], summary: '자문위원 명단 2명' }
+      : { reason: '과제의 화재 안전 기준 수립에 외부 전문가의 검토가 필요함', purpose: '보고서 검토' };
+    return { ok: true, status: 200, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(record) }] }) };
+  };
+  const { window, store } = await boot({
+    mode: 'gongmun', gongmunKind: 'consult', apiKey: 'sk-ant-test', myName: '김거화',
+    gongmunPreset: { dept: '연구본부 수소전기추진연구팀', head: '노길태' },
+    gongmunProjects: [{ name: 'MVDC 차단기 개발', alias: '차단기 과제', code: 'RND-20-2026', lead: '박기도', about: '', content: 'MVDC 선내 전력망용 전력변환기 설계·시험', account: '' }],
+    gongmunView: { tab: 'draft', evidenceOpen: true, workspaceOpen: true },
+    gongmunDraft: { consult: {
+      draft: { ...blankDraft('consult'), method: '서면', place: '서면', from: '2026-12-14', to: '2026-12-18', unit: 200000, purpose: '보고서 검토', reason: '검토가 필요함', cases: [] },
+      project: 'MVDC 차단기 개발', source: { label: '직접 입력' }, touched: [],
+    } },
+  }, { fetchImpl });
+  const doc = window.document;
+  const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+  await settle();
+  const $ = (id) => doc.getElementById(id);
+  const type = (node, value, kind = 'input') => { node.value = value; node.dispatchEvent(new window.Event(kind, { bubbles: true })); };
+  $('gmViewWorks').click();
+  await settle();
+  t('자문 파일 탭을 누르면 그 패널 — 넣는 곳과 건 0건', () => {
+    assert.equal($('gmViewWorks').getAttribute('aria-selected'), 'true');
+    assert.ok(!$('gmWorks').hidden && $('gmExperts').hidden && $('gmDraft').hidden);
+    assert.match($('gmWorks').textContent, /자문 받을 파일을 넣으세요/);
+    assert.equal($('gmWorks').querySelector('[data-count="works"]').textContent, '자문 건 0건');
+  });
+  // ZIP 을 자문 파일 탭에 놓는다 — 참고 문서로 읽히지 않고(읽기 0번) 이 탭의 파일이 된다.
+  const zip = buildZip([{ name: '화재 위험성 평가 보고서.pdf', data: '%PDF a' }, { name: '소화 설비 검토 보고서.pdf', data: '%PDF b' }, { name: '자문 의견서 작성양식.hwp', data: 'hwp' }]);
+  const drop = new window.Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files: [{ name: '전기차화재 자문보고서 및 작성양식.zip', type: 'application/x-zip-compressed', size: zip.length, arrayBuffer: async () => zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) }] } });
+  $('gmWorks').dispatchEvent(drop);
+  await settle(120);
+  t('ZIP을 놓으면 공문에 자문 대상 보고서와 자문의견서의 부수를 표시하고 문서 읽기는 부르지 않는다', () => {
+    assert.ok(drop.defaultPrevented);
+    assert.equal(asked.length, 0, '자문 파일은 읽지 않는다');
+    assert.deepEqual([...$('gmWorks').querySelectorAll('.gmc-works [data-f="report"]')].map((n) => n.value), ['화재 위험성 평가 보고서', '소화 설비 검토 보고서']);
+    assert.equal($('gmWorks').querySelectorAll('.gmc-file').length, 3);
+    assert.match($('gmBody').value, /※ 첨 부\n {4}1\. 자문 대상 보고서 2부\.\n {4}2\. 자문의견서 1부\. {2}끝\./);
+    assert.doesNotMatch($('gmBody').value, /자문 의뢰서|전기차화재 자문보고서 및 작성양식/);
+    assert.match($('gmEvidenceCount').textContent, /첨부 2종/);
+  });
+  t('자문위원을 정하기 전에도 주제와 내역이 비면 보고서 두 건의 제목으로 메일을 채운다', () => {
+    assert.equal($('gmMailSubject').value, '[서면 자문 요청] 화재 위험성 평가 보고서 외 1건');
+    assert.match($('gmMailBody').value, /1\. 자문 주제\n {3}1\) 화재 위험성 평가 보고서\n {3}2\) 소화 설비 검토 보고서\n2\. 자문 일자/);
+    assert.doesNotMatch($('gmMailNeed').textContent, /자문주제/);
+  });
+  t('메일 본문에 실제로 붙일 ZIP의 용도별 내역과 고정 지급 서류를 한 번씩 표시한다', () => {
+    const body = $('gmMailBody').value;
+    assert.match(body, /\[첨부파일 목록\]\n1\) 전기차화재 자문보고서 및 작성양식\.zip\n\s*검토 대상 문서 2개 · 자문의견서 양식 1개\n2\) 자문료 지급 서류 — 자문비_지급서류_및_전문가_이력서\.docx/);
+    assert.doesNotMatch(body, /\{첨부파일목록\}|자문 의뢰서 1부/);
+  });
+  const topic = $('gmWorks').querySelector('.gmc-works [data-f="topic"]');
+  type(topic, '화');
+  type(topic, '화재 위험성 검토');
+  t('자문 내역은 마지막 입력까지 메일에 반영하고 내역이 없는 건은 보고서 제목을 유지한다', () => {
+    assert.equal($('gmMailSubject').value, '[서면 자문 요청] 화재 위험성 검토 외 1건');
+    assert.match($('gmMailBody').value, /1\) 화재 위험성 검토\n {3}2\) 소화 설비 검토 보고서\n/);
+  });
+  type(doc.querySelector('#gongmun [data-key="subject"]'), '전기차 화재 보고서 검토');
+  // 자문위원 탭 — 명단을 붙여 넣는다(탭 단추에 초점이 있다). 참고 문서가 아니라 이 탭이 받는다.
+  $('gmViewExperts').click();
+  await settle();
+  const paste = new window.Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, 'clipboardData', { value: { files: [], getData: (k) => (k === 'text/plain' ? '백준식\tHD한국조선해양\t팀장\tbjs@hd.com\n전현진\t현대글로비스\t책임\tjhj@glovis.net' : '') } });
+  $('gmViewExperts').dispatchEvent(paste);
+  for (let i = 0; i < 40 && $('gmExperts').querySelectorAll('.gmc-experts li').length < 2; i++) await settle(50);
+  t('자문위원 탭에 붙여 넣은 명단은 자문위원으로 — 문서 읽기 작업을 그 글만으로 한 번 부르고, 참고 문서(초안의 다른 칸)는 다시 읽지 않는다', () => {
+    assert.ok(paste.defaultPrevented);
+    assert.equal(asked.filter((a) => a.props.includes('parts')).length, 1);
+    assert.match(asked[0].input, /백준식\\tHD한국조선해양/);
+    assert.deepEqual([...$('gmExperts').querySelectorAll('.gmc-experts [data-f="name"]')].map((n) => n.value), ['백준식', '전현진']);
+    assert.equal(doc.querySelector('#gongmun [data-key="subject"]').value, '전기차 화재 보고서 검토', '자문 주제는 그대로');
+    assert.equal(doc.querySelector('#gongmun [data-key="expert"]').value, '백준식 · 전현진', '자문위원 칸에 명단을 표시한다');
+    assert.match($('gmBody').value, /자문 개요[\s\S]*자문위원 : 백준식\(HD한국조선해양 팀장\) · 전현진\(현대글로비스 책임\)\n/);
+    assert.match($('gmCases').textContent, /자문 건 0건/);
+    assert.equal($('gmMailTo').value, 'bjs@hd.com, jhj@glovis.net');
+    assert.equal($('gmMailAssignments').querySelector('table'), null, '문건을 맡기기 전에는 메일에 담당 문건 표가 없다');
+    assert.equal($('gmStatus').textContent, '', '참고 문서의 상태 줄은 조용하다');
+  });
+  // 건 1 은 백준식만, 건 2 는 모두에게 — 표 3줄 · 건당 200,000원
+  $('gmExperts').querySelector('.gmc-experts li [data-act="pick"]').click();
+  await settle();
+  t('한 명에게만 한 건을 맡기면 그 한 건의 자문료만 합산하고 메일 수신자는 두 명을 유지한다', () => {
+    assert.match($('gmCases').textContent, /자문 건 1건전체 예산 200,000원/);
+    assert.match($('gmBody').value, /자문 내용 \(1건\)/);
+    assert.equal($('gmBodyTables').querySelector('tr:last-child').lastElementChild.textContent, '200,000원');
+    assert.equal($('gmMailTo').value, 'bjs@hd.com, jhj@glovis.net');
+  });
+  $('gmExperts').querySelectorAll('[data-act="all"]')[1].click();
+  await settle();
+  t('맡을 건을 고르면 자문 건 표(자문위원 × 건)가 자문 내역 탭의 표·전체 예산·공문 본문의 표·메일 받는 사람으로 간다', () => {
+    assert.deepEqual([...doc.querySelectorAll('#gmCases .gm-cases-list li')].map((li) => [li.querySelector('.gm-case-name').textContent, li.querySelector('.gm-case-report')?.textContent || '']),
+      [['백준식', '화재 위험성 평가 보고서'], ['백준식', '소화 설비 검토 보고서'], ['전현진', '소화 설비 검토 보고서']]);
+    assert.match($('gmCases').textContent, /자문 건 3건전체 예산 600,000원/);
+    assert.match($('gmBody').value, /자문위원 : 백준식\(HD한국조선해양 팀장\) · 전현진\(현대글로비스 책임\)\n/);
+    assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '600,000');
+    const [head, first, next, other, total] = doc.querySelectorAll('#gmBodyTables tr');
+    assert.deepEqual([...head.cells].map((c) => c.textContent), ['연번', '자문위원', '소속', '직위', '대상 보고서', '자문료']);
+    assert.deepEqual([...first.cells].slice(0, 4).map((c) => [c.textContent, c.rowSpan]), [['1', 2], ['백준식', 2], ['HD한국조선해양', 2], ['팀장', 2]]);
+    assert.equal(first.cells[4].textContent, '화재 위험성 평가 보고서');
+    assert.deepEqual([...next.cells].map((c) => c.textContent.trim()), ['소화 설비 검토 보고서', '200,000원']);
+    assert.deepEqual([...other.cells].slice(0, 2).map((c) => c.textContent), ['2', '전현진']);
+    assert.equal(total.lastElementChild.textContent, '600,000원');
+    assert.match($('gmBody').value, /소화 설비 검토 보고서/);
+    assert.equal($('gmMailTo').value, 'bjs@hd.com, jhj@glovis.net');
+    assert.equal($('gmMailSubject').value, '[서면 자문 요청] 전기차 화재 보고서 검토', '자문위원에게 건을 맡겨도 직접 입력한 주제가 우선이다');
+    assert.match($('gmMailBody').value, /1\. 자문 주제\n {3}전기차 화재 보고서 검토\n2\. 자문 일자/);
+    // 자문 파일 탭에 올린 ZIP 은 메일의 첨부 목록에도 선다(같은 날 "보고서에 메일 붙여야지." — 고정 첨부 뒤, 꼬리표 '자문 파일')
+    assert.deepEqual([...$('gmMailFiles').querySelectorAll('.gm-mail-file')].map((n) => n.textContent), ['자문비_지급서류_및_전문가_이력서.docx', '전기차화재 자문보고서 및 작성양식.zip']);
+    assert.match($('gmMailFiles').querySelector('.gm-mail-total').textContent, /^모두 2개 · /);
+    assert.equal($('gmExperts').querySelector('[data-sum="experts"]').textContent, '자문 건 2건 · 표 3줄 · 전체 예산 600,000원');
+  });
+  t('메일의 담당 문건 표는 자문위원마다 한 줄로 묶고 메일 주소와 자문료는 싣지 않는다', () => {
+    const panel = $('gmMailAssignments');
+    assert.equal(panel.querySelectorAll('table').length, 1);
+    assert.deepEqual([...panel.querySelector('tr').cells].map((cell) => cell.textContent.trim()), ['자문위원', '담당 문건']);
+    const rows = [...panel.querySelectorAll('tbody tr')];
+    assert.deepEqual(rows.map((row) => row.cells[0].textContent.trim()), ['백준식', '전현진']);
+    assert.match(rows[0].cells[1].textContent, /화재 위험성 평가 보고서[\s\S]*소화 설비 검토 보고서/);
+    assert.ok(rows[0].cells[1].querySelector('br, li'));
+    assert.match(rows[1].cells[1].textContent, /소화 설비 검토 보고서/);
+    assert.doesNotMatch(rows[1].cells[1].textContent, /화재 위험성 평가 보고서/);
+    assert.doesNotMatch(panel.innerHTML, /@|자문료|[246]00,?000/);
+  });
+  // 자문 파일 탭 — 건 1 의 비용을 300,000원으로, 그리고 ZIP 을 공문에 올리지 않게
+  $('gmViewWorks').click();
+  const fee = $('gmWorks').querySelector('.gmc-works [data-f="fee"]');
+  type(fee, '300000');
+  type(fee, '300000', 'change');
+  await settle();
+  t('건마다 적은 비용이 그 건의 줄에 들어가 전체 예산이 건별 합이 된다(300,000 + 200,000 × 2)', () => {
+    assert.equal(fee.value, '300,000');
+    assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '700,000');
+    assert.match($('gmWorks').querySelector('[data-sum="works"]').textContent, /^전체 예산 700,000원 · 비용을 비운 건은 건당 200,000원/);
+  });
+  const attach = $('gmWorks').querySelector('[data-act="attach"]');
+  attach.checked = false;
+  attach.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settle();
+  t("'공문 첨부' 를 끄면 그 ZIP 이 첨부 목록(※ 첨 부)에서 빠진다 — 줄과 건은 그대로", () => {
+    assert.doesNotMatch($('gmBody').value, /※ 첨 부|자문 의뢰서|전기차화재 자문보고서 및 작성양식|자문 대상 보고서 2부|자문의견서 1부/);
+    assert.equal($('gmWorks').querySelectorAll('.gmc-works li').length, 2);
+  });
+  await settle(500);
+  t('두 탭의 원본(consult)과 표는 초안과 함께 남고(바이트는 저장소에 두지 않는다), 표는 사람이 고친 칸이 된다(문서를 다시 읽어도 둔다)', () => {
+    const kept = store.gongmunDraft.consult;
+    assert.deepEqual(kept.consult.experts.map((e) => [e.name, e.works.length]), [['백준식', 2], ['전현진', 1]]);
+    assert.deepEqual(kept.consult.works.map((x) => [x.report, x.fee]), [['화재 위험성 평가 보고서', 300000], ['소화 설비 검토 보고서', null]]);
+    assert.equal(kept.consult.edited, true);
+    assert.equal(kept.draft.cases.length, 3);
+    assert.ok(kept.touched.includes('cases'));
+    assert.ok(!('files' in kept), '올린 파일의 바이트는 저장소(chrome.storage)에 쓰지 않는다');
+  });
+  // 등급(2026-12-14 "자문 위원별로 선택할 수 있게 해줘, 다만 서면은 건당 20이야") — 서면인 동안은 등급을 골라도 건당 자문료 그대로, 자문 방식을 대면으로 바꾸면 등급 × 자문 시간
+  $('gmViewExperts').click();
+  await settle();
+  const grade = () => $('gmExperts').querySelector('.gmc-experts select[data-f="grade"]');
+  type(grade(), 'AAA');
+  await settle();
+  t('서면 자문이면 등급을 골라도 줄의 금액은 건당 자문료 그대로(전체 예산 700,000원) — 등급은 남는다', () => {
+    assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '700,000');
+    assert.equal(grade().value, 'AAA');
+    assert.ok(grade().classList.contains('off'));
+    assert.match($('gmExperts').querySelector('[data-rate-note]').textContent, /^서면 자문 — 등급과 무관하게 건당 200,000원/);
+  });
+  const method = doc.querySelector('#gongmun [data-key="method"]');
+  type(method, '대면', 'change');
+  await settle();
+  t('자문 방식을 대면으로 바꾸면(읽은 내용 탭의 칸) 등급의 시간당 금액이 그 사람의 줄에 들어간다 — 건에 적은 비용(300,000)이 먼저, 등급 없는 사람은 건당 자문료', () => {
+    assert.equal($('gmMailSubject').value, '[자문 요청] 전기차 화재 보고서 검토');
+    assert.match($('gmMailBody').value, /3\. 자문 방식: 대면\n/);
+    assert.doesNotMatch($('gmMailBody').value, /서면/);
+    // 백준식(AAA): 건 1 = 적은 비용 300,000 · 건 2 = 400,000 / 전현진(등급 없음): 건 2 = 건당 200,000
+    assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '900,000');
+    assert.deepEqual([...doc.querySelectorAll('#gmCases .gm-case-fee')].map((n) => n.textContent), ['300,000원', '400,000원', '200,000원']);
+    assert.match($('gmExperts').querySelector('[data-rate-note]').textContent, /^대면·온라인 자문/);
+    assert.ok($('gmExperts').querySelector('[data-hours]'), '자문 시간 칸이 선다');
+  });
+  type($('gmExperts').querySelector('[data-hours]'), '2');
+  await settle();
+  t('자문 시간을 2시간으로 — 등급의 줄만 두 배(건 2 = 800,000), 전체 예산 1,300,000원', () => {
+    assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '1,300,000');
+  });
+  type(doc.querySelector('#gongmun [data-key="fee"]'), '123');
+  await settle();
+  t('전체 예산을 직접 입력해도 공문 개요와 표의 합계는 건별 자문료를 더한 금액이다', () => {
+    assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '123');
+    assert.match($('gmBody').value, /자 문 료 : 1,300,000원/);
+    assert.equal($('gmBodyTables').querySelector('tr:last-child').lastElementChild.textContent, '1,300,000원');
   });
   await settle(500);
 }

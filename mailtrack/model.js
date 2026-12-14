@@ -90,9 +90,9 @@ export function normalizeSubject(s) {
  * 참조(CC)는 받지 않는다 — 2026-10-15 사용자 지정 "참조는 추적을 하지 않아. 받는 사람 뿐이야." (newItem 은 cc 를 항목에 남겨 보이기만 한다).
  * 외부 도메인은 도메인 하나가 키 하나(같은 회사 여러 명은 addresses 로 모은다 — 그 회사 누구든 답하면 완료).
  * 내 도메인은 ownByAddress(기본 켬)면 주소마다 'addr:<주소>' — 같은 회사 사람끼리는 각자 답해야 하는 일이 대부분이라서.
- * 도메인이 없는 주소(X500 등)도 주소 키로 둔다(도메인 '' 로 묶으면 서로 다른 사람이 한 키가 된다).
+ * 도메인이 없는 주소(X500 등)도 주소 키로 둔다(도메인 '' 로 묶으면 서로 다른 사람이 한 키가 된다). 자문(byAddress)은 외부도 주소마다 따로 둔다.
  */
-export function expectOf({ to = [], me = '', ownByAddress = true } = {}) {
+export function expectOf({ to = [], me = '', ownByAddress = true, byAddress = false } = {}) {
   const mine = new Set((Array.isArray(me) ? me : [me]).map(lower).filter(Boolean));
   const myDomain = domainOf([...mine][0] || '');
   const out = [];
@@ -102,7 +102,7 @@ export function expectOf({ to = [], me = '', ownByAddress = true } = {}) {
     if (!a.address || mine.has(a.address) || seen.has(a.address)) continue;
     seen.add(a.address);
     const d = domainOf(a.address);
-    const own = !d || (myDomain && d === myDomain && ownByAddress !== false);
+    const own = byAddress || !d || (myDomain && d === myDomain && ownByAddress !== false);
     const key = own ? `addr:${a.address}` : d;
     const e = byKey.get(key);
     if (e) { e.addresses.push(a.address); continue; }
@@ -176,21 +176,45 @@ function normalizeTemplate(raw) {
   return { attachmentId, name: str(o.name), kind, stored: o.stored === true };
 }
 
+// 자문은 같은 회사라도 위원마다 따로 추적한다. 실제 발송한 To 이외의 배정(참조 등)은 보관하지 않는다.
+// topics 가 빈 배열이면 그 위원에게 배정한 의견서가 없다. 제목이 같은 별개의 자문 건은 합치지 않는다.
+function assignmentsOf(raw, to) {
+  const byAddress = new Map(arr(raw).map((a) => [lower(a?.address), arr(a?.topics).map(str).map((s) => s.trim()).filter(Boolean)]));
+  return to.map((address) => ({ address, topics: byAddress.get(address) || [] }));
+}
+
+/** 실제 발송 뒤 Outlook 보낸 편지함 반영을 기다리는 동안만 남기는 정보. 조회 구간은 새로고침마다 늘리지 않는다. */
+export function normalizeConsultRequest(raw) {
+  const o = obj(raw);
+  const subject = str(o.subject).trim();
+  const to = addrs(o.to).map((a) => a.address).sort();
+  const sentAt = num(o.sentAt);
+  const until = num(o.until);
+  if (!subject || !to.length || sentAt <= 0 || until < sentAt) return null;
+  return { subject, to, sentAt, until, messageId: str(o.messageId), userEmail: lower(o.userEmail), assignments: assignmentsOf(o.assignments, to) };
+}
+
 /** 항목 하나의 꼴(없는 칸은 기본값, status 는 다시 셈). id 가 없으면 null. subjectKey 는 늘 다시 만든다 — 제목 규칙이 바뀌어도 장부가 따라오게. */
 export function normalizeItem(raw) {
   const o = obj(raw);
   const id = str(o.id);
   if (!id) return null;
   const subject = str(o.subject);
+  const consult = obj(o.consult);
+  const to = addrs(o.to);
   return withStatus({
     id, conversationId: str(o.conversationId), internetMessageId: str(o.internetMessageId), subject, subjectKey: normalizeSubject(subject),
     sentAt: str(o.sentAt), registeredAt: str(o.registeredAt), webLink: str(o.webLink),
-    from: toAddr(o.from), to: addrs(o.to), cc: addrs(o.cc),
+    from: toAddr(o.from), to, cc: addrs(o.cc),
     expect: uniqBy(arr(o.expect).map(normalizeExpect).filter(Boolean), 'key'),
     replies: uniqBy(arr(o.replies).map(normalizeReply).filter(Boolean), 'id'),
     attachments: attachmentsOf(o.attachments),
     templates: uniqBy(arr(o.templates).map(normalizeTemplate).filter(Boolean), 'attachmentId'),
     status: null, synced: o.synced === true, closed: o.closed === true, note: str(o.note),
+    ...(Array.isArray(consult.assignments) ? { consult: {
+      requestedAt: num(consult.requestedAt), assignments: assignmentsOf(consult.assignments, to.map((a) => a.address)),
+      ...(consult.review && typeof consult.review === 'object' && !Array.isArray(consult.review) ? { review: consult.review } : {}),
+    } } : {}),
   });
 }
 
@@ -228,12 +252,14 @@ function toOnlyExpect(item) {
 export function normalizeBook(raw) {
   const o = obj(raw);
   const ls = obj(o.lastSync);
+  const pendingConsults = arr(o.pendingConsults).map(normalizeConsultRequest).filter(Boolean);
   const upgrade = num(o.v, 1) < 2 ? toOnlyExpect : (it) => it;
   return {
     v: BOOK_VERSION,
     me: lower(o.me),
     settings: normalizeSettings(o.settings),
     items: uniqBy(arr(o.items).map(normalizeItem).filter(Boolean).map(upgrade), 'id'),
+    ...(pendingConsults.length ? { pendingConsults } : {}),
     syncedUntil: str(o.syncedUntil),
     lastSync: { at: num(ls.at), ok: ls.ok === true, error: str(ls.error), fetched: num(ls.fetched), linked: num(ls.linked), kind: str(ls.kind) },
   };
@@ -287,7 +313,8 @@ export function sinceOf(book, now, { all = false } = {}) {
   const until = timeOf(b.syncedUntil);
   let min = Infinity;
   for (const it of arr(b.items)) {
-    if (!it || it.closed || (!all && statusOf(it).done)) continue;
+    // 자문은 의견서와 지급 서류를 여러 번에 나눠 보낼 수 있어 첫 회신 후에도 추적 종료 전까지 살핀다.
+    if (!it || it.closed || (!all && !it.consult && statusOf(it).done)) continue;
     const base = !all && it.synced && Number.isFinite(until) ? until : timeOf(it.sentAt);
     min = Math.min(min, Number.isFinite(base) ? base : -Infinity);
   }

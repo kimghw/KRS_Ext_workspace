@@ -16,6 +16,8 @@ registries/                 모든 목적에 같이 가는 것
     purpose.yaml            이름·rule_key·document_setting·limit·account·project(false 면 과제를 고르지 않음)·fields(칸마다 from·read·write·example)·reads·reading·quote_crop·writing
     body_spec.yaml          제목·본문 틀과 자리(vars·lists)
     attach_rules.yaml       첨부 문서(doc·ask·more·need·parts·who)
+    mail.yaml · files/      (있을 때만) 그 갈래에서 보내는 메일 — 제목·본문 틀(공문 틀과 같은 자리)·body_type·cc·files(files/ 안의 고정 첨부)·draft(임시 틀). 자문 메일의 {제출안내}는 submission을 쓰고 통합 HTML을 붙이면 web_submission의 {웹파일명}을 채워 덧붙인다. {서면자문료}는 위원 한 명의 건당 금액과 전체 문건을 맡을 때의 금액을 표시한다.
+                            지금은 consult(자문 요청 메일 — 2026-12-14, 틀은 사용자가 정함·고정 첨부는 사용자가 준 양식 하나 `자문비_지급서류_및_전문가_이력서.docx`). 그 갈래 작성 카드의 메일 탭(gmmailbox.js)이 쓴다
 ```
 
 유닛은 `research-form`(연구업무추진품의 KR_EA_Research_Task — 구매·교육·출장·수당·자문. 수당·자문은 2026-10-21 사용자 지정 "공문 작성에 수당, 자문 탭만 우선 추가해줘" — 실물 공문을 보기 전의 첫 판) · `purchase-order`(구매요청서 KR_Purchase_Order — 구매의뢰, 총무팀 수신, 칸이 정해진 폼에 표 둘 — 2026-10-17) ·
@@ -32,7 +34,9 @@ node test/gongmun.test.mjs && node --test "actions/test/*.test.mjs" && node test
 
 생성기가 막는 것: 근거 없는 전결권자, 없는 규정·프로파일·칸, 읽지 않는 칸의 `read`, 꼴이 틀린 `example`, 틀에 없는 `{이름}`, 없는 초안 칸을 가리키는 칸 지도,
 `source: draft` 를 text·date·time·check 가 아닌 칸에 적은 것, `on` 없는 시각·체크 칸, 칸이 정해진 폼(`rows` 가 있는 폼도)에 `only` 가 없는 것(다른 갈래의 양식 칸에 서서 빈 양식이 된다),
-같은 목적이 두 폼에 있는 것, `rows` 의 `cell` 에 `{nn}`·`{cell}` 이 없거나 `from` 이 reads 의 목록·item 키(행 `from` 이 없으면 목적의 칸)가 아닌 것, `settings.receivers` 의 키가 `options.receiver` 에 없거나 `code` 가 숫자 글이 아닌 것.
+같은 목적이 두 폼에 있는 것, `rows` 의 `cell` 에 `{nn}`·`{cell}` 이 없거나 `from` 이 reads 의 목록·item 키(행 `from` 이 없으면 목적의 칸)가 아닌 것, `settings.receivers` 의 키가 `options.receiver` 에 없거나 `code` 가 숫자 글이 아닌 것,
+`mail.yaml` 의 없는 자리·모르는 키·메일 주소가 아닌 `cc`·`files/` 에 없거나 빈 파일·경로가 든 이름·3MB 넘는 파일·20개 넘는 고정 첨부(Outlook 바로 첨부 한도).
+고정 첨부의 크기가 생성물에 적히므로 `files/` 의 파일을 바꾸면 생성기를 다시 돌린다.
 
 ## 새 목적(갈래) 더하기 — 예: 연구업무추진품의에 회의비 품의 `meeting`
 

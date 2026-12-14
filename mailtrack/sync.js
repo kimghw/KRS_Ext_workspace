@@ -10,9 +10,10 @@
 // 등록·갱신 하나는 outlook.run(api => …) 안에서 MCP 세션 하나로 여러 도구를 부른다(세션을 열고 닫는 왕복을 줄이고 서버에 세션이 쌓이지 않게).
 // refresh 는 던지지 않는다 — 오류는 장부의 lastSync 와 돌려주는 { ok:false, error:{ kind, message, authUrl? } } 로 말한다(패널이 kind 'auth' 면 "Microsoft 로그인 필요").
 
-import { normalizeBook, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
+import { normalizeBook, normalizeConsultRequest, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
 import { matchAll, applyReplies, setExpect, linkReply, unlinkReply, setCounted, setReview } from './match.js';
 import { isNotice, mayMatch, unwrapNotice } from './block.js';
+import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
 
 const str = (x) => (typeof x === 'string' ? x : x == null ? '' : String(x));
 const uniq = (list) => [...new Set((Array.isArray(list) ? list : [list]).map(str).filter(Boolean))];
@@ -81,6 +82,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
   let last = normalizeBook(null);   // 마지막으로 읽거나 쓴 장부 — 패널이 동기로 그린다
   let probed = null;                // 마지막 probe 결과(도구 목록) — 갱신이 test_handler/mail_fetch_filter 를 고른다
   let running = null;               // 도는 갱신(겹쳐 부르면 같은 것을 돌려준다)
+  const registering = new Map();    // 발송 직후의 조회와 메일 탭 갱신이 겹치면 같은 등록을 기다린다.
 
   const say = (ok, text, data) => { try { log(ok, text, data); } catch { /* 기록 실패는 일을 막지 않는다 */ } };
   const load = async () => (last = normalizeBook(await book.load()));
@@ -159,22 +161,83 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     }
   }
 
+  // 직접 발송과 '메일 보내기 완료'가 같은 메일을 가리키면 기존 항목 또는 발송 당시의 배정을 쓴다.
+  async function queueConsult(book, req, lookup = null) {
+    const found = lookup?.mail;
+    const already = (b) => b.items.find((it) => it.consult &&
+      (found ? it.id === found.id : it.consult.requestedAt === req.sentAt && matchesConsult(it, req)));
+    let item = already(book);
+    if (!item) {
+      await commit((cur) => {
+        if (cur.settings.userEmail !== req.userEmail) throw fail('account', '자문을 보낸 Outlook 계정에서 다시 확인하세요.');
+        item = already(cur);
+        if (item) return cur;
+        if (found) {
+          const waiting = arr(cur.pendingConsults).filter((r) => r.userEmail === req.userEmail && matchesConsult(found, r));
+          if (waiting.length > 1) throw fail('ambiguous', '이 메일에 해당하는 자문 등록 요청이 여러 건입니다.');
+          if (waiting.length) req = waiting[0];
+        }
+        if (hasRequest(cur, req)) return cur;
+        return { ...cur, pendingConsults: [...arr(cur.pendingConsults), req] };
+      });
+    }
+    if (item) return { ok: true, already: true, item, warnings: [] };
+    const request = last.pendingConsults.find((r) => requestKey(r) === requestKey(req));
+    return resumeConsult(request, true, lookup);
+  }
+
+  function resumeConsult(request, retry = false, lookup = null) {
+    const key = requestKey(request);
+    if (registering.has(key)) return registering.get(key);
+    const run = (async () => {
+      try {
+        let result = await sync.register([], request, lookup);
+        if (retry && result.error?.kind === 'pending') {
+          await new Promise((resolve) => setTimeout(resolve, 1_000));
+          result = await sync.register([], request);
+        }
+        const item = last.items.find((it) => it.consult?.requestedAt === request.sentAt && matchesConsult(it, request));
+        if (item) return { ok: true, item, warnings: [...result.warnings, ...result.errors] };
+        if (!hasRequest(last, request)) return { ok: false, pending: false, error: explain(fail('cancelled', '자문 메일 자동 등록이 취소되었습니다.')) };
+        return { ok: false, pending: true, error: result.error || explain(fail('pending', '자문 메일 자동 등록을 기다리고 있습니다.')) };
+      } catch (e) {
+        return { ok: false, pending: true, error: explain(e) };
+      }
+    })().finally(() => registering.delete(key));
+    registering.set(key, run);
+    return run;
+  }
+
   async function doRefresh({ force = false } = {}) {
     const t0 = now();
     try {
-      const b = await load();
+      const { pendingConsults = [] } = await load();
+      const errors = [];
+      let registrationError;
+      for (const request of pendingConsults) {
+        const result = await resumeConsult(request);
+        if (result.ok) errors.push(...result.warnings);
+        else if (result.pending) {
+          if (['pending', 'ambiguous', 'account'].includes(result.error.kind)) errors.push(result.error.message);
+          else {
+            registrationError ||= result.error;
+            errors.push('자문 메일 등록을 완료하지 못했습니다. 메일 탭에서 다시 새로고침하세요.');
+          }
+        }
+      }
+      const b = last;
       const since = sinceOf(b, t0, { all: !!force });
       if (!since) {
+        if (registrationError) throw registrationError;
         // 기다리는 항목이 없으면 조회하지 않는다(계획 4절 6) — 시각만 남겨 탭을 열 때마다 다시 오지 않게.
-        await commit((cur) => ({ ...cur, lastSync: { at: t0, ok: true, error: '', fetched: 0, linked: 0, kind: '' } }));
-        return { ok: true, fetched: 0, linked: 0, at: t0, idle: true };
+        await commit((cur) => ({ ...cur, lastSync: { at: t0, ok: true, error: errors.join(' · '), fetched: 0, linked: 0, kind: '' } }));
+        return { ok: true, fetched: 0, linked: 0, at: t0, ...(errors.length ? { warnings: errors } : { idle: true }) };
       }
       const me = b.me;
       // 닫지 않은 항목 모두에 대 본다(완료 뒤 온 회신도 붙게). 이미 이은 id 는 닫힌 항목 것까지 건너뛴다.
       const items = b.items.filter((it) => !it.closed);
-      const scanned = new Set(items.filter((it) => force || !it.status.done).map((it) => it.id));
+      const scanned = new Set(items.filter((it) => force || it.consult || !it.status.done).map((it) => it.id));
       const known = new Set(b.items.flatMap((it) => it.replies.map((r) => r.id)));
-      const errors = [];
       const fallback = inboxFallback();
       const got = await outlook.run(async (api) => {
         // 어댑터가 임시보관·나(excludeFrom)를 이미 거르지만 옛 서버·대체 도구에도 같게 한 번 더(내 메일은 classify 가 self 로도 버린다).
@@ -239,7 +302,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     }
   }
 
-  return {
+  const sync = {
     /** 서버 확인(도구 목록). 던지지 않는다 — 실패는 { ok:false, error:{kind,message,authUrl?}, kind }. */
     async probe() {
       try { await load(); } catch { /* 장부를 못 읽어도 기본 주소로 확인은 해 본다 */ }
@@ -266,33 +329,74 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       return list.filter((h) => h && h.id).map((h) => ({ ...h, registered: have.has(h.id) })).sort((x, y) => (timeOf(y.receivedAt) || 0) - (timeOf(x.receivedAt) || 0));
     },
 
+    /** 발송이 확인된 자문 메일의 실제 수신자와 담당 건을 먼저 보관한다. 다시 시도하는 것은 조회·등록뿐이다. */
+    async registerConsult(input) {
+      try {
+        const b = await load();
+        const t = now();
+        const range = input?.fromSent
+          ? { sentAt: t - b.settings.sentDays * DAY_MS, until: t + 5_000, messageId: '' }
+          : { until: t + 60_000 };
+        const req = normalizeConsultRequest({ ...input, ...range, userEmail: b.settings.userEmail });
+        if (!req) throw fail('args', '보낸 시각과 제목, 받는 사람을 확인할 수 없습니다.');
+        if (!input.fromSent) return await queueConsult(b, req);
+        // '메일 보내기 완료' 시각은 발송 시각이 아니다. 보낸 편지함에서 한 건을 확인한 뒤 그 ID만 등록한다.
+        return await outlook.run(async (api) => {
+          const mail = await findCompletedConsult(api, req);
+          const sentAt = timeOf(mail.sentAt || mail.receivedAt);
+          return queueConsult(b, { ...req, messageId: mail.id, sentAt }, { api, mail });
+        });
+      } catch (e) {
+        return { ok: false, pending: false, error: explain(e) };
+      }
+    },
+
+    /** 등록 대기만 취소한다. 보낸 편지함과 등록을 마친 항목은 그대로 둔다. */
+    cancelPendingConsult: (request) => commit((cur) => dropRequest(cur, request)),
+
+    /** 서류 확인 결과만 남긴다. 회신의 수락·거부나 수동 조작은 건드리지 않는다. */
+    saveConsultReview: (itemId, review) => updateItem(itemId, (it) => it.consult ? { ...it, consult: { ...it.consult, review } } : it),
+
     /**
      * 보낸 메일들을 등록한다 — 상세(To·CC·대화 id·본문) → 첨부 목록 → 첨부 바이트(한 세션), 본문·첨부는 금고에, 항목은 장부에. 이미 등록한 id 는 skipped.
      * 처음 등록이면 보낸 메일의 보낸 주소가 곧 나(book.me — 확장은 내 주소를 모른다). 던지지 않는다 — 통째 실패면 errors 와 error:{kind,message,authUrl?}.
      * warnings 는 등록은 됐지만 알릴 것(서버가 바이트를 주지 않은 큰 첨부 — "서버에 저장" 으로 받는다). 기록은 패널이 남긴다.
      */
-    async register(ids) {
+    async register(ids, request = null, lookup = null) {
       const out = { added: [], skipped: [], errors: [], warnings: [] };
       try {
         const b = await load();
         const have = new Set(b.items.map((it) => it.id));
         const todo = [];
         for (const id of uniq(ids)) (have.has(id) ? out.skipped : todo).push(id);
-        if (!todo.length) return out;
-        const got = await outlook.run(async (api) => {
-          const details = ((await api.fetchDetails(todo)) || []).filter((m) => m && m.id);
+        if (!request && !todo.length) return out;
+        if (request && !hasRequest(b, request)) return out;
+        if (request && request.userEmail !== b.settings.userEmail) throw fail('account', '자문을 보낸 Outlook 계정에서 새로고침하세요.');
+        const collect = async (api) => {
+          let details;
+          if (request) {
+            const mail = lookup?.mail || await findConsultMail(api, request, b.items);
+            if (!matchesConsult(mail, request)) throw fail('ambiguous', '등록 대기 중인 자문 메일과 일치하지 않습니다.');
+            todo.push(mail.id);
+            details = [mail];
+          } else {
+            details = ((await api.fetchDetails(todo)) || []).filter((m) => m && m.id && !m.isDraft);
+          }
           const found = todo.filter((id) => details.some((m) => m.id === id));
-          if (!found.length) return { details, metas: [], dl: NO_DOWNLOAD };
+          if (!found.length || (request && have.has(found[0]))) return { details, metas: [], dl: NO_DOWNLOAD };
           const metas = ((await api.attachmentMeta(found)) || []).filter(Boolean);
           const dl = await downloadFor(api, metas, out.errors, out.warnings);
           return { details, metas, dl };
-        });
+        };
+        const got = lookup ? await collect(lookup.api) : await outlook.run(collect);
+        if (request && !hasRequest(last, request)) return out;
         const detBy = new Map(got.details.map((m) => [m.id, m]));
         const metaBy = new Map(got.metas.map((m) => [m.id, m]));
         const me = b.me || toAddr(got.details.find((m) => todo.includes(m.id))?.from).address;
         const items = [];
         const t = now();
         for (const id of todo) {
+          if (have.has(id)) continue;
           const full = detBy.get(id);
           if (!full) { out.errors.push(`보낸 메일을 찾지 못했습니다: ${id}`); continue; }
           const meta = metaBy.get(id) || null;
@@ -303,12 +407,18 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
           const stored = new Set(attachments.filter((a) => a.stored).map((a) => a.id));
           items.push({ ...item, attachments, templates: item.templates.map((tp) => ({ ...tp, stored: stored.has(tp.attachmentId) })) });
         }
-        if (items.length || (!b.me && me)) {
+        if (request || items.length || (!b.me && me)) {
           await commit((cur) => {
+            if (request && (!hasRequest(cur, request) || request.userEmail !== cur.settings.userEmail)) return cur;
             const ids0 = new Set(cur.items.map((it) => it.id));
             const fresh = items.filter((it) => !ids0.has(it.id));
-            return { ...cur, me: cur.me || me, items: [...cur.items, ...fresh] };
+            const next = bindConsults({ ...cur, me: cur.me || me, items: [...cur.items, ...fresh] }, todo, request);
+            return request && hasRequest(next, request) ? cur : next;
           });
+          if (request && items.length && !last.items.some((it) => it.id === todo[0])) {
+            // 조회·저장이 진행되는 사이에 대기가 취소됐다면 금고에 남긴 조각도 지운다.
+            try { await vault.removeItem(todo[0]); } catch { /* 장부는 이미 정리되었다. */ }
+          }
         }
         const added = new Set(items.map((it) => it.id));
         out.added = last.items.filter((it) => added.has(it.id));
@@ -418,4 +528,5 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     book: () => last,
     load,
   };
+  return sync;
 }

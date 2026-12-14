@@ -15,6 +15,7 @@
 //     registries/vars.yaml         틀의 공통 자리(부서·과제명·첨부 …)의 뜻
 //     <유닛>/forms/<폼>/manifest.yaml · fieldmap.yaml
 //     <유닛>/forms/<폼>/purposes/<목적>/purpose.yaml · body_spec.yaml · attach_rules.yaml
+//     <유닛>/forms/<폼>/purposes/<목적>/mail.yaml · files/   (있을 때만 — 그 갈래에서 보내는 메일의 틀과 고정 첨부, 2026-12-14 자문 요청 메일)
 //
 // Claude 에게 주는 작업(input.yaml 과 같은 꼴)을 셋 만들어 생성물의 tasks 에 둔다 — src/input.js 가 input.yaml 의 작업과 함께 쓴다.
 //   gongmun.<목적>        문서 읽기 — reading.yaml + 갈래의 purpose.yaml(칸마다 read·example, reads, reading, quote_crop)
@@ -41,9 +42,9 @@ const FIELD_TYPES = new Set(['text', 'money', 'date', 'choice', 'time', 'number'
 const READ_TYPES = new Set([...FIELD_TYPES, 'list']);
 /** 칸의 값이 어디서 오는가 — purchase/purpose.yaml 머리말. */
 const FROMS = new Set(['document', 'write', 'me', 'user', 'auto', 'setup']);
-/** 틀 자리의 꼴 — purchase/body_spec.yaml 머리말. 두 칸을 쓰는 꼴(period·qty·clock·duration)은 from 이 [앞, 뒤] 다. */
-const SHOWS = new Set(['text', 'won', 'date', 'period', 'count', 'qty', 'clock', 'duration']);
-const PAIR_SHOWS = new Set(['period', 'qty', 'clock', 'duration']);
+/** 틀 자리의 꼴 — purchase/body_spec.yaml 머리말. 두 칸을 쓰는 꼴(period·qty·clock·duration·rate)은 from 이 [앞, 뒤] 다. */
+const PAIR_SHOWS = new Set(['period', 'qty', 'clock', 'duration', 'rate', 'consultType', 'consultPlace', 'consultRoster']);
+const SHOWS = new Set(['text', 'won', 'date', 'count', 'join', 'first', 'numbered', ...PAIR_SHOWS]);
 /** 틀의 공통 자리 — src/gongmun.js 의 varsFor 가 채우는 이름. registries/vars.yaml 의 common 이 이것과 같아야 한다. */
 export const COMMON_VARS = ['부서', '기안자', '과제명', '과제별명', '과제번호', '연구기간', '과제책임자', '과제개요', '계정', '오늘', '첨부'];
 const TPL_MARKS = new Set(['차례', '세부차례']);
@@ -54,6 +55,17 @@ const WRITE_SLOTS = new Set(['품의', '칸']);
 const PROMPTED = new Set(['document', 'write']);
 const BASES = new Set(['amount', 'division', 'none']);
 const PURPOSE_FILES = ['purpose.yaml', 'body_spec.yaml', 'attach_rules.yaml'];
+/**
+ * 목적 폴더에 있으면 읽는 메일 틀(consult/mail.yaml — 2026-12-14 자문 요청 메일)과 그 고정 첨부 폴더. 없는 목적은 메일 칸이 없다.
+ * 고정 첨부는 Outlook MCP 의 mail_send 가 이 PC 의 경로로 받아 Graph 에 바로 싣는다 — 그쪽 한도(파일 하나 3MB, 모두 20개)를 여기서 먼저 막는다.
+ */
+const MAIL_FILE = 'mail.yaml';
+const MAIL_DIR = 'files';
+const MAIL_KEYS = new Set(['subject', 'body', 'body_type', 'cc', 'files', 'draft', 'submission', 'web_submission']);
+const MAIL_BODY_TYPES = new Set(['text', 'html']);
+const MAIL_FILE_MAX = 3 * 1024 * 1024;
+const MAIL_FILES_MAX = 20;
+const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
 
 const isStr = (v) => typeof v === 'string' && !!v.trim();
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -110,8 +122,8 @@ function dupes(at, where, keys) {
   }
 }
 
-/** 틀에 쓴 이름. {이름} · {이름:은} · {이름?} — src/gongmun.js 의 fillTemplate 과 같은 꼴. */
-const tokensOf = (s) => [...String(s).matchAll(/\{([^{}:?\s]+)(?::[^{}\s]+)?\??\}/g)].map((m) => m[1]);
+/** 틀에 쓴 이름. {이름} · {이름:은} · {이름?} · {이름~} — src/gongmun.js 의 fillTemplate 과 같은 꼴. */
+const tokensOf = (s) => [...String(s).matchAll(/\{([^{}:?~\s]+)(?::[^{}\s]+)?[?~]?\}/g)].map((m) => m[1]);
 
 /** 틀에 쓴 이름이 다 있는가 — 목록({{#이름}} … {{/이름}}) 안은 그 목록의 자리와 {번호}도 쓴다. */
 function templateProblems(tpl, outer, lists) {
@@ -126,8 +138,42 @@ function templateProblems(tpl, outer, lists) {
   return [...new Set(out)];
 }
 
-/** 틀 자리 하나({ from, show, or, desc }) — keys 는 from 으로 가리킬 수 있는 칸, lists 는 그 가운데 목록인 칸. */
-function checkVar(at, where, v, keys, lists, { needDesc = true } = {}) {
+/**
+ * 메일 틀(mail.yaml) — 제목·본문은 공문 틀과 같은 자리를 쓰고(outer·lists), 참조는 메일 주소, 고정 첨부는 files/ 에 있는 파일이어야 한다.
+ * files 는 그 폴더의 이름 → 크기(readRecipe). Outlook 의 바로 첨부 한도(파일 하나 3MB · 모두 20개)를 넘으면 막는다 — 보내는 순간에 서버가 거절하기 전에.
+ */
+function checkMail(at, mw, mail, files, outer, lists) {
+  for (const k of Object.keys(mail)) if (!MAIL_KEYS.has(k)) at(mw, `모르는 키 ${k} — ${[...MAIL_KEYS].join('·')}`);
+  if (!isStr(mail.subject) || !isStr(mail.body)) at(mw, 'subject(제목 틀)와 body(본문 틀)가 있어야 합니다');
+  if ('submission' in mail || 'web_submission' in mail) {
+    if (!isStr(mail.submission) || !isStr(mail.web_submission)) at(mw, '제출안내는 submission과 web_submission을 모두 입력해 주세요');
+  }
+  for (const part of ['subject', 'body']) {
+    // 메일 본문에서만 사용한다. 공문 첨부와 실제로 메일에 붙일 파일은 서로 다를 수 있다.
+    const keys = part === 'body' ? new Set([...outer, '첨부파일목록', ...(mail.submission ? ['제출안내', '서면자문료'] : [])]) : outer;
+    for (const bad of templateProblems(mail[part] || '', keys, lists)) at(`${mw} ${part}`, bad);
+  }
+  if ('body_type' in mail && !MAIL_BODY_TYPES.has(mail.body_type)) at(mw, `body_type 은 ${[...MAIL_BODY_TYPES].join('·')} 가운데 하나여야 합니다`);
+  if ('draft' in mail && typeof mail.draft !== 'boolean') at(mw, 'draft 는 true·false 여야 합니다(임시 틀이면 true)');
+  if ('cc' in mail && !Array.isArray(mail.cc)) at(mw, 'cc 는 메일 주소의 목록이어야 합니다(없으면 [])');
+  for (const c of list(mail.cc)) if (!(typeof c === 'string' && EMAIL_RE.test(c.trim()))) at(`${mw} cc`, `${c} 는 메일 주소가 아닙니다`);
+  if ('files' in mail && !Array.isArray(mail.files)) at(mw, `files 는 ${MAIL_DIR}/ 안의 파일 이름 목록이어야 합니다(없으면 [])`);
+  const names = list(mail.files);
+  dupes(at, `${mw} files`, names);
+  if (names.length > MAIL_FILES_MAX) at(`${mw} files`, `고정 첨부는 ${MAIL_FILES_MAX}개까지입니다(Outlook 바로 첨부 한도)`);
+  for (const n of names) {
+    if (!isStr(n) || /[\\/]/.test(n)) { at(`${mw} files`, `${n} — ${MAIL_DIR}/ 안의 파일 이름만 적습니다(경로 없이)`); continue; }
+    if (!(n in files)) at(`${mw} files`, `${n} 가 ${MAIL_DIR}/ 폴더에 없습니다`);
+    else if (files[n] > MAIL_FILE_MAX) at(`${mw} files`, `${n} 가 ${(files[n] / 1048576).toFixed(1)}MB 입니다 — 파일 하나 3MB 까지(Outlook 바로 첨부 한도)`);
+    else if (!files[n]) at(`${mw} files`, `${n} 가 빈 파일입니다`);
+  }
+}
+
+/**
+ * 틀 자리 하나({ from, show, or, desc }) — keys 는 from 으로 가리킬 수 있는 칸, lists 는 그 가운데 목록인 칸. orKeys 는 or 로 가리킬 수 있는 칸(비면 keys) —
+ * 목록 자리는 그 줄의 키와 초안의 칸(줄에 없으면 초안 — 자문 건의 금액이 비면 건당 자문료, 2026-12-14).
+ */
+function checkVar(at, where, v, keys, lists, { needDesc = true, orKeys = keys } = {}) {
   if (!isObj(v)) return at(where, '{ from, show, desc } 꼴이어야 합니다');
   const show = v.show ?? 'text';
   if (!SHOWS.has(show)) at(where, `모르는 show ${show} — ${[...SHOWS].join('·')}`);
@@ -135,7 +181,10 @@ function checkVar(at, where, v, keys, lists, { needDesc = true } = {}) {
   if (PAIR_SHOWS.has(show) ? from.length !== 2 : from.length !== 1) at(where, `show ${show} 는 from 이 ${PAIR_SHOWS.has(show) ? '[앞, 뒤] 두 칸' : '한 칸'}이어야 합니다`);
   for (const k of from) if (!keys.has(k)) at(where, `from 의 ${k} 가 칸(key)에 없습니다`);
   if (show === 'count' && !lists.has(from[0])) at(where, 'show count 는 목록(list) 칸을 가리켜야 합니다');
-  if ('or' in v && v.or !== 'me') at(where, 'or 는 me(내 이름)만 됩니다');
+  // rate — [건당 금액, 목록](2026-12-14 자문 "건별 얼마,, 전체 예산 얼마") — 뒤 칸이 목록이어야 줄마다의 금액(fee)을 본다.
+  if (show === 'rate' && !lists.has(from[1])) at(where, 'show rate 는 from 이 [건당 금액, 목록(list) 칸]이어야 합니다');
+  // or — 비면 대신: me(내 이름) 또는 다른 칸의 글.
+  if ('or' in v && v.or !== 'me' && !orKeys.has(v.or)) at(where, `or(${v.or})는 me(내 이름)나 칸(key)이어야 합니다`);
   if (needDesc && !isStr(v.desc)) at(where, 'desc(양식 칸 아래 보이는 뜻)가 비어 있습니다');
   return undefined;
 }
@@ -168,7 +217,14 @@ export function readRecipe(root = ROOT) {
       const purposes = dirs(path.join(dir, 'purposes')).map((id) => {
         const pdir = path.join(dir, 'purposes', id);
         const [purpose, body, attach] = PURPOSE_FILES.map((f) => load(path.join(pdir, f)));
-        return { id, purpose, body, attach };
+        // 메일 틀은 있을 때만 — 고정 첨부 폴더의 파일(이름 → 크기)도 같이 본다(틀의 files 가 가리키는지·한도는 checkRecipe).
+        const mail = fs.existsSync(path.join(pdir, MAIL_FILE)) ? load(path.join(pdir, MAIL_FILE)) : null;
+        const fdir = path.join(pdir, MAIL_DIR);
+        const mailFiles = mail && fs.existsSync(fdir)
+          ? Object.fromEntries(fs.readdirSync(fdir, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => [d.name, fs.statSync(path.join(fdir, d.name)).size]))
+          : {};
+        const mailDir = path.relative(path.join(root, '..', '..'), fdir).replaceAll('\\', '/');
+        return { id, purpose, body, attach, mail, mailFiles, mailDir };
       });
       forms.push({ unit, slug, manifest, fieldmap, purposes });
     }
@@ -437,7 +493,7 @@ export function checkRecipe({ delegation, settings, reading, writing, setup, var
         if (!isStr(l.desc)) at(lw, 'desc 가 비어 있습니다');
         const itemKeys = new Set(list(reads.find((k) => k.key === l.from).item).map((x) => x?.key));
         if (!isObj(l.vars) || !Object.keys(l.vars).length) at(lw, 'vars(줄 안의 자리)가 비어 있습니다');
-        for (const [n, v] of Object.entries(isObj(l.vars) ? l.vars : {})) checkVar(at, `${lw}.vars.${n}`, v, itemKeys, new Set(), { needDesc: false });
+        for (const [n, v] of Object.entries(isObj(l.vars) ? l.vars : {})) checkVar(at, `${lw}.vars.${n}`, v, itemKeys, new Set(), { needDesc: false, orKeys: new Set([...itemKeys, ...draftKeys]) });
       }
       const outer = new Set([...COMMON_VARS, ...Object.keys(isObj(b.vars) ? b.vars : {})]);
       const lists = Object.fromEntries(Object.entries(isObj(b.lists) ? b.lists : {}).map(([n, l]) => [n, { vars: isObj(l?.vars) ? l.vars : {} }]));
@@ -457,6 +513,7 @@ export function checkRecipe({ delegation, settings, reading, writing, setup, var
       if (!keys.includes(a.who)) at(`${pw}/attach_rules.yaml`, `who(${a.who})는 첨부 이름에 붙일 초안 칸 — purpose.yaml 의 fields key 여야 합니다`);
       if (!Array.isArray(a.need) || a.need.some((d) => !isStr(d?.label) || !isStr(d?.more))) at(`${pw}/attach_rules.yaml`, 'need 는 {label, more} 의 목록이어야 합니다');
       if (!a.parts || typeof a.parts !== 'object' || Object.values(a.parts).some((v) => !isStr(v))) at(`${pw}/attach_rules.yaml`, 'parts 는 종류: 이름 꼴이어야 합니다');
+      if (p.mail) checkMail(at, `${pw}/${MAIL_FILE}`, p.mail, p.mailFiles || {}, outer, lists);
     }
   }
   if (!purposeIds.size) errors.push('목적(purposes)이 하나도 없습니다');
@@ -598,6 +655,12 @@ export function buildRecipe(raw) {
         id, form: m.form_id, ...rest, fields, reads, reading, quote_crop: crop, writing,
         template: { title: p.body.title, body: p.body.body }, vars: p.body.vars, lists: p.body.lists || {},
         attach: { doc: p.attach.doc, ask: p.attach.ask, more: p.attach.more, need: p.attach.need, parts: p.attach.parts, who: p.attach.who },
+        // 메일 틀(mail.yaml)이 있는 목적만 — 고정 첨부는 저장소 안의 경로(path — 이 PC 의 저장소 위치를 앞에 붙여 Outlook MCP 에 넘긴다)와 크기.
+        ...(p.mail ? { mail: {
+          subject: p.mail.subject, body: p.mail.body, bodyType: p.mail.body_type || 'text', cc: list(p.mail.cc).map((c) => c.trim()),
+          ...(p.mail.submission ? { submission: p.mail.submission, webSubmission: p.mail.web_submission } : {}),
+          files: list(p.mail.files).map((name) => ({ name, path: `${p.mailDir}/${name}`, size: p.mailFiles[name] })), draft: p.mail.draft === true,
+        } } : {}),
       };
       out.tasks[`gongmun.${id}`] = taskOf(out.purposes[id], raw.reading);
       if (writing) out.tasks[`gongmunReason.${id}`] = writeTaskOf(out.purposes[id], raw.writing);

@@ -164,25 +164,35 @@
 .mail .mt-section-note { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .mail .mt-sec-head .count { min-width: 22px; height: 21px; margin-left: 5px; border-radius: 6px; background: var(--surface-soft); color: var(--muted); font-size: 12px; }
 
-/* 표의 데이터 구조를 유지하면서 각 받을 곳을 카드형 행으로 표시한다. */
+/* 첫 줄은 수신처와 회신 상태, 둘째 줄은 서류 또는 주소와 회신 단추. */
 .mail table.mt-expect { display: block; width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
 .mail .mt-expect thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-.mail .mt-expect tbody { display: grid; gap: 9px; width: 100%; }
-.mail .mt-expect tr.mt-exp { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "org state" "addr addr" "actions actions"; align-items: start; gap: 7px 10px; padding: 11px 12px 10px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-soft); }
-.mail .mt-expect tr.mt-exp.done { border-color: color-mix(in srgb, var(--free-line) 55%, var(--line)); background: color-mix(in srgb, var(--free) 13%, var(--surface)); }
-.mail .mt-expect tr.mt-exp.excluded { border-style: dashed; }
+.mail .mt-expect tbody { display: block; }
+.mail .mt-expect .mt-exp { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1px 8px; padding: 7px 0; border-top: 1px solid var(--line); }
+.mail .mt-expect .mt-exp:last-child { padding-bottom: 0; }
+.mail .mt-expect .mt-exp.compact { display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.mail .mt-exp.compact .mt-expect-org { margin-right: auto; }
 .mail .mt-expect th, .mail .mt-expect td { min-width: 0; padding: 0; border: 0; text-align: left; vertical-align: top; font-weight: 400; }
-.mail .mt-expect .mt-expect-org, .mail .mt-expect .mt-exp > th { grid-area: org; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.mail .mt-expect .mt-expect-org .mt-key, .mail .mt-expect .mt-exp > th .mt-key { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--fg); font-size: 13px; font-weight: 650; line-height: 22px; white-space: normal; overflow-wrap: anywhere; }
-.mail .mt-expect .mt-addrs { grid-area: addr; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.mail .mt-expect .mt-state-cell { grid-area: state; justify-self: end; padding: 1px 7px; border: 1px solid color-mix(in srgb, var(--pick) 20%, var(--line)); border-radius: 6px; background: var(--pick-soft); color: var(--pick); font-size: 12px; font-weight: 550; line-height: 20px; white-space: nowrap; }
+.mail .mt-expect .mt-expect-org { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 7px; }
+.mail .mt-expect .mt-key { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--fg); font-size: 13px; font-weight: 650; line-height: 22px; white-space: normal; overflow-wrap: anywhere; }
+.mail .mt-expect .excluded .mt-key { color: var(--muted); }
+.mail .mt-expect .mt-addrs, .mail .mt-who { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.mail .mt-expect .mt-addrs + .mt-who::before { content: ' · '; }
+/* 긴 주소는 서류를 펼치면 줄을 바꿔 끝까지 보인다. */
+.mail .mt-exp:has(details:not([open])) .mt-expect-org { flex-wrap: nowrap; }
+.mail .mt-exp:has(details:not([open])) .mt-expect-org > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mail .mt-exp:has(details:not([open])) .mt-addrs { flex: 1 1 0; min-width: 30%; }
+.mail .mt-exp:has(details:not([open])) .mt-who { min-width: 10ch; }
+.mail .mt-expect .mt-state-cell { padding: 0 7px; border: 1px solid color-mix(in srgb, var(--pick) 20%, var(--line)); border-radius: 6px; background: var(--pick-soft); color: var(--pick); font-size: 12px; font-weight: 550; line-height: 20px; white-space: nowrap; }
 .mail .mt-expect .done .mt-state-cell { border-color: var(--free-line); background: var(--free); color: var(--fg); }
 .mail .mt-expect .excluded .mt-state-cell { border-color: var(--line); background: var(--surface); color: var(--muted); }
-.mail .mt-expect .mt-btns { grid-area: actions; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--line) 80%, transparent); }
-.mail .mt-expect .mt-btns button { min-height: 30px; margin: 0; padding: 4px 8px; font-size: 12px; }
+.mail .mt-expect .mt-exp-extra { grid-column: 1 / -1; line-height: 26px; }
+/* 단추 옆에는 접힌 요약만 놓고, 펼친 서류는 행 너비를 다 쓴다. */
+.mail .mt-expect .mt-btns { float: right; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; margin-left: 6px; }
+.mail .mt-expect .mt-btns button { min-height: 26px; padding: 3px 7px; border-radius: 7px; line-height: 18px; }
 .mail .mt-expect .mt-btns button[data-state="done"] { background: var(--pick-soft); color: var(--pick); }
-.mail .mt-who { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
-.mail .mt-manual { display: inline-block; padding: 0 4px; border: 1px dotted var(--muted); border-radius: 4px; color: var(--muted); font-size: 12px; line-height: 18px; }
+.mail .mt-expect .mt-btns button[data-state="done"]:hover { background: color-mix(in srgb, var(--pick) 15%, var(--surface)); }
+.mail .mt-manual { flex: none; padding: 0 4px; border: 1px dotted var(--muted); border-radius: 4px; color: var(--muted); font-size: 12px; line-height: 18px; }
 /* 상세 머리의 참조 줄 — 참조는 받을 곳이 아니라는 표시(2026-10-15 사용자 지정 "참조는 추적을 하지 않아"). */
 .mail .mt-cc-note { color: var(--muted); font-size: 12px; white-space: nowrap; }
 
@@ -288,8 +298,42 @@
 .mail .mt-check > span { min-width: 0; overflow-wrap: anywhere; }
 .mail .mt-check.off { cursor: default; opacity: .55; }
 
+/* 자문 발송 등록 대기와 위원별 서류. 받은 파일의 이름은 작은 폭에서도 줄 바꿈한다. */
+.mail .mt-pending-box { margin-bottom: 12px; }
+.mail .mt-consult-count { font-weight: 600; color: var(--pick); }
+.mail .mt-pending-box .hint { margin: 0 0 8px; color: var(--muted); line-height: 1.65; }
+.mail #mtConsult .mt-sec-head { gap: 4px; margin-bottom: 5px; }
+.mail #mtConsultGo { min-height: 30px; padding: 4px 8px; }
+.mail #mtConsult p { margin: 0 0 7px; font-size: 12px; line-height: 1.55; }
+.mail #mtConsultMsg:empty { display: none; }
+.mail .mt-expect details { line-height: 1.55; }
+.mail .mt-expect summary { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; min-height: 26px; color: var(--muted); cursor: pointer; font-weight: 550; list-style: none; }
+.mail .mt-expect summary::-webkit-details-marker { display: none; }
+.mail .mt-expect summary::before { content: ""; width: 5px; height: 5px; margin: 0 3px 0 1px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.mail .mt-expect details[open] summary::before { transform: rotate(45deg); }
+.mail .mt-expect summary:hover, .mail .mt-expect details[open] summary { color: var(--pick); }
+.mail .mt-expect summary .mt-badge { padding: 0 5px; border-radius: 5px; line-height: 18px; }
+.mail .mt-stale { color: var(--danger); }
+.mail .mt-expect .mt-check-meta { clear: both; }
+.mail .mt-check-meta, .mail .mt-docs li { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; overflow-wrap: anywhere; }
+.mail .mt-check-meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.mail .mt-check-meta button { min-height: 26px; padding: 3px 7px; }
+.mail .mt-docs { clear: both; padding: 2px 9px; margin: 5px 0 0; border-radius: 9px; background: var(--surface-soft); }
+.mail .mt-docs li { padding: 4px 0; font-size: 12px; }
+.mail .mt-docs li + li { border-top: 1px solid var(--line); }
+.mail .mt-docs small, .mail .mt-check-meta small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+.mail .mt-docs .mt-chip { flex: none; background: var(--surface); }
+.mail .mt-docs .received { border-color: var(--free-line); background: color-mix(in srgb, var(--free) 55%, var(--surface)); color: var(--fg); }
+.mail .mt-docs .review { border-color: var(--unknown); color: var(--fg); }
+.mail .mt-docs .missing { color: var(--danger); }
+.mail .mt-check-warnings { margin: 6px 0 0; padding-left: 16px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+
+@media (max-width: 330px) {
+  .mail #mtConsult .mt-h > span { display: none; }
+}
 @media (max-width: 380px) {
   .mail .mt-head, .mail .mt-reg, .mail .mt-sec { padding-left: 12px; padding-right: 12px; }
+  .mail .mt-exp.open summary:has(.mt-stale) .mt-doc-label { display: none; }
   .mail .mt-head-top { gap: 9px; }
   .mail .mt-head-tools { gap: 4px; }
   .mail .mt-head-tools button { padding-left: 8px; padding-right: 8px; }

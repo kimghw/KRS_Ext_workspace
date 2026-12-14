@@ -34,6 +34,7 @@ import { createAttendPanel } from './attendpanel.js';
 import { createGongmunPanel } from './gongmunpanel.js';
 import { createRndPanel } from './rndpanel.js';
 import { createMailPanel } from './mailtrack/index.js';
+import { askConsultReceipt, readConsultText } from './src/consultreceipt.js';
 import { createRndGen } from './rndgen/index.js';
 import { createGitSync } from './gitsync.js';
 import { createDwrBox } from './dwrbox.js';
@@ -2037,6 +2038,7 @@ const COMPARE_KIND = new URLSearchParams(window.location.search).get('compare') 
 /** 공문 탭. 화면 조각은 gongmunpanel.js 가 들고 있고, 여기서는 탭을 오갈 때 보이고 숨기기만 한다. */
 const gongmun = createGongmunPanel({
   $, escapeHtml, logEvent, actions, openSetting: jumpToSetting,
+  registerConsultMail: payload => mail.registerConsult(payload),
   ai: () => ({ apiKey: state.apiKey, cli: state.cli }),
   me: () => state.myName,
   flash: (btn, text, ms) => flash(btn, text, ms),
@@ -2096,7 +2098,11 @@ const rndgen = createRndGen({
  * 화면·장부·금고·Outlook MCP(:5001)는 모두 mailtrack/ 안에 있고, 여기서는 탭을 오갈 때 보이고 숨기기만 한다(mailtrack/index.js).
  * MCP 주소·내 메일 주소·연결 확인은 설정 화면의 연결 갈래(#connOutlook)에 그린다(connRoot) — 나머지 메일 설정은 메일 탭에 남는다.
  */
-const mail = createMailPanel({ root: $('mail'), $, escapeHtml, logEvent, connRoot: $('connOutlook'), flash: (btn, text, ms) => flash(btn, text, ms), copyText: (text) => copyText(text) });
+const mail = createMailPanel({
+  root: $('mail'), $, escapeHtml, logEvent, connRoot: $('connOutlook'),
+  flash: (btn, text, ms) => flash(btn, text, ms), copyText: (text) => copyText(text),
+  askConsultReceipt, readConsultText,
+});
 
 /** 내가 넣은 예약을 며칠간 기억한다. 지난 날짜는 버린다. */
 const BOOKED_KEEP_DAYS = 30;

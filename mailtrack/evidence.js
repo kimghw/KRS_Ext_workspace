@@ -1,0 +1,174 @@
+// 자문 회신 첨부를 이 PC에서 읽어 서류 종류와 기재 흔적만 건넨다. 서명·사진·번호·이력 본문은 돌려주지 않는다.
+// PDF·사진은 연결한 로컬 글자 추출기만 사용한다. 메일이 보낸 HTML·실행 파일·외부 링크는 열지 않는다.
+import { asBytes, unzip } from './ooxml/zipread.js';
+import { attrAny, findAll, findFirst, getXml, readRels, unesc, xmlText } from './ooxml/xml.js';
+
+const MiB = 1024 * 1024;
+const MAX_DOCS = 24;
+const IMAGE = /\.(png|jpe?g|webp|bmp|tiff?)$/i;
+const OFFICE_PARTS = /^(?:word\/document\.xml|word\/_rels\/document\.xml\.rels|docProps\/core\.xml|Contents\/section\d+\.xml|(?:word\/media|BinData)\/[^/]+\.(?:png|jpe?g|webp|bmp|tiff?))$/i;
+const compact = s => s.replace(/\s+/g, '');
+const label = s => String(s || '').slice(0, 500).normalize('NFKC')
+  .replace(/[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069<>]/g, ' ')
+  .replace(/\S+@\S+|(?:\d[\s./_()-]*){6,}/g, '***').trim().slice(0, 120);
+const leaf = name => String(name || '').split(/[\\/]/).pop();
+
+// 통합본은 제목과 자문 번호를 Word 문서 속성에, 응답을 25×5개 선택 칸에 저장한다.
+// Word에서 직접 체크하면 '응답 현황'은 그대로다. IMO 제출 판단과 중복 체크는 문항 수에 넣지 않는다.
+function countAnswers(xml) {
+  if (!xml || !/Part\d+_Q\d+_/.test(xml)) return null;
+  const answered = new Set();
+  for (const control of findAll(xml, 'sdt', 0, xml.length, 500)) {
+    const tag = attrAny(findFirst(control.inner, 'tag')?.attrs, 'val');
+    const id = /^Part\d+_Q(0[1-9]|1\d|2[0-5])_[0-4]$/.exec(tag)?.[1];
+    const checked = attrAny(findFirst(control.inner, 'checked')?.attrs, 'val');
+    if (id && (checked ? /^(1|true|on)$/i.test(checked) : /[☑☒]/.test(control.inner))) answered.add(id);
+  }
+  return answered.size;
+}
+
+function opinionSignals(raw, title, checked) {
+  const s = compact(raw);
+  const standard = checked !== null || /영역별점수와총점|문항당4점영역당20점|25문항평가완료/.test(s);
+  if (!standard && !/자문의견서|검토의견서/.test(s)) return '';
+  const tag = raw.match(/\[자문\s*\d+\]\s*자문의견서/)?.[0];
+  const pdfTitle = tag && raw.match(/자문의견서\s*\n([^\n]{1,90}?)\s+검토\s*범위/)?.[1];
+  const heading = /^\[자문\d+\]\s*자문의견서/.test(title) ? title : pdfTitle ? tag + ' - ' + pdfTitle : tag;
+  const fields = [label(heading) || '자문의견서'];
+  if (standard) {
+    const full = s.includes('25문항평가완료');
+    const missed = s.match(/미응답(\d{1,2})문항/);
+    const n = checked ?? (full ? 25 : missed && +missed[1] <= 25 ? 25 - Number(missed[1]) : null);
+    if (n !== null) fields.push('응답 ' + n + '/25');
+    if (!n) fields.push('빈 양식 또는 응답 확인 필요');
+    else if (n < 25) fields.push('작성 중');
+  } else {
+    // 자체 양식은 대상 문건만 남긴다. 평가 내용과 인적사항은 보내지 않는다.
+    const subject = raw.match(/(?:대상\s*(?:문건|보고서)|자문\s*(?:주제|제목))\s*[:：]?\s*([^\n]{1,90})/);
+    if (subject) fields.push(label(subject[1]));
+    fields.push(/(?:검토의견|자문의견|종합의견)(?!서):?[가-힣a-z]{6,}/i.test(s) ? '의견 기재 흔적' : '작성 여부 확인 필요');
+  }
+  return fields.join(' · ');
+}
+
+// 고정 지급 서류 DOCX에는 빈 이력서·동의서와 '신분증 사본'·'통장 사본'이라는 자리 이름이 이미 있다.
+// 문서 제목·동의 안내문·은행명·날짜만으로는 작성이나 사본 첨부의 근거가 되지 않는다.
+function personalSignals(raw) {
+  const s = compact(raw);
+  const lines = [];
+  const consentAt = s.search(/전문가자문료지급및개인정보|개인정보[수집및·ㆍ이용제공(),.]{0,18}동의서/);
+  const cv = consentAt < 0 ? s : s.slice(0, consentAt);
+  const hasCv = /이력서|curriculumvitae|resume/i.test(cv) || cv.includes('학력') && cv.includes('경력');
+  const hasName = /성명.{2,35}주민등록번호|(?:성명|이름):[가-힣a-z]{2,}/i;
+  if (hasCv) {
+    const fields = [];
+    if (hasName.test(cv)) fields.push('성명 기재');
+    if (/소속(?!직위).{2,45}직위|소속:[가-힣a-z]{2,}/i.test(cv)) fields.push('소속 기재');
+    if (/전공학위.{3,500}최종학위논문|주요업무.{3,500}작성일/.test(cv)) fields.push('학력 또는 경력 기재');
+    lines.push(['전문가 이력서', ...(fields.length ? fields : [cv.includes('인적사항성명주민등록번호소속직위') ? '빈 양식' : '작성 여부 확인 필요'])].join(' · '));
+  }
+  if (consentAt >= 0) {
+    const consent = s.slice(consentAt);
+    const fields = [];
+    if (hasName.test(consent)) fields.push('성명 기재');
+    if (/기관명.{2,45}직장전화/.test(consent)) fields.push('소속 기재');
+    if (/동의하지않|동의여부미선택/.test(consent)) fields.push('동의하지 않음 또는 미선택');
+    else if (!fields.length && consent.includes('인적정보성명주민등록번호직장기관명직장전화')) fields.push('빈 양식');
+    else if (/동의합니다|동의함/.test(consent)) fields.push('동의 문구 있음');
+    lines.push(['개인정보 동의서', ...fields].join(' · '));
+  }
+  // 이력서·지급서의 기재 번호와 사본의 OCR 결과를 섞지 않는다.
+  const forms = hasCv || consentAt >= 0;
+  const copies = forms ? s.split('증빙서류').slice(1).join('') : s;
+  const id = copies.match(/주민등록증|운전면허증|외국인등록증|여권|passport/i);
+  const number = /\d{6}[-.]?[\d*]{7}|(?:\d{2}-){2}\d{6}-\d{2}/.test(copies);
+  if (id || number && (/구청장|군수/.test(copies) || !forms && copies.includes('신분증'))) {
+    lines.push(['신분증', id?.[0], number ? '식별번호 기재' : '사본 여부 확인 필요'].filter(Boolean).join(' · '));
+  }
+  if (/예금주|계좌개설확인서|통장표지|계좌개설일/.test(copies) || /계좌번호/.test(copies) && /은행|뱅크|BANK/i.test(copies)) {
+    const account = /\d(?:[-.]?\d){8,}/.test(copies);
+    lines.push(['통장 사본', copies.includes('예금주') && '예금주', account ? '계좌번호 기재' : '계좌번호 확인 필요'].filter(Boolean).join(' · '));
+  }
+  return s.includes('(작성중)') ? lines.map(line => line + ' · 작성 중') : lines;
+}
+
+function summarize(raw, title = '', checked = null) {
+  const text = String(raw || '').slice(0, 64000).normalize('NFKC').trim();
+  if (!text || /<(?:script|html|iframe)\b/i.test(text)) return '';
+  return [opinionSignals(text, title, checked), ...personalSignals(text)].filter(Boolean).join('\n');
+}
+
+/** 한 수신자의 실제 회신들에서 모은 첨부. text가 비면 파일명만 알며 수신 판단의 근거로 쓰지 않는다.
+ * @param {{name:string, bytes:Uint8Array|null}[]} files
+ * @param {(file:{name:string, bytes:Uint8Array}) => Promise<string>} readText 로컬 PDF 글자·OCR
+ * @returns {Promise<{documents:{name:string, text:string}[], warnings:string[]}>}
+ */
+export async function collectEvidence(files, readText) {
+  const documents = [], warnings = new Set();
+  let remaining = 48 * MiB, scans = 24, archives = 8;
+
+  async function unpack(bytes, office) {
+    const parts = await unzip(bytes, { maxEntries: office ? 1000 : 100, maxBytes: remaining,
+      want: office ? OFFICE_PARTS : name => !/(^|\/)(?:__MACOSX|\.DS_Store|\._|~\$)/.test(name) });
+    for (const data of parts.values()) remaining -= data.byteLength;
+    return parts;
+  }
+  async function scan(name, bytes) {
+    if (!readText || scans-- <= 0 || bytes.length > 16 * MiB) return '';
+    // PDF 엔진이 넘겨받은 ArrayBuffer를 가져가도 같은 ZIP의 다음 첨부는 남아야 한다.
+    return summarize(await readText({ name, bytes: new Uint8Array(bytes) }));
+  }
+  async function officeText(bytes, name) {
+    const parts = await unpack(bytes, true);
+    let xmlBytes = 0;
+    for (const [path, data] of parts) if (/\.(xml|rels)$/i.test(path)) xmlBytes += data.byteLength;
+    if (xmlBytes > 4 * MiB) return '';
+    const doc = getXml(parts, 'word/document.xml');
+    const sections = doc ? [doc] : [...parts].filter(([n]) => /^Contents\/section\d+\.xml$/i.test(n)).map(([, data]) => xmlText(data));
+    const body = sections.map(xml => findAll(xml, 't', 0, xml.length, 10000).map(t => unesc(t.inner)).join('\n')).join('\n');
+    const title = unesc(findFirst(getXml(parts, 'docProps/core.xml') || '', 'title')?.inner || '');
+    const checked = countAnswers(doc);
+    const lines = [summarize(body, title, checked)];
+    // 대상 문서에 실제로 삽입된 그림만 본다. 서명은 사본이 아니므로 통합본 서명 그림은 제외한다.
+    const media = new Set();
+    if (doc) {
+      const refs = new Set(findAll(doc, 'blip').map(b => attrAny(b.attrs, 'embed')));
+      for (const rel of readRels(parts, 'word/document.xml')) {
+        if (refs.has(rel.id) && !rel.external && IMAGE.test(rel.target) && !/\/signature\.png$/i.test(rel.target) && checked === null) media.add(rel.target);
+      }
+    } else {
+      for (const path of parts.keys()) if (/^BinData\//i.test(path)) media.add(path);
+    }
+    for (const path of media) {
+      const result = parts.has(path) && await scan(leaf(path), parts.get(path)).catch(() => '');
+      if (result) lines.push(result);
+      else warnings.add(name + ' — 삽입된 그림의 내용을 확인해 주세요.');
+    }
+    return lines.filter(Boolean).join('\n');
+  }
+  async function visit(file, depth) {
+    if (documents.length >= MAX_DOCS) {
+      warnings.add('첨부는 수신자별로 24개까지 확인합니다.');
+      return;
+    }
+    const filename = leaf(file?.name);
+    const name = label(filename) || '첨부';
+    let text = '';
+    try {
+      const bytes = asBytes(file.bytes);
+      if (bytes.length && bytes.length <= 25 * MiB) {
+        if (/\.zip$/i.test(filename) && depth < 2 && archives-- > 0) {
+          const parts = await unpack(bytes, false);
+          for (const [path, data] of parts) await visit({ name: path, bytes: data }, depth + 1);
+          if (parts.size) return;
+        } else if (/\.(docx|hwpx)$/i.test(filename)) text = await officeText(bytes, name);
+        else if (/\.pdf$/i.test(filename) || IMAGE.test(filename)) text = await scan(filename, bytes);
+        else if (/\.txt$/i.test(filename)) text = summarize(xmlText(bytes.subarray(0, 256000)));
+      }
+    } catch { /* 암호·손상·글자 추출 오류. 원문이나 예외 메시지를 밖으로 내보내지 않는다. */ }
+    if (!text) warnings.add(name + ' — 내용을 확인하지 못했습니다.');
+    documents.push({ name, text: text.slice(0, 500) });
+  }
+  for (const file of files || []) await visit(file, 0);
+  return { documents, warnings: [...warnings] };
+}

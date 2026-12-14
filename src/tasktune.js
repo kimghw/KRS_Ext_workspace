@@ -2,8 +2,8 @@
 //
 // 거의 모든 작업은 짧은 글을 읽어 칸 몇 개를 채운다(말로 찾기·근태 조각·증빙·공문 문서) — 그 값이 DEFAULT_TUNE 이고 지금까지 쓰던 값 그대로다.
 // R&D 사업계획서에서 KR 스냅샷 YAML 을 뽑거나(rnd.extract) 변경사항으로 YAML 전문을 고치는 일(rnd.revise)은 입력이 수만 자이고 답도 YAML 전문이라
-// 이 두 작업만 깊이·한도·시간을 키운다(2026-10-16 — rndgen/llm.js). 여기에 없는 작업은 바이트까지 전과 같다.
-// 두 작업은 답이 몇 분 걸리므로 API 길을 스트리밍(stream: true — SSE)으로 부른다. 조용한 연결을 사내망 프록시가 끊지 않게 하려는 것이다.
+// 깊이·한도·시간을 키운다(2026-10-16 — rndgen/llm.js). 자문의견서 작성은 입력과 시간만 늘린다.
+// 답이 몇 분 걸리는 작업은 API 길을 스트리밍(stream: true — SSE)으로 부른다. 조용한 연결을 사내망 프록시가 끊지 않게 하려는 것이다.
 // stream 이 없는(DEFAULT_TUNE) 작업은 본문에 stream 키조차 넣지 않는다(src/ai.js).
 //
 // 확장의 API 길(src/ai.js)과 로컬 CLI 다리(native/host.mjs)가 같이 읽는다 — import 도 chrome·Node API 도 없다.
@@ -15,6 +15,9 @@ export const TASK_TUNE = Object.freeze({
   'rnd.extract': Object.freeze({ effort: 'medium', maxTokens: 32000, inputMax: 150_000, timeoutMs: 600_000, timeoutFilesMs: 600_000, stream: true }),
   // 기준 YAML 전문 + 변경 글 → 고친 YAML 전문. 합계·소계를 다시 맞춘다.
   'rnd.revise': Object.freeze({ effort: 'medium', maxTokens: 32000, inputMax: 150_000, timeoutMs: 600_000, timeoutFilesMs: 600_000, stream: true }),
+  // 여러 자문 파일을 한 건으로 읽어 검토 위치와 질문 25개를 쓴다.
+  consultOpinion: Object.freeze({ inputMax: 80_000, timeoutMs: 180_000, timeoutFilesMs: 180_000, stream: true }),
+  consultReceipt: Object.freeze({ inputMax: 40_000, timeoutMs: 120_000 }),
 });
 
 /**

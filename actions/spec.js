@@ -185,7 +185,9 @@ export const ACTIONS = {
         "order",
         "outside",
         "prior",
-        "delete"
+        "delete",
+        "mail",
+        "maildraft"
       ],
       "preset": {
         "me": {
@@ -4895,24 +4897,22 @@ export const ACTIONS = {
               "type": "string",
               "label": "자문 주제",
               "desc": "자문 주제",
-              "read": "무엇에 대해 자문을 받는지 — 의뢰서·안내문의 자문 주제(제목) 그대로.",
+              "read": "무엇에 대해 자문을 받는지 — 의뢰서·안내문의 자문 주제(제목) 그대로. 여러 건이면 줄을 바꿔 한 줄에 하나씩 적습니다(번호·기호는 떼고).",
               "example": "MVDC 반도체 차단기 절연 설계 검토",
-              "max": 200
+              "max": 1000
             },
             "expert": {
               "type": "string",
               "label": "자문위원",
               "desc": "자문위원",
-              "read": "자문하는 전문가의 성명. 여럿이면 \" · \" 로 나열합니다.",
-              "example": "홍길동",
+              "read": "자문위원 칸",
               "max": 200
             },
             "affiliation": {
               "type": "string",
               "label": "소속·직위",
               "desc": "소속·직위",
-              "read": "자문위원의 소속 기관과 직위 — \"기관 직위\" 꼴. 여럿이면 자문위원과 같은 차례로 \" · \" 로 나열합니다.",
-              "example": "부산대학교 전기공학과 교수",
+              "read": "소속·직위 칸",
               "max": 200
             },
             "from": {
@@ -4949,12 +4949,20 @@ export const ACTIONS = {
               "example": "부산 KR 본사 회의실",
               "max": 200
             },
+            "unit": {
+              "type": "number",
+              "label": "건당 자문료 (원)",
+              "desc": "건당 자문료 (원)",
+              "read": "자문 한 건(한 사람·보고서 하나)의 자문료(원) — 원천징수 전, 문서에 적힌 건당·1인당 단가. 없으면 null 로 둡니다.",
+              "example": 500000,
+              "min": 0
+            },
             "fee": {
               "type": "number",
-              "label": "자문료 (원)",
-              "desc": "자문료 (원)",
+              "label": "전체 예산 (원)",
+              "desc": "전체 예산 (원)",
               "read": "자문료 총액(원) — 원천징수 전 금액. 여러 명이면 합계입니다. 문서에 없으면 null 로 둡니다 — 셈해 넣지 않습니다.",
-              "example": 500000,
+              "example": 4000000,
               "min": 0
             },
             "purpose": {
@@ -4979,6 +4987,64 @@ export const ACTIONS = {
               "desc": "예산계정",
               "read": "예산계정 칸",
               "max": 200
+            },
+            "cases": {
+              "type": "list",
+              "desc": "자문 건. 자문위원 한 사람이 보고서(자료) 하나를 자문하는 것이 한 건입니다 — 이력·명단·의뢰서·붙여 넣은 표에 적힌 차례대로 한 줄씩. 한 사람이 보고서 여러 개를 맡으면 보고서마다 한 줄입니다.",
+              "read": "자문 건. 자문위원 한 사람이 보고서(자료) 하나를 자문하는 것이 한 건입니다 — 이력·명단·의뢰서·붙여 넣은 표에 적힌 차례대로 한 줄씩. 한 사람이 보고서 여러 개를 맡으면 보고서마다 한 줄입니다.",
+              "max": 200,
+              "item": {
+                "name": {
+                  "type": "string",
+                  "required": true,
+                  "desc": "자문위원 성명",
+                  "read": "자문위원 성명",
+                  "example": "홍길동",
+                  "max": 40
+                },
+                "org": {
+                  "type": "string",
+                  "desc": "소속 기관(회사·대학·부서)",
+                  "read": "소속 기관(회사·대학·부서)",
+                  "example": "부산대학교 전기공학과",
+                  "max": 100
+                },
+                "title": {
+                  "type": "string",
+                  "desc": "직위·직급(교수·팀장·책임 등)",
+                  "read": "직위·직급(교수·팀장·책임 등)",
+                  "example": "교수",
+                  "max": 40
+                },
+                "email": {
+                  "type": "string",
+                  "desc": "메일 주소 — 문서에 적혀 있을 때만",
+                  "read": "메일 주소 — 문서에 적혀 있을 때만",
+                  "example": "hong@pusan.ac.kr",
+                  "max": 120
+                },
+                "topic": {
+                  "type": "string",
+                  "desc": "자문 내역 — 이 건에서 무엇을 자문(검토)하는지",
+                  "read": "자문 내역 — 이 건에서 무엇을 자문(검토)하는지",
+                  "example": "MVDC 차단기 절연 설계 검토",
+                  "max": 300
+                },
+                "report": {
+                  "type": "string",
+                  "desc": "대상 보고서 — 자문할 보고서·자료의 이름 그대로",
+                  "read": "대상 보고서 — 자문할 보고서·자료의 이름 그대로",
+                  "example": "MVDC 차단기 절연 설계 보고서",
+                  "max": 200
+                },
+                "fee": {
+                  "type": "number",
+                  "desc": "이 건의 자문료(원",
+                  "read": "이 건의 자문료(원",
+                  "example": 500000,
+                  "min": 0
+                }
+              }
             },
             "currency": {
               "type": "enum",
@@ -6175,6 +6241,301 @@ export const ACTIONS = {
       ],
       "then": [],
       "next": "결과({ ok, absent(처음부터 목록에 없었음), title })로 패널이 공문 이력에서 그 줄을 빼고(saveHist) 상태 줄에 지웠다고 적는다. 작성 취소면 상태 줄 끝에 함께 지웠는지 덧붙인다"
+    },
+    "gongmun.mail": {
+      "id": "gongmun.mail",
+      "domain": "gongmun",
+      "kind": "mail",
+      "title": "갈래 메일 보내기",
+      "hint": "자문 요청 메일",
+      "status": "live",
+      "confirm": true,
+      "effect": "write",
+      "log": "gongmun",
+      "summary": "{purpose} 메일 보내기 · {subject}",
+      "preset": {
+        "me": {
+          "from": "me",
+          "desc": "내 이름(기록에만 남는다 — 보내는 계정은 Outlook MCP 에 로그인한 사람)"
+        },
+        "today": {
+          "from": "today",
+          "desc": "오늘(YYYY-MM-DD) — writePlan 의 ctx.today(첨부 이름·본문 날짜 자리)"
+        },
+        "setup": {
+          "from": "storage:gongmunPreset",
+          "type": "object",
+          "desc": "공문 설정(보내는 데 쓰지 않는다 — 갈래 공통이라 붙을 뿐)"
+        }
+      },
+      "fields": {
+        "purpose": {
+          "type": "enum",
+          "required": true,
+          "label": "갈래",
+          "desc": "메일 틀이 있는 갈래(레시피의 목적 가운데 mail.yaml 이 있는 것 — src/gmmail.js MAIL_KINDS). 고정 첨부를 이 갈래의 틀에서 찾는다",
+          "read": "자문 요청 메일이면 consult",
+          "llm": true,
+          "ui": true,
+          "example": "consult",
+          "values": [
+            "consult"
+          ]
+        },
+        "to": {
+          "type": "tags",
+          "required": true,
+          "label": "받는 사람",
+          "desc": "받는 사람 메일 주소들(자문위원) — 칸에 적은 글을 쉼표·세미콜론·빈칸으로 나눈 것(src/gmmail.js addrsOf). 실행기가 메일 주소 꼴인지 다시 본다",
+          "read": "받는 사람의 메일 주소들 — 문서나 말에 적힌 그대로. 지어내지 않습니다",
+          "llm": true,
+          "ui": true
+        },
+        "cc": {
+          "type": "tags",
+          "label": "참조",
+          "desc": "참조 메일 주소들 — 레시피 mail.yaml 의 cc 에 칸에서 더한 것. 빈 목록이면 참조 없음",
+          "read": "참조로 넣을 메일 주소들. 말하지 않았으면 빈 목록",
+          "llm": true,
+          "ui": true
+        },
+        "subject": {
+          "type": "string",
+          "required": true,
+          "label": "제목",
+          "desc": "메일 제목 — 레시피의 제목 틀을 초안 값으로 채운 것(칸에서 고칠 수 있다)",
+          "read": "메일 제목",
+          "llm": true,
+          "ui": true,
+          "max": 300
+        },
+        "body": {
+          "type": "string",
+          "required": true,
+          "label": "본문",
+          "desc": "메일 본문 — 레시피의 본문 틀을 초안 값으로 채운 것(칸에서 고칠 수 있다). bodyType 이 html 이면 HTML 이다",
+          "read": "메일 본문",
+          "llm": true,
+          "ui": true,
+          "max": 20000
+        },
+        "bodyType": {
+          "type": "enum",
+          "label": "본문 형식",
+          "desc": "레시피 mail.yaml 의 body_type — text 일반 글 · html",
+          "read": "레시피의 본문 형식 그대로",
+          "llm": false,
+          "ui": true,
+          "default": "text",
+          "values": [
+            "text",
+            "html"
+          ]
+        },
+        "files": {
+          "type": "tags",
+          "label": "고정 첨부",
+          "desc": "붙일 고정 첨부의 이름들 — 레시피 mail.yaml 의 files(차례대로). 실행기가 이름으로 레시피의 경로를 찾고, 레시피에 없는 이름이면 보내지 않는다",
+          "read": "레시피의 고정 첨부 이름 그대로",
+          "llm": false,
+          "ui": true
+        },
+        "extras": {
+          "type": "tags",
+          "label": "올린 파일 첨부",
+          "desc": "패널에 올린 파일 가운데 메일에 붙일 것의 이름들(자문 파일 탭에서 '메일 첨부' 를 켠 파일 — ZIP 은 ZIP 그대로). 바이트는 기록에 넣지 않고 실행 때 ctx.extras 로 온다. 이름이 거기 없으면 보내지 않는다",
+          "read": "패널에 올린 파일의 이름 그대로. 말로는 채우지 않습니다",
+          "llm": false,
+          "ui": true
+        }
+      },
+      "checks": [],
+      "rules": [],
+      "llm": false,
+      "runner": "gongmun.mail",
+      "uses": [
+        {
+          "module": "src/gmmail.js",
+          "export": "sendOutlookMail"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "attachPaths"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "bridgeRoot"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "outlookSettings"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "addrsOf"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "consultMailAssignments"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "stashFiles"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "dropStash"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "attachProblems"
+        }
+      ],
+      "then": [],
+      "next": "발송이 성공하면 패널이 카드에 보낸 기록을 남기고 받는 사람 주소와 제목으로 회신 추적을 자동 등록한다. 메일 탭에서 위원별로 배정한 건의 자문의견서와 지급 서류를 확인한다."
+    },
+    "gongmun.maildraft": {
+      "id": "gongmun.maildraft",
+      "domain": "gongmun",
+      "kind": "maildraft",
+      "title": "메일 임시저장",
+      "hint": "자문 요청 메일을 Outlook 임시보관함에 저장",
+      "status": "live",
+      "confirm": true,
+      "effect": "write",
+      "log": "gongmun",
+      "summary": "{purpose} 메일 임시저장 · {subject}",
+      "preset": {
+        "me": {
+          "from": "me",
+          "desc": "내 이름(기록용)"
+        },
+        "today": {
+          "from": "today",
+          "desc": "오늘(YYYY-MM-DD) — writePlan 의 ctx.today(첨부 이름·본문 날짜 자리)"
+        },
+        "setup": {
+          "from": "storage:gongmunPreset",
+          "type": "object",
+          "desc": "공문 설정(선택 사항)"
+        }
+      },
+      "fields": {
+        "purpose": {
+          "type": "enum",
+          "required": true,
+          "label": "갈래",
+          "desc": "메일 틀이 있는 갈래(레시피의 목적 가운데 mail.yaml 이 있는 것 — src/gmmail.js MAIL_KINDS). 고정 첨부를 이 갈래의 틀에서 찾는다",
+          "read": "자문 요청 메일이면 consult",
+          "llm": true,
+          "ui": true,
+          "example": "consult",
+          "values": [
+            "consult"
+          ]
+        },
+        "to": {
+          "type": "tags",
+          "label": "받는 사람",
+          "desc": "받는 사람 메일 주소들. 임시저장 시 생략할 수 있다",
+          "read": "받는 사람의 메일 주소들. 정해지지 않았으면 빈 목록",
+          "llm": true,
+          "ui": true
+        },
+        "cc": {
+          "type": "tags",
+          "label": "참조",
+          "desc": "참조 메일 주소들 — 레시피 mail.yaml 의 cc 에 칸에서 더한 것. 빈 목록이면 참조 없음",
+          "read": "참조로 넣을 메일 주소들. 말하지 않았으면 빈 목록",
+          "llm": true,
+          "ui": true
+        },
+        "subject": {
+          "type": "string",
+          "required": true,
+          "label": "제목",
+          "desc": "메일 제목 — 레시피의 제목 틀을 초안 값으로 채운 것(칸에서 고칠 수 있다)",
+          "read": "메일 제목",
+          "llm": true,
+          "ui": true,
+          "max": 300
+        },
+        "body": {
+          "type": "string",
+          "required": true,
+          "label": "본문",
+          "desc": "메일 본문 — 레시피의 본문 틀을 초안 값으로 채운 것(칸에서 고칠 수 있다). bodyType 이 html 이면 HTML 이다",
+          "read": "메일 본문",
+          "llm": true,
+          "ui": true,
+          "max": 20000
+        },
+        "bodyType": {
+          "type": "enum",
+          "label": "본문 형식",
+          "desc": "레시피 mail.yaml 의 body_type — text 일반 글 · html",
+          "read": "레시피의 본문 형식 그대로",
+          "llm": false,
+          "ui": true,
+          "default": "text",
+          "values": [
+            "text",
+            "html"
+          ]
+        },
+        "files": {
+          "type": "tags",
+          "label": "고정 첨부",
+          "desc": "붙일 고정 첨부의 이름들 — 레시피 mail.yaml 의 files(차례대로). 실행기가 이름으로 레시피의 경로를 찾고, 레시피에 없는 이름이면 보내지 않는다",
+          "read": "레시피의 고정 첨부 이름 그대로",
+          "llm": false,
+          "ui": true
+        },
+        "extras": {
+          "type": "tags",
+          "label": "올린 파일 첨부",
+          "desc": "패널에 올린 파일 가운데 메일에 붙일 것의 이름들(자문 파일 탭에서 '메일 첨부' 를 켠 파일 — ZIP 은 ZIP 그대로). 바이트는 기록에 넣지 않고 실행 때 ctx.extras 로 온다. 이름이 거기 없으면 보내지 않는다",
+          "read": "패널에 올린 파일의 이름 그대로. 말로는 채우지 않습니다",
+          "llm": false,
+          "ui": true
+        }
+      },
+      "checks": [],
+      "rules": [],
+      "llm": false,
+      "runner": "gongmun.maildraft",
+      "uses": [
+        {
+          "module": "src/gmmail.js",
+          "export": "saveOutlookDraft"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "attachPaths"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "bridgeRoot"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "outlookSettings"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "stashFiles"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "dropStash"
+        },
+        {
+          "module": "src/gmmail.js",
+          "export": "attachProblems"
+        }
+      ],
+      "then": [],
+      "next": "임시저장 결과와 Outlook 초안 링크를 표시한다. 보낸 기록은 남기지 않는다"
     },
     "home.evidence": {
       "id": "home.evidence",

@@ -97,9 +97,29 @@ const sizeText = (n) => (n >= 1048576 ? `${Math.round(n / 1048576)}MB` : `${Math
 const NOT_ZIP = 'ZIP 형식이 아닙니다 — 깨졌거나 보안(DRM)·암호가 걸린 파일일 수 있습니다.';
 const BROKEN_CD = 'ZIP 중앙 목록이 깨졌습니다.';
 
+const utf8Strict = new TextDecoder('utf-8', { fatal: true });
+let eucKr;
+
+/**
+ * 항목 이름의 글자 — UTF-8 표시(일반 목적 비트 11)가 있거나 UTF-8 로 읽히면 UTF-8, 아니면 한글 Windows 의 압축 풀그림이 쓰는 CP949(EUC-KR)로 읽는다
+ * (탐색기의 "압축(ZIP) 폴더"·알집·반디집은 표시 없이 CP949 로 적는다 — UTF-8 로만 읽으면 한글 이름이 깨진다, 2026-12-14 자문 파일 탭).
+ * 오피스 문서(OPC)의 부분 이름은 ASCII·UTF-8 이라 그대로다. EUC-KR 을 모르는 환경이면 UTF-8 로(깨진 글자는 U+FFFD).
+ */
+function entryName(raw, flags) {
+  if (flags & 0x800) return utf8.decode(raw);
+  try {
+    return utf8Strict.decode(raw);
+  } catch { /* UTF-8 이 아니다 */ }
+  try {
+    return (eucKr ||= new TextDecoder('euc-kr')).decode(raw);
+  } catch {
+    return utf8.decode(raw);
+  }
+}
+
 /**
  * ZIP 의 중앙 목록 — 항목마다 이름·방식·크기·자리. 크기와 CRC 는 중앙 목록의 것을 믿는다(파일 머리는 데이터 설명자를 쓰면 0 이다).
- * 이름은 UTF-8 로 읽는다. ZIP64·여러 조각 묶음·항목이 너무 많은 것은 던진다.
+ * 이름은 UTF-8 로 읽고, UTF-8 이 아니면 CP949 로 읽는다(entryName). ZIP64·여러 조각 묶음·항목이 너무 많은 것은 던진다.
  */
 function listZip(bytes, dv, maxEntries) {
   const len = bytes.length;
@@ -130,7 +150,7 @@ function listZip(bytes, dv, maxEntries) {
     const usize = dv.getUint32(at + 24, true);
     const offset = dv.getUint32(at + 42, true);
     out.push({
-      name: utf8.decode(bytes.subarray(at + 46, at + 46 + nlen)).replace(/\\/g, '/').replace(/^\/+/, ''),
+      name: entryName(bytes.subarray(at + 46, at + 46 + nlen), dv.getUint16(at + 8, true)).replace(/\\/g, '/').replace(/^\/+/, ''),
       flags: dv.getUint16(at + 8, true),
       method: dv.getUint16(at + 10, true),
       crc: dv.getUint32(at + 16, true),
@@ -262,6 +282,24 @@ export async function unzipEntries(bytes, { want, maxBytes = INFLATE_MAX, maxEnt
   for (const e of zip.list) {
     if (e.name.endsWith('/') || out.has(e.name) || !pick(e.name)) continue;
     out.set(e.name, await zip.read(e));
+  }
+  return out;
+}
+
+/**
+ * ZIP 안의 파일 목록 — 풀지 않고 이름·풀린 크기만(폴더 항목은 빼고, 같은 이름은 처음 것만). 묶음을 올렸을 때 안의 파일을 보이는 데 쓴다(자문 파일 탭).
+ * 꺼낼 때는 여기서 받은 이름을 unzipEntries 의 want 에 그대로 준다.
+ * @param {Uint8Array|ArrayBuffer} bytes
+ * @returns {{name: string, size: number}[]} 묶음에 적힌 차례
+ */
+export function zipList(bytes, { maxEntries = ENTRIES_MAX } = {}) {
+  const b = asBytes(bytes);
+  const seen = new Set();
+  const out = [];
+  for (const e of listZip(b, new DataView(b.buffer, b.byteOffset, b.byteLength), maxEntries)) {
+    if (e.name.endsWith('/') || seen.has(e.name)) continue;
+    seen.add(e.name);
+    out.push({ name: e.name, size: e.usize });
   }
   return out;
 }

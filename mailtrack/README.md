@@ -37,7 +37,9 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
 
 | 파일 | 하는 일 |
 |---|---|
-| `index.js` | 조립. `createMailPanel(deps)` → `{ wire, show, hide, reload, state }`. 검사용 바꿔 끼우기 `deps.storage`·`deps.vaultBackend`·`deps.fetch`·`deps.merge`·`deps.now`(모두 생략 가능). sync 의 기록은 `logEvent('mail', …)` 로 |
+| `index.js` | 조립. `createMailPanel(deps)` → `{ wire, show, hide, reload, registerConsult, loadSettings, state }`. 검사용 바꿔 끼우기 `deps.storage`·`deps.vaultBackend`·`deps.fetch`·`deps.merge`·`deps.now`(모두 생략 가능). sync 의 기록은 `logEvent('mail', …)` 로 |
+| `consultreg.js` · `sync.js` | `registerConsult`로 보낸 편지함에서 확인한 자문 메일을 등록한다. `cancelPendingConsult`는 대기 중인 자동 등록만 취소한다. |
+| `consultview.js` · `consult.js` · `evidence.js` | 자문 메일의 위원별 서류 확인, 첨부 판독과 결과 검증. `saveConsultReview`로 장부에 결과를 저장한다. |
 | `panel.js` · `panel.css` | 화면(모든 id·class 는 `mt` 접두). 메일 본문 HTML 은 태그를 떼어 **글자로만**(`htmlToText` → textContent), 메일에서 온 글은 전부 escape. 내려받기는 `chrome.downloads`(없으면 `<a download>`) |
 | `sync.js` | `probe`·`listSent`·`register`·`refresh`·`remove`·`expect`·`link`·`unlink`·`review`(수락/거부)·`counted`(= review 의 옛 이름)·`close`·`bodies`·`files`·`fetchServerCopy`·`mergeFiles`·`settings`·`book`·`load` |
 | `model.js` | `normalizeBook`·`expectOf`·`newItem`·`statusOf`·`sinceOf`·`sourceOf`·`templateKind`·`normalizeSubject`·`domainOf`, `REVIEW_STATES`(pending·accepted·rejected) |
@@ -51,7 +53,8 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
 ## 메일 화면
 
 - **회신 추적**에서 진행 중·완료 건수, Outlook 연결 상태, 마지막 갱신 시간을 확인하고 **메일 등록**으로 보낸 메일을 고른다. 연결 도구 수와 갱신 상세 건수는 각 상태의 툴팁에 있다.
-- 상세의 첫 카드는 **보낸 메일**(보낸 아이콘, 오른쪽에 본문 보기) 머리 줄 · 제목 · 그 **첨부** · 회신 진행률 순서이고(첨부는 회신 현황 위 — 2026-10-17 사용자 지정), 그 다음 **수신처별 회신**, **받은 회신**(받은 아이콘)이다(2026-10-16 사용자 지정). 제목 아래 보낸 날·받는 사람·참조·Outlook에서 열기는 접혀 있고, 접힌 줄에 보낸 시각과 받는 사람·참조 수만 보인다. 수신처는 좁은 사이드패널에서도 주소와 버튼이 겹치지 않는 카드형 행으로 표시한다.
+- 상세의 첫 카드는 **보낸 메일**(보낸 아이콘, 오른쪽에 본문 보기) 머리 줄 · 제목 · 그 **첨부** · 회신 진행률 순서이고(첨부는 회신 현황 위 — 2026-10-17 사용자 지정), 그 다음 **수신처별 회신**, **받은 회신**(받은 아이콘)이다(2026-10-16 사용자 지정). 제목 아래 보낸 날·받는 사람·참조·Outlook에서 열기는 접혀 있고, 접힌 줄에 보낸 시각과 받는 사람·참조 수만 보인다.
+- 자문 메일은 **수신처별 회신 · 자문 서류**에서 위원별로 두 줄씩 표시한다. 첫 줄에는 수신처와 회신 상태, 둘째 줄에는 서류 수신 건수와 회신 처리 버튼이 있다. **자문 서류**를 펼치면 전체 주소와 항목별 수신 상태를 볼 수 있다. **완료로 표시**는 회신 상태만 바꾼다.
 - 첨부는 파일 아이콘·전체 이름·용량·내려받기로 구분한다. 회신 카드의 칩은 종류(회신·후보·자동 회신·배달 실패·대상 아님) 옆에 **확인 상태**(확인 필요 · 수락 · 거부)가 서고,
   저절로 센 것은 **집계됨**. 단추 **수락**(센다 — 받을 곳 완료)·**거부**(세지 않는다 — 받을 곳은 다시 기다림, 병합 칸에서는 잠긴 줄)는 지금 상태가 아닌 쪽만 보인다.
   머리의 요약과 목록의 메일 줄에 **확인 필요 n** 이 선다(닫은 메일은 빼고). 메일 보안이 붙잡아 둔 회신(아래 규칙 8)은 칩 **보안 인증 대기**가 더 붙는다 —
@@ -88,6 +91,24 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
 - `test_handler`·`mail_fetch_filter` 는 `/users/{me}/messages` = **모든 폴더**(보낸 편지함·임시보관함 포함)를 읽는다 → 임시보관·나를 서버와 어댑터 양쪽에서 거른다.
 - 인증이 풀리면 `{status:'auth_required', auth_url}`(목록 조회) 또는 "access token"·"토큰 획득 실패"·`no_authenticated_user`(상세·첨부) — `describe` 가 모두 `kind:'auth'` 로 모으고, `auth_url` 이 있으면 머리의 `열기` 가 로그인 창을 연다.
 - 서버는 `http://localhost:5001/mcp`(Streamable HTTP, CORS 없음) — manifest `host_permissions` 의 `http://localhost:5001/*` 로 부른다. MCP 주소(패널 설정 → 연결)는 localhost·127.0.0.1 만 받는다.
+
+## 자문 메일 자동 등록과 서류 확인
+
+공문 탭이 자문 메일 발송에 성공하면 `registerConsult`에 발송 직전 시각, 제목, 받는 사람 목록과 위원별 담당 문건을 전달한다. 발송 API가 보낸 메일 ID를 주지 않으므로 `pendingConsults`에 먼저 저장한다.
+보낸 편지함에서 발송 직전 5초부터 발송 성공 후 60초까지의 메일을 대상으로 제목과 실제 To 주소 집합을 대조한다. 한 건으로 좁혀지면 기존 등록 경로로 본문과 첨부를 받고 `item.consult.assignments`를 저장한다.
+보낸 편지함에 아직 없으면 1초 뒤 한 번 더 찾는다. 대기 중이면 새로고침이나 메일 탭을 열 때 다시 조회한다(자동 갱신을 끈 경우 새로고침만). 중복 후보는 **메일 등록**에서 직접 한 건을 선택한다. 등록 대기를 취소해도 보낸 메일은 유지된다.
+
+Outlook에서 직접 보낸 뒤 **메일 보내기 완료**를 누르면 `registerConsult`가 **메일 설정 → 보낸 메일 기간** 안의 최근 100건에서 제목과 받는 사람 전체가 일치하는 메일을 찾는다.
+한 건이 확인되면 실제 발송 시각과 메일 ID로 등록한다. 이미 등록된 메일은 그대로 두고, 등록 대기 중인 메일은 발송 당시의 배정을 사용한다.
+일치하는 메일이 없으면 1초 뒤 한 번 더 조회한다. 그래도 찾지 못하거나 여러 건이면 새 대기 요청을 만들지 않는다.
+
+자문은 외부 수신자도 주소별로 분리한다. 발신 주소가 일치하면서 대화나 원본 제목이 연결된 회신을 모은다. 한 사람이 여러 번 나눠 보낼 수 있으므로 **추적 끝내기** 전까지 갱신 대상이다.
+회신 상태와 서류 상태는 별도다. 목록은 제외하지 않은 위원의 회신과 서류가 모두 채워져야 완료로 표시한다. 서류 확인 시 자동 회신, 배달 실패, 보안 알림, 거부한 답, 미연결 후보, 인라인 그림과 발송 양식은 제외한다.
+발송 때 배정한 문건마다 의견서 한 부와 위원마다 신분증 사본·통장 사본·개인정보 이용 동의서·이력서를 확인한다. 배정 정보가 없을 때만 자문 네 건으로 가정한다.
+
+**Claude로 서류 확인**을 눌렀을 때만 위원별로 처리한다. DOCX·HWPX·TXT·PDF·사진 및 ZIP 안의 서류를 로컬에서 읽는다. 위원당 24개 문서와 두 단계 ZIP, 누적 해제 용량 48 MiB가 한도다.
+통합본은 문항 응답 수와 문건 제목을 확인한다. 지급 서류는 이름·번호 등 값 대신 기재 여부를 추린다. 원본 파일과 회신 본문은 모델에 전달하지 않는다. `consultReceipt`는 도구·세션 저장을 끈 CLI만 사용하고 입력·결과·오류 원문은 다리 로그에서 뺀다.
+근거 문서가 없거나 판독하지 못한 서류는 수신 완료로 처리하지 않는다. 항목별 상태와 근거 파일명은 `item.consult.review`에 남기며, 새 회신·거부 등으로 검사한 자료가 달라지면 이전 결과 표시를 중단한다.
 
 ## 받을 곳·회신·완료 규칙
 
@@ -155,6 +176,9 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
 |---|---|
 | `sidepanel.html` | `<link rel="stylesheet" href="mailtrack/panel.css" />`, 탭 단추 `#tabMail`(R&D 뒤), `<section id="mail" class="mail hidden">`(`.controls` 앞) |
 | `sidepanel.js` | `import { createMailPanel } from './mailtrack/index.js'`, `el.tabMail`, `isMail`·`isPanelTab`, `const mail = createMailPanel({...})`, `load()` 의 `mail.reload()`, `applyMode` 의 탭·제목·`mail.show/hide`, `mail.wire()`, 복원할 모드 목록의 `'mail'` |
+| `sidepanel.js` · `gongmunpanel.js` · `gmmailbox.js` · `src/gmmail.js` | 발송 성공 또는 **메일 보내기 완료** 시 `registerConsultMail`로 위원별 배정을 전달한다. 공문 탭은 장부에 직접 쓰지 않는다. |
+| `src/consultreceipt.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` | `sidepanel.js`가 `readConsultText`와 `askConsultReceipt`를 주입한다. 로컬 OCR과 Claude CLI 전용 판독 작업이다. |
+| `actions/spec/gongmun/mail.yaml` · `actions/spec.js` · `test/consultmailflow.test.mjs` · `test/gmmail.test.mjs` · `test/host.test.mjs` | 자문 메일 발송 후 자동 등록과 CLI 검사 명세·연결 테스트 |
 | `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음) |
 | `package.json` | `npm test` 에 `"mailtrack/test/*.test.mjs"` |
 | `README.md` | `## 메일 탭` · `## 구조` 의 한 줄 · `## 테스트` 의 한 줄 |

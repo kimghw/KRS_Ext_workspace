@@ -20,6 +20,7 @@ import { ORIGIN } from './config.js';
 import { RECIPE } from './gmrecipe.js';
 import { currentYear, fileLog, noteLogs, logLines, periodText, yearLabel, supportRefs, MAX_PROJECTS as RND_MAX_PROJECTS } from './rnd.js';
 import { orderBudgetOf, acctRowFor, soleOrderRow } from './eacct.js';
+import { isWritten, WRITTEN, WRITTEN_FEE } from './consultfee.js';
 
 /* ------------------------------------------------------------ 저장소 키 */
 
@@ -112,6 +113,9 @@ export const VAR_MARKS = [
   ['{이름:은}', '받침에 맞춰 은/는 — 이/가·을/를·과/와·으로/로도 된다'], ['{이름?}', '값이 비면 그 줄을 뺀다'],
   ['{차례}', '가·나·다… 를 차례로 — 빠진 줄은 건너뛰고 잇는다'],
   ['{세부차례}', '(1)·(2)… 를 차례로 — {차례} 줄마다 새로 세고, 빠진 줄은 건너뛴다'],
+  // 2026-12-14 자문 건 표("공문작성에서는 자문 내용을 테이블로 넣어줘") — 표의 칸과 표 줄.
+  ['{이름~}', '값이 비면 그 자리만 비운다(줄은 둔다 — 표의 칸)'],
+  ['| 머리 | 머리 |', '| 로 시작하는 줄은 표 — 이어진 줄이 한 표, 첫 줄은 머리(전자결재 본문에 표로 들어간다)'],
 ];
 
 /**
@@ -442,10 +446,12 @@ export function josa(word, mark) {
  *   {이름}      값. 값이 비면 [이름] 으로 남겨 눈에 띄게 하고 missing 에 적는다
  *   {이름:은}   값 + 받침에 맞는 조사
  *   {이름?}     값이 비면 그 줄을 뺀다(빠져도 되는 칸)
+ *   {이름~}     값이 비면 그 자리만 비운다 — 줄은 둔다(표의 칸·줄 끝에 덧붙이는 말, 2026-12-14 자문 건 표)
  *   {{#목록}}…{{/목록}}  목록의 항목마다 되풀이한다. 안에서는 항목의 이름이 먼저 보인다
  *   {차례}      가·나·다… 를 차례로 매긴다 — 빠진 줄을 건너뛰고 남은 줄끼리 잇는다
  *   {세부차례}  (1)·(2)… 를 차례로 매긴다 — {차례} 줄을 만날 때마다 새로 센다
  * 모르는 이름은 그대로 둔다 — 오타가 화면에 보이게. 값에 줄바꿈이 있으면 여러 줄이 된다({첨부}).
+ * | 로 시작하는 줄은 표의 한 행이다 — 글로는 그대로 두고, 전자결재 본문에 넣을 때 표가 된다(bodyHtml).
  * @returns {{text: string, missing: string[]}}
  */
 export function fillTemplate(tpl, vars = {}, lists = {}) {
@@ -453,20 +459,23 @@ export function fillTemplate(tpl, vars = {}, lists = {}) {
   const known = (scope, key) => Object.hasOwn(scope, key);
   const one = (line, scope) => {
     let drop = false;
-    const out = line.replace(/\{([^{}:?\s]+)(?::([^{}\s]+))?(\?)?\}/g, (whole, key, mark, optional) => {
+    let emptied = false;
+    const out = line.replace(/\{([^{}:?~\s]+)(?::([^{}\s]+))?([?~])?\}/g, (whole, key, mark, opt) => {
       if (!known(scope, key)) return whole;
       const raw = scope[key] == null ? '' : String(scope[key]);
       const v = raw.trim();
       if (!v) {
-        if (optional) drop = true;
+        if (opt === '~') { emptied = true; return ''; }
+        if (opt) drop = true;
         else missing.add(key);
-        return optional ? '' : `[${key}]`;
+        return opt ? '' : `[${key}]`;
       }
       if (mark) return josa(v, mark);
       // 한 줄을 혼자 차지한 값({첨부})은 제 들여쓰기가 꼴이다 — 앞 빈칸을 지킨다.
       return line.trim() === whole ? raw.replace(/\s+$/, '') : v;
     });
-    return drop ? null : out;
+    // {이름~} 가 비어 줄 끝에 남은 빈칸({자문료} {자문료산식~})은 지운다.
+    return drop ? null : emptied ? out.replace(/[ \t]+$/, '') : out;
   };
   const lines = (src, scope) => src.split('\n').map((l) => one(l, scope)).filter((l) => l != null);
   const expanded = String(tpl ?? '').replace(/\{\{#([^{}\s]+)\}\}\n?([\s\S]*?)\{\{\/\1\}\}\n?/g, (whole, name, inner) => {
@@ -544,6 +553,8 @@ const PART_LABEL = Object.fromEntries(KIND_ORDER.map((k) => [k, RECIPE.purposes[
  * @returns {{label: string, files: string[]}[]}
  */
 export function attachList(kind, parts = [], files = []) {
+  // 자문 품의의 참고 문서는 읽기용이다. 첨부는 자문 파일 탭에서 선택한 보고서와 의견서로 만든다.
+  if (kind === 'consult') return [];
   const names = PART_LABEL[kind] || PART_LABEL.purchase;
   const out = (KINDS[kind]?.needDocs || []).map((d) => ({ label: d.label, files: [] }));
   for (const file of files) {
@@ -627,7 +638,7 @@ export function guessParts(parts, files = [], docType = '') {
 /** 본문의 첨부 줄 — "    1. 교육 견적서 1부." … 마지막 줄 끝에 "  끝." */
 export function attachBlock(attach) {
   const list = (attach || []).filter((a) => String(a?.label || '').trim());
-  return list.map((a, i) => `    ${i + 1}. ${a.label} 1부.${i === list.length - 1 ? '  끝.' : ''}`).join('\n');
+  return list.map((a, i) => `    ${i + 1}. ${a.label} ${a.count || 1}부.${i === list.length - 1 ? '  끝.' : ''}`).join('\n');
 }
 
 /**
@@ -707,6 +718,201 @@ export function outsideAuto(draft = {}, { touched = [], hist = null } = {}) {
   return { draft: out, changed };
 }
 
+/* ------------------------------------------------------------ 자문 건 표 */
+
+/**
+ * 자문 건 한 줄의 칸(레시피 consult/purpose.yaml reads 의 cases item) — 화면(자문 내역 탭의 표)의 열 차례이기도 하다(2026-12-14 사용자 지정:
+ * "자문위원 정보를 넣으면 메일이랑 자문내역 공문작성이 추가 되어야지" · "테이블에는 자문 내역, 어떤 보고서 인지 넣어야지?"). 한 줄 = 자문위원 한 사람 × 보고서 하나.
+ */
+export const CASE_KEYS = ['name', 'org', 'title', 'email', 'topic', 'report', 'fee'];
+
+/** 자문 건 한 줄 — 글 칸은 앞뒤 빈칸을 떼고, 금액은 수(원)나 null. */
+export function caseOf(x = {}) {
+  const s = (v) => (v == null ? '' : String(v).trim());
+  return { name: s(x.name), org: s(x.org), title: s(x.title), email: s(x.email), topic: s(x.topic), report: s(x.report), fee: moneyOf(x.fee) };
+}
+/** 자문 건 표 — 객체가 아닌 줄은 뺀다(빈 줄은 둔다 — 화면에서 더하고 아직 적지 않은 줄). */
+export const casesOf = (list) => (Array.isArray(list) ? list : []).filter((x) => x && typeof x === 'object').map(caseOf);
+
+/** 자문 주제와 메일의 담당 문건 표에 공통으로 쓰는 제목. 배포용 파일명 앞의 '[자문1] 본문 - '과 확장자를 뗀다. */
+export const consultReportTitle = (report) => String(report ?? '').trim()
+  .replace(/^(?:\[\s*자문\s*\d+\s*\]\s*)?(?:본문\s*\d*\s*[-–—_:：]\s*)?/, '')
+  .replace(/\.(?:pdf|docx?|hwpx?|pptx?|xlsx?|txt|md)$/i, '').trim();
+
+/** 자문 파일의 건이나 자문위원별 표에서 주제를 뽑는다. 내역이 없는 건은 보고서 제목을 쓰고 같은 주제는 한 번만 적는다. */
+export function consultSubject(rows) {
+  const titles = new Set();
+  for (const { topic, report } of casesOf(rows)) {
+    const title = topic || consultReportTitle(report);
+    if (title) titles.add(title);
+  }
+  return [...titles].join('\n');
+}
+
+/** 한 건의 자문료 — 그 줄에 적은 금액, 없으면 건당 자문료. 둘 다 없으면 null. */
+export const caseFee = (row, unit) => moneyOf(row?.fee) ?? moneyOf(unit);
+
+const namedCases = (rows) => casesOf(rows).filter((r) => r.name);
+
+/** 한 사람이 맡은 문서가 여러 개여도 명단에는 한 번만 올린다. 동명이인은 소속·직위·메일로 구분한다. */
+function consultPeople(rows) {
+  const people = new Map();
+  for (const r of rows) {
+    const key = JSON.stringify([r.name, r.org, r.title, r.email.toLowerCase()]);
+    if (!people.has(key)) people.set(key, r);
+  }
+  return [...people.values()];
+}
+
+// 옛 초안에서 위원 탭에는 이름만, 자문 건에는 소속·직급도 남아 있을 수 있다.
+// 양쪽 모두 한 사람으로 특정할 수 있을 때만 비어 있는 칸을 보완한다.
+function consultRosterPeople(rows, experts) {
+  const assigned = consultPeople(rows);
+  if (!experts) return assigned;
+  const people = consultPeople(namedCases(experts));
+  const compatible = (a, b) => a.name === b.name
+    && (!a.org || !b.org || a.org === b.org)
+    && (!a.title || !b.title || a.title === b.title)
+    && (!a.email || !b.email || a.email.toLowerCase() === b.email.toLowerCase());
+  return people.map((p) => {
+    if (p.org && p.title) return p;
+    const matches = assigned.filter((a) => compatible(p, a));
+    if (matches.length !== 1 || people.some((other) => other !== p && compatible(other, matches[0]))) return p;
+    return { ...p, org: p.org || matches[0].org, title: p.title || matches[0].title };
+  });
+}
+
+function consultNames(people) {
+  return people.map((p) => {
+    const same = people.some((x) => x !== p && x.name === p.name);
+    return same && p.org ? `${p.name}(${p.org})` : p.name;
+  }).join(' · ');
+}
+
+// 명단과 같은 순서로 두고, 한 사람의 정보가 비어도 다음 사람의 소속이 앞으로 당겨지지 않게 한다.
+function consultAffiliations(people) {
+  if (!people.some((p) => p.org || p.title)) return '';
+  return people.map((p) => [p.org, p.title].filter(Boolean).join(' ') || '-').join(' · ');
+}
+
+/** 자문 개요용 명단. 성명만 쓰는 메일·사유의 {자문위원}은 그대로 둔다. */
+function consultRoster(expert, affiliation, people = []) {
+  // 기관명 안에도 ' · '가 들어간다. 명단과 요약을 다시 짝짓기보다 같은 사람의 원본 줄을 먼저 쓴다.
+  const text = String(expert ?? '').trim();
+  const sameOrder = text === consultNames(people);
+  const names = sameOrder ? people.map((p) => p.name) : text.split(/\s*·\s*/);
+  const details = String(affiliation ?? '').trim().split(/\s+·\s+/);
+  return names.map((name, i) => {
+    const matches = sameOrder ? [] : people.filter((p) => p.name === name || (p.org && name === `${p.name}(${p.org})`));
+    const person = sameOrder ? people[i] : matches.length === 1 ? matches[0] : null;
+    const role = person && [person.org, person.title].filter(Boolean).join(' ');
+    if (role) return `${person.name}(${role})`;
+    // 표가 없는 이전 초안은 이름과 소속의 개수가 맞을 때만 차례대로 표시한다.
+    const detail = names.length === details.length ? details[i] : '';
+    if (!detail || detail === '-' || !name) return name;
+    // 동명이인을 구분하려고 이미 붙인 소속은 직책과 같은 괄호에 넣는다.
+    const org = name.match(/\(([^()]+)\)$/)?.[1];
+    const bare = org && (detail === org || detail.startsWith(org + ' ')) ? name.slice(0, -org.length - 2) : name;
+    return `${bare}(${detail})`;
+  }).filter(Boolean).join(' · ');
+}
+
+/** 이전 양식·직접 편집한 공문의 개요에서 현재 성명만 나열한 줄만 보완한다. 표와 다른 문구는 그대로 둔다. */
+export function refreshConsultOverview(body, vars) {
+  const names = vars.자문위원;
+  const roster = vars.자문위원명단;
+  if (!names || !roster || names === roster) return body;
+  return body.replace(/^([ \t]*(?:\(?\d+[.)][ \t]*)?자문위원[ \t]*[:：][ \t]*)([^\r\n]*?)([ \t]*)$/m,
+    (line, prefix, value, spaces) => value === names ? prefix + roster + spaces : line);
+}
+
+/**
+ * 전체 예산 — 성명이 있는 건마다의 자문료(caseFee)의 합(2026-12-14 사용자 지정: "자문 금액은 건별 얼마,, 전체 예산 얼마.. 이렇게 계산하도록 해줘").
+ * 건이 없거나 한 건이라도 금액을 모르면 null.
+ */
+export function consultTotal(draft = {}) {
+  const rows = namedCases(draft.cases);
+  if (!rows.length) return null;
+  const fees = rows.map((r) => caseFee(r, draft.unit));
+  return fees.every((f) => f != null) ? sum(fees) : null;
+}
+
+/** '기관 직위' 한 조각을 소속·직위로 — 빈칸이 있으면 마지막 낱말이 직위(HD한국조선해양 팀장 → HD한국조선해양 · 팀장). */
+const splitAffiliation = (s) => {
+  const t = String(s ?? '').trim();
+  const i = t.lastIndexOf(' ');
+  return i > 0 ? { org: t.slice(0, i).trim(), title: t.slice(i + 1).trim() } : { org: t, title: '' };
+};
+
+/**
+ * 자문 건 표에서 세는 칸(2026-12-14) — 사용자가 고친 칸(touched)은 둔다. 표에 성명이 있는 건이 없으면 자문위원·소속직위는 그대로 둔다.
+ *   초안에 표(cases 키)가 아예 없는데 자문위원 글이 있으면(표가 생기기 전의 초안 — 자문위원 · 로 나열) 그 이름·소속직위로 표를 한 번 짓는다.
+ *   표가 있으면(빈 표여도) 표는 건드리지 않는다 — 표를 짓는 것은 자문위원·자문 파일 탭이다.
+ *   자문위원(expert)·소속직위(affiliation): 표의 차례대로 같은 사람은 한 번, ' · ' 로. 소속직위는 '소속 직위'(둘 다 비면 '-').
+ *   자문 주제(subject): 비었거나 자동으로 채운 주제만 자문 파일의 건(없으면 표)을 따라간다. 자문위원 배정 전에도 제목을 쓸 수 있다.
+ *   건당 자문료(unit): 서면은 기본 20만원. 문서에서 읽은 동일 단가만 추정하고 위원의 등급 금액은 공통 단가로 복사하지 않는다.
+ *   전체 예산(fee): 건별 자문료의 합(consultTotal). 편집 중 배정이 사라지면 이전 합계도 지운다.
+ * @returns {{draft: object, changed: string[]}}
+ */
+export function consultAuto(draft = {}, { touched = [], works, experts, autoSubject = false } = {}) {
+  const out = { ...draft };
+  const changed = [];
+  const put = (key, value) => {
+    if (touched.includes(key) || sameValue(out[key], value)) return;
+    out[key] = value;
+    changed.push(key);
+  };
+  if (!('cases' in out) && String(out.expert ?? '').trim()) {
+    const affs = String(out.affiliation ?? '').split(/\s*·\s*/);
+    out.cases = String(out.expert).split(/\s*·\s*/).map((n) => n.trim()).filter(Boolean)
+      .map((name, i) => caseOf({ name, ...splitAffiliation(affs[i] === '-' ? '' : affs[i]) }));
+    changed.push('cases');
+  }
+  if (autoSubject || blank(out.subject)) put('subject', consultSubject(works ?? out.cases));
+  const rows = namedCases(out.cases);
+  const people = consultRosterPeople(rows, experts);
+  if (people.length || experts) {
+    put('expert', consultNames(people));
+    put('affiliation', consultAffiliations(people));
+  }
+  if (!works && !isWritten(out) && moneyOf(out.unit) == null && rows.length) {
+    const fees = rows.map((r) => r.fee);
+    if (fees[0] != null && new Set(fees).size === 1) put('unit', fees[0]);
+  }
+  // 서면 자문은 건당 20만원(2026-12-14 사용자 지정: "다만 서면은 건당 20이야" — src/consultfee.js) — 건당 자문료가 비어 있을 때의 처음 값이다(문서의 금액·사람이 적은 금액이 먼저).
+  if (isWritten(out) && moneyOf(out.unit) == null) put('unit', WRITTEN_FEE);
+  const total = consultTotal(out);
+  if (total != null || works) put('fee', total ?? (works?.length && !rows.length ? 0 : null));
+  return { draft: out, changed };
+}
+
+/** 직접 입력한 예산은 초안에 남기되 공문·결재선·기록에는 산출 가능한 건별 합계를 쓴다. */
+function consultDocument(draft, experts) {
+  const cases = namedCases(draft.cases);
+  const people = consultRosterPeople(cases, experts?.length ? experts : undefined);
+  const names = consultNames(people);
+  const expert = draft.expert || names;
+  const affiliation = draft.affiliation || (expert === names ? consultAffiliations(people) : '');
+  // 명단을 그릴 원본 줄에는 메일 주소 등도 있다. 행위 기록의 초안에 별도 필드로 남기지 않는다.
+  return { people, draft: { ...draft, cases, expert, affiliation, fee: consultTotal(draft) ?? draft.fee } };
+}
+
+/**
+ * 기록에 넣을 초안 — 목록 칸(레시피 reads 의 list)에서 꼭 있어야 할 키(required)가 빈 줄을 뺀다. 화면에서 더하고 아직 적지 않은 줄(자문 건 표)을
+ * 관문(실행 모드)이 '잃는 보정' 으로 보고 공문 쓰기를 막지 않게.
+ */
+export function draftForRecord(kind, draft = {}) {
+  const out = kind === 'consult' ? consultDocument(draft).draft : { ...draft };
+  // 부수는 본문용이다. 기록에는 명세에 있는 문서 이름과 원본 파일명만 남긴다.
+  if (kind === 'consult' && out.attach) out.attach = out.attach.map(({ label, files }) => ({ label, files }));
+  for (const r of RECIPE.purposes[kind]?.reads || []) {
+    if (r.type !== 'list' || !Array.isArray(out[r.key])) continue;
+    const need = (r.item || []).filter((x) => x.required).map((x) => x.key);
+    out[r.key] = out[r.key].filter((row) => need.every((k) => !blank(row?.[k])));
+  }
+  return out;
+}
+
 /**
  * 갈래마다 칸끼리 정하는 것 — 레시피에서 from: auto 이거나, 비어 왔을 때 채우는 법을 주석에 적은 칸.
  * 구매는 품목 표·견적일(reads)을 옮기고, 합계가 비면 공급가액+부가세·품목 금액의 합으로, 품목 요지가 비면 첫 품목으로 채운다.
@@ -728,6 +934,17 @@ const FILL = {
     if (d.fee == null && Number.isFinite(r.supply) && Number.isFinite(r.vat)) d.fee = r.supply + r.vat;
     if (d.fee == null) notes.push('교육비를 읽지 못했습니다 — 직접 적어 주세요');
     d.mode = eduModeOf({ ...d, mode: '' });
+  },
+  // 자문 — 자문 건 표(reads 의 cases)를 옮기고 자문위원·소속직위·자문 주제·전체 예산을 표에서 센다(consultAuto).
+  consult(d, r, notes) {
+    // 문서가 장소에만 '서면'을 적었다면 방식 칸의 기본값(대면)으로 덮지 않는다.
+    if (blank(r.method) && d.place.trim() === WRITTEN) d.method = WRITTEN;
+    d.cases = casesOf(r.cases);
+    const doc = moneyOf(d.fee);
+    Object.assign(d, consultAuto(d).draft);
+    if (!d.cases.length) notes.push('자문 건(자문위원·보고서)을 읽지 못했습니다 — 자문위원 탭·자문 파일 탭에서 더해 주세요');
+    else if (moneyOf(d.fee) == null) notes.push('자문료를 읽지 못했습니다 — 자문 내역 탭에 건당 자문료를 적으면 전체 예산을 셉니다');
+    else if (doc != null && doc !== moneyOf(d.fee)) notes.push(`문서의 총액 ${won(doc)} 과 건별 합계 ${won(d.fee)} 가 다릅니다 — 자문 내역 탭에서 확인해 주세요`);
   },
   // 외부강의등 신고서 — 담당자 연락처는 숫자만(양식이 ^\d+$ 로 검사한다), 총 시간은 시작·종료 시간으로 센다.
   outside(d, r, notes) {
@@ -923,6 +1140,7 @@ export function orderFromPurchase(purchaseDraft, { me = '', doc = null } = {}) {
 
 /** 초안의 합계(원) — 레시피 purpose.yaml 의 amount_field 칸. 구매는 total, 교육은 fee, 출장은 cost(예상경비), 외부활동은 없다. */
 export const amountOf = (kind, draft) => {
+  if (kind === 'consult') return consultTotal(draft) ?? draft?.fee;
   const key = RECIPE.purposes[kind]?.amount_field;
   return key ? draft?.[key] : null;
 };
@@ -1139,7 +1357,7 @@ export function delegationOf(kind, draft = {}, { rank = '' } = {}) {
   let basis = '';
   let unknown = false;
   if (rule.basis === 'amount') {
-    const amount = moneyOf(draft?.[p.amount_field]);
+    const amount = moneyOf(amountOf(kind, draft));
     unknown = amount == null;
     auto = (unknown ? rule.steps[0] : rule.steps.find((s) => s.max == null || amount <= s.max)).approver;
     basis = unknown ? '금액 모름' : won(amount);
@@ -1264,7 +1482,18 @@ const span = (from, to) => {
   return `${dotDate(from)} ~ ${dotDate(to)} (${days}일)`;
 };
 
-/** 틀 자리의 꼴 — 레시피 body_spec.yaml 의 show. period·qty 는 두 칸([시작, 끝]·[수량, 단위])을 받는다. */
+/** 여러 줄 칸(한 줄에 하나 — 자문 주제 여러 건, 2026-12-14)의 줄들 — 빈 줄은 뺀다. */
+const linesOf = (v) => String(v ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+// 서면으로 바꾼 뒤에도 장소 칸에 예전 회의실이 남을 수 있다. 반대로 대면·온라인으로 바꾸면 이전의 '서면'은 장소로 쓰지 않는다.
+function consultPlace(method, place) {
+  const where = String(place ?? '').trim();
+  const mode = String(method ?? '').trim();
+  if (mode === WRITTEN || where === WRITTEN) return mode || where;
+  return where || mode;
+}
+
+/** 틀 자리의 꼴 — 레시피 body_spec.yaml 의 show. period·qty 는 두 칸([시작, 끝]·[수량, 단위])을 받는다. join·first·numbered 는 여러 줄 칸을 한 줄에 ` · ` 로 · '첫 줄 외 n건' · 줄마다 번호(혼자 한 줄을 차지하는 자리). */
 const SHOW = {
   text: (v) => (v == null ? '' : String(v)),
   won: (v) => won(moneyOf(v)),
@@ -1277,24 +1506,48 @@ const SHOW = {
     const [h, m] = [moneyOf(hours), moneyOf(mins)];
     return [h ? `${h}시간` : '', m ? `${m}분` : ''].filter(Boolean).join(' ') || (h === 0 && m == null ? '0시간' : '');
   },
+  join: (v) => linesOf(v).join(' · '),
+  consultType: (method, place) => consultPlace(method, place) === WRITTEN ? '서면 자문' : '자문',
+  consultPlace,
+  consultRoster,
+  first: (v) => { const l = linesOf(v); return l.length > 1 ? `${l[0]} 외 ${l.length - 1}건` : (l[0] || ''); },
+  // 자리가 한 줄을 혼자 차지할 때 쓴다(fillTemplate 이 그 값의 앞 빈칸을 지킨다) — 한 건이면 번호 없이, 여러 건이면 1) 2) … 줄마다. 들여쓰기는 세 칸.
+  numbered: (v) => { const l = linesOf(v); return l.length > 1 ? l.map((x, i) => `   ${i + 1}) ${x}`).join('\n') : (l[0] ? `   ${l[0]}` : ''); },
+  // 건당 금액 × 건수 — [건당 금액, 목록]. 목록의 줄마다 금액(fee)이 비었거나 건당 금액과 같을 때만 '(건당 500,000원 × 8건)', 아니면 빈 글(건마다 다르면 합계만 —
+  // 2026-12-14 자문 "자문 금액은 건별 얼마,, 전체 예산 얼마.. 이렇게 계산하도록 해줘"). 합계 뒤에 붙이는 자리라 {자문료} {자문료산식~} 처럼 쓴다(비면 줄 끝 빈칸도 지운다).
+  rate: (unit, rows) => {
+    const u = moneyOf(unit);
+    const list = Array.isArray(rows) ? rows : [];
+    if (u == null || !list.length || !list.every((r) => moneyOf(r?.fee) == null || moneyOf(r.fee) === u)) return '';
+    return `(건당 ${won(u)} × ${list.length}건)`;
+  },
 };
 
-/** 틀 자리 하나의 값 — row 는 초안(목록 자리면 그 줄)이다. 비었고 or: me 이면 내 이름. */
-const slotValue = (slot, row, me) => {
-  const out = SHOW[slot.show || 'text'](...[].concat(slot.from).map((k) => row?.[k]));
-  return !String(out).trim() && slot.or === 'me' ? me : out;
+/**
+ * 틀 자리 하나의 값 — row 는 초안(목록 자리면 그 줄)이다. 비었고 or 가 me 면 내 이름, 칸 이름이면 그 칸의 값(자리의 꼴로 — 한 칸 꼴일 때).
+ * 목록 자리의 or 는 그 줄의 키가 먼저고, 줄에 없으면 초안(parent)의 칸이다(자문 건의 금액 — 비면 건당 금액).
+ */
+const slotValue = (slot, row, me, parent = null) => {
+  const from = [].concat(slot.from);
+  const args = from.map((k) => row?.[k]);
+  if (slot.show === 'consultRoster') args.push(row.people);
+  const out = SHOW[slot.show || 'text'](...args);
+  if (String(out).trim() || !slot.or) return out;
+  if (slot.or === 'me') return me;
+  const v = blank(row?.[slot.or]) && parent ? parent[slot.or] : row?.[slot.or];
+  return from.length === 1 ? SHOW[slot.show || 'text'](v) : SHOW.text(v);
 };
 
 /** 틀의 목록({{#이름}} … {{/이름}})마다 줄의 값 — 레시피 body_spec.yaml 의 lists. */
 const listsFor = (kind, draft = {}, me = '') => Object.fromEntries(Object.entries((RECIPE.purposes[kind] || RECIPE.purposes.purchase).lists)
   .map(([name, l]) => [name, (Array.isArray(draft?.[l.from]) ? draft[l.from] : [])
-    .map((row) => Object.fromEntries(Object.entries(l.vars).map(([n, slot]) => [n, slotValue(slot, row, me)])))]));
+    .map((row) => Object.fromEntries(Object.entries(l.vars).map(([n, slot]) => [n, slotValue(slot, row, me, draft)])))]));
 
 /**
  * 틀에 넣을 값. 공통 자리(부서·과제·계정·첨부 — 레시피 registries/vars.yaml)는 여기서 채우고, 갈래의 자리는 레시피 body_spec.yaml 의 vars
  * (어느 칸을 어떤 꼴로)대로 채운다.
  */
-export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '' } = {}) {
+export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult } = {}) {
   const p = normalizePreset(preset);
   const name = project?.name || '';
   const vars = {
@@ -1306,8 +1559,13 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
     첨부: attachBlock(draft.attach?.length ? draft.attach : attachList(kind)),
   };
   // 교육 구분(제목)은 칸이 비었거나 예전 초안이어도 교육장소·교육기관으로 정한다(eduModeOf — 고른 것이 먼저).
-  const d = kind === 'edu' ? { ...draft, mode: eduModeOf(draft) } : draft;
+  let d = kind === 'edu' ? { ...draft, mode: eduModeOf(draft) } : draft;
+  if (kind === 'consult') {
+    const doc = consultDocument(draft, consult?.experts);
+    d = { ...doc.draft, people: doc.people };
+  }
   for (const [name, slot] of Object.entries((RECIPE.purposes[kind] || RECIPE.purposes.purchase).vars)) vars[name] = slotValue(slot, d, me);
+  if (kind === 'consult' && !d.cases.length) vars.자문건수 = '0';
   return vars;
 }
 
@@ -1317,9 +1575,11 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
  */
 export function compose(kind, draft, ctx = {}, tpl = templateOf(kind, null)) {
   const vars = varsFor(kind, draft, ctx);
-  const lists = listsFor(kind, draft, ctx.me);
+  const lists = listsFor(kind, kind === 'consult' ? { ...draft, cases: namedCases(draft?.cases) } : draft, ctx.me);
   const title = fillTemplate(tpl.title, vars, lists);
-  const body = fillTemplate(tpl.body, vars, lists);
+  const template = kind === 'consult' && !vars.첨부 ? tpl.body.replace(/^※ 첨 *부\s*\n\{첨부\}$/m, '끝.') : tpl.body;
+  const body = fillTemplate(template, vars, lists);
+  if (kind === 'consult') body.text = refreshConsultOverview(body.text, vars);
   return { title: title.text.trim(), body: body.text, form: tpl.form, missing: [...new Set([...title.missing, ...body.missing])] };
 }
 
@@ -1419,14 +1679,109 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
  * '아 래' 줄은 가운데에 둔다(원본 body.py 의 _CENTER_JS 와 같은 판정). 꼴은 ApprovalInPrinciple fieldfill.py 의 _plain_richtext_html 과 같다 —
  * <control>_SetHTMLBody 로 넣어 임시저장 뒤에도 그대로 남은 꼴이다(references/realeanet_dext5.md).
  */
-export function bodyHtml(body) {
+export function bodyHtml(body, cases) {
   const center = /(^|[\s\-─–—])아\s*래([\s\-─–—]|$)/;
-  return String(body ?? '').split('\n').map((line) => {
+  const out = [];
+  let rows = [];
+  const flush = () => {
+    if (rows.length) out.push(tableHtml(rows, cases));
+    rows = [];
+  };
+  for (const line of String(body ?? '').split('\n')) {
+    // 표의 행(| 로 시작하는 줄 — 2026-12-14 자문 건 표, 사용자 지정: "공문작성에서는 자문 내용을 테이블로 넣어줘") — 이어진 줄을 모아 표 하나로.
+    if (isTableLine(line)) { rows.push(cellsOf(line)); continue; }
+    flush();
     const lead = line.match(/^ */)[0].length;
-    if (!line.trim()) return '<div><br></div>';
+    if (!line.trim()) { out.push('<div><br></div>'); continue; }
     const inner = `${'&nbsp;'.repeat(lead)}${esc(line.slice(lead))}`;
-    return center.test(line) ? `<div style="text-align:center;">${inner}</div>` : `<div>${inner}</div>`;
-  }).join('');
+    out.push(center.test(line) ? `<div style="text-align:center;">${inner}</div>` : `<div>${inner}</div>`);
+  }
+  flush();
+  return out.join('');
+}
+
+/** 본문의 표 행 — 앞 빈칸을 뗀 줄이 | 로 시작한다. */
+export const isTableLine = (line) => /^\s*\|/.test(String(line ?? ''));
+/** 표 행의 칸들 — 양 끝의 | 를 떼고 | 로 나눈다. 칸의 앞뒤 빈칸은 뗀다. */
+export const cellsOf = (line) => String(line ?? '').trim().replace(/^\|/, '').replace(/\|\s*$/, '').split('|').map((c) => c.trim());
+
+const CONSULT_HEADER = '연번|자문위원|소속|직위|대상 보고서|자문료';
+const OLD_CONSULT_HEADER = '연번|자문위원|소속|직위|자문 내역|대상 보고서|자문료';
+
+/**
+ * 자문 내용 표만 사람별로 묶는다. 본문에서 고칠 수 있는 건별 원문은 그대로 두고, 처음 나온 사람 순서와 각 사람의 보고서 순서를 지킨다.
+ * 동명이인을 가리기 위해 원래 연번의 자문위원이 맞으면 메일도 비교한다. 메일은 표에 쓰지 않는다.
+ */
+function consultGroups(rows, cases) {
+  const header = rows[0]?.join('|');
+  if (header !== CONSULT_HEADER && header !== OLD_CONSULT_HEADER) return null;
+  if (rows.some((row) => row.length !== rows[0].length)) return null;
+  const items = rows.slice(1);
+  const total = items.at(-1)?.[0] === '합계' ? items.pop() : null;
+  const people = new Map();
+  for (const [i, row] of items.entries()) {
+    const [no, name, org, title] = row;
+    // 직접 고친 연번이나 작성 중인 불완전한 표는 원문대로 보인다.
+    if (no !== String(i + 1) || !name || name === '[성명]') return null;
+    const source = cases?.[i];
+    const email = source?.name === name ? String(source.email || '').trim().toLowerCase() : '';
+    const key = JSON.stringify([name, org, title, email]);
+    if (!people.has(key)) people.set(key, []);
+    people.get(key).push(row);
+  }
+  return { people, total };
+}
+
+/** 좁은 패널에서도 짧은 인적 사항과 금액은 한 줄에, 보고서 제목은 낱말 단위로 보인다. */
+function consultWrap(column, text) {
+  if (column === '대상 보고서' || column === '자문 내역') return 'word-break:keep-all;overflow-wrap:anywhere;';
+  if (column === '소속') return 'text-wrap:balance;';
+  if (column === '자문료' ? /^[\d,]+원$/.test(text) : text.length <= 4) return 'white-space:nowrap;';
+  return '';
+}
+
+/**
+ * 표 하나의 HTML — 첫 행은 머리(회색 바탕·굵게), 칸 수가 모자란 행은 빈 칸으로 채운다. 전자결재 편집기(DEXT5)가 그대로 받는 꼴(테두리·여백을 칸마다 style 로)이고,
+ * 패널의 공문작성 탭 표 미리보기도 이것을 쓴다. 금액·연번처럼 숫자만 든 칸은 가운데·오른쪽에 맞춘다.
+ * @param {string[][]} rows
+ * @param {object[]} [cases] 초안의 자문 건
+ */
+export function tableHtml(rows, cases) {
+  // 예전 초안의 자문 내역 열이 통째로 비었을 때만 출력에서 뺀다. 직접 적은 내용과 원본은 보존한다.
+  if (rows[0]?.join('|') === OLD_CONSULT_HEADER && rows.slice(1).every((row) => row.length === 7 && !row[4])) {
+    rows = rows.map((row) => row.filter((_, i) => i !== 4));
+  }
+  const n = Math.max(...rows.map((r) => r.length));
+  const consult = consultGroups(rows, cases);
+  // 자문위원의 첫 줄에서 앞 네 칸을 합치고, 이어지는 줄(span = 0)은 건별 내역부터 쓴다.
+  const tr = (row, head = false, span = 1) => {
+    const tag = head ? 'th' : 'td';
+    const bg = head ? 'background-color:#f2f2f2;font-weight:bold;' : '';
+    const cells = Array.from({ length: n }, (_, i) => {
+      const who = consult && i < 4;
+      if (who && span === 0) return '';
+      const t = String(row[i] ?? '');
+      const align = head || who || /^\d{1,3}$/.test(t) ? 'center' : /^[\d,]+원?$/.test(t) ? 'right' : 'left';
+      const merge = who && span > 1 ? ` rowspan="${span}"` : '';
+      const wrap = consult ? consultWrap(rows[0][i], t) : '';
+      return `<${tag}${merge} style="border:1px solid #000000;padding:3px ${consult ? 4 : 6}px;text-align:${align};vertical-align:middle;${bg}${wrap}">${t ? esc(t) : '&nbsp;'}</${tag}>`;
+    });
+    return `<tr>${cells.join('')}</tr>`;
+  };
+  let html = '';
+  if (consult) {
+    html = tr(rows[0], true);
+    let no = 0;
+    for (const [first, ...rest] of consult.people.values()) {
+      html += tr([String(++no), ...first.slice(1)], false, 1 + rest.length);
+      for (const row of rest) html += tr(row, false, 0);
+    }
+    if (consult.total) html += tr(consult.total);
+  } else {
+    html = rows.map((r, i) => tr(r, i === 0)).join('');
+  }
+  return '<table style="border-collapse:collapse;width:100%;font-size:inherit;" border="1" cellspacing="0" cellpadding="0">'
+    + `<tbody>${html}</tbody></table>`;
 }
 
 /**
@@ -1516,7 +1871,7 @@ export function writePlan(kind, { title = '', body = '', draft = {}, form = DEFA
     // 표(구매요청서의 구매 물품·예산 내역) — 표가 없는 폼은 빈 목록.
     rows: rowsPlan(fm, draft),
     values: {
-      title: eclassText(title).replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX), body: text, html: bodyHtml(text),
+      title: eclassText(title).replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX), body: text, html: bodyHtml(text, draft?.cases),
       recipient: '', reference: '', degree: degreeOf(project),
       // 과제 찾기 — Job Id(R&D 탭에서 고른 것)가 있으면 그것, 없으면 과제번호(RND-… 꼴일 때만 번호로 찾는다). 못 찾으면 책임자·과제명 유사도로 고른다(src/jobid.js).
       job: { name: project?.name || '', code: project?.job || project?.code || '', lead: project?.lead || '' },

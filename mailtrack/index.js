@@ -3,7 +3,7 @@
 // 그 sync 를 화면(panel.js)에 넣는다. 화면은 sync·장부·금고·MCP 를 import 하지 않으므로 무엇을 쓸지는 여기서만 정한다.
 //
 // 2026-10-15 사용자 지정: "별도 폴더에 작성합니다 … 지금 프로젝트와 가능한 분리해서 작성해 주시기 바랍니다". 그래서 바깥(sidepanel.js)과 닿는 곳은
-// createMailPanel 하나이고, 돌려주는 것도 다른 패널과 같은 { wire, show, hide, reload } 다(rndpanel.js 꼴).
+// createMailPanel 하나다. 공문 탭에서 보낸 자문 메일은 registerConsult 로 전달받는다.
 //
 // 만들기만 해서는 아무것도 부르지 않는다 — 장부는 처음 읽을 때 chrome.storage 를, 금고는 처음 쓸 때 IndexedDB 를, 어댑터는 처음 부를 때 fetch 를 본다.
 // test/wiring.test.mjs 가 jsdom(indexedDB·네트워크 없음)에서 sidepanel.js 를 통째로 import 하므로 import·생성·wire() 시점에는 그것들을 건드리면 안 된다.
@@ -28,7 +28,9 @@ import { createOutlook } from './mcp/outlook.js';
  * @param {typeof fetch} [deps.fetch] MCP 를 부를 fetch(기본 전역 fetch — rerp/mcp.js 가 부를 때 본다)
  * @param {object} [deps.merge] ooxml/merge.js 모듈(기본은 처음 병합할 때 import)
  * @param {() => number} [deps.now] 시각 — sync 와 화면이 같이 쓴다
- * @returns {{ wire: () => void, show: () => Promise<void>, hide: () => void, reload: () => Promise<any>, loadSettings: () => Promise<void>, state: () => object }}
+ * @param {Function} [deps.askConsultReceipt] 자문 회신 단서 → Claude CLI의 검증된 서류 판정
+ * @param {Function} [deps.readConsultText] 이 PC에서 PDF·이미지 글자 읽기
+ * @returns {{ wire: () => void, show: () => Promise<void>, hide: () => void, reload: () => Promise<any>, loadSettings: () => Promise<void>, registerConsult: (payload: object) => Promise<object>, state: () => object }}
  */
 export function createMailPanel(deps = {}) {
   const { storage, vaultBackend, fetch, merge, ...view } = deps;

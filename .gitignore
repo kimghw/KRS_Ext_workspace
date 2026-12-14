@@ -13,6 +13,8 @@ native/com.krs.gitsync.json
 
 # 다리 호출 기록 — 입력한 문장·회의 주제·이름이 들어 있다. 공개 저장소에 올리지 않는다.
 native/logs/
+# 메일에 붙이려고 잠깐 써 두는 파일(자문 요청 메일의 보고서 — native/mailstash.mjs). 보낸 뒤 지우고, 남은 것은 하루 뒤 지운다.
+native/mailstash/
 # Help Chat 작업 기록(native/helpchat.mjs) — 요청 글·Claude 의 로그·이어 갈 대화 id.
 native/help/
 # Help Chat 에 붙여 넣은 그림(화면 캡처) — 7일 지나면 다리가 지운다.

@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { buildZip } from '../../src/zip.js';
+import { collectEvidence } from '../evidence.js';
+
+const encode = text => new TextEncoder().encode(text);
+const word = (xml, extra = []) => buildZip([{ name: 'word/document.xml', data: '<w:document>' + xml + '</w:document>' }, ...extra]);
+const run = text => '<w:r><w:t>' + text + '</w:t></w:r>';
+const readText = ({ bytes }) => new TextDecoder().decode(bytes);
+const common = run('전문가 이력서 ■ 인적사항 성명 주민등록번호 소속 직위 ■ 경력 기관명 직위 주요 업무 작성일') +
+  run('전문가 자문료 지급 및 개인정보 동의서 ■ 전문가 인적정보 성명 주민등록번호 직장 기관명 직장 전화') +
+  run('은행 은행명 계좌번호(본인) ■ 개인정보 동의서 개인정보를 제공하고 이용 및 제3자 제공에 동의합니다.') +
+  run('증빙서류 ■ 신분증 사본 ■ 통장 사본');
+function opinion(i, answers) {
+  const check = (id, on) => '<w:sdt><w:tag w:val="' + id + '"/><w14:checked w14:val="' + Number(on) + '"/></w:sdt>';
+  const controls = Array.from({ length: 25 }, (_, k) => check('Part' + i + '_Q' + String(k + 1).padStart(2, '0') + '_0', k < answers));
+  return word(run('영역별 점수와 총점') + controls.join('') + check('INFDecision_1', true) + check('Part' + i + '_Q01_1', answers > 0), [
+    { name: 'docProps/core.xml', data: '<dc:title>[자문' + i + '] 자문의견서 - 대상 ' + i + '</dc:title>' },
+  ]);
+}
+
+test('통합본 ZIP · 의견서 4건과 공통 서류 4종을 읽고 번호·이름·원문을 내보내지 않는다', async () => {
+  const zip = buildZip([
+    ...[1, 2, 3, 4].map(i => ({ name: '[자문' + i + '] 자문의견서 - 대상 ' + i + '_평가결과.docx', data: opinion(i, 25) })),
+    { name: '첨부서류/전문가 이력서.docx', data: word(run('전문가 이력서 성명 가상인 주민등록번호 소속 가상회사 직위 가상직위')) },
+    { name: '첨부서류/전문가 자문료 지급 및 개인정보 동의서.pdf', data: '개인정보 동의서 성명 가상인 주민등록번호 010203-4567890 예금주 계좌번호(본인) 000-000-000001 동의합니다. 증빙서류 신분증 사본 통장 사본' },
+    { name: '첨부서류/주민등록증 사본.png', data: '주민등록증 가상인 010203-4567890' },
+    { name: '첨부서류/통장 사본.jpg', data: '은행 예금주 가상인 계좌번호 000-000-000001' },
+  ]);
+  const result = await collectEvidence([{ name: '묶음.zip', bytes: buildZip([{ name: '자문의견서_4건_첨부서류.zip', data: zip }]) }], readText);
+  assert.deepEqual(result.warnings, []);
+  const docs = result.documents.map(d => d.text);
+  assert.equal(docs.length, 8);
+  for (let i = 1; i <= 4; i++) assert.equal(docs[i - 1], '[자문' + i + '] 자문의견서 - 대상 ' + i + ' · 응답 25/25');
+  assert.match(docs[4], /전문가 이력서.*성명 기재.*소속 기재/);
+  assert.match(docs[5], /개인정보 동의서.*성명 기재.*동의 문구 있음/);
+  assert.doesNotMatch(docs[5], /통장|신분증/);
+  assert.match(docs[6], /신분증.*식별번호 기재/);
+  assert.match(docs[7], /통장 사본.*계좌번호 기재/);
+  assert.doesNotMatch(JSON.stringify(result), /가상|010203|4567890|000001/);
+});
+
+test('빈 배포 양식·작성 중인 의견서·동의 거부·PDF 응답 완료를 구별한다', async () => {
+  const { documents } = await collectEvidence([
+    { name: '지급 서류.docx', bytes: word(common) },
+    { name: '제출_평가결과.docx', bytes: opinion(1, 0) },
+    { name: '2.docx', bytes: opinion(2, 3) },
+    { name: '3.pdf', bytes: encode('[자문3] 자문의견서\n자료 3 검토 범위 본문\n영역별 점수와 총점 25문항 평가 완료') },
+    { name: '동의서.hwpx', bytes: buildZip([{ name: 'Contents/section0.xml', data: '<hp:t>개인정보 이용 동의서 (작성 중) 동의하지 않습니다.</hp:t>' }]) },
+  ], readText);
+  assert.equal(documents[0].text, '전문가 이력서 · 빈 양식\n개인정보 동의서 · 빈 양식');
+  assert.match(documents[1].text, /응답 0\/25.*빈 양식/);
+  assert.match(documents[2].text, /응답 3\/25.*작성 중/);
+  assert.match(documents[3].text, /자문3.*자료 3.*응답 25\/25/);
+  assert.match(documents[4].text, /동의하지 않음.*작성 중/);
+});
+
+test('지급 서류에 삽입된 사본은 로컬 OCR로 확인하고 외부 링크와 서명 이미지는 건너뛴다', async () => {
+  const embedded = word(common + '<a:blip r:embed="id"/><a:blip r:embed="link"/><a:blip r:embed="sig"/>', [
+    { name: 'word/media/photo.png', data: '운전면허증 00-00-000000-00' },
+    { name: 'word/media/signature.png', data: '가상 서명' },
+    { name: 'word/_rels/document.xml.rels', data: '<Relationships><Relationship Id="id" Target="media/photo.png"/>' +
+      '<Relationship Id="link" Target="https://example.org/img.png" TargetMode="External"/><Relationship Id="sig" Target="media/signature.png"/></Relationships>' },
+  ]);
+  const seen = [];
+  const { documents, warnings } = await collectEvidence([{ name: '공통.docx', bytes: embedded }], file => { seen.push(file.name); return readText(file); });
+  assert.deepEqual(seen, ['photo.png']);
+  assert.deepEqual(warnings, []);
+  assert.match(documents[0].text, /신분증 · 운전면허증 · 식별번호 기재/);
+  assert.doesNotMatch(documents[0].text, /통장|0000/);
+});
+
+test('미수신 바이트·해독 실패·스크립트·과다 ZIP은 이름만 표시하고 후속 정상 자료 처리를 계속한다', async () => {
+  const result = await collectEvidence([
+    { name: '이력서.docx', bytes: null },
+    { name: '신분증_010203-4567890.pdf', bytes: encode('운전면허증') },
+    { name: '통장.html', bytes: encode('<script>내용</script>') },
+    { name: '오류.zip', bytes: encode('invalid') },
+    { name: 'too-many.zip', bytes: buildZip(Array.from({ length: 101 }, (_, i) => ({ name: i + '.txt', data: '과다' }))) },
+    { name: '유효.txt', bytes: encode('자문의견서\n대상 보고서: 자료 1\n검토의견: 별도의 검토가 필요합니다.') },
+  ], () => { throw Error('OCR 메시지 원문'); });
+  assert.equal(result.documents.length, 6);
+  assert.equal(result.warnings.length, 5);
+  assert.ok(result.documents.slice(0, 5).every(d => d.text === ''));
+  assert.match(result.documents[5].text, /자료 1.*의견 기재/);
+  assert.doesNotMatch(JSON.stringify(result), /010203|4567890|메시지|script|별도의 검토/);
+});

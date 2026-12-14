@@ -48,6 +48,8 @@ export function classify(mail, { me = '' } = {}) {
  */
 export function keyOf(mail, item) {
   const ex = Array.isArray(item?.expect) ? item.expect : [];
+  // 자문 서류는 보낸 주소가 일치하는 위원에게만 붙인다. 대리 발송 주소나 같은 회사 사람의 서류를 섞지 않는다.
+  if (item?.consult) return ex.find((e) => e.key === `addr:${toAddr(mail?.from).address}`)?.key || null;
   const who = [toAddr(mail?.from).address, mail?.sender ? toAddr(mail.sender).address : ''].filter(Boolean);
   for (const a of who) {
     const byAddr = ex.find((e) => e.key === `addr:${a}`) || ex.find((e) => Array.isArray(e.addresses) && e.addresses.includes(a));
@@ -73,6 +75,7 @@ export function scoreOf(mail, item, { me = '' } = {}) {
   // 곧바로 완료가 됐다(2026-10-15 실제 메일함으로 실측 — 받고 2분 뒤에 답한 것이라 5분 여유로는 못 걸렀다). 두 시각 다 같은 Exchange 가 찍은 것이라
   // 시계 어긋남은 없고, 답은 보낸 뒤에만 온다 → 여유 없이 가른다. 시각을 모르면 가리지 않는다.
   if (Number.isFinite(got) && Number.isFinite(sent) && got < sent) return 0;
+  if (it.consult && !keyOf(m, it) && classify(m) !== 'ndr') return 0;
   if (m.conversationId && it.conversationId && m.conversationId === it.conversationId) return 3;
   const mid = String(it.internetMessageId || '');
   const h = m.headers || {};

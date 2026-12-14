@@ -134,7 +134,7 @@ t('틀에 쓰는 이름 — 공통·갈래·목록 안·꾸밈 무리, 누르면
   assert.ok(g[0].vars.some(([tok, , ins]) => tok === '{과제별명}' && ins === '{과제별명}'));
   assert.ok(g[1].vars.some(([tok]) => tok === '{품목요지}'));
   assert.deepEqual(g[2].vars.slice(0, 3).map(([tok, , ins]) => [tok, ins]), [['{{#품목}} … {{/품목}}', '{{#품목}}\n{{/품목}}'], ['{번호}', '{번호}'], ['{품목명}', '{품목명}']]);
-  assert.deepEqual(g[3].vars.map(([tok, , ins]) => ins), ['', '', '{차례}', '{세부차례}'], '꼴({이름:은}·{이름?})은 넣지 않는다');
+  assert.deepEqual(g[3].vars.map(([tok, , ins]) => ins), ['', '', '{차례}', '{세부차례}', '', '| 머리 | 머리 |'], '꼴({이름:은}·{이름?}·{이름~})은 넣지 않는다 — 표 줄은 넣는다(2026-12-14)');
   assert.deepEqual(VAR_GROUPS.edu.map((x) => x.label), ['공통', '교육', '꾸밈']);
   assert.deepEqual(Object.keys(VAR_GROUPS), KIND_ORDER, '공문의 모든 갈래');
 });
@@ -352,16 +352,24 @@ t('수당 — 제목은 "[과제 별명] 연구수당 지급 품의", 본문은 
   assert.deepEqual(needs('allowance', blankDraft('allowance'), { preset: PRESET, project: FULL, projects: [FULL] }), ['지급 대상', '대상 기간', '지급 총액', '지급 목적', '지급 사유']);
   assert.deepEqual(REASON_KEYS.allowance, { reason: 'reason', use: 'purpose' });
 });
-t('자문 — 제목은 "[과제 별명] 수행을 위한 전문가 자문 품의", 본문은 가. 과제 개요 · 나. 자문 내용, 소속·방식·장소는 비면 그 줄이 빠진다(2026-10-21 사용자 지정)', () => {
-  const rec = { subject: 'MVDC 차단기 절연 설계 검토', expert: '홍길동', affiliation: '부산대학교 교수', from: '2026-11-12', to: '2026-11-12', method: '대면', place: '부산 KR 본사', fee: 500000, purpose: '절연 설계 타당성 검증' };
+t('자문 — 제목은 "[과제 별명] 수행을 위한 전문가 자문 품의", 본문은 가. 과제 개요 · 나. 자문 개요(방식·장소는 비면 그 줄이 빠진다) · 다. 자문 내용 표(2026-10-21 · 2026-12-14 사용자 지정: "공문작성에서는 자문 내용을 테이블로 넣어줘")', () => {
+  const rec = {
+    subject: 'MVDC 차단기 절연 설계 검토', from: '2026-11-12', to: '2026-11-12', method: '대면', place: '부산 KR 본사', unit: 500000, purpose: '절연 설계 타당성 검증',
+    cases: [{ name: '홍길동', org: '부산대학교', title: '교수', topic: 'MVDC 차단기 절연 설계 검토', report: '절연 설계 보고서' }],
+  };
   const { draft } = fromRecord('consult', rec, { me: '김거화' });
+  assert.equal(draft.expert, '홍길동', '자문위원은 자문 건 표에서');
+  assert.equal(draft.affiliation, '부산대학교 교수');
+  assert.equal(draft.fee, 500000, '전체 예산 = 건별 합');
   const c = compose('consult', draft, { ...CTX, project: FULL });
   assert.equal(c.title, '차단기 과제 수행을 위한 전문가 자문 품의');
   assert.match(c.body, /2\. 이와 관련하여 절연 설계 타당성 검증을 위하여 아래와 같이 전문가 자문을 받고자/);
-  assert.match(c.body, /나\. 자문 내용\n {4}\(1\) 자문주제 : MVDC 차단기 절연 설계 검토\n {4}\(2\) 자문위원 : 홍길동\n {4}\(3\) 소속·직위 : 부산대학교 교수\n {4}\(4\) 자문일자 : 2026\. 11\. 12\. \(1일\)\n {4}\(5\) 자문방식 : 대면\n {4}\(6\) 자문장소 : 부산 KR 본사\n {4}\(7\) 자 문 료 : 500,000원\n {4}\(8\) 예산계정 : 연구활동비\(전문가활용비\)\n {4}\(9\) 자문사유 : \[자문사유\]/);
-  const lean = compose('consult', { ...draft, affiliation: '', method: '', place: '' }, { ...CTX, project: FULL });
-  assert.match(lean.body, /\(2\) 자문위원 : 홍길동\n {4}\(3\) 자문일자 : 2026\. 11\. 12\. \(1일\)\n {4}\(4\) 자 문 료 : 500,000원/, '소속·방식·장소가 비면 그 줄이 빠지고 번호는 이어진다');
-  assert.equal(delegationOf('consult', { ...draft, fee: 25000000 }).rank, '소장', '자문료가 위임전결의 기준');
+  assert.match(c.body, /나\. 자문 개요\n {4}\(1\) 자문주제 : MVDC 차단기 절연 설계 검토\n {4}\(2\) 자문일자 : 2026\. 11\. 12\. \(1일\)\n {4}\(3\) 자문방식 : 대면\n {4}\(4\) 자문장소 : 부산 KR 본사\n {4}\(5\) 자문위원 : 홍길동\(부산대학교 교수\)\n {4}\(6\) 자 문 료 : 500,000원 \(건당 500,000원 × 1건\)\n {4}\(7\) 예산계정 : 연구활동비\(전문가활용비\)\n {4}\(8\) 자문사유 : \[자문사유\]\n다\. 자문 내용 \(1건\)\n\| 연번 \| 자문위원 \| 소속 \| 직위 \| 대상 보고서 \| 자문료 \|\n\| 1 \| 홍길동 \| 부산대학교 \| 교수 \| 절연 설계 보고서 \| 500,000원 \|\n\| 합계 \|  \|  \|  \|  \| 500,000원 \|/);
+  const lean = compose('consult', { ...draft, method: '', place: '' }, { ...CTX, project: FULL });
+  assert.match(lean.body, /\(2\) 자문일자 : 2026\. 11\. 12\. \(1일\)\n {4}\(3\) 자문위원 : 홍길동\(부산대학교 교수\)\n {4}\(4\) 자 문 료 : 500,000원/, '방식·장소가 비면 그 줄이 빠지고 번호는 이어진다');
+  assert.doesNotMatch(lean.body, /자문 의뢰서|※ 첨 부|\[첨부\]/);
+  assert.equal(delegationOf('consult', { ...draft, unit: 25000000 }).rank, '소장', '건별 자문료 합계가 위임전결의 기준');
+  assert.equal(delegationOf('consult', { ...draft, cases: [], fee: 25000000 }).rank, '소장', '건별 금액을 모르면 직접 입력한 총액 기준');
   assert.equal(attachName('consult', draft, '2026-10-21'), '자문의뢰서_홍길동_2026-10-21.pdf');
   assert.deepEqual(REASON_KEYS.consult, { reason: 'reason', use: 'purpose' });
 });

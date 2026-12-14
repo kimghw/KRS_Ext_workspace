@@ -1,0 +1,41 @@
+# 메일 탭의 임시저장 버튼으로 Outlook 임시보관함에 초안을 만든다. 수신자 없이도 가능하다.
+# 발송과 첨부 준비를 공유하고, 실행 단계에서는 mail_draft 만 호출한다.
+id: gongmun.maildraft
+title: 메일 임시저장
+hint: 자문 요청 메일을 Outlook 임시보관함에 저장
+confirm: true
+effect: write
+summary: '{purpose} 메일 임시저장 · {subject}'
+preset:
+  me: { from: me, desc: 내 이름(기록용) }
+  setup: { from: storage:gongmunPreset, type: object, desc: 공문 설정(선택 사항) }
+fields:
+  purpose: { from: domain }
+  to:
+    type: tags
+    label: 받는 사람
+    desc: 받는 사람 메일 주소들. 임시저장 시 생략할 수 있다
+    read: 받는 사람의 메일 주소들. 정해지지 않았으면 빈 목록
+  cc: { from: domain }
+  subject: { from: domain }
+  body:
+    type: string
+    required: true
+    max: 20000
+    label: 본문
+    desc: 메일 본문 — 레시피의 본문 틀을 초안 값으로 채운 것(칸에서 고칠 수 있다). bodyType 이 html 이면 HTML 이다
+    read: 메일 본문
+  bodyType: { from: domain }
+  files: { from: domain }
+  extras: { from: domain }
+llm: false
+runner: gongmun.maildraft
+uses:
+  - { module: src/gmmail.js, export: saveOutlookDraft }
+  - { module: src/gmmail.js, export: attachPaths }
+  - { module: src/gmmail.js, export: bridgeRoot }
+  - { module: src/gmmail.js, export: outlookSettings }
+  - { module: src/gmmail.js, export: stashFiles }
+  - { module: src/gmmail.js, export: dropStash }
+  - { module: src/gmmail.js, export: attachProblems }
+next: 임시저장 결과와 Outlook 초안 링크를 표시한다. 보낸 기록은 남기지 않는다

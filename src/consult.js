@@ -1,0 +1,577 @@
+// 공문 탭 자문 갈래의 **자문위원** 탭·**자문 파일** 탭이 드는 원본과, 거기서 짓는 자문 건 표(초안의 cases). 화면은 gmconsultbox.js 가 그린다.
+// 2026-12-14 사용자 지정: "여기에 자문위원을 넣는 탭 하고 자문 파일을 올려 놓는 탭 이 있어야 할거 같아 그리고 각각 zip 이나 파일을 올려 놓으면 파일을 보여주고,,,
+// 어떤 파일에 대한 자문인지.. 병합해서 한건으로 할건지 비용은 얼마로 할건지.. 넣고 자문위원도 복사해서 붙여 넣거나 파일을 추출하면 정보를 추출해서 넣고
+// 어떤 자문을 할건지 선택할 수 있게 하면 됨."
+//
+// 원본은 둘이다 — 초안 밖(작업 한 벌의 consult 키 — gongmunpanel.js st.work[갈래].consult)에 둔다. 초안(draft)의 키는 레시피의 칸·reads 밖으로 나가면 관문이 막는다.
+//   works   자문 건 — 올린 파일 하나, 또는 여러 파일을 병합한 한 건. 건마다 대상(보고서 이름 — 고치지 않으면 파일 이름을 따른다)·자문 내역·비용.
+//           파일 없이 손으로 더한 건(manual)도 있다(문서에서 읽은 보고서 이름, 회의 자문 등).
+//   experts 자문위원 — 성명·소속·직위·메일과 맡을 자문 건(works 의 id 들), 등급(grade — src/consultfee.js 의 S·AAA·AA·A, 2026-12-14 "자문 위원별로 선택할 수 있게 해줘").
+//   hours   자문 시간 — 대면·온라인 자문에서 등급의 시간당 금액에 곱한다(비우면 1시간).
+//   files   올린 파일의 줄 — 탭(works·experts)·넣은 파일(src — 작업 한 벌의 files 에 든 이름, ZIP 이면 그 ZIP)·ZIP 안 경로(path)·이름·크기, 자문 파일이면 든 건(work).
+//           바이트는 여기 없다(작업 한 벌의 files — 읽은 문서와 같은 보관함).
+// 자문 건 표(cases — 한 줄 = 자문위원 한 사람 × 자문 건 하나, src/gongmun.js caseOf 의 꼴)는 이 둘에서 **파생**된다(casesFrom). 그 표에서 자문위원·소속직위·전체 예산을
+// 세는 것(consultAuto), 공문 본문의 표, 메일 받는 사람 기본값은 src/gongmun.js·gmmailbox.js 가 한다 — 여기는 표를 짓기만 한다.
+//
+// import 만으로는 아무것도 부르지 않는다. 모형을 고치는 함수는 받은 모형을 그 자리에서 고친다(화면이 고친 뒤 표를 다시 짓는다).
+
+import { casesOf, consultReportTitle, moneyOf } from './gongmun.js';
+import { gradeOf, gradeFee } from './consultfee.js';
+
+const str = (v) => (v == null ? '' : String(v));
+const trim = (v) => str(v).trim();
+const norm = (v) => trim(v).replace(/\s+/g, ' ').toLowerCase();
+const list = (v) => (Array.isArray(v) ? v : []).filter((x) => x && typeof x === 'object');
+
+/** 한 초안에 두는 줄의 한도 — 화면이 넘기지 않게 막는다. 자문 건 표(cases)의 한도는 레시피 reads 의 max. */
+export const MAX_EXPERTS = 60;
+export const MAX_WORKS = 40;
+export const MAX_FILES = 200;
+export const OPINION_HTML_NAME = '자문의견서 및 비용지급서류 작성.html';
+export const isWebFile = (name) => /\.html?$/i.test(name);
+export const isOpinionWebFile = (name) => isWebFile(name) && /자문\s*의견서|\[통합본\]|reviewform/i.test(name);
+
+// 양식 자체만 고정한다. 작성 지침, 의뢰서 등은 여전히 일반 파일이다.
+export function opinionFileKind(name) {
+  const label = stem(name).normalize('NFC').replace(/[\s_-]/g, '');
+  if (/^\[자문\d+\]자문의견서/.test(label) && /\.docx$/i.test(name)) return 'word';
+  if (/작성(?:지침|요령|방법|안내)|요청경위|의뢰서/.test(label)) return '';
+  if (isOpinionWebFile(name)) return 'html';
+  return /\.docx$/i.test(name) && /(?:자문|검토)의견서|reviewform/i.test(label) ? 'word' : '';
+}
+export const opinionDisplayName = (name) => /^\[통합본\]\s*자문\s*의견서\s*(?:\d+\s*건)?\.html?$/i.test(name) ? OPINION_HTML_NAME : name;
+
+/** 경로의 마지막 조각(ZIP 안 경로·Windows 경로). */
+export const baseName = (p) => str(p).replace(/\\/g, '/').split('/').filter(Boolean).pop() || '';
+/** 확장자를 뗀 이름 — 자문 건의 대상(보고서) 이름의 처음 값. */
+export const stem = (name) => baseName(name).replace(/\.[^.]+$/, '').trim() || baseName(name);
+
+/** ZIP 안의 군더더기 — 맥의 자원 묶음·탐색기 미리보기·오피스의 잠금 파일·폴더 항목. 줄로 보이지 않는다. */
+export const junkEntry = (path) => {
+  const p = str(path).replace(/\\/g, '/');
+  return !p || p.endsWith('/') || /(^|\/)__MACOSX\//.test(p) || /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(p) || /(^|\/)~\$/.test(p);
+};
+
+/**
+ * 자문 대상이 아닌 파일로 보이는가 — 작성 양식·의뢰서·동의서 같은 딸린 서류. 자문 파일 탭에 올렸을 때 이런 이름은 자문 건으로 짓지 않고 둔다
+ * (사람이 줄의 메뉴로 건에 넣을 수 있다). 이름으로만 본다.
+ */
+const FORM_NAME = /양식|서식|템플릿|template|(^|[\s_\-()[\]])form([\s_\-()[\].]|$)|의뢰서|요청서|동의서|이력서|통장|신분증|안내문|체크리스트|작성[\s_-]*(?:요령|방법|지침)|(?:자문|검토)[\s_-]*의견서|자문[\s_-]*평가[\s_-]*설문지/i;
+export const looksLikeForm = (name) => FORM_NAME.test(stem(name)) || /의견서|자문위원명단|자문(?:비|료)지급서류|참고자료|^readme$/i.test(stem(name).replace(/[\s_-]/g, ''));
+
+/** 빈 모형 — edited 는 사람이 두 탭에서 고쳤는가(고치기 전에는 화면이 초안의 자문 건 표를 그대로 비춘다 — gmconsultbox.js modelOf). */
+export const blankConsult = () => ({ seq: 0, edited: false, hours: null, experts: [], works: [], files: [] });
+
+/** 저장소에서 읽은 것을 모형으로 — 모르는 꼴은 버리고, 없는 건을 가리키는 것은 뗀다. */
+export function normalizeConsult(x) {
+  const m = x && typeof x === 'object' ? x : {};
+  const works = list(m.works).map((w) => ({
+    id: trim(w.id), report: str(w.report), topic: str(w.topic), fee: moneyOf(w.fee), named: w.named === true, manual: w.manual === true,
+    // 의견서 문항은 이 건의 부속 자료다. 자문위원별 cases나 공문·메일에는 넣지 않는다.
+    ...(w.opinion?.form ? { opinion: w.opinion } : {}),
+  })).filter((w) => w.id);
+  const ids = new Set(works.map((w) => w.id));
+  const experts = list(m.experts).map((e) => ({
+    id: trim(e.id), name: str(e.name), org: str(e.org), title: str(e.title), email: str(e.email), grade: gradeOf(e.grade)?.id || '',
+    works: [...new Set((Array.isArray(e.works) ? e.works : []).map(String).filter((id) => ids.has(id)))],
+  })).filter((e) => e.id);
+  const files = list(m.files).map((f) => ({
+    key: trim(f.key), tab: f.tab === 'experts' ? 'experts' : 'works', src: str(f.src), path: str(f.path), name: str(f.name) || baseName(f.path || f.src),
+    size: Number.isFinite(f.size) ? f.size : 0, work: ids.has(f.work) ? f.work : '', note: str(f.note),
+    ...(f.opinionFor ? { opinionFor: str(f.opinionFor) } : {}),
+    ...(f.custom ? { custom: baseName(f.custom) } : {}),
+  })).filter((f) => f.key && f.src);
+  let seq = Number.isInteger(m.seq) && m.seq > 0 ? m.seq : 0;
+  for (const id of [...works.map((w) => w.id), ...experts.map((e) => e.id), ...files.map((f) => f.key)]) {
+    const n = Number(id.slice(1));
+    if (Number.isInteger(n) && n > seq) seq = n;
+  }
+  const model = { seq, edited: m.edited === true, hours: Number.isFinite(m.hours) && m.hours > 0 ? m.hours : null, experts, works, files };
+  if (m.opinionDirty) model.opinionDirty = true;
+  // 이전 카드에서 양식에 건 번호를 지정했더라도 보고서나 자문료로 중복 집계하지 않는다.
+  const misplaced = files.filter((f) => f.tab === 'works' && f.work && opinionFileKind(f.name));
+  for (const f of misplaced) f.work = '';
+  return misplaced.length ? sweep(model) : model;
+}
+
+/** 모형이 비었는가 — 사람도 건도 파일도 없다(초안에 남기지 않아도 된다). */
+export const emptyConsult = (m) => !m || (!m.experts?.length && !m.works?.length && !m.files?.length);
+
+/* ------------------------------------------------------------ 자문 건(자문 파일 탭) */
+
+const filesOf = (m, id) => m.files.filter((f) => f.tab === 'works' && f.work === id);
+
+/** 파일 이름으로 짓는 대상(보고서) 이름 — 확장자와 이름 머리의 차례 번호("1. " · "02_" · "(3) ")를 뗀다(표에 건 번호와 겹쳐 보이지 않게). 떼면 남는 것이 없으면 그대로. */
+export const reportName = (name) => {
+  const s = stem(name);
+  return s.replace(/^\s*(?:\(\d{1,3}\)|\d{1,3}[.)_-](?!\d))\s*/, '').trim() || s;
+};
+
+/** 건의 대상 이름을 파일 이름으로 — 한 파일이면 그 이름, 여럿이면 "첫 이름 외 n건". 파일이 없으면 ''. */
+export function autoReport(m, id) {
+  const fs = filesOf(m, id);
+  if (!fs.length) return '';
+  return fs.length > 1 ? `${reportName(fs[0].name)} 외 ${fs.length - 1}건` : reportName(fs[0].name);
+}
+
+function newWork(m, patch = {}) {
+  const w = { id: `w${++m.seq}`, report: '', topic: '', fee: null, named: false, manual: false, ...patch };
+  m.works.push(w);
+  return w;
+}
+
+/**
+ * 파일을 옮긴 뒤의 뒷정리 — 파일이 다 빠진 건은 없앤다(손으로 더한 건 manual 은 둔다), 없어진 건을 맡던 자문위원에게서 뗀다,
+ * 이름을 고치지 않은 건의 대상은 지금 든 파일의 이름을 따른다.
+ */
+function sweep(m) {
+  m.works = m.works.filter((w) => w.manual || filesOf(m, w.id).length);
+  const ids = new Set(m.works.map((w) => w.id));
+  for (const f of m.files) if (f.work && !ids.has(f.work)) f.work = '';
+  for (const e of m.experts) e.works = e.works.filter((id) => ids.has(id));
+  for (const w of m.works) if (!w.named && filesOf(m, w.id).length) w.report = autoReport(m, w.id);
+  return m;
+}
+
+/**
+ * 올린 파일의 줄을 더한다 — 같은 탭·같은 넣은 파일·같은 경로는 한 번. 자문 파일 탭이면 자문 대상으로 보이는 파일마다 한 건을 짓는다
+ * (양식·의뢰서 같은 이름은 건에 넣지 않고 둔다 — looksLikeForm). 한도(MAX_FILES·MAX_WORKS)를 넘는 것은 더하지 않는다.
+ * @param {'works'|'experts'} tab
+ * @param {{src: string, path?: string, name?: string, size?: number, note?: string}[]} rows
+ * @returns {object[]} 더한 줄
+ */
+export function addFiles(m, tab, rows) {
+  const added = [];
+  for (const r of rows || []) {
+    const src = trim(r?.src);
+    const path = str(r?.path);
+    if (!src || m.files.length >= MAX_FILES || m.files.some((f) => f.tab === tab && f.src === src && f.path === path)) continue;
+    const f = { key: `f${++m.seq}`, tab, src, path, name: baseName(path || r.name || src), size: Number.isFinite(r.size) ? r.size : 0, work: '', note: trim(r.note) };
+    m.files.push(f);
+    added.push(f);
+  }
+  if (tab === 'works') {
+    for (const f of added) if (!opinionFileKind(f.name) && !looksLikeForm(f.name) && m.works.length < MAX_WORKS) f.work = newWork(m).id;
+    sweep(m);
+  }
+  return added;
+}
+
+/** 넣은 파일(ZIP 이면 그 안의 줄 모두)을 뺀다. */
+export function removeSource(m, tab, src) {
+  m.files = m.files.filter((f) => !(f.tab === tab && f.src === src));
+  return sweep(m);
+}
+
+/**
+ * 파일이 드는 건을 바꾼다 — target 이 ''(자문 대상 아님) · 'new'(이 파일만으로 새 건) · 건의 id(그 건에 병합).
+ * @returns {boolean} 바뀌었는가
+ */
+export function setFileWork(m, key, target) {
+  const f = m.files.find((x) => x.key === key && x.tab === 'works');
+  if (!f || opinionFileKind(f.name)) return false;
+  const want = trim(target);
+  if (want === 'new') {
+    // 이미 이 파일 하나뿐인 건이면 그대로다.
+    if ((f.work && filesOf(m, f.work).length === 1) || m.works.length >= MAX_WORKS) return false;
+    f.work = newWork(m).id;
+  } else if (!want) {
+    if (!f.work) return false;
+    f.work = '';
+  } else {
+    if (f.work === want || !m.works.some((w) => w.id === want)) return false;
+    f.work = want;
+  }
+  sweep(m);
+  return true;
+}
+
+/** 건에 든 파일을 모두 한 건으로 병합한다 — 첫 건이 남고(그 건의 비용·자문 내역), 든 파일이 없으면 자문 대상으로 보이는 파일을 모아 한 건을 짓는다. */
+export function mergeAll(m) {
+  const mine = m.files.filter((f) => f.tab === 'works' && !opinionFileKind(f.name));
+  const inWork = mine.filter((f) => f.work);
+  const pool = inWork.length ? inWork : mine.filter((f) => !looksLikeForm(f.name));
+  if (!pool.length) return false;
+  const keep = m.works.find((w) => filesOf(m, w.id).length) || newWork(m);
+  if (pool.every((f) => f.work === keep.id)) return false;
+  // 병합으로 없어지는 건을 맡던 자문위원은 남는 건을 맡는다.
+  const gone = new Set(pool.map((f) => f.work).filter((id) => id && id !== keep.id));
+  for (const e of m.experts) if (e.works.some((id) => gone.has(id)) && !e.works.includes(keep.id)) e.works.push(keep.id);
+  for (const f of pool) f.work = keep.id;
+  sweep(m);
+  return true;
+}
+
+/** 여러 파일을 병합한 건을 파일마다 한 건으로 푼다 — 새 건은 풀기 전 건의 비용·자문 내역을 잇고, 그 건을 맡던 자문위원이 같이 맡는다. */
+export function splitAll(m) {
+  let changed = false;
+  for (const w of [...m.works]) {
+    const fs = filesOf(m, w.id);
+    for (const f of fs.slice(1)) {
+      if (m.works.length >= MAX_WORKS) break;
+      const nw = newWork(m, { topic: w.topic, fee: w.fee });
+      f.work = nw.id;
+      for (const e of m.experts) if (e.works.includes(w.id)) e.works.push(nw.id);
+      changed = true;
+    }
+  }
+  if (changed) sweep(m);
+  return changed;
+}
+
+/** 파일 없이 건을 더한다(손으로 — 회의 자문, 아직 받지 않은 보고서). */
+export function addWork(m, patch = {}) {
+  if (m.works.length >= MAX_WORKS) return null;
+  const report = trim(patch.report);
+  return newWork(m, { report, topic: trim(patch.topic), fee: moneyOf(patch.fee), named: !!report, manual: true });
+}
+
+/** 건을 지운다 — 든 파일은 '자문 대상 아님' 으로 남는다. */
+export function removeWork(m, id) {
+  m.works = m.works.filter((w) => w.id !== id);
+  for (const f of m.files) if (f.work === id) f.work = '';
+  return sweep(m);
+}
+
+/** 건의 칸을 고친다 — report(대상)·topic(자문 내역)·fee(비용). 대상을 비우면 다시 파일 이름을 따른다(다음 뒷정리 때). */
+export function setWork(m, id, patch = {}) {
+  const w = m.works.find((x) => x.id === id);
+  if (!w) return false;
+  if ('report' in patch) {
+    w.report = str(patch.report);
+    w.named = !!w.report.trim();
+  }
+  if ('topic' in patch) w.topic = str(patch.topic);
+  if ('fee' in patch) w.fee = moneyOf(patch.fee);
+  return true;
+}
+
+/* ------------------------------------------------------------ 자문위원(자문위원 탭) */
+
+/** 같은 사람인가 — 성명이 같고(빈칸·대소문자 무시), 둘 다 메일이 있으면 메일도 같아야 한다(동명이인). */
+const samePerson = (e, row) => !!norm(row.name) && norm(e.name) === norm(row.name) && (!norm(e.email) || !norm(row.email) || norm(e.email) === norm(row.email));
+
+/** 자문위원 한 줄을 더한다 — 자문 건이 하나뿐이면 그것을 맡는 것으로 시작한다(여럿이면 사람이 고른다). */
+export function addExpert(m, row = {}) {
+  if (m.experts.length >= MAX_EXPERTS) return null;
+  const e = { id: `e${++m.seq}`, name: trim(row.name), org: trim(row.org), title: trim(row.title), email: trim(row.email), grade: gradeOf(row.grade)?.id || '', works: m.works.length === 1 ? [m.works[0].id] : [] };
+  m.experts.push(e);
+  return e;
+}
+
+export function removeExpert(m, id) {
+  m.experts = m.experts.filter((e) => e.id !== id);
+  return m;
+}
+
+export function setExpert(m, id, patch = {}) {
+  const e = m.experts.find((x) => x.id === id);
+  if (!e) return false;
+  for (const k of ['name', 'org', 'title', 'email']) if (k in patch) e[k] = str(patch[k]);
+  if ('grade' in patch) e.grade = gradeOf(patch.grade)?.id || '';
+  return true;
+}
+
+/** 자문 시간(대면·온라인 — 등급의 시간당 금액에 곱한다). 양수가 아니면 비운다(1시간으로 센다). "1.5"·"2시간" 같은 글도 받는다. */
+export function setHours(m, value) {
+  const n = typeof value === 'number' ? value : parseFloat(String(value ?? '').replace(/[^0-9.]/g, ''));
+  m.hours = Number.isFinite(n) && n > 0 ? Math.min(n, 99) : null;
+  return m.hours;
+}
+
+/** 자문위원이 그 건을 맡는지 뒤집는다. */
+export function toggleExpertWork(m, expertId, workId) {
+  const e = m.experts.find((x) => x.id === expertId);
+  if (!e || !m.works.some((w) => w.id === workId)) return false;
+  e.works = e.works.includes(workId) ? e.works.filter((id) => id !== workId) : [...e.works, workId];
+  return true;
+}
+
+/** 그 건을 모두에게 맡긴다 — 이미 모두 맡고 있으면 모두에게서 뗀다. */
+export function toggleWorkForAll(m, workId) {
+  if (!m.works.some((w) => w.id === workId) || !m.experts.length) return false;
+  const all = m.experts.every((e) => e.works.includes(workId));
+  for (const e of m.experts) e.works = all ? e.works.filter((id) => id !== workId) : (e.works.includes(workId) ? e.works : [...e.works, workId]);
+  return true;
+}
+
+/**
+ * 읽은 자문 건 줄(문서 읽기의 cases — { name, org, title, email, topic, report, fee })을 모형에 얹는다. 붙여 넣은 명단·이력 파일에서 뽑은 것, 참고 문서를 읽은 것 모두 이 길이다.
+ *   사람: 같은 사람(samePerson)이 있으면 빈 칸만 채우고, 없으면 더한다.
+ *   건: 줄에 대상 보고서(없으면 자문 내역)가 있을 때 — 같은 이름의 건이 있으면 그 건을 맡기고, 없으면 makeWorks 일 때만 손으로 더한 건으로 짓는다
+ *       (기본: 모형에 건이 하나도 없을 때 — 자문 파일 탭에서 건을 이미 지었으면 문서의 보고서 이름으로 건을 늘리지 않는다).
+ * @returns {{added: number, filled: number, works: number, names: string[]}} 더한 사람 수 · 빈 칸을 채운 사람 수 · 지은 건 수 · 더한 사람의 성명
+ */
+export function absorb(m, cases, { makeWorks = m.works.length === 0 } = {}) {
+  const out = { added: 0, filled: 0, works: 0, names: [] };
+  for (const raw of list(cases)) {
+    const row = { name: trim(raw.name), org: trim(raw.org), title: trim(raw.title), email: trim(raw.email), topic: trim(raw.topic), report: trim(raw.report), fee: moneyOf(raw.fee) };
+    if (!row.name) continue;
+    let e = m.experts.find((x) => samePerson(x, row));
+    if (!e) {
+      if (m.experts.length >= MAX_EXPERTS) continue;
+      e = { id: `e${++m.seq}`, name: row.name, org: row.org, title: row.title, email: row.email, grade: '', works: [] };
+      m.experts.push(e);
+      out.added++;
+      out.names.push(row.name);
+    } else {
+      let filled = false;
+      for (const k of ['org', 'title', 'email']) {
+        if (!trim(e[k]) && row[k]) {
+          e[k] = row[k];
+          filled = true;
+        }
+      }
+      if (filled) out.filled++;
+    }
+    const label = row.report || row.topic;
+    if (!label) continue;
+    let w = m.works.find((x) => (row.report ? norm(x.report) === norm(row.report) : !trim(x.report) && norm(x.topic) === norm(row.topic)));
+    if (!w && makeWorks && m.works.length < MAX_WORKS) {
+      w = newWork(m, { report: row.report, topic: row.topic, fee: row.fee, named: !!row.report, manual: true });
+      out.works++;
+    }
+    if (w && !e.works.includes(w.id)) e.works.push(w.id);
+  }
+  // 건이 하나뿐인데 아무도 맡지 않은 사람은 그 건을 맡는다(addExpert 와 같은 처음 값) — 이번에 더한 사람만.
+  if (m.works.length === 1) for (const e of m.experts) if (!e.works.length && out.names.includes(e.name)) e.works = [m.works[0].id];
+  return out;
+}
+
+/** 자문 건 표로 모형을 처음 짓는다 — 표가 생기기 전의 초안(자문위원 글)·문서를 읽어 생긴 표를 두 탭으로 옮길 때. */
+export function consultFromCases(cases) {
+  const m = blankConsult();
+  absorb(m, cases, { makeWorks: true });
+  return m;
+}
+
+/* ------------------------------------------------------------ 메일에 붙일 파일 */
+
+/**
+ * 올린 파일을 메일에 붙이는가(2026-12-14 사용자 지정: "보고서에 메일 붙여야지.") — 자문 파일 탭의 파일은 붙이는 것이 기본, 자문위원 탭에 넣은 이력(정보를 뽑는 재료)은
+ * 켜야 붙는다. 사람이 줄의 '메일 첨부' 를 바꿨으면 그 값(mail)이다.
+ * @param {{consult?: string, mail?: boolean}} f 작업 한 벌의 files 한 줄
+ */
+export const mailOn = (f) => (typeof f?.mail === 'boolean' ? f.mail : f?.consult === 'works');
+
+/**
+ * 자문 요청 메일에 쓸 원본 — 두 탭에서 '메일 첨부'가 켜져 있고 바이트가 남아 있는 것. 메일 탭에서만 ZIP 안의 HTML을 분리한다.
+ * @param {{files?: object[]}|null} work 작업 한 벌
+ * @returns {{name: string, type: string, size: number, dataUrl: string}[]}
+ */
+export function mailFilesOf(work) {
+  return (work?.files || []).filter((f) => f?.consult && f.dataUrl && mailOn(f))
+    .map((f) => ({ name: f.name, type: f.type || 'application/octet-stream', size: Number.isFinite(f.size) ? f.size : 0, dataUrl: f.dataUrl }));
+}
+
+const MAIL_FILE_KINDS = ['검토 대상 문서', '자문의견서 양식', '웹 자문의견서', '자문료 지급 서류', '기타 참고자료'];
+
+function mailFileKind(file) {
+  const [report, opinion, web, payment, other] = MAIL_FILE_KINDS;
+  const name = file.name || baseName(file.path || file.src);
+  const label = stem(name).replace(/[\s_-]/g, '');
+  if (file.tab === 'experts') return other;
+  if (opinionFileKind(name) === 'word') return opinion;
+  if (/자문(?:비|료)지급서류/.test(label)) return payment;
+  if (/이력서|동의서|자문위원명단|참고자료|안내문/.test(label)) return other;
+  if (isWebFile(name)) return isOpinionWebFile(name) ? web : other;
+  if (/의견서|작성양식|자문평가설문지|reviewform/i.test(label)) return opinion;
+  if (file.fixed || file.work === '' || looksLikeForm(name)) return other;
+  return report;
+}
+
+/** 메일 본문에는 실제로 붙이는 파일만 한 번씩 적는다. ZIP은 내부 경로 대신 문서 종류별 파일 수를 표시한다. */
+export function mailAttachmentList(files, model) {
+  const rows = list(model?.files);
+  const groups = new Map(MAIL_FILE_KINDS.map((kind) => [kind, []]));
+  const seen = new Set();
+  for (const file of list(files)) {
+    const name = baseName(file.name).replace(/[\r\n]+/g, ' ').trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const matching = file.fixed ? [] : rows.filter((f) => f.src === file.name);
+    // 다시 묶은 ZIP은 실제로 남은 경로만 센다. 원본의 HTML은 별첨으로 한 번만 적는다.
+    const entries = file.paths
+      ? file.paths.map((path) => matching.find((f) => f.path === path) || { path, name: baseName(path) })
+      : matching.filter((f) => f.path && !junkEntry(f.path));
+    if (entries.length) {
+      const kinds = entries.map(mailFileKind);
+      const present = MAIL_FILE_KINDS.filter((k) => kinds.includes(k));
+      const counts = present.map((k) => k + ' ' + kinds.filter((x) => x === k).length + '개');
+      groups.get(present[0]).push(name + '\n   ' + counts.join(' · '));
+    } else if (/\.zip$/i.test(name)) {
+      // 압축파일 안을 읽지 못했으면 구성과 개수를 추측하지 않는다.
+      groups.get('기타 참고자료').push(name);
+    } else {
+      const kind = mailFileKind(matching[0] || file);
+      groups.get(kind).push(kind + ' — ' + name);
+    }
+  }
+  const lines = [...groups.values()].flat().map((line, i) => (i + 1) + ') ' + line);
+  return lines.length ? '[첨부파일 목록]\n' + lines.join('\n') : '';
+}
+
+/** 메일에는 담당 문건만 사람별로 묶는다. 병합한 건의 자동 제목('첫 문건 외 n건')은 파일별로 펼치되 건수와 금액은 바꾸지 않는다. */
+export function mailAssignments(cases, model) {
+  let rows = casesOf(cases);
+  if (model?.edited) {
+    const works = model.works.flatMap((w) => {
+      const files = filesOf(model, w.id);
+      if (w.named || files.length < 2) return [w];
+      return files.map((f) => ({ ...w, report: reportName(f.name) }));
+    });
+    rows = casesFrom({ ...model, works });
+  }
+  const people = new Map();
+  const names = new Set();
+  const duplicates = new Set();
+  for (const { name, org, title, email, report, topic } of rows) {
+    const docTitle = consultReportTitle(report) || topic;
+    if (!name || !docTitle) continue;
+    const key = JSON.stringify([name, org, title, email.toLowerCase()]);
+    if (!people.has(key)) {
+      if (names.has(name)) duplicates.add(name);
+      names.add(name);
+      people.set(key, { name, org, documents: new Set() });
+    }
+    people.get(key).documents.add(docTitle);
+  }
+  return [...people.values()].map(({ name, org, documents }) => ({
+    name: duplicates.has(name) && org ? name + ' (' + org + ')' : name, documents: [...documents],
+  }));
+}
+
+/* ------------------------------------------------------------ 자문 건 표(파생) */
+
+// 기존 초안은 같은 ZIP이 이름만 달리해 여러 번 들어 있을 수 있다. 원본과 배정은 보존하고, 같은 내용만 식별한다.
+// 파일을 추가·삭제하거나 첨부 여부를 바꾸면 새 배열이 되므로 입력 때마다 큰 ZIP을 비교하지 않아도 된다.
+const archiveCache = new WeakMap();
+export function archiveAliases(sources = []) {
+  if (archiveCache.has(sources)) return archiveCache.get(sources);
+  const aliases = new Map();
+  const archives = sources.filter((f) => f.consult === 'works' && f.dataUrl && /\.zip$/i.test(f.name));
+  if (archives.length > 1) {
+    const first = new Map();
+    for (const f of archives) {
+      const data = f.dataUrl.slice(f.dataUrl.indexOf(',') + 1);
+      if (first.has(data)) aliases.set(f.name, first.get(data));
+      else first.set(data, f.name);
+    }
+  }
+  archiveCache.set(sources, aliases);
+  return aliases;
+}
+
+/**
+ * 자문 건 표(초안의 cases) — 위원이 실제로 맡은 건마다 한 줄. 보고서 없이 진행하는 자문은 위원 한 사람당 한 건으로 둔다.
+ * 보고서가 있는 경우 미배정 위원은 명단과 메일에만 남기고 금액·건수에서 뺀다.
+ * limits 는 칸마다의 글자 한도(레시피 reads 의 cases item 의 max — 넘으면 관문이 공문 쓰기를 막는다) — 넘는 글은 잘라 넣는다(파일 이름에서 온 긴 대상 이름).
+ * 줄의 금액(2026-12-14 사용자 지정: "자문 위원별로 선택할 수 있게 해줘, 다만 서면은 건당 20이야"): 건에 적은 비용이 먼저고, 없으면 그 사람의 등급 자문료
+ *   (시간당 금액 × 자문 시간 — src/consultfee.js gradeFee), 그것도 없으면 비워 건당 자문료를 따르게 한다. 서면 자문(written)이면 등급을 보지 않는다 — 건당 자문료(서면은 20만원)를 따른다.
+ * @param {object} m
+ * @param {{[key: string]: number}} [limits]
+ * @param {{written?: boolean, sources?: object[]}} [ctx] written 은 서면 자문인가(초안의 자문 방식)
+ * @returns {{name: string, org: string, title: string, email: string, topic: string, report: string, fee: number|null}[]}
+ */
+export function casesFrom(m, limits = {}, { written = false, sources } = {}) {
+  const cut = (k, v) => (limits[k] > 0 && v.length > limits[k] ? v.slice(0, limits[k]).trim() : v);
+  const rows = [];
+  const aliases = sources && archiveAliases(sources);
+  const keys = new Map();
+  if (aliases?.size) for (const w of m?.works || []) {
+    const files = filesOf(m, w.id);
+    if (!files.length || files.some((f) => !f.path)) continue;
+    const docs = files.map((f) => [aliases.get(f.src) || f.src, f.path]);
+    keys.set(w.id, JSON.stringify([w.report, w.topic, w.fee, docs]));
+  }
+  for (const e of m?.experts || []) {
+    const who = { name: cut('name', trim(e.name)), org: cut('org', trim(e.org)), title: cut('title', trim(e.title)), email: cut('email', trim(e.email)) };
+    if (!who.name) continue;
+    const byGrade = written ? null : gradeFee(e.grade, m.hours);
+    const mine = (m.works || []).filter((w) => e.works.includes(w.id));
+    if (!m.works?.length) rows.push({ ...who, topic: '', report: '', fee: byGrade });
+    const seen = new Set();
+    for (const w of mine) {
+      const key = keys.get(w.id);
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      rows.push({ ...who, topic: cut('topic', trim(w.topic)), report: cut('report', trim(w.report)), fee: moneyOf(w.fee) ?? byGrade });
+    }
+  }
+  return rows;
+}
+
+/** 두 표가 같은가 — 다시 지은 표가 초안의 것과 같으면 초안을 건드리지 않는다. */
+export const sameCases = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+
+/**
+ * 탭 머리에 보일 셈 — 사람·건·줄 수와 짚어 줄 것.
+ * idle 은 건이 있는데 아무 건도 맡지 않은 자문위원의 성명, open 은 아무도 맡지 않은 건의 대상 이름(없으면 '건 n').
+ */
+export function consultStats(m, sources) {
+  const people = (m?.experts || []).filter((e) => trim(e.name));
+  const works = m?.works || [];
+  return {
+    people: people.length,
+    works: works.length,
+    cases: casesFrom(m, {}, { sources }).length,
+    idle: works.length ? people.filter((e) => !e.works.length).map((e) => trim(e.name)) : [],
+    open: works.filter((w) => !people.some((e) => e.works.includes(w.id))).map((w) => trim(w.report) || trim(w.topic) || `건 ${works.indexOf(w) + 1}`),
+    noMail: people.filter((e) => !trim(e.email)).map((e) => trim(e.name)),
+  };
+}
+
+/* ------------------------------------------------------------ 붙여 넣은 글에서 사람 뽑기(Claude 가 닿지 않을 때) */
+
+const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/;
+const TITLES = '명예교수|석좌교수|부교수|조교수|교수|연구교수|겸임교수|팀장|파트장|그룹장|센터장|본부장|연구소장|소장|실장|부장|차장|과장|대리|주임|사원|수석연구원|책임연구원|선임연구원|전임연구원|연구원|연구위원|수석|책임|선임|박사|대표이사|대표|이사|상무|전무|부사장|사장|원장|부원장|위원|변호사|변리사|기술사|매니저|리더|검사원';
+const TITLE_ONLY = new RegExp(`^(?:${TITLES})$`);
+const TITLE_TAIL = new RegExp(`^(.*\\S)\\s+(${TITLES})$`);
+const HEADER = /^(성명|이름|소속|기관|직위|직급|직책|이메일|메일|e-?mail|연락처|전화|휴대폰|no\.?|번호|순번|구분|비고)$/i;
+const PHONE = /^[\d\s\-+().]{7,}$/;
+const isName = (c) => (/^[가-힣]{2,4}$/.test(c) && !TITLE_ONLY.test(c)) || /^[A-Za-z][A-Za-z.'-]*(?: [A-Za-z][A-Za-z.'-]*){1,3}$/.test(c);
+
+/**
+ * 붙여 넣은 명단을 규칙으로 읽는다 — 한 줄에 한 사람. 엑셀에서 복사한 줄(탭)·쉼표·세로줄·가운뎃점으로 나뉜 칸, 또는 "홍길동 부산대학교 교수 hong@pusan.ac.kr" 한 줄.
+ * 성명은 처음 나오는 사람 이름 꼴(한글 2~4자, 영문 두 낱말 이상), 직위는 직위 낱말로 된 칸(없으면 소속 칸의 마지막 낱말), 소속은 남은 첫 칸, 메일은 줄 안의 주소.
+ * Claude 로 읽지 못했을 때의 버팀목이다 — 이력서 같은 줄글은 읽지 못한다(그때는 빈 목록).
+ * @returns {{name: string, org: string, title: string, email: string}[]}
+ */
+export function peopleFromText(text) {
+  const out = [];
+  for (const line of str(text).split(/\r?\n/)) {
+    // 줄 머리의 번호("1." · "2)" · "(3)" · "①")는 뗀다.
+    const t = line.trim().replace(/^(?:\(?\d{1,3}[.)]|[\u2460-\u2473])\s*/, '');
+    if (!t) continue;
+    const email = (t.match(EMAIL) || [''])[0];
+    let cells = t.replace(email, ' \t ').split(/\t+|\s{2,}|\s*[|,;·]\s*|\s*[<>()[\]]\s*/).map((c) => c.trim()).filter((c) => c && !PHONE.test(c) && !/^\d+[.)]?$/.test(c));
+    if (cells.some((c) => HEADER.test(c))) continue;
+    // 성명만 늘어놓은 줄("백준식 · 전현진 · 김종훈") — 칸마다 한 사람.
+    if (cells.length > 1 && cells.every(isName)) {
+      for (const name of cells) if (!out.some((p) => samePerson(p, { name }))) out.push({ name, org: '', title: '', email: '' });
+      continue;
+    }
+    // 빈칸으로만 나뉜 한 줄("홍길동 부산대학교 교수") — 첫 낱말이 성명 꼴이면 나머지를 소속·직위로. 줄글과 가리려고 직위나 메일이 있을 때만 받는다(loose).
+    let loose = false;
+    if (cells.length === 1) {
+      const parts = cells[0].split(/\s+/);
+      if (parts.length >= 2 && isName(parts[0])) {
+        cells = [parts[0], parts.slice(1).join(' ')];
+        loose = true;
+      }
+    }
+    const at = cells.findIndex(isName);
+    if (at < 0) continue;
+    const rest = cells.filter((_, i) => i !== at);
+    let title = rest.find((c) => TITLE_ONLY.test(c)) || '';
+    let org = rest.find((c) => c !== title) || '';
+    if (!title) {
+      const m = org.match(TITLE_TAIL);
+      if (m) [, org, title] = m;
+    }
+    if (loose && !title && !email) continue;
+    const row = { name: cells[at], org, title, email };
+    if (!out.some((p) => samePerson(p, row))) out.push(row);
+  }
+  return out;
+}

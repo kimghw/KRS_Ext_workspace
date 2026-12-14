@@ -1486,6 +1486,8 @@ button.danger:hover { filter: brightness(1.08); }
 .gongmun .gm-kind:hover { background: var(--pick-soft); border-color: var(--pick); }
 .gongmun .gm-kind.active { background: var(--pick); border-color: var(--pick); color: #fff; }
 .gongmun .gm-kind.active small { color: rgb(255 255 255 / 75%); }
+/* 결재 중인 품의 수 — 지금은 자문(2026-12-14 사용자 지정: "자문탭에는 진행 중인 자문건 수를 넣어줘" · 세는 것은 "결재 중인 자문 품의"). 공문 이력을 읽을 때마다 바뀐다. */
+.gongmun .gm-kind .gm-kind-count { color: var(--pick); font-weight: 700; }
 /* 에이전트 갈래(2026-10-12 사용자 지정: "구매/교육/출장/외부활동 옆에 '에이전트' 하나 추가해서 공문검색") — 켜면 갈래 줄과 검색 카드(gmSearch)만 남고
    작성 쪽(과제 줄·참고 문서·작업 카드·공문 이력·양식·공문 설정)은 숨는다. 다른 갈래를 누르면 돌아온다. 단추에는 에이전트 칸과 같은 반짝임이 붙는다. */
 .gongmun .gm-kind-agent { gap: 2px; }   /* 여덟 단추가 같은 폭일 때(400px 패널에서 45px, 안쪽 39px) 아이콘 10px + 2px + 두 글자 26px 가 넘치지 않게 — 2026-10-21 */
@@ -1515,6 +1517,49 @@ button.danger:hover { filter: brightness(1.08); }
 .gongmun .gm-pick.active { border-color: color-mix(in srgb, var(--pick) 40%, var(--line)); color: var(--pick); background: var(--pick-soft); font-weight: 650; }
 .gongmun .gm-pick.active::before { border-color: var(--pick); background: var(--pick); box-shadow: inset 0 0 0 2px var(--surface); }
 .gongmun .gm-pick-row .gm-noproj { padding-top: 4px; }
+/* 자문 요청 한 벌마다 카드 하나. 긴 목록은 이 안에서 스크롤한다. */
+.gm-consult-cards { margin: 0 0 12px; }
+.gm-card-heading, .gm-card-actions, .gm-card-edit label { display: flex; align-items: center; gap: 6px; }
+.gm-card-heading { justify-content: space-between; margin: 0 2px; }
+.gm-consult-cards button.small { font-size: 12px; gap: 3px; }
+.gm-card-heading svg { width: 15px; height: 15px; stroke-width: 2; }
+.gm-card-list {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 7px; max-height: 186px; overflow: auto; margin-top: 7px; scrollbar-width: thin;
+}
+.gm-card-list:empty { display: none; }
+.gm-card-item { position: relative; min-width: 0; container-type: inline-size; }
+.gm-card-pick {
+  display: grid; justify-items: start; grid-template-columns: minmax(0, 1fr); gap: 3px; width: 100%; height: 100%;
+  padding: 10px 12px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 13px;
+}
+.gm-card-pick:hover { border-color: var(--pick); background: var(--surface); }
+.gm-card-pick:focus-visible { outline-offset: -3px; }
+.gm-card-pick[aria-pressed="true"] { border-color: var(--pick); background: var(--pick-soft); }
+.gm-card-pick:disabled { opacity: 1; }
+.gm-card-pick strong { display: flex; align-items: center; gap: 6px; width: 100%; font-size: 14px; font-weight: 650; }
+.gm-card-pick[aria-pressed="true"] strong { padding-right: 34px; }
+.gm-card-pick strong svg { width: 16px; height: 16px; color: var(--pick); stroke-width: 2; }
+.gm-card-pick strong span, .gm-card-pick small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gm-card-pick small { max-width: 100%; color: var(--muted); font-size: 12px; }
+.gm-card-pick .gm-card-project { color: var(--fg); }
+.gm-card-project b { margin-right: 3px; color: var(--muted); font-weight: 600; }
+.gm-card-meta { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 12px; width: 100%; }
+@container (max-width: 380px) {
+  .gm-card-pick { gap: 2px; padding: 6px 10px; }
+  .gm-card-pick small { line-height: 16px; }
+}
+.gm-card-pick em { flex: none; font-style: normal; color: var(--done); font-size: 11px; }
+.gm-card-tools { position: absolute; top: 5px; right: 5px; min-height: 30px; width: 32px; padding: 5px; background: transparent; color: var(--pick); }
+.gm-card-tools:hover, .gm-card-tools[aria-expanded="true"] { background: var(--surface); }
+.gm-card-edit { padding: 10px; margin-top: 7px; font-size: 12px; }
+.gm-card-edit input#gmCardName { flex: 1; min-height: 32px; padding: 6px 9px; font-size: 13px; }
+.gm-card-actions { margin-top: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.gm-card-actions #gmCardDelete { color: var(--danger); margin-right: auto; }
+#gmCardConfirm { text-align: right; }
+#gmCardConfirm p { text-align: left; margin: 0 0 8px; overflow-wrap: anywhere; }
+#gmCardRemove { background: var(--danger); color: white; }
+.gm-card-edit:has(#gmCardConfirm:not([hidden])) > :is(label, .gm-card-actions) { display: none; }
 
 .gongmun .gm-say { margin-top: 5px; padding: 7px 10px; border-radius: 10px; font-size: 13px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
 .gongmun .gm-say.me { margin-left: 18%; background: var(--pick-soft); color: var(--fg); }
@@ -1559,6 +1604,7 @@ button.danger:hover { filter: brightness(1.08); }
 /* 문서 넣는 곳 아래의 단추들 — 웹페이지 캡처(보고 있는 탭 · 부분 골라 캡처), 문서 없이 쓰기. */
 .gongmun .gm-intake-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 10px; margin-top: 6px; }
 .gongmun .gm-intake-actions button { font-size: 12px; }
+.gongmun #gmStartOpinions[hidden] { display: none; }
 .gongmun .gm-intake.compact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .gongmun .gm-intake.compact .gm-drop { flex: 1 1 210px; min-width: 0; min-height: 40px; padding: 8px 10px; border-width: 1px; border-color: var(--line); border-radius: 9px; background: var(--surface-soft); text-align: left; align-items: flex-start; }
 .gongmun .gm-intake.compact .gm-drop:hover, .gongmun .gm-intake.compact.over .gm-drop { border-color: var(--pick); background: var(--pick-soft); }
@@ -1593,7 +1639,32 @@ button.danger:hover { filter: brightness(1.08); }
 .gongmun .gm-compare { flex: none; gap: 4px; font-size: 12px; white-space: nowrap; }
 .gongmun .gm-compare svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .gongmun .gm-workspace-toggle { flex: none; gap: 3px; margin-left: auto; font-size: 12px; }
-.gongmun .gm-draft, .gongmun .gm-doc, .gongmun .gm-read-view { margin: 0; padding: 12px 16px 14px; }
+.gongmun .gm-draft, .gongmun .gm-doc, .gongmun .gm-mail, .gongmun .gm-consult, .gongmun .gm-read-view { margin: 0; padding: 12px 16px 14px; }
+/* 메일 탭이 있는 갈래(자문 — 2026-12-14 "자문 내역 으로 두고, 메일 그리고 공문작성 탭을 각각") — 탭은 자문 내역 · 메일 · 공문작성 · 읽은 내용 차례, 넷이라 조금 넓게. */
+.gongmun .gm-view-tabs.with-mail { max-width: 340px; }
+.gongmun .gm-view-tabs.with-mail #gmViewDraft { order: 1; }
+.gongmun .gm-view-tabs.with-mail #gmViewMail { order: 2; }
+.gongmun .gm-view-tabs.with-mail #gmViewDoc { order: 3; }
+.gongmun .gm-view-tabs.with-mail #gmViewRead { order: 4; }
+.gongmun .gm-view-tab[hidden] { display: none; }
+/* 자문위원·자문 파일 탭까지 있는 갈래(자문 — 2026-12-14 "여기에 자문위원을 넣는 탭 하고 자문 파일을 올려 놓는 탭 이 있어야 할거 같아") — 탭은 자문 내역 · 자문위원 · 자문 파일 ·
+   메일 · 공문작성 · 읽은 내용 차례(DOM 차례는 그대로, order 로). 여섯이라 탭은 글자만큼만 차지하고, 한 줄에 다 못 서면 탭 줄 안에서 두 줄로 넘긴다(글자를 자르지 않는다). */
+.gongmun .gm-view-tabs.with-consult { max-width: none; flex-wrap: wrap; }
+.gongmun .gm-view-tabs.with-consult .gm-view-tab { flex: 1 0 auto; padding-inline: 8px; }
+.gongmun .gm-view-tabs.with-consult #gmViewDraft { order: 1; }
+.gongmun .gm-view-tabs.with-consult #gmViewExperts { order: 2; }
+.gongmun .gm-view-tabs.with-consult #gmViewWorks { order: 3; }
+.gongmun .gm-view-tabs.with-consult #gmViewMail { order: 4; }
+.gongmun .gm-view-tabs.with-consult #gmViewDoc { order: 5; }
+.gongmun .gm-view-tabs.with-consult #gmViewRead { order: 6; }
+/* 여섯 탭이 비교작성·접기와 한 줄에 못 서는 폭이면 탭이 한 줄을 다 쓰고(단추 둘은 다음 줄), 더 좁으면 세 개씩 두 줄로 고르게. */
+@container (max-width: 576px) {
+  .gongmun .gm-workspace-head:has(.gm-view-tabs.with-consult) { flex-wrap: wrap; row-gap: 6px; }
+  .gongmun .gm-view-tabs.with-consult { flex-basis: 100%; }
+}
+@container (max-width: 429px) {
+  .gongmun .gm-view-tabs.with-consult { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .gongmun .gm-doc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; color: var(--muted); font-size: 12px; }
 .gongmun .gm-source { display: flex; flex-direction: column; gap: 3px; margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .gongmun .gm-note { display: block; color: color-mix(in srgb, var(--mine) 70%, var(--fg)); font-size: 12px; line-height: 1.5; }
@@ -1629,6 +1700,25 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gm-items li { display: flex; flex-direction: column; padding: 6px 2px; border-bottom: 1px solid var(--line); }
 .gongmun .gm-item-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .gongmun .gm-item-meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+/* 자문 건 표(자문 내역 탭 — 2026-12-14) — 머리(건수·전체 예산) 아래 건마다 두 줄: 성명·소속 직위·메일 / 자문 내역·대상 보고서·자문료. 보기만 한다. */
+.gongmun .gm-cases { margin: 10px 0 4px; }
+.gongmun .gm-cases-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; padding: 0 2px 6px; font-size: 13px; }
+.gongmun .gm-cases-head small { margin-left: 4px; color: var(--muted); font-size: 12px; }
+.gongmun .gm-cases-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); counter-reset: gmcase; }
+.gongmun .gm-cases-list li { padding: 5px 2px 5px 22px; border-bottom: 1px solid var(--line); position: relative; counter-increment: gmcase; }
+.gongmun .gm-cases-list li::before { content: counter(gmcase); position: absolute; left: 2px; top: 6px; color: var(--muted); font-size: 11px; }
+.gongmun .gm-case-top, .gongmun .gm-case-sub { display: flex; gap: 8px; min-width: 0; font-size: 12px; }
+.gongmun .gm-case-top > span, .gongmun .gm-case-sub > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.gongmun .gm-case-name { font-weight: 600; font-size: 13px; flex: none; }
+.gongmun .gm-case-mail { margin-left: auto; color: var(--muted); }
+.gongmun .gm-case-sub { color: var(--muted); }
+.gongmun .gm-case-sub > span:first-child { flex: 1 1 auto; color: var(--text, inherit); }
+.gongmun .gm-case-fee { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+.gongmun .gm-cases .gm-miss { opacity: .7; font-style: italic; }
+.gongmun .gm-cases-empty, .gongmun .gm-cases-note { margin: 6px 2px 0; color: var(--muted); font-size: 12px; }
+/* 공문작성 탭 본문의 표 미리보기 — 전자결재에 들어갈 꼴(src/gongmun.js tableHtml 의 칸마다 style)을 좁은 패널에서 가로로 넘겨 본다. */
+.gongmun .gm-body-tables { margin-top: 6px; overflow-x: auto; font-size: 13px; }
+.gongmun .gm-body-tables table { min-width: 520px; background: #fff; color: #000; }
 .gongmun .gm-limit {
   margin: 0 0 12px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--line)); border-radius: 10px;
   background: color-mix(in srgb, var(--danger) 8%, var(--surface)); color: var(--danger); font-size: 13px; line-height: 1.6;
@@ -1678,7 +1768,7 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gm-field.wide { grid-column: 1 / -1; }
 .gongmun .gm-field label { color: var(--muted); font-size: 12px; }
 .gongmun .gm-field input, .gongmun .gm-field textarea, .gongmun .gm-field select,
-.gongmun .gm-doc input, .gongmun .gm-doc textarea,
+.gongmun .gm-doc input, .gongmun .gm-doc textarea, .gongmun .gm-mail input[type="text"], .gongmun .gm-mail textarea,
 .gongmun .gm-box input[type="text"], .gongmun .gm-box select, .gongmun .gm-box textarea {
   width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px;
   background: var(--surface-soft); font: inherit; font-size: 14px; color: inherit;
@@ -1924,6 +2014,162 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gm-std-fix { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .gongmun .gm-std-fix input[type="text"] { flex: 1 1 100%; min-width: 0; }
 .gongmun .gm-std-fix button { flex: none; }
+
+/* 메일 탭(2026-12-14 — gmmailbox.js) — 메일 틀이 있는 갈래(자문)의 작성 카드에서만 선다. 받는 사람·참조는 머리말이 왼쪽에 선 두 줄, 본문은 메일 글이라 줄을 접는다.
+   보내기는 두 번 누른다(한 번 누르면 붉게 '한 번 더 눌러 보내기'). 비교작성 탭에서는 서지 않는다(gongmunpanel.js paintView). */
+.gongmun .gm-mail-note { margin: 0 0 8px; padding: 7px 10px; border-radius: 9px; background: var(--surface-soft); color: var(--muted); font-size: 12px; line-height: 1.5; }
+.gongmun .gm-mail-note[hidden] { display: none; }
+.gongmun .gm-mail-addr { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 10px; margin: 2px 0 4px; }
+.gongmun .gm-mail-addr .gm-label { margin: 0; white-space: nowrap; }
+/* 메일 본문 — 메일이 따로 선 칸(.gm-box)에서 작성 카드의 탭(.gm-mail)으로 옮겨 온 뒤로 칸의 폭·꼴 규칙이 닿지 않아 제목·본문이 좁게 섰다(2026-12-14 실화면 캡처로 확인) — 탭 안에서도 한 줄을 다 쓴다. */
+.gongmun :is(#gmMailBody, #gmMailTplBody) { white-space: pre-wrap; font-family: inherit; font-size: 13.5px; }
+.gongmun .gm-mail-body-head { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 5px; }
+.gongmun .gm-mail-body-head .gm-label { margin: 0; }
+.gongmun #gmMailTpl .gm-mail-body-head { margin-top: 0; }
+.gongmun :is(#gmMailTplOpen, #gmMailTplPreview) { color: var(--pick); font-size: 13px; }
+.gongmun #gmMailTpl .gm-mail-row { flex-wrap: wrap; }
+.gongmun #gmMailTpl .gm-mail-row button { flex: 1 0 auto; padding: 6px 9px; font-size: 13px; }
+.gongmun #gmMailTpl .gm-var { min-height: 26px; }
+.gongmun #gmMailTplResult { overflow-wrap: anywhere; }
+.gongmun .gm-mail-rendered:not(:has(table)) { white-space: pre-wrap; }
+.gongmun .gm-mail-assignments .gm-label small { display: inline-block; }
+.gongmun .gm-mail-rendered { max-height: 245px; overflow: auto; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.gongmun .gm-mail-rendered th, .gongmun .gm-mail-rendered td { padding: 6px 8px; border: 1px solid #b5c4d5; }
+.gongmun .gm-mail-rendered th { background: #edf3fa; }
+.gongmun .gm-mail-rendered td:first-child { font-weight: 600; }
+.gongmun .gm-mail-assignments.preview .gm-label { display: none; }
+.gongmun :is(.gm-mail-assignments.preview, #gmMailTplResult) .gm-mail-rendered { max-height: 60vh; padding: 12px; border: 1px solid var(--line); border-radius: 9px; color: #182c43; background: #fff; }
+.gongmun .gm-mail-files, .gongmun .gm-mail-sent { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+.gongmun .gm-mail-files li { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.gongmun .gm-mail-files li:last-child { border-bottom: 0; }
+.gongmun .gm-mail-file { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gongmun button.gm-mail-file { min-height: 0; padding: 0; background: none; border: 0; color: var(--pick); text-align: left; font: inherit; text-decoration: underline; white-space: normal; }
+.gongmun .gm-mail-web-hint { margin: 5px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.gongmun .gm-mail-size { flex: none; color: var(--faint); font-size: 11.5px; }
+.gongmun .gm-mail-empty { color: var(--faint); }
+/* 메일 첨부 목록의 꼬리표(고정 · 자문 파일)와 한도를 넘은 줄. */
+.gongmun .gm-mail-tag { flex: none; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: 11px; }
+.gongmun .gm-mail-files li.over .gm-mail-file, .gongmun .gm-mail-files li.over .gm-mail-size { color: var(--danger); }
+.gongmun .gm-mail-total { color: var(--muted); font-size: 12px; }
+.gongmun .gm-mail-total.over { color: var(--danger); }
+.gongmun .gm-mail-sent { margin-top: 8px; }
+.gongmun .gm-mail-sent li { padding: 5px 0; border-top: 1px solid var(--line); color: var(--muted); overflow-wrap: anywhere; }
+.gongmun .gm-mail-sent li > span:first-child { color: var(--fg); font-weight: 600; }
+.gongmun .gm-mail-sent-sub { display: block; color: var(--faint); font-size: 12px; }
+.gongmun .gm-mail-row { display: flex; gap: 8px; margin-top: 12px; }
+/* 자문위원 탭 · 자문 파일 탭(gmconsultbox.js — 2026-12-14 "여기에 자문위원을 넣는 탭 하고 자문 파일을 올려 놓는 탭 이 있어야 할거 같아"). 넣는 곳은 참고 문서와 같은 상자(.gm-intake),
+   그 아래 상태 줄 · 머리(수·전체 예산) · 줄(자문위원·자문 건은 두 줄씩 — 성명·소속·직위 / 메일·맡을 건, 대상·비용 / 자문 내역·파일·위원 수) · 올린 파일. */
+.gongmun .gm-consult[hidden] { display: none; }
+.gongmun .gmc-intake .gm-intake-actions { margin-top: 6px; }
+.gongmun .gmc-status { margin: 6px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.gongmun .gmc-status:empty { display: none; }
+.gongmun .gmc-status.bad { color: var(--danger); }
+.gongmun .gmc-status.warn { color: color-mix(in srgb, var(--mine) 70%, var(--fg)); }
+.gongmun .gmc-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; margin: 12px 2px 6px; font-size: 13px; }
+.gongmun .gmc-sum { color: var(--muted); font-size: 12px; }
+.gongmun .gmc-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
+.gongmun .gmc-acts[hidden], .gongmun .gmc-legend[hidden] { display: none; }
+.gongmun .gmc-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 6px; }
+.gongmun .gmc-legend-lead { margin-right: 2px; color: var(--muted); font-size: 12px; }
+.gongmun .gmc-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.gongmun .gmc-item { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.gongmun .gmc-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.gongmun .gmc-row + .gmc-row { margin-top: 4px; }
+.gongmun .gmc-row input[type="text"] { flex: 1 1 0; min-width: 0; min-height: 30px; margin: 0; padding: 4px 8px; font-size: 13px; }
+.gongmun .gmc-row input.gmc-name { flex: 0 0 78px; font-weight: 600; }
+.gongmun .gmc-row input.gmc-title { flex: 0 0 72px; }
+/* 자문위원의 등급(S·AAA·AA·A — 2026-12-14 "자문 위원별로 선택할 수 있게 해줘, 다만 서면은 건당 20이야") — 서면 자문이면 쓰이지 않으니 흐리게. 그 위의 자문료 줄(자문 시간 · 등급 기준). */
+.gongmun .gmc-row select.gmc-grade { flex: 0 0 64px; width: 64px; min-width: 0; min-height: 30px; margin: 0; padding: 2px 4px; font-size: 12.5px; font-weight: 600; }
+.gongmun .gmc-row select.gmc-grade.off { opacity: .5; }
+.gongmun .gmc-rate { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 2px 6px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.gongmun .gmc-hours { display: inline-flex; align-items: center; gap: 5px; margin: 0; color: var(--fg); white-space: nowrap; }
+.gongmun .gmc-hours input { width: 48px; min-height: 26px; margin: 0; padding: 2px 6px; font-size: 12.5px; text-align: right; }
+.gongmun .gmc-grades { flex-basis: 100%; }
+.gongmun .gmc-grades summary { display: inline-block; min-height: 0; color: var(--pick); font-size: 12px; cursor: pointer; }
+/* 패널의 접는 칸(.diag summary)이 주는 높이·꺾쇠는 이 작은 접는 줄에 쓰지 않는다. */
+.gongmun .gmc-grades summary::after { content: none; }
+.gongmun .gmc-grades ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.gongmun .gmc-grades li { padding: 2px 0; overflow-wrap: anywhere; }
+.gongmun .gmc-grades li b { display: inline-block; min-width: 36px; color: var(--fg); }
+.gongmun .gmc-grades p { margin: 4px 0 0; color: var(--faint); }
+.gongmun .gmc-row input.gmc-fee { flex: 0 0 92px; text-align: right; font-variant-numeric: tabular-nums; }
+.gongmun .gmc-won { flex: none; margin-left: -2px; color: var(--muted); font-size: 12px; }
+.gongmun .gmc-no { flex: none; width: 20px; height: 20px; border-radius: 6px; background: var(--pick-soft); color: var(--pick); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
+.gongmun .gmc-del { flex: none; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--faint); font-size: 16px; line-height: 1; }
+.gongmun .gmc-del:hover { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }
+.gongmun .gmc-picks { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 3px; max-width: 55%; }
+.gongmun .gmc-pick { min-width: 24px; min-height: 24px; padding: 0 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1; }
+.gongmun .gmc-pick:hover { border-color: var(--pick); color: var(--pick); }
+.gongmun .gmc-pick.active { border-color: var(--pick); background: var(--pick); color: #fff; }
+.gongmun .gmc-pick.gmc-all { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gongmun .gmc-pick.gmc-all.active { background: var(--pick-soft); color: var(--pick); }
+.gongmun .gmc-meta { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.gongmun .gmc-note { margin: 6px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.gongmun .gmc-note:empty { display: none; }
+.gongmun .gmo-box { display: grid; gap: 9px; min-width: 0; margin: 12px 0; padding: 11px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; container-type: inline-size; }
+.gongmun .gmo-box p { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.gongmun .gmo-box .gmo-warn { color: color-mix(in srgb, var(--mine) 62%, var(--fg)); }
+.gongmun .gmo-line, .gongmun .gmo-pick { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.gongmun .gmo-line { flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+.gongmun .gmo-line strong { margin-right: auto; font-size: 14px; color: var(--fg); }
+.gongmun .gmo-box button.small { flex: none; min-height: 30px; font-size: 12.5px; color: var(--fg); }
+.gongmun .gmo-box button.primary { color: white; }
+.gongmun .gmo-box button[hidden] { display: none; }
+.gongmun .gmo-box button.ghost { color: var(--pick); }
+.gongmun .gmo-pick select { flex: 1 1 0; }
+.gongmun .gmo-box select, .gongmun .gmo-box input[type="text"], .gongmun .gmo-box textarea { width: 100%; min-height: 31px; min-width: 0; margin: 0; padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; }
+.gongmun .gmo-export { padding-top: 9px; border-top: 1px solid var(--line); }
+.gongmun .gmo-box .gmo-check { display: flex; align-items: center; gap: 5px; margin: 0; font-size: 12px; white-space: nowrap; }
+.gongmun .gmo-export .gmo-check { margin-left: auto; }
+.gongmun .gmo-check input { margin: 0; }
+.gongmun .gmo-editor { display: grid; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
+.gongmun .gmo-editor label { display: grid; align-items: center; gap: 6px; grid-template-columns: 54px minmax(0, 1fr); margin: 0; }
+.gongmun .gmo-editor select { margin-top: 4px; background: var(--pick-soft); font-weight: 600; }
+.gongmun .gmo-grid { display: grid; grid-template-columns: 20px minmax(64px, 22%) minmax(0, 1fr); gap: 6px; align-items: start; }
+.gongmun .gmo-grid textarea { resize: vertical; field-sizing: content; min-height: 4em; line-height: 1.45; }
+.gongmun .gmo-grid .gmc-no { margin-top: 5px; }
+@container (max-width: 340px) {
+  .gongmun .gmo-pick { flex-wrap: wrap; }
+  .gongmun .gmo-pick select { flex-basis: 100%; }
+  .gongmun .gmo-export .gmo-check { margin-left: 0; }
+}
+.gongmun .gmc-files, .gongmun .gmc-entries { list-style: none; margin: 0; padding: 0; }
+.gongmun .gmc-files { margin-top: 8px; }
+.gongmun .gmc-src { margin-bottom: 6px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+.gongmun .gmc-src:last-child { margin-bottom: 0; }
+.gongmun .gmc-src-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; text-align: left; }
+.gongmun .gmc-open { display: block; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--fg); font-size: 13px; text-align: left; }
+.gongmun button.gmc-open { cursor: pointer; }
+.gongmun button.gmc-open:hover { color: var(--pick); text-decoration: underline; }
+.gongmun .gmc-size { flex: none; color: var(--faint); font-size: 11.5px; white-space: nowrap; }
+.gongmun .gmc-opts { flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+.gongmun .gmc-opts:empty { display: none; }
+.gongmun .gmc-form-actions { display: inline-flex; flex: none; gap: 4px; }
+.gongmun .gmc-form-actions button { min-height: 28px; padding: 3px 7px; border-radius: 7px; color: var(--pick); font-size: 12px; white-space: nowrap; }
+.gongmun .gmc-form-actions button:hover:not(:disabled) { background: var(--pick-soft); }
+.gongmun .gmc-custom::before { content: '교체됨'; margin-right: 5px; color: var(--pick); font-size: 11px; font-weight: 600; }
+.gongmun .gmc-src select { flex: 0 1 132px; width: 132px; min-width: 0; min-height: 28px; margin: 0; padding: 2px 6px; font-size: 12px; }
+.gongmun .gmc-attach { display: inline-flex; flex: none; align-items: center; gap: 4px; margin: 0 0 0 auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.gongmun .gmc-attach input { margin: 0; }
+.gongmun .gmc-attach + .gmc-attach { margin-left: 0; }
+.gongmun .gmc-gone { color: var(--danger); }
+.gongmun .gmc-file-note { color: var(--faint); }
+.gongmun .gmc-entries { margin-top: 6px; border-top: 1px solid var(--line); container-type: inline-size; }
+.gongmun .gmc-file { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.gongmun .gmc-file:last-child { border-bottom: 0; padding-bottom: 0; }
+.gongmun .gmc-file .gmc-open { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (max-width: 360px) {
+  .gongmun .gmc-file:has(select, .gmc-form-actions) { flex-wrap: wrap; row-gap: 3px; padding-top: 7px; }
+  .gongmun .gmc-file:has(select, .gmc-form-actions) .gmc-open { flex-basis: 100%; }
+  .gongmun .gmc-file .gmc-size { margin-right: auto; }
+}
+.gongmun .gm-mail-row button { flex: 1; min-width: 0; min-height: 40px; margin-top: 0; }
+.gongmun #gmMailDraft { flex: 0 0 32%; min-width: max-content; padding-inline: 6px; }
+.gongmun #gmMailSend.armed { background: var(--danger); border-color: var(--danger); color: #fff; word-break: keep-all; }
+.gongmun .gm-mail-complete { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.gongmun .gm-mail-complete span { flex: 1 1 112px; color: var(--muted); font-size: 12px; word-break: keep-all; text-wrap: pretty; }
+.gongmun #gmMailComplete { flex: 0 0 auto; margin-left: auto; color: var(--pick); background: var(--surface); border: 1px solid color-mix(in srgb, var(--pick) 40%, var(--line)); font-size: 13px; font-weight: 600; }
+.gongmun #gmMailComplete:hover:not(:disabled) { background: var(--pick-soft); }
 
 /* ------------------------------------------------------------ R&D */
 

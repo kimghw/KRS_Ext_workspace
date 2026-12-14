@@ -89,7 +89,10 @@ function headersOf(list) {
 
 /** 보낸 편지함 한 줄 → SentHead */
 export function sentHeadOf(m) {
-  return { id: str(m.id), subject: str(m.subject), from: addrOf(m.from || m.sender), receivedAt: isoOf(m.receivedDateTime || m.sentDateTime), preview: str(m.bodyPreview) };
+  return {
+    id: str(m.id), subject: str(m.subject), from: addrOf(m.from || m.sender), receivedAt: isoOf(m.receivedDateTime || m.sentDateTime), preview: str(m.bodyPreview),
+    ...(m.toRecipients || m.to ? { to: addrsOf(m.toRecipients || m.to) } : {}),
+  };
 }
 /** Graph 메시지 → MailFull (body 가 안 왔으면 body 없는 MailHead, 머리글이 왔을 때만 headers) */
 export function mailOf(m) {
