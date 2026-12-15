@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 import { opinionHtml } from '../src/opinionhtml.js';
 import { loadWordBase, opinionWord } from '../src/opinionword.js';
 import { unzipEntries } from '../src/officetext.js';
+import { buildZip } from '../src/zip.js';
 
 function form(n) {
   return {
@@ -172,4 +173,18 @@ test('IMO 제출 판단과 0점을 Word로 왕복하고, PDF와 공통 서류를
   await el('file').onchange();
   assert.match(el('status').textContent, /25번 문항이 이 양식과 다릅니다/);
   assert.equal(el('note4').value, '검토 근거');
+});
+
+test('DOCX 의 검토 위치는 메모라서, 위원이 메모를 모두 지운 파일도 질문이 같으면 불러온다', async t => {
+  const { el } = await open(t, [form(1), form(2)]);
+  const bytes = new Uint8Array(await (await opinionWord(await loadWordBase(), form(1), 1, { scores: [4, 0], notes: ['메모 없음'] })).arrayBuffer());
+  const parts = await unzipEntries(bytes);
+  assert.ok(parts.has('word/comments.xml'));
+  const strip = buildZip([...parts].filter(([name]) => name !== 'word/comments.xml').map(([name, data]) => ({ name, data })));
+  Object.defineProperty(el('file'), 'files', { value: [new File([strip], '[자문1] 자문의견서.docx')] });
+  await el('file').onchange();
+  assert.match(el('status').textContent, /2문항을 불러왔습니다/);
+  assert.equal(el('q1v4').checked, true);
+  assert.equal(el('q2v0').checked, true);
+  assert.equal(el('note0').value, '메모 없음');
 });

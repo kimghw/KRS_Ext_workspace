@@ -90,6 +90,11 @@
 .mail .mt-key { display: inline-block; max-width: 100%; padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); color: var(--muted); font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .mail .mt-key.done { background: color-mix(in srgb, var(--free) 48%, var(--surface)); border-color: color-mix(in srgb, var(--free-line) 65%, var(--line)); color: var(--fg); }
 .mail .mt-key.excluded { border-style: dashed; color: var(--muted); text-decoration: line-through; }
+/* 위원별로 따로 보낸 자문 메일 묶음(panel.js batchCard) — 카드는 누르지 않고 위원 칩이 단추다(그 위원의 메일 상세). */
+.mail .mt-item.mt-batch { cursor: default; }
+.mail .mt-item.mt-batch:active { transform: none; }
+.mail button.mt-key { min-height: 0; margin: 0; font-family: inherit; cursor: pointer; }
+.mail button.mt-key:hover { border-color: color-mix(in srgb, var(--pick) 48%, var(--line)); color: var(--pick); }
 /* 줄마다 지우기 — 줄 단추의 형제를 오른쪽 아래에 겹친다. 메타·칩 줄은 그만큼 오른쪽을 비워 두고, 확인 글(한 번 더 누르면 지웁니다)은 불투명해 잠깐 겹쳐도 읽힌다. */
 .mail .mt-row { position: relative; }
 .mail .mt-row .mt-item-meta, .mail .mt-row .mt-keys { padding-right: 60px; }

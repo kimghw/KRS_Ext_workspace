@@ -22,8 +22,15 @@
 // 첨부는 레시피의 고정 첨부에 **올린 파일**(current() 의 extras — '메일 첨부'를 켠 원본, ZIP 안의 HTML은 별첨)을 더한 것이다(2026-12-14 사용자 지정:
 // "보고서에 메일 붙여야지."). 목록에 이름·크기와 합을 보이고, 한도(파일 하나·합 25MB · 20개 — src/gmmail.js attachProblems)를 넘으면 '남은 것' 에 서서 보내지 않는다.
 // 기록에는 올린 파일의 이름만 넣고(extras) 바이트는 실행 때 ctx 로 건넨다 — 실행기가 로컬 다리로 이 PC 의 임시 폴더에 써서 경로로 싣는다.
+//
+// 보내는 방식(2026-12-15 사용자 지정: "이거 자문위원별로 따로따로 메일 보낼 수 있게 해줘, 본문 표도 따로따로.")은 카드마다 **한 통으로**(받는 사람 칸의 모두에게 한 통 —
+// 표에 모든 위원)와 **위원별로**(자문위원마다 한 통 — 받는 사람은 그 위원의 주소뿐, 표에는 그 위원의 행만 — src/gmmail.js consultMailPeople)를 고른다. 위원별이면 받는 사람 칸
+// 대신 위원 줄이 서고(체크한 위원에게 보낸다, 이름을 누르면 그 위원의 표·발송 미리보기), 보내기 두 번에 체크한 위원마다 gongmun.mail 기록 하나씩을 차례로 디스패처에 보낸다.
+// 보낸 위원은 체크가 풀리고 '보냄' 이 선다 — 하나가 실패하면 거기서 멈추고, 다시 누르면 남은(체크된) 위원에게만 간다. 임시저장·메일 보내기 완료도 위원마다 한 통씩.
+// 한 번 누름으로 나간 메일들에는 묶음 표시(batch — 같은 제목으로 이어 보내면 같은 값)를 붙여 회신 추적에 넘긴다 — 메일 탭이 카드 한 장으로 묶는다(같은 날 "메일 수신대기는...
+// 알아서 잘 처리해주고", mailtrack/panel.js batchCard).
 
-import { mailOf, mailTemplateKeys, mailTemplateProblem, composeMail, mailBody, mailBodySource, opinionMailFiles, opinionWebUrl, addrsOf, consultMailAssignments, leftMarks, mailProblems, ccText, MAIL_FILE_MAX, MAIL_TOTAL_MAX, MAIL_FILES_TOKEN, MAIL_SUBMISSION_TOKEN, MAIL_RATE_TOKEN } from './src/gmmail.js';
+import { mailOf, mailTemplateKeys, mailTemplateProblem, composeMail, mailBody, mailBodySource, opinionMailFiles, opinionWebUrl, addrsOf, consultMailAssignments, leftMarks, mailProblems, ccText, MAIL_FILE_MAX, MAIL_TOTAL_MAX, MAIL_FILES_TOKEN, MAIL_SUBMISSION_TOKEN, MAIL_RATE_TOKEN, ONE_TABLE_HEADING } from './src/gmmail.js';
 import { isOpinionWebFile } from './src/consult.js';
 import { separateMailWebFiles } from './src/consultattach.js';
 import { openOpinionAttachment } from './src/opinion.js';
@@ -41,7 +48,9 @@ export function caseRecipients(draft) {
 export const MAIL_KEY = 'gongmunMail';
 // 개별 메일의 자동 저장과 분리한다. 템플릿 저장을 눌렀을 때만 원문을 기록한다.
 export const MAIL_TEMPLATES_KEY = 'gongmunMailTemplates';
-const SENT_MAX = 10;
+// 위원별로 보내면 위원마다 한 줄이 남는다 — 자문위원 한도(src/consult.js MAX_EXPERTS 60)만큼. 화면에는 묶음을 한 줄로 해 SENT_LINES 줄까지.
+const SENT_MAX = 60;
+const SENT_LINES = 10;
 const ARM_MS = 5000;
 const SAVE_WAIT_MS = 400;
 
@@ -61,13 +70,44 @@ function trackingNote(result) {
   return '회신 추적을 등록하지 못했습니다. 메일 탭에서 보낸 메일을 등록해 주세요.';
 }
 
+/** 위원별로 보낸 메일 여러 통의 회신 추적 결과 — 하나면 trackingNote 그대로. */
+function trackingSummary(results) {
+  if (results.length === 1) return trackingNote(results[0]);
+  const ok = results.filter((r) => r?.ok).length;
+  const wait = results.filter((r) => !r?.ok && r?.pending && r.error?.kind !== 'ambiguous').length;
+  const rest = results.length - ok - wait;
+  if (ok === results.length) return `메일 탭에 회신 추적 ${ok}건을 등록했습니다.`;
+  return [ok ? `회신 추적 ${ok}건 등록` : '', wait ? `${wait}건 등록 대기(메일 탭을 새로고침하면 다시 확인합니다)` : '',
+    rest ? `${rest}건은 메일 탭의 ‘메일 등록’에서 등록해 주세요` : ''].filter(Boolean).join(' · ') + '.';
+}
+
+const lowerAll = (list) => (list || []).map((a) => String(a).toLowerCase());
+/** 그 위원에게 마지막으로 보낸 기록(한 통으로 보낸 것도) — 없으면 undefined. */
+const lastSentTo = (slot, p) => p.to.length ? slot.sent.find((r) => lowerAll(r.to).some((a) => lowerAll(p.to).includes(a))) : undefined;
+/** 보낸 기록의 줄 — 위원별로 한 번에 보낸 것(같은 batch)은 한 줄로, 최근 것부터. */
+function sentGroups(sent) {
+  const out = [];
+  const at = new Map();
+  for (const r of sent) {
+    if (r.batch && at.has(r.batch)) { at.get(r.batch).push(r); continue; }
+    const group = [r];
+    if (r.batch) at.set(r.batch, group);
+    out.push(group);
+  }
+  return out;
+}
+
 /** 저장소의 한 카드 — 칸 글(subject·body 가 null 이면 틀을 따른다, cc 가 null 이면 레시피의 참조)과 보낸 기록. */
 function normalizeSlot(x) {
   const s = x && typeof x === 'object' ? x : {};
   const strOrNull = (v) => (typeof v === 'string' ? v : null);
+  // split: 위원별로 보내는가 · off: 위원 줄에서 체크를 푼 위원(consultMailPeople 의 key) · batch: 위원별로 보낸 묶음 표시와 그때의 제목(같은 제목이면 이어 쓴다).
   return {
     to: typeof s.to === 'string' ? s.to : '', cc: strOrNull(s.cc), subject: strOrNull(s.subject), body: strOrNull(s.body),
     sent: (Array.isArray(s.sent) ? s.sent : []).filter((r) => r && Number.isFinite(r.at)).slice(0, SENT_MAX),
+    split: s.split === true,
+    off: [...new Set((Array.isArray(s.off) ? s.off : []).filter((k) => typeof k === 'string'))].slice(0, 200),
+    batch: s.batch && typeof s.batch.id === 'string' && typeof s.batch.subject === 'string' ? { id: s.batch.id, subject: s.batch.subject } : null,
   };
 }
 
@@ -84,7 +124,8 @@ export function createMailBox({
   const el = {
     panel: $('gmMail'), tab: $('gmViewMail'), note: $('gmMailNote'), to: $('gmMailTo'), cc: $('gmMailCc'),
     subject: $('gmMailSubject'), body: $('gmMailBody'), edited: $('gmMailEdited'), regen: $('gmMailRegen'), files: $('gmMailFiles'),
-    preview: $('gmMailPreview'), assignments: $('gmMailAssignments'), rendered: $('gmMailRendered'),
+    preview: $('gmMailPreview'), assignments: $('gmMailAssignments'), assignLabel: $('gmMailAssignLabel'), rendered: $('gmMailRendered'),
+    modeLabel: $('gmMailModeLabel'), mode: $('gmMailMode'), modeOne: $('gmMailModeOne'), modeEach: $('gmMailModeEach'), people: $('gmMailPeople'),
     web: $('gmMailWeb'), webUrl: $('gmMailWebUrl'),
     draft: $('gmMailDraft'), send: $('gmMailSend'), complete: $('gmMailComplete'), need: $('gmMailNeed'), status: $('gmMailStatus'), sent: $('gmMailSent'),
   };
@@ -99,10 +140,21 @@ export function createMailBox({
   // kind: 템플릿과 실행에 쓸 갈래 · key: 보이는 카드 · all: 카드 → 칸 글·보낸 기록 · armed: 한 번 누른 받는 사람 수(0 이면 아님)
   // caseTo: 자문 건 표의 받는 사람(caseRecipients) — 받는 사람 칸이 빈 글일 때의 기본값.
   // extras: 올린 파일 가운데 메일에 붙일 것({ name, type, size, dataUrl } — 자문 파일 탭의 '메일 첨부').
-  const st = { kind: '', key: '', all: {}, loaded: false, templates: {}, savingTemplate: false, composed: null, preview: false, caseTo: { to: [], noMail: [] }, extras: [], sending: false, armed: 0, armTimer: null, saveTimer: null, authUrl: '' };
+  // pick: 위원별로 보낼 때 표·발송 미리보기를 보이는 위원(key — 비면 첫 위원).
+  const st = { kind: '', key: '', all: {}, loaded: false, templates: {}, savingTemplate: false, composed: null, preview: false, caseTo: { to: [], noMail: [] }, extras: [], sending: false, armed: 0, armTimer: null, saveTimer: null, authUrl: '', pick: '' };
   const keyOf = (cur) => cur?.kind === 'consult' ? cur.cardId ?? cur.kind : cur?.kind || '';
   const slot = () => (st.all[st.key] ||= normalizeSlot(null));
   const tpl = () => mailOf(st.kind);
+  /** 위원별로 보내는가 — 자문 갈래에서 카드마다 고른 것. */
+  const eachMode = () => st.kind === 'consult' && slot().split === true;
+  const peopleNow = () => st.composed?.people || [];
+  /** 보낼 위원 — 주소가 있고 체크한 위원. */
+  const targets = () => peopleNow().filter((p) => p.to.length && !slot().off.includes(p.key));
+  const picked = () => {
+    const list = peopleNow();
+    return list.find((p) => p.key === st.pick) || targets()[0] || list[0] || null;
+  };
+  const peopleSig = (c) => (c?.people || []).map((p) => p.key + '\u0001' + p.table).join('\u0002');
 
   function persist() {
     clearTimeout(st.saveTimer);
@@ -138,13 +190,13 @@ export function createMailBox({
     clearTimeout(st.armTimer);
     st.armed = 0;
     el.send.classList.remove('armed');
-    el.send.textContent = '메일 보내기';
-    el.send.title = '두 번 누르면 Outlook 으로 보냅니다';
+    el.send.textContent = st.key && eachMode() ? '위원별로 보내기' : '메일 보내기';
+    el.send.title = st.key && eachMode() ? '두 번 누르면 체크한 위원마다 한 통씩 Outlook 으로 보냅니다' : '두 번 누르면 Outlook 으로 보냅니다';
   }
-  function arm(n) {
+  function arm(n, each = false) {
     st.armed = n;
     el.send.classList.add('armed');
-    el.send.textContent = `한 번 더 눌러 보내기 · ${n}명`;
+    el.send.textContent = each ? `한 번 더 눌러 보내기 · 위원별 ${n}통` : `한 번 더 눌러 보내기 · ${n}명`;
     el.send.title = '한 번 더 누르면 지금 칸의 글과 첨부를 Outlook 으로 보냅니다 — 되돌릴 수 없습니다';
     clearTimeout(st.armTimer);
     st.armTimer = setTimeout(disarm, ARM_MS);
@@ -157,7 +209,12 @@ export function createMailBox({
     return web && { ...web, url: el.webUrl.value.trim() };
   };
   function problemsNow(draft = false) {
-    const left = mailProblems({ to: el.to.value, cc: el.cc.value, subject: el.subject.value, body: el.body.value, missing: st.composed?.missing || [], files: attachments(), draft });
+    // 위원별로 보내면 받는 사람은 체크한 위원들 — 없으면 임시저장도 할 수 없다(위원마다 한 통이라).
+    const each = eachMode();
+    const to = each ? targets().flatMap((p) => p.to).join(', ') : el.to.value;
+    const left = mailProblems({ to, cc: el.cc.value, subject: el.subject.value, body: el.body.value, missing: st.composed?.missing || [], files: attachments(), draft })
+      .filter((x) => !(each && x === '받는 사람 메일 주소'));
+    if (each && !targets().length) left.unshift('보낼 자문위원');
     const url = webInfo()?.url;
     if (url && !opinionWebUrl(url)) left.push('웹 자문의견서 주소에 수신자가 열 수 있는 https:// 주소를 입력하거나 비워 두세요');
     if (fileProblem) left.push(fileProblem);
@@ -166,13 +223,18 @@ export function createMailBox({
   }
 
   // 표는 저장한 본문에 섞지 않는다. 편집할 때는 표만, 발송 미리보기에서는 표를 끼운 본문 전체를 보인다.
-  const outgoing = () => mailBody(el.body.value, st.composed?.table, tpl().bodyType, st.composed?.attachmentList, webInfo());
+  // p(위원별로 보낼 때의 한 사람)를 주면 그 위원의 행만 든 표로 짓는다.
+  const outgoing = (p = null) => p
+    ? mailBody(el.body.value, p.table, tpl().bodyType, st.composed?.attachmentList, webInfo(), ONE_TABLE_HEADING)
+    : mailBody(el.body.value, st.composed?.table, tpl().bodyType, st.composed?.attachmentList, webInfo());
   function showBody(node, message) {
     if (message.bodyType === 'html') node.innerHTML = message.body;
     else node.textContent = message.body;
   }
   function paintBody() {
-    const table = st.composed?.table || '';
+    const each = eachMode();
+    const p = each ? picked() : null;
+    const table = each ? p?.table || '' : st.composed?.table || '';
     el.preview.hidden = false;
     el.assignments.hidden = !table && !st.preview;
     el.body.hidden = st.preview;
@@ -180,18 +242,57 @@ export function createMailBox({
     el.preview.textContent = st.preview ? '본문 편집' : '발송 미리보기';
     el.preview.setAttribute('aria-pressed', String(st.preview));
     el.assignments.classList.toggle('preview', st.preview);
-    el.rendered.setAttribute('aria-label', st.preview ? '발송 미리보기' : '담당 문건 표');
-    if (st.preview) showBody(el.rendered, outgoing());
+    el.assignments.classList.toggle('each', !!p);
+    // 위원별이면 누구의 표·메일인지 머리에 적는다(미리보기에서도 선다).
+    el.assignLabel.innerHTML = !p ? `자문위원별 ${ONE_TABLE_HEADING} <small>본문에 자동 삽입 · 모든 수신자에게 표시</small>`
+      : st.preview ? `${esc(p.name)} 위원에게 가는 메일 <small>${esc(p.to.join(', ') || '메일 주소 없음')}</small>`
+        : `${esc(p.name)} 위원 ${ONE_TABLE_HEADING} <small>이 위원에게 가는 메일에만 들어갑니다</small>`;
+    el.rendered.setAttribute('aria-label', st.preview ? '발송 미리보기' : ONE_TABLE_HEADING + ' 표');
+    if (st.preview) showBody(el.rendered, outgoing(p));
     else el.rendered.innerHTML = table;
+  }
+
+  /** 보내는 방식 단추와 위원 줄(위원별로 보낼 때 받는 사람 칸 대신). */
+  function paintPeople() {
+    const each = eachMode();
+    el.mode.hidden = el.modeLabel.hidden = st.kind !== 'consult';
+    for (const b of [el.modeOne, el.modeEach]) {
+      b.setAttribute('aria-pressed', String((b === el.modeEach) === each));
+      b.disabled = st.sending;
+    }
+    el.to.hidden = each;
+    el.people.hidden = !each;
+    if (!each) return;
+    const s = slot();
+    const list = peopleNow();
+    const pick = picked();
+    const sendable = list.filter((p) => p.to.length);
+    const on = targets();
+    const off = (p) => !p.to.length || st.sending;
+    el.people.innerHTML = !list.length ? '<li class="gm-mail-empty">자문위원 탭에 위원을 넣으면 위원마다 한 통씩 보냅니다</li>'
+      : `<li class="gm-mail-people-head"><label><input type="checkbox" data-all${sendable.length && on.length === sendable.length ? ' checked' : ''}${sendable.length && !st.sending ? '' : ' disabled'}> 모두</label><span>${on.length}/${list.length}명</span></li>`
+        + list.map((p) => {
+          const last = lastSentTo(s, p);
+          return `<li class="gm-mail-person${p === pick ? ' picked' : ''}${p.to.length ? '' : ' nomail'}">`
+            + `<input type="checkbox" data-key="${esc(p.key)}" aria-label="${esc(p.name)} 위원에게 보내기"${p.to.length && !s.off.includes(p.key) ? ' checked' : ''}${off(p) ? ' disabled' : ''}>`
+            + `<button type="button" class="gm-mail-who" data-pick="${esc(p.key)}" aria-pressed="${p === pick}" title="이 위원에게 가는 표와 발송 미리보기를 봅니다">`
+            + `<span class="gm-mail-name">${esc(p.name)}</span><span class="gm-mail-to1">${esc(p.to.join(', ') || '메일 주소 없음')}</span></button>`
+            + (p.documents.length ? `<span class="gm-mail-count" title="${esc(p.documents.join('\n'))}">${p.documents.length}건</span>` : '')
+            + (last ? `<span class="gm-mail-when" title="마지막으로 보낸 때">보냄 ${esc(whenText(last.at))}</span>` : '')
+            + '</li>';
+        }).join('');
+    const all = el.people.querySelector('[data-all]');
+    if (all) all.indeterminate = on.length > 0 && on.length < sendable.length;
   }
 
   function paintState() {
     const t = tpl();
     const s = slot();
     const last = s.sent[0];
-    if (el.tab) el.tab.title = ['자문위원에게 보내는 메일', t?.draft ? '임시 틀' : '', `고정 첨부 ${t?.files.length || 0}`, st.extras.length ? `자문 파일 ${st.extras.length}` : '', last ? `마지막으로 보냄 ${whenText(last.at)}` : ''].filter(Boolean).join(' · ');
+    if (el.tab) el.tab.title = ['자문위원에게 보내는 메일', eachMode() ? '위원별로' : '', t?.draft ? '임시 틀' : '', `고정 첨부 ${t?.files.length || 0}`, st.extras.length ? `자문 파일 ${st.extras.length}` : '', last ? `마지막으로 보냄 ${whenText(last.at)}` : ''].filter(Boolean).join(' · ');
     const left = problemsNow();
-    const miss = !s.to.trim() && st.caseTo.noMail.length ? `메일 주소가 없는 자문위원 ${st.caseTo.noMail.length}명: ${st.caseTo.noMail.join(' · ')}` : '';
+    const noMail = eachMode() ? peopleNow().filter((p) => !p.to.length).map((p) => p.name) : !s.to.trim() ? st.caseTo.noMail : [];
+    const miss = noMail.length ? `메일 주소가 없는 자문위원 ${noMail.length}명: ${noMail.join(' · ')}` : '';
     el.need.textContent = [left.length ? `남은 것: ${left.join(' · ')}` : '', miss].filter(Boolean).join(' — ');
   }
 
@@ -216,6 +317,7 @@ export function createMailBox({
     setVal(el.cc, s.cc ?? ccText(st.kind));
     setVal(el.subject, c.subject);
     setVal(el.body, c.body);
+    paintPeople();
     paintBody();
     // 첨부 목록 — 고정 첨부, 그 뒤에 올린 파일(자문 파일 탭의 '메일 첨부'). 올린 파일이 있으면 합을 한 줄 더 보이고, 한도를 넘은 줄·합은 붉게.
     const all = attachments();
@@ -225,12 +327,20 @@ export function createMailBox({
         + st.extras.map(attachmentRow).join('')
         + (st.extras.length ? `<li class="gm-mail-total${total > MAIL_TOTAL_MAX ? ' over' : ''}">모두 ${all.length}개 · ${sizeText(total)}${total > MAIL_TOTAL_MAX ? ` — ${sizeText(MAIL_TOTAL_MAX)} 까지` : ''}</li>` : '')
       : `<li class="gm-mail-empty">${t.draft ? '고정 파일을 받으면 여기에 붙습니다' : '없음'}</li>`;
-    el.sent.innerHTML = s.sent.map((r) => `<li><span>${esc(whenText(r.at))}</span> ${esc((r.to || []).join(', '))}${r.cc?.length ? ` · 참조 ${r.cc.length}` : ''}`
-      + `${r.files ? ` · 첨부 ${r.files}` : ''}<span class="gm-mail-sent-sub">${esc(r.subject || '')}</span></li>`).join('');
+    // 위원별로 한 번에 보낸 것은 한 줄 — '위원별 n통 — 이름 · 이름'(보낸 차례).
+    el.sent.innerHTML = sentGroups(s.sent).slice(0, SENT_LINES).map((g) => {
+      const r = g[0];
+      const who = r.batch ? `위원별 ${g.length}통 — ${g.map((x) => x.name || (x.to || [])[0] || '').reverse().join(' · ')}` : (r.to || []).join(', ');
+      return `<li><span>${esc(whenText(r.at))}</span> ${esc(who)}${r.cc?.length ? ` · 참조 ${r.cc.length}` : ''}`
+        + `${r.files ? ` · 첨부 ${r.files}` : ''}<span class="gm-mail-sent-sub">${esc(r.subject || '')}</span></li>`;
+    }).join('');
     editor.state.textContent = st.templates[st.kind] ? '내 템플릿' : '기본 템플릿';
     editor.open.disabled = st.sending || st.savingTemplate;
     el.web.hidden = !webInfo();
     el.draft.disabled = el.send.disabled = st.sending || !actions || !editor.panel.hidden || !!fileProblem || !!attachmentIssue;
+    el.draft.title = eachMode() ? '발송하지 않고 체크한 위원마다 한 통씩 Outlook 임시보관함에 새 초안을 저장합니다.'
+      : '발송하지 않고 Outlook 임시보관함에 새 초안을 저장합니다. 받는 사람은 비워도 됩니다.';
+    if (!st.armed) disarm();
     el.complete.disabled = st.sending || !editor.panel.hidden || st.kind !== 'consult' || !registerConsultMail;
     paintState();
   }
@@ -278,6 +388,7 @@ export function createMailBox({
       fileProblem = '';
       st.extras = [];
       st.composed = null;
+      st.pick = '';
       st.caseTo = { to: [], noMail: [] };
       el.webUrl.value = '';
       el.body.scrollTop = el.rendered.scrollTop = 0;
@@ -287,7 +398,7 @@ export function createMailBox({
       setStatus('');
       if (!key) {
         el.to.value = el.cc.value = el.subject.value = el.body.value = '';
-        el.sent.textContent = el.files.textContent = el.need.textContent = el.rendered.textContent = '';
+        el.sent.textContent = el.files.textContent = el.need.textContent = el.rendered.textContent = el.people.textContent = '';
         el.complete.disabled = el.draft.disabled = el.send.disabled = true;
       }
     }
@@ -296,7 +407,7 @@ export function createMailBox({
     if (attachmentIssue) disarm();
     updateFiles(cur);
     const composed = composeMail(st.kind, cur.draft || {}, { ...cur.ctx, template: st.templates[st.kind], edits: slot(), extras: st.extras });
-    if (st.armed && (st.composed?.table !== composed.table || st.composed?.attachmentList !== composed.attachmentList)) disarm();
+    if (st.armed && (st.composed?.table !== composed.table || st.composed?.attachmentList !== composed.attachmentList || peopleSig(st.composed) !== peopleSig(composed))) disarm();
     st.composed = composed;
     // 미배정 위원도 기존처럼 받는 사람 명단에 둔다. 공문 표에는 배정된 건만 있다.
     st.caseTo = caseRecipients(cur.ctx?.consult?.experts ? { cases: cur.ctx.consult.experts } : cur.draft);
@@ -450,6 +561,7 @@ export function createMailBox({
     if (!st.loaded || !st.key || st.key !== keyOf(cur) || st.kind !== 'consult' || st.sending || !editor.panel.hidden || !registerConsultMail) return;
     disarm();
     st.authUrl = '';
+    if (eachMode()) return completeEach(cur);
     const { list: to, bad } = addrsOf(el.to.value);
     const subject = el.subject.value.trim();
     if (!to.length || bad.length) {
@@ -480,6 +592,139 @@ export function createMailBox({
     setStatus(trackingNote(result), result?.ok ? 'ok' : result?.pending && result.error?.kind !== 'ambiguous' ? '' : 'bad');
   }
 
+  /** 위원별로 보낸 묶음 표시 — 같은 제목으로 이어 보내면 같은 값(메일 탭에서 카드 한 장). */
+  function batchFor(s, subject) {
+    if (s.batch?.subject !== subject) s.batch = { id: `b${now()}`, subject };
+    return s.batch.id;
+  }
+
+  // Outlook에서 위원마다 따로 보냈으면(임시저장한 초안을 보냈을 때 등) 체크한 위원마다 보낸 편지함을 찾아 회신 추적만 등록한다.
+  async function completeEach(cur) {
+    const list = targets();
+    const subject = el.subject.value.trim();
+    if (!list.length) {
+      setStatus('Outlook에서 보낸 위원을 체크해 주세요.', 'bad');
+      el.people.querySelector('input:not([disabled])')?.focus();
+      return;
+    }
+    if (!subject || leftMarks(mailTemplateKeys(st.kind), subject).length) {
+      setStatus('보낸 메일의 제목을 입력해 주세요.', 'bad');
+      el.subject.focus();
+      return;
+    }
+    const s = slot();
+    const batch = batchFor(s, subject);
+    save();
+    beginMailAction();
+    paintPeople();
+    const results = [];
+    try {
+      for (const [i, p] of list.entries()) {
+        if (st.all[st.key] === s) setStatus(`Outlook 보낸 편지함에서 위원별 메일을 찾고 있습니다… ${i + 1}/${list.length} · ${p.name}`, 'busy');
+        try {
+          results.push(await registerConsultMail({ fromSent: true, subject, to: p.to, assignments: consultMailAssignments(p.to, cur.draft?.cases, cur.ctx?.consult), batch }));
+        } catch (error) {
+          results.push({ ok: false, error });
+        }
+      }
+    } finally {
+      st.sending = false;
+      update();
+    }
+    if (st.all[st.key] !== s) return;
+    const auth = results.find((r) => r?.error?.kind === 'auth');
+    st.authUrl = auth ? auth.error.authUrl || '' : '';
+    const ok = results.filter((r) => r?.ok).length;
+    if (ok === list.length) { setStatus(trackingSummary(results), 'ok'); return; }
+    const missed = list.filter((_, i) => !results[i]?.ok).map((p) => p.name);
+    setStatus(`${ok ? `회신 추적 ${ok}/${list.length}건 등록 — ` : ''}${missed.join(' · ')}: ${trackingNote(results.find((r) => !r?.ok))}`, 'bad');
+  }
+
+  // 위원별로 보내기·임시저장 — 체크한 위원마다 gongmun.mail(또는 maildraft) 기록 하나씩, 차례로. 보낸 위원은 체크를 풀고, 하나가 실패하면 거기서 멈춘다.
+  async function goEach(action, cur, t) {
+    const draft = action === 'gongmun.maildraft';
+    const left = problemsNow(draft);
+    if (left.length) {
+      disarm();
+      setStatus(`${draft ? '임시저장할 수 없습니다' : '보내지 못합니다'} — ${left.join(' · ')}`, 'bad');
+      const empty = [el.subject, el.body].find((x) => !x.value.trim());
+      if (empty === el.body && st.preview) { st.preview = false; paintBody(); }
+      (empty || el.people.querySelector('input:not([disabled])') || el.subject).focus();
+      return;
+    }
+    const list = targets();
+    if (!draft && !st.armed) { arm(list.length, true); return; }
+    beginMailAction();
+    paintPeople();
+    const extras = [...st.extras];
+    const cc = addrsOf(el.cc.value).list;
+    const subject = el.subject.value.trim();
+    const title = `${KINDS[st.kind]?.label || ''} 요청 메일${draft ? ' 임시저장' : ''}`;
+    const s = slot();
+    const active = () => st.all[st.key] === s;
+    const batch = draft ? '' : batchFor(s, subject);
+    // 누른 순간의 글로 모두 짓는다 — 보내는 동안 다른 카드로 옮기거나 칸 글·배정을 고쳐도 확인한 글과 담당 건이 간다.
+    const jobs = list.map((p) => ({
+      p,
+      input: { purpose: st.kind, to: p.to, cc, subject, ...outgoing(p), files: t.files.map((f) => f.name), ...(extras.length ? { extras: extras.map((f) => f.name) } : {}) },
+      assignments: !draft && registerConsultMail ? consultMailAssignments(p.to, cur.draft?.cases, cur.ctx?.consult) : null,
+    }));
+    const done = [];
+    let failed = null;
+    try {
+      const presetValue = await preset(action);
+      for (const [i, job] of jobs.entries()) {
+        if (active()) setStatus(`${draft ? 'Outlook에 임시저장 중' : '보내는 중'}… ${i + 1}/${jobs.length} · ${job.p.name}${extras.length ? ` (올린 파일 ${extras.length}개를 붙입니다 — 큰 파일은 조금 걸립니다)` : ''}`, 'busy');
+        try {
+          const { record } = actions.build(action, { input: job.input, preset: presetValue });
+          const sentAt = now();
+          const res = await actions.run(record, { confirmed: record.hash, extras, text: `${title} · ${subject} → ${job.p.to.join(', ')}${extras.length ? ` · 올린 파일 ${extras.length}개` : ''}` });
+          if (draft ? !(res?.ok && res.draftId) : res?.ok !== true) {
+            throw new Error(draft ? '초안 저장 여부를 확인할 수 없습니다. Outlook 임시보관함을 확인해 주세요.' : '발송 여부를 확인할 수 없습니다. 다시 보내기 전에 Outlook 보낸 편지함을 확인해 주세요.');
+          }
+          const files = Array.isArray(res?.attachments) ? res.attachments.length : job.input.files.length + extras.length;
+          done.push({ ...job, sentAt, files, res, tracking: null });
+          if (!draft) {
+            s.sent = [{ at: now(), to: job.p.to, cc, subject, files, name: job.p.name, batch }, ...s.sent].slice(0, SENT_MAX);
+            if (!s.off.includes(job.p.key)) s.off = [...s.off, job.p.key];
+            save();
+          }
+        } catch (err) {
+          failed = { p: job.p, err };
+          break;
+        }
+      }
+      // 보낸 메일마다 회신 추적 — 등록이 늦거나 실패해도 다시 보내지 않는다.
+      if (!draft && done.length && registerConsultMail) {
+        for (const [i, d] of done.entries()) {
+          if (active()) setStatus(`보냈습니다 — 위원별 ${done.length}통 · 회신 추적 등록 중… ${i + 1}/${done.length}`, 'busy');
+          try {
+            d.tracking = await registerConsultMail({ subject, to: d.p.to, sentAt: d.sentAt, assignments: d.assignments, batch, ...(d.res.messageId ? { messageId: d.res.messageId } : {}) });
+          } catch { /* 발송 성공은 그대로 둔다. */ }
+        }
+      }
+    } catch (err) {
+      failed = { p: null, err };
+    } finally {
+      st.sending = false;
+      update();
+    }
+    if (!active()) return;
+    const remaining = jobs.length - done.length - (failed?.p ? 1 : 0);
+    const failText = failed ? `${failed.p ? `${failed.p.name} 위원 — ` : ''}${messageOf(failed.err)}${remaining > 0 ? ` · 남은 ${remaining}명은 ${draft ? '저장하지' : '보내지'} 않았습니다` : ''}` : '';
+    st.authUrl = failed?.err?.kind === 'auth' && failed.err.authUrl ? failed.err.authUrl : '';
+    if (!done.length) { setStatus(failText, 'bad'); return; }
+    if (draft) {
+      if (done.length === 1 && !failed) { showDraft(done[0].res, done[0].files); return; }
+      setStatus(`Outlook 임시보관함에 위원별 ${done.length}통 저장했습니다${failText ? ` — ${failText}` : ''}`, failed ? 'bad' : 'ok');
+      return;
+    }
+    const files = done[0].files;
+    const sent = `보냈습니다 — 위원별 ${done.length}통(${done.map((d) => d.p.name).join(' · ')})${cc.length ? ` · 참조 ${cc.length}` : ''}${files ? ` · 첨부 ${files}` : ''}`;
+    const track = registerConsultMail ? trackingSummary(done.map((d) => d.tracking)) : '메일 탭에서 회신 추적을 등록할 수 있습니다.';
+    setStatus(`${sent} · ${track}${failText ? ` — ${failText}` : ''}`, failed ? 'bad' : 'ok');
+  }
+
   async function go(action) {
     const cur = current();
     if (!st.loaded || !st.key || st.key !== keyOf(cur) || st.sending || !editor.panel.hidden) return;
@@ -490,6 +735,7 @@ export function createMailBox({
       setStatus(cur.attachmentIssue, 'bad');
       return;
     }
+    if (eachMode()) return goEach(action, cur, t);
     const draft = action === 'gongmun.maildraft';
     const left = problemsNow(draft);
     if (left.length) {
@@ -562,6 +808,47 @@ export function createMailBox({
     catch (error) { if (st.extras.includes(file)) setStatus(messageOf(error), 'bad'); }
   });
   el.webUrl.addEventListener('input', () => { disarm(); paintBody(); paintState(); });
+  // 보내는 방식 — 카드마다 남긴다.
+  el.mode.addEventListener('click', (e) => {
+    const b = e.target.closest?.('button');
+    if (!b || st.sending || !st.key || st.kind !== 'consult') return;
+    const each = b === el.modeEach;
+    if (eachMode() === each) return;
+    slot().split = each;
+    disarm();
+    setStatus('');
+    save();
+    paint(false);
+  });
+  // 위원 줄 — 체크는 보낼 위원(모두 단추는 주소가 있는 위원 모두), 이름은 표·발송 미리보기를 그 위원으로.
+  const refocus = (attr, value) => [...el.people.querySelectorAll(`[${attr}]`)].find((x) => x.getAttribute(attr) === value)?.focus();
+  el.people.addEventListener('change', (e) => {
+    const box = e.target;
+    if (box?.type !== 'checkbox' || st.sending) return;
+    const s = slot();
+    if (box.hasAttribute('data-all')) {
+      const keys = peopleNow().filter((p) => p.to.length).map((p) => p.key);
+      s.off = box.checked ? s.off.filter((k) => !keys.includes(k)) : [...new Set([...s.off, ...keys])];
+    } else {
+      const key = box.dataset.key;
+      s.off = box.checked ? s.off.filter((k) => k !== key) : [...new Set([...s.off, key])];
+    }
+    disarm();
+    save();
+    paintPeople();
+    paintState();
+    if (box.hasAttribute('data-all')) refocus('data-all', '');
+    else refocus('data-key', box.dataset.key);
+  });
+  el.people.addEventListener('click', (e) => {
+    const b = e.target.closest?.('[data-pick]');
+    if (!b) return;
+    st.pick = b.dataset.pick;
+    paintPeople();
+    paintBody();
+    el.rendered.scrollTop = 0;
+    refocus('data-pick', st.pick);
+  });
   el.to.addEventListener('input', () => { slot().to = el.to.value; disarm(); save(); paintState(); });
   el.cc.addEventListener('input', () => { slot().cc = el.cc.value; disarm(); save(); paintState(); });
   // 메일 목록을 붙여 넣으면 주소만 뽑아 지금 칸의 주소 뒤에 잇는다(2026-12-14 사용자 지정: "메일 리스트는 복사해서 받는 사람에게 넣으면 자동으로 들어 가게 해주고,

@@ -183,6 +183,12 @@ function assignmentsOf(raw, to) {
   return to.map((address) => ({ address, topics: byAddress.get(address) || [] }));
 }
 
+/**
+ * 위원별로 따로 보낸 자문 메일의 묶음 표시(2026-12-15 사용자 지정: "이거 자문위원별로 따로따로 메일 보낼 수 있게 해줘" · "메일 수신대기는... 알아서 잘 처리해주고") —
+ * 공문 탭 메일의 '위원별로' 가 한 번 누름으로 보낸 메일들에 같은 값을 준다. 회신 잇기에는 쓰지 않고(메일마다 받는 사람이 달라 따로 잇는다) 목록에서 카드 한 장으로 묶을 때만 쓴다.
+ */
+export const batchOf = (x) => { const s = str(x).trim(); return /^[\w:.-]{1,64}$/.test(s) ? s : ''; };
+
 /** 실제 발송 뒤 Outlook 보낸 편지함 반영을 기다리는 동안만 남기는 정보. 조회 구간은 새로고침마다 늘리지 않는다. */
 export function normalizeConsultRequest(raw) {
   const o = obj(raw);
@@ -191,7 +197,8 @@ export function normalizeConsultRequest(raw) {
   const sentAt = num(o.sentAt);
   const until = num(o.until);
   if (!subject || !to.length || sentAt <= 0 || until < sentAt) return null;
-  return { subject, to, sentAt, until, messageId: str(o.messageId), userEmail: lower(o.userEmail), assignments: assignmentsOf(o.assignments, to) };
+  const batch = batchOf(o.batch);
+  return { subject, to, sentAt, until, messageId: str(o.messageId), userEmail: lower(o.userEmail), assignments: assignmentsOf(o.assignments, to), ...(batch ? { batch } : {}) };
 }
 
 /** 항목 하나의 꼴(없는 칸은 기본값, status 는 다시 셈). id 가 없으면 null. subjectKey 는 늘 다시 만든다 — 제목 규칙이 바뀌어도 장부가 따라오게. */
@@ -213,6 +220,7 @@ export function normalizeItem(raw) {
     status: null, synced: o.synced === true, closed: o.closed === true, note: str(o.note),
     ...(Array.isArray(consult.assignments) ? { consult: {
       requestedAt: num(consult.requestedAt), assignments: assignmentsOf(consult.assignments, to.map((a) => a.address)),
+      ...(batchOf(consult.batch) ? { batch: batchOf(consult.batch) } : {}),
       ...(consult.review && typeof consult.review === 'object' && !Array.isArray(consult.review) ? { review: consult.review } : {}),
     } } : {}),
   });

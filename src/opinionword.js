@@ -60,12 +60,26 @@ export async function opinionWord(base, form, number, info = {}) {
     slots['checked_' + key] = on ? '1' : '0';
     slots['mark_' + key] = on ? '☑' : '☐';
   }
+  // 검토 위치는 표에 열로 두지 않고 그 문항에 단 Word 메모로 남긴다(2026-12-15 사용자 지정:
+  // "검토위치는 docx 에서 메모로 남겨 두도록 해줘"). 평가 문항 칸이 그 열의 폭까지 쓴다.
+  const memos = [];
+  function memo(i, where) {
+    const text = String(where ?? '').trim();
+    slots['memoFrom' + i] = text ? '<w:commentRangeStart w:id="' + i + '"/>' : '';
+    slots['memoTo' + i] = text ? '<w:commentRangeEnd w:id="' + i + '"/><w:r><w:commentReference w:id="' + i + '"/></w:r>' : '';
+    if (text) {
+      memos.push('<w:comment w:id="' + i + '" w:author="검토 위치" w:initials="위치"><w:p><w:r><w:annotationRef/></w:r>'
+        + '<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Malgun Gothic" w:cs="Arial" w:hint="eastAsia"/><w:sz w:val="18"/></w:rPr>'
+        + '<w:t xml:space="preserve">' + answer(text) + '</w:t></w:r></w:p></w:comment>');
+    }
+  }
   // 원본과 같은 최소 높이(twip)에서 시작한다. 제목이나 문항이 한 줄 더 필요하면
   // 의견란의 여백만 조금 줄인다. Word의 atLeast 행이므로 긴 답변은 그대로 늘어난다.
+  // 문항 칸은 검토 위치 열만큼 넓어 두 줄에 56자 남짓 든다(예전 46).
   const noteHeights = imo ? [1100, 1100, 1361, 1361, 1100] : [1191, 1191, 1361, 1361, 1176];
   for (let k = 0; k < 5; k++) {
     const [name, questions] = areas[k];
-    const extra = questions.filter(([loc, q]) => width(loc) > 11 || width(q) > 46).length;
+    const extra = questions.filter(([, q]) => width(q) > 56).length;
     slots['noteHeight' + k] = Math.max(760, noteHeights[k] - (long && k < 2 ? 170 : 0) - 235 * extra);
     slots['area' + k] = clean(name);
     const sub = value(scores.slice(5 * k, 5 * k + 5));
@@ -74,7 +88,7 @@ export async function opinionWord(base, form, number, info = {}) {
     slots['note' + k] = answer(info.notes?.[k]);
     for (let j = 0; j < 5; j++) {
       const i = 5 * k + j;
-      slots['loc' + i] = answer(questions[j][0]);
+      memo(i, questions[j][0]);
       slots['q' + i] = answer(questions[j][1]);
       const key = 'Q' + String(i + 1).padStart(2, '0') + '_';
       for (let s = 0; s <= 4; s++) check(key + s, scores[i] === s);
@@ -105,6 +119,8 @@ export async function opinionWord(base, form, number, info = {}) {
     });
     await add(path, encoder.encode(data));
   }
+  await add('word/comments.xml', encoder.encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    + '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + memos.join('') + '</w:comments>'));
 
   // DOCX ZIP의 파일 머리, 중앙 목록, 끝 기록(UTF-8, DEFLATE).
   const le = (n, length = 4) => Array.from({ length }, (_, i) => (n >>> (i * 8)) & 255);

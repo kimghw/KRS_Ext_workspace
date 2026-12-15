@@ -65,7 +65,7 @@ export function startReview(opinionWord, input, base, assets) {
       const end = nameEnd + u16(pos + 30) + u16(pos + 32);
       if (end > eocd) bad();
       const path = utf8.decode(bytes.subarray(pos + 46, nameEnd));
-      if (path === "word/document.xml" || path === "word/media/image1.png") {
+      if (path === "word/document.xml" || path === "word/media/image1.png" || path === "word/comments.xml") {
         if (entries.has(path)) bad();
         entries.set(path, pos);
       }
@@ -134,7 +134,16 @@ export function startReview(opinionWord, input, base, assets) {
     const body = children(doc, "body")[0];
     const tables = children(body, "tbl").map(t => children(t, "tr").map(r => children(r, "tc")));
     if (tables.length < 9 || tables[0][0]?.length !== 6 || tables[8][0]?.length !== 4) bad();
-    const tag=val(all(tables[1]?.[1]?.[3],'tag')[0]);
+    // 검토 위치는 평가 표의 열(예전 양식) 또는 문항에 단 메모(word/comments.xml)로 온다.
+    const narrow = row => row?.length === 7 || row?.length === 3;
+    const memos = new Map();
+    if (entries.has("word/comments.xml")) {
+      const notes = new TextDecoder().decode(await extract("word/comments.xml", 1024 * 1024));
+      if (/<!DOCTYPE|<!ENTITY/i.test(notes)) bad();
+      const root = new DOMParser().parseFromString(notes, "application/xml").documentElement;
+      for (const c of all(root, "comment")) memos.set(c.getAttributeNS(w, "id"), all(c, "p").map(textOf).join("\n").trim());
+    }
+    const tag=val(all(tables[1]?.[1]?.[narrow(tables[1]?.[1])?2:3],'tag')[0]);
     const actual=Number(/^Part(\d+)_Q01_0$/.exec(tag)?.[1]);
     if(!forms[actual-1])fail('이 통합본에 해당하는 자문 번호를 찾지 못했습니다.');
     const compact=s=>s.normalize('NFC').replace(/\s/g,'');
@@ -175,13 +184,17 @@ export function startReview(opinionWord, input, base, assets) {
         const row = rows[j], question = result.scores.length + 1;
         if (Number(textCell(row[0])) !== question) bad();
         const [location,prompt]=forms[actual-1].areas[k-1][1][j-1];
-        if(compact(textCell(row[1]))!==compact(location)||compact(textCell(row[2]))!==compact(prompt))
+        // 열이 없는 양식에서 메모를 지웠으면 질문만 맞춰 본다.
+        const off = narrow(row) ? 1 : 2, ask = row[off];
+        const anchor = all(ask, "commentRangeStart")[0] || all(ask, "commentReference")[0];
+        const where = off === 2 ? textCell(row[1]) : anchor ? memos.get(anchor.getAttributeNS(w, "id")) : undefined;
+        if((where!=null&&compact(where)!==compact(location))||compact(textCell(ask))!==compact(prompt))
           fail('[자문'+actual+'] '+question+'번 문항이 이 양식과 다릅니다. 검토 위치와 질문이 일치하는 파일을 선택해 주세요.');
-        if (row.length === 8) {
-          const selected = [0, 1, 2, 3, 4].filter(s => marked(row[s + 3], question, s));
+        if (row.length === 7 || row.length === 8) {
+          const selected = [0, 1, 2, 3, 4].filter(s => marked(row[s + off + 1], question, s));
           if (selected.length > 1) fail(question+"번 문항에 점수가 두 개 이상 선택되어 있습니다. 한 칸만 선택해 다시 저장해 주세요.");
           result.scores.push(selected[0] ?? null);
-        } else if (row.length === 4) result.scores.push(dropdown(row[3], question));
+        } else if (row.length === 3 || row.length === 4) result.scores.push(dropdown(row[off + 1], question));
         else bad();
       }
       result.notes.push(textCell(rows[6][1]));
@@ -227,7 +240,7 @@ export function startReview(opinionWord, input, base, assets) {
   function matrix(k){
     const [name,questions]=form.areas[k],heading=esc(name);
     let s='<section id="group'+k+'"><div class="areahead"><h2><em>'+letters[k]+'.</em> '+heading+'</h2><div class="sub">소계 <span class="score" id="subtotal'+k+'"></span> / 20점</div></div>';
-    s+='<table class="eval" aria-label="'+heading+'"><colgroup><col class="numcol"><col class="refcol"><col>'+nums.map(()=>'<col class="markcol">').join('')+'</colgroup><thead><tr><th scope="col">번호</th><th scope="col">검토 위치</th><th scope="col">'+(form.focus?'IMO 제출 전 검토 사항':'평가 문항')+'</th>'+nums.map(s=>'<th scope="col">'+s+'점</th>').join('')+'</tr></thead><tbody>';
+    s+='<table class="eval" aria-label="'+heading+'"><colgroup><col class="numcol"><col class="refcol"><col>'+nums.map(()=>'<col class="markcol">').join('')+'</colgroup><thead><tr><th scope="col">번호</th><th scope="col" class="refhead">검토 위치</th><th scope="col">'+(form.focus?'IMO 제출 전 검토 사항':'평가 문항')+'</th>'+nums.map(s=>'<th scope="col">'+s+'점</th>').join('')+'</tr></thead><tbody>';
     questions.forEach(([ref,text],j)=>{
       const n=5*k+j+1;
       s+='<tr id="row'+n+'"><td class="num">'+two(n)+'</td><td class="ref">'+esc(ref)+'</td><td class="text" id="question'+n+'">'+esc(text)+'</td>';
@@ -1382,19 +1395,19 @@ export function startReview(opinionWord, input, base, assets) {
       text('소계',R-94,y+13,10,'teal',true);
       text((stat.n?stat.value+'점':'(          )')+'   /   20점',R,y+13,10,'navy',true,'right');
       y+=22;
-      const widths=[29,61,272,29,29,29,29,29];let x=L;
-      for(const [j,name] of ['번호','검토 위치',f.focus?'IMO 제출 전 검토 사항':'평가 문항','0점','1점','2점','3점','4점'].entries()){
+      // 검토 위치 열은 화면에만 둔다. PDF는 그 폭을 평가 문항에 준다(2026-12-15 사용자 지정).
+      const widths=[29,333,29,29,29,29,29];let x=L;
+      for(const [j,name] of ['번호',f.focus?'IMO 제출 전 검토 사항':'평가 문항','0점','1점','2점','3점','4점'].entries()){
         rect(x,y,widths[j],22,'navy');fit(name,x,y,widths[j],22,9.3,'white',true,'center',1);x+=widths[j];
       }
       y+=22;
       for(let j=0;j<5;j++){
         const n=5*k+j;const h=35;let x=L;
         for(let t=0;t<widths.length;t++){
-          const w=widths[t],chosen=t>=3&&a.scores[n]===t-3;
+          const w=widths[t],chosen=t>=2&&a.scores[n]===t-2;
           rect(x,y,w,h,chosen?'mint':(j%2?'pale':'white'));
           if(t===0)fit(num(n+1),x,y,w,h,9.6,'navy',true,'center',1);
-          else if(t===1)fit(qs[j][0],x,y,w,h,8.6,'teal',false,'center',1.4);
-          else if(t===2)fit(qs[j][1],x,y,w,h,9.9,'ink',false,'left',6.3);
+          else if(t===1)fit(qs[j][1],x,y,w,h,9.9,'ink',false,'left',6.3);
           else{
             const mx=x+w/2,my=y+h/2;
             rect(mx-5.25,my-5.25,10.5,10.5,'white',chosen?'teal':'navy',chosen?1.15:.77);

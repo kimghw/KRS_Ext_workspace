@@ -10,10 +10,11 @@ import { JSDOM } from 'jsdom';
 import {
   blankConsult, normalizeConsult, addFiles, removeSource, setFileWork, mergeAll, splitAll, addWork, removeWork, setWork, addExpert, removeExpert, setExpert,
   toggleExpertWork, toggleWorkForAll, absorb, consultFromCases, casesFrom, consultStats, peopleFromText, looksLikeForm, junkEntry, stem, baseName, reportName, mailAssignments, mailAttachmentList,
+  bodyPart, partName, partRenames,
 } from '../src/consult.js';
 import { casesOf, consultAuto } from '../src/gongmun.js';
 import { zipList, unzipEntries } from '../src/officetext.js';
-import { buildZip } from '../src/zip.js';
+import { buildZip, readZip } from '../src/zip.js';
 import { createConsultBox, CONSULT_KINDS, SRC_LIMIT } from '../gmconsultbox.js';
 
 const ZIP_ROWS = [
@@ -65,7 +66,7 @@ test('메일 배정표는 문건이 있는 사람만 묶고, 동명이인·중�
     one, { ...one, org: '부산대', email: 'b@b.co', report: '문건B' },
     { ...one, email: 'A@B.co' }, { ...one, report: '', topic: '문건C' },
     { name: '미배정' }, { report: '담당자 없음' },
-  ]), [{ name: '홍길동 (한국대)', documents: ['문건A', '문건C'] }, { name: '홍길동 (부산대)', documents: ['문건B'] }]);
+  ]), [{ name: '홍길동 (한국대)', documents: ['[자문1] 문건A', '[자문3] 문건C'] }, { name: '홍길동 (부산대)', documents: ['[자문2] 문건B'] }]);
 });
 
 test('한 건으로 병합한 보고서도 메일에는 각 문건의 제목을 넣는다. 양식은 제외하고 건수는 그대로 둔다', () => {
@@ -75,10 +76,10 @@ test('한 건으로 병합한 보고서도 메일에는 각 문건의 제목을 
   addExpert(m, { name: '홍길동' });
   const rows = casesFrom(m);
   assert.equal(rows.length, 1);
-  assert.deepEqual(mailAssignments(rows, m), [{ name: '홍길동', documents: ['화재 위험성 평가 보고서', '소화 설비 검토 보고서'] }]);
+  assert.deepEqual(mailAssignments(rows, m), [{ name: '홍길동', documents: ['[자문1-1] 화재 위험성 평가 보고서', '[자문1-2] 소화 설비 검토 보고서'] }]);
   assert.deepEqual(casesFrom(m), rows);
   setWork(m, m.works[0].id, { report: '통합 설계서' });
-  assert.deepEqual(mailAssignments(casesFrom(m), m), [{ name: '홍길동', documents: ['통합 설계서'] }]);
+  assert.deepEqual(mailAssignments(casesFrom(m), m), [{ name: '홍길동', documents: ['[자문1] 통합 설계서'] }]);
 });
 
 /* ------------------------------------------------------------ 모형 — 자문 건 */
@@ -115,6 +116,54 @@ test('병합 — 줄의 건을 다른 건으로 바꾸면 한 건이 되고(대�
   assert.ok(setFileWork(m, m.files[2].key, ''));
   assert.equal(m.works.length, 1);
   assert.equal(setFileWork(m, m.files[2].key, 'w999'), false, '없는 건으로는 못 옮긴다');
+});
+
+test('고른 건에 파일 더하기(2026-12-15 "자문3이면 현재 파일에 파일을 추가") — 새 건을 짓지 않고 그 건에 든다(양식 이름도), 의견서 양식은 들지 않는다, 없는 건이면 여느 때처럼', () => {
+  const m = withZip();
+  const [a, b] = m.works.map((w) => w.id);
+  const added = addFiles(m, 'works', [{ src: '부록.pdf' }, { src: '의뢰서.hwp' }, { src: '[자문2] 자문의견서 - 소화.docx' }], b);
+  assert.deepEqual(added.map((f) => [f.name, f.work]), [['부록.pdf', b], ['의뢰서.hwp', b], ['[자문2] 자문의견서 - 소화.docx', '']]);
+  assert.deepEqual(m.works.map((w) => [w.id, w.report]), [[a, '화재 위험성 평가 보고서'], [b, '소화 설비 검토 보고서 외 2건']]);
+  setWork(m, b, { report: '소화 설비 검토' });
+  addFiles(m, 'works', [{ src: '그림.zip', path: '그림/1.png' }, { src: '그림.zip', path: '그림/2.png' }], b);
+  assert.deepEqual([m.works.length, m.works[1].report, m.files.filter((f) => f.work === b).length], [2, '소화 설비 검토', 5], '고친 이름은 그대로');
+  addFiles(m, 'works', [{ src: '새 보고서.pdf' }], 'w999');
+  assert.deepEqual(m.works.map((w) => w.report).at(-1), '새 보고서', '없는 건이면 새 건');
+});
+
+test('한 자문의 문서를 나눠 둔 건(2026-12-15 "[자문] 본문2 이런식으로" → 같은 날 "첫번째 문서는 자문4-1, 두번째는 자문4-2") — 더하는 파일은 다음 문서 이름, 이미 든 본문은 -1 로, 건의 대상은 그 자문의 이름, 같은 ZIP 이면 그 건 줄 바로 뒤', () => {
+  const m = blankConsult();
+  addFiles(m, 'works', [
+    { src: '자문.zip', path: '[자문1] 본문 - 가.pdf' }, { src: '자문.zip', path: '[자문1] 자문의견서 - 가.docx' },
+    { src: '자문.zip', path: '[자문2] 본문 - 나.pdf' }, { src: '자문.zip', path: '[자문2] 자문의견서 - 나.docx' },
+  ]);
+  const b = m.works[1].id;
+  assert.deepEqual(bodyPart('[자문2] 본문 3 - 나 부록.pdf'), { number: 2, part: 3, label: '나 부록' }, '예전 꼴 본문3');
+  assert.deepEqual(bodyPart('[자문2-3] 본문 - 나 부록.pdf'), { number: 2, part: 3, label: '나 부록' });
+  assert.deepEqual([bodyPart('[자문2] 본문 - 나.pdf').part, bodyPart('부록.pdf')], [1, null]);
+  assert.equal(partName(m, b, '1. 시험 결과.pdf'), '[자문2-2] 본문 - 시험 결과.pdf');
+  assert.equal(partName(m, b, '시험 결과.pdf', 1), '[자문2-3] 본문 - 시험 결과.pdf', '한 번에 여럿이면 다음 번호');
+  for (const keep of ['[자문9] 본문 - 다른.pdf', '[자문9-2] 본문 - 다른.pdf', '의뢰서.hwp', '[자문2] 자문의견서 - 나.docx', '묶음.zip']) assert.equal(partName(m, b, keep), keep);
+  // 문서를 더하면 첫 본문도 "[자문2-1]" 로 — 이름만 알려 주고 줄은 화면이 바이트(ZIP)를 바꾼 뒤 고친다
+  assert.deepEqual(partRenames(m, b).map((r) => [r.file.name, r.name]), [['[자문2] 본문 - 나.pdf', '[자문2-1] 본문 - 나.pdf']]);
+  assert.equal(m.files[2].name, '[자문2] 본문 - 나.pdf');
+  addFiles(m, 'works', [{ src: '자문.zip', path: '[자문2-2] 본문 - 시험 결과.pdf' }], b);
+  assert.deepEqual(m.files.map((f) => f.name), ['[자문1] 본문 - 가.pdf', '[자문1] 자문의견서 - 가.docx', '[자문2] 본문 - 나.pdf', '[자문2-2] 본문 - 시험 결과.pdf', '[자문2] 자문의견서 - 나.docx']);
+  assert.equal(m.works[1].report, '[자문2] 본문 - 나', '한 자문의 본문이면 "외 n건" 을 붙이지 않는다');
+  assert.equal(partName(m, b, '사진.pdf'), '[자문2-3] 본문 - 사진.pdf');
+  // 첫 본문 이름을 바꿔도 건 이름은 그 자문의 이름("-1" 은 문서 번호)
+  Object.assign(m.files[2], { path: '[자문2-1] 본문 - 나.pdf', name: '[자문2-1] 본문 - 나.pdf' });
+  addFiles(m, 'works', []); // 뒷정리만 — 대상 이름을 다시 짓는다
+  assert.deepEqual([m.works[1].report, partRenames(m, b)], ['[자문2] 본문 - 나', []]);
+  // 예전 꼴 "[자문5] 본문2" 는 둘째 문서 — 맞추면 "[자문5-2]"
+  const old = blankConsult();
+  addFiles(old, 'works', [{ src: '옛.zip', path: '[자문5] 본문 - 가.pdf' }]);
+  addFiles(old, 'works', [{ src: '옛.zip', path: '[자문5] 본문2 - 나.pdf' }], old.works[0].id);
+  assert.deepEqual(partRenames(old, old.works[0].id).map((r) => r.name), ['[자문5-1] 본문 - 가.pdf', '[자문5-2] 본문 - 나.pdf']);
+  assert.equal(partName(old, old.works[0].id, '다.pdf'), '[자문5-3] 본문 - 다.pdf');
+  // 다른 자문의 본문이 섞이면 여느 병합 — 이름을 붙이지 않고 "외 n건"
+  assert.ok(setFileWork(m, m.files[0].key, b));
+  assert.deepEqual([m.works.length, m.works[0].report, partName(m, b, '사진.pdf'), partRenames(m, b)], [1, '[자문1] 본문 - 가 외 2건', '사진.pdf', []]);
 });
 
 test('건의 대상 이름을 고치면 파일을 옮겨도 그대로 — 비우면 다시 파일 이름을 따른다. 손으로 더한 건은 파일이 없어도 남는다', () => {
@@ -604,6 +653,123 @@ test('자문 파일 탭 — 낱개 파일은 줄 하나(이름을 누르면 열�
   env.work.files = env.work.files.map(({ dataUrl, ...rest }) => rest);
   env.box.update();
   assert.match(env.$('#gmWorks .gmc-src').textContent, /파일이 남아 있지 않습니다 — 다시 넣어 주세요/);
+});
+
+test('자문 파일 탭 — 건 줄의 "이 건에 파일 더하기" 로 고르거나 그 줄 위에 놓은 파일은 그 건에 든다(2026-12-15 "자문3이면 현재 파일에 파일을 추가")', async () => {
+  const env = boot();
+  env.drop('gmWorks', [fileOf('자문자료.zip', REPORTS_ZIP())]);
+  await settle();
+  const m = env.work.consult;
+  const [a, b] = m.works.map((x) => x.id);
+  const rowOf = (id) => env.$(`#gmWorks .gmc-works [data-work="${id}"]`);
+  // 아이콘을 누르면 그 줄의 숨은 파일 칸을 연다
+  const input = rowOf(b).querySelector('input[type="file"][data-into]');
+  let opened = 0;
+  input.addEventListener('click', () => { opened++; });
+  rowOf(b).querySelector('[data-act="add-file"]').click();
+  assert.equal(opened, 1);
+  Object.defineProperty(input, 'files', { configurable: true, value: [fileOf('부록 A.pdf', Uint8Array.of(1, 2), 'application/pdf')] });
+  input.dispatchEvent(new env.window.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal(m.works.length, 2, '새 건을 짓지 않는다');
+  assert.deepEqual(m.files.filter((f) => f.work === b).map((f) => f.name), ['소화 설비 검토 보고서.pdf', '부록 A.pdf']);
+  assert.equal(m.works[1].report, '소화 설비 검토 보고서 외 1건');
+  assert.match(env.$('#gmWorks [data-status="works"]').textContent, /^건 2에 파일 1개를 더했습니다/);
+  assert.equal(rowOf(b).querySelector('[data-meta]').textContent, '파일 2 · 위원 0');
+  assert.deepEqual(env.changes.at(-1), { files: true });
+  // 줄 위에 끌어 오면 그 줄이 밝아지고(넣는 상자는 아니다), 놓으면 그 건에
+  const drag = (node, type, files = []) => {
+    const e = new env.window.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'dataTransfer', { value: { types: ['Files'], files, dropEffect: '' } });
+    node.dispatchEvent(e);
+    return e;
+  };
+  drag(rowOf(a).querySelector('[data-f="topic"]'), 'dragover');
+  assert.ok(rowOf(a).classList.contains('over'));
+  assert.ok(!env.$('#gmWorks .gmc-intake').classList.contains('over'));
+  drag(env.$('#gmWorks .gmc-intake'), 'dragover');
+  assert.ok(!rowOf(a).classList.contains('over'));
+  assert.ok(env.$('#gmWorks .gmc-intake').classList.contains('over'));
+  drag(rowOf(a), 'dragover');
+  const e = drag(rowOf(a), 'drop', [fileOf('부록 B.pdf', Uint8Array.of(3), 'application/pdf'), fileOf('[자문1] 자문의견서 - 평가.docx', Uint8Array.of(4))]);
+  assert.ok(e.defaultPrevented);
+  assert.equal(env.$$('#gmWorks .over').length, 0);
+  await settle();
+  assert.equal(m.works.length, 2);
+  assert.deepEqual(m.files.filter((f) => f.work === a).map((f) => f.name), ['화재 위험성 평가 보고서.pdf', '부록 B.pdf']);
+  assert.match(env.$('#gmWorks [data-status="works"]').textContent, /^건 1에 파일 1개를 더했습니다 — 자문자료\.zip 안에 부록 B\.pdf · 의견서 양식 1개를 자동으로 구분했습니다/);
+  assert.deepEqual(env.work.files.map((f) => f.name), ['자문자료.zip', '[자문1] 자문의견서 - 평가.docx'], '건의 파일이 ZIP 안이면 낱개로 두지 않는다');
+  // 줄 밖(패널)에 놓으면 여느 때처럼 새 건
+  env.drop('gmWorks', [fileOf('새 보고서.pdf', Uint8Array.of(5), 'application/pdf')]);
+  await settle();
+  assert.deepEqual(m.works.map((x) => x.report).at(-1), '새 보고서');
+  // 넣는 동안에는 아이콘이 잠긴다
+  const slow = Promise.withResolvers();
+  env.drop('gmWorks', [{ name: '느린.pdf', size: 1, arrayBuffer: () => slow.promise }]);
+  await settle(0);
+  assert.ok(env.$$('#gmWorks [data-act="add-file"]').every((n) => n.disabled));
+  slow.resolve(Uint8Array.of(6).buffer);
+  await settle();
+  assert.ok(env.$$('#gmWorks [data-act="add-file"]').every((n) => !n.disabled));
+});
+
+test('자문 파일 탭 — 건에 더한 파일은 그 건의 ZIP 안 본문 바로 뒤에 "[자문4-2] 본문 - 제목" 으로 들고 첫 본문은 "[자문4-1]" 로 바뀌며, 따로 넣어 둔 같은 파일은 그리로 옮긴다(2026-12-15 "따로 두지 말고 같이 둬" · "첫번째 문서는 자문4-1, 두번째는 자문4-2 … 파일도이렇게 저장하고")', async () => {
+  const env = boot();
+  const zip = buildZip([
+    { name: '[자문3] 본문 - 배터리 화재시험.pdf', data: '%PDF-1.4 c' }, { name: '[자문3] 자문의견서 - 배터리 화재시험.docx', data: 'docx3' },
+    { name: '[자문4] 본문 - 2차 폭발 실증시험 결과보고서.pdf', data: '%PDF-1.4 d' }, { name: '[자문4] 자문의견서 - 2차 폭발 실증시험 결과보고서.docx', data: 'docx4' },
+    { name: '자문의견서 및 비용지급서류 작성.html', data: '<html>' },
+  ]);
+  const extra = new TextEncoder().encode('%PDF-1.4 extra');
+  // 예전처럼 따로 넣어 둔 파일 — 줄의 메뉴로 건 4에 넣었다
+  env.drop('gmWorks', [fileOf('전기차화재 자문.zip', zip, 'application/x-zip-compressed'), fileOf('SOC별 안전성 시험분석 보고서(추가).pdf', extra, 'application/pdf')]);
+  await settle();
+  const m = env.work.consult;
+  const [, d] = m.works.map((x) => x.id);
+  env.type(env.$$('#gmWorks .gmc-file select, #gmWorks .gmc-src > .gmc-opts select').at(-1), d, 'change');
+  assert.deepEqual([m.works.length, env.work.files.length], [2, 2]);
+  // 건 4 의 아이콘으로 같은 파일을 다시 고른다 → ZIP 안 본문 뒤로, 따로 둔 것은 빠진다
+  // 넣을 때마다 줄을 다시 그리니 숨은 파일 칸은 그때그때 찾는다
+  const pick = (...files) => {
+    const input = env.$(`#gmWorks .gmc-works [data-work="${d}"] input[data-into]`);
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new env.window.Event('change', { bubbles: true }));
+  };
+  pick(fileOf('SOC별 안전성 시험분석 보고서(추가).pdf', extra, 'application/pdf'));
+  await settle(60);
+  assert.deepEqual(env.work.files.map((f) => f.name), ['전기차화재 자문.zip']);
+  assert.deepEqual(m.files.map((f) => f.name), [
+    '[자문3] 본문 - 배터리 화재시험.pdf', '[자문3] 자문의견서 - 배터리 화재시험.docx',
+    '[자문4-1] 본문 - 2차 폭발 실증시험 결과보고서.pdf', '[자문4-2] 본문 - SOC별 안전성 시험분석 보고서(추가).pdf', '[자문4] 자문의견서 - 2차 폭발 실증시험 결과보고서.docx',
+    '자문의견서 및 비용지급서류 작성.html',
+  ]);
+  assert.deepEqual(m.files.filter((f) => f.work === d).map((f) => f.name), ['[자문4-1] 본문 - 2차 폭발 실증시험 결과보고서.pdf', '[자문4-2] 본문 - SOC별 안전성 시험분석 보고서(추가).pdf']);
+  assert.equal(m.works[1].report, '[자문4] 본문 - 2차 폭발 실증시험 결과보고서');
+  // ZIP 바이트에도 본문 바로 뒤에 들었다
+  const stored = env.work.files[0];
+  const inside = readZip(Uint8Array.from(Buffer.from(stored.dataUrl.split(',')[1], 'base64')));
+  assert.deepEqual(inside.map((e) => e.name).slice(2, 5), ['[자문4-1] 본문 - 2차 폭발 실증시험 결과보고서.pdf', '[자문4-2] 본문 - SOC별 안전성 시험분석 보고서(추가).pdf', '[자문4] 자문의견서 - 2차 폭발 실증시험 결과보고서.docx']);
+  assert.equal(new TextDecoder().decode(inside[3].data), '%PDF-1.4 extra');
+  assert.ok(stored.dataUrl.startsWith('data:application/x-zip-compressed;base64,'));
+  assert.equal(stored.size, Buffer.from(stored.dataUrl.split(',')[1], 'base64').length);
+  assert.match(env.$('#gmWorks [data-status="works"]').textContent, /^건 2에 파일 1개를 더했습니다 — 전기차화재 자문\.zip 안에 \[자문4-2\] 본문 - SOC별 안전성 시험분석 보고서\(추가\)\.pdf\(따로 넣어 둔 1개를 옮겼습니다\) · 이미 든 본문 1개의 이름을 \[자문4-1\] 꼴로 맞췄습니다/);
+  // 목록 — 한 묶음 안에서 본문 바로 뒤
+  assert.equal(env.$$('#gmWorks .gmc-src').length, 1);
+  assert.deepEqual(env.$$('#gmWorks .gmc-file .gmc-open').map((n) => n.textContent).slice(2, 5), ['[자문4-1] 본문 - 2차 폭발 실증시험 결과보고서.pdf', '[자문4-2] 본문 - SOC별 안전성 시험분석 보고서(추가).pdf', '[자문4] 자문의견서 - 2차 폭발 실증시험 결과보고서.docx']);
+  // 다시 넣으면 넣지 않는다, 둘을 한 번에 넣으면 4-3 · 4-4(이미 있는 4-2 다음)
+  pick(fileOf('SOC별 안전성 시험분석 보고서(추가).pdf', extra, 'application/pdf'));
+  await settle(60);
+  assert.match(env.$('#gmWorks [data-status="works"]').textContent, /이미 넣었습니다/);
+  pick(fileOf('사진.pdf', Uint8Array.of(1), 'application/pdf'), fileOf('표.pdf', Uint8Array.of(2), 'application/pdf'));
+  await settle(60);
+  assert.deepEqual(m.files.filter((f) => f.work === d).map((f) => f.name).slice(2), ['[자문4-3] 본문 - 사진.pdf', '[자문4-4] 본문 - 표.pdf']);
+  // 꺼내 열면 그 파일 — 이름을 바꾼 첫 본문도 ZIP 안의 바뀐 이름으로 열린다
+  env.$$('#gmWorks .gmc-file .gmc-open')[2].click();
+  await settle();
+  assert.deepEqual(env.opened.at(-1).slice(0, 2), ['[자문4-1] 본문 - 2차 폭발 실증시험 결과보고서.pdf', 'application/pdf']);
+  env.$$('#gmWorks .gmc-file .gmc-open')[3].click();
+  await settle();
+  assert.deepEqual(env.opened.at(-1), ['[자문4-2] 본문 - SOC별 안전성 시험분석 보고서(추가).pdf', 'application/pdf', extra.length]);
 });
 
 const READ_ROWS = [

@@ -17,6 +17,7 @@
 
 import { casesOf, consultReportTitle, moneyOf } from './gongmun.js';
 import { gradeOf, gradeFee } from './consultfee.js';
+import { docTag } from './opiniondraft.js';
 
 const str = (v) => (v == null ? '' : String(v));
 const trim = (v) => str(v).trim();
@@ -107,11 +108,63 @@ export const reportName = (name) => {
   return s.replace(/^\s*(?:\(\d{1,3}\)|\d{1,3}[.)_-](?!\d))\s*/, '').trim() || s;
 };
 
-/** 건의 대상 이름을 파일 이름으로 — 한 파일이면 그 이름, 여럿이면 "첫 이름 외 n건". 파일이 없으면 ''. */
+/**
+ * 자문 본문의 이름 — "[자문4] 본문 - 제목.pdf"(문서 하나) · "[자문4-1] 본문 - 제목.pdf" · "[자문4-2] 본문 - 제목.pdf"(한 자문에 문서가 여럿).
+ * 예전 꼴 "[자문4] 본문2 - 제목.pdf" 도 둘째로 읽는다. 자문 번호·몇째 문서(번호가 없으면 1)·제목, 아니면 null.
+ * 2026-12-15 사용자 지정: "따로 두지 말고 같이 둬. [자문] 본문2 이런식으로 두면 되잖아"
+ * → 같은 날 "첫번째 문서는 자문4-1, 두번째는 자문4-2 이렇게 표기해줘.. 파일도이렇게 저장하고"
+ */
+export function bodyPart(name) {
+  const m = /^\[자문\s*(\d+)\s*(?:-\s*(\d+)\s*)?\]\s*본문(?:\s*(\d+))?\s*-\s*(.+)\.[^.]+$/i.exec(baseName(name).normalize('NFC'));
+  return m ? { number: Number(m[1]), part: Number(m[2] || m[3] || 1), label: m[4].trim() } : null;
+}
+
+/** 한 자문의 몇째 문서인지 붙인 본문 이름 — "[자문4-2] 본문 - 제목.pdf". */
+export const partFileName = (number, part, label, ext = '') => `[자문${number}-${part}] 본문 - ${label}${ext}`;
+const extOf = (name) => /\.[^.]+$/.exec(baseName(name))?.[0] || '';
+
+/** 건의 파일이 모두 한 자문의 본문(같은 번호의 본문 · 본문2 …)이면 그 첫 본문(몇째가 가장 작은 것), 아니면 null. ignore 는 셈에서 뺄 넣은 파일(src)들. */
+export function firstPart(m, id, ignore = []) {
+  const fs = filesOf(m, id).filter((f) => !ignore.includes(f.src));
+  const parts = fs.map((f) => bodyPart(f.name));
+  if (!fs.length || !parts.every((p) => p && p.number === parts[0].number)) return null;
+  return fs[parts.reduce((best, p, i) => (p.part < parts[best].part ? i : best), 0)];
+}
+
+/** 건의 대상 이름을 파일 이름으로 — 한 파일이면 그 이름, 여럿이면 "첫 이름 외 n건"(한 자문의 본문을 나눠 둔 것이면 첫 본문의 이름). 파일이 없으면 ''. */
 export function autoReport(m, id) {
   const fs = filesOf(m, id);
   if (!fs.length) return '';
+  // 한 자문의 문서(들)이면 그 자문의 이름 — "[자문4] 본문 - 첫 문서 제목"("[자문4-1]" 의 "-1" 은 문서의 번호라 건 이름에 쓰지 않는다).
+  const first = fs.length > 1 ? firstPart(m, id) : fs[0];
+  const p = first && bodyPart(first.name);
+  if (p) return `[자문${p.number}] 본문 - ${p.label}`;
   return fs.length > 1 ? `${reportName(fs[0].name)} 외 ${fs.length - 1}건` : reportName(fs[0].name);
+}
+
+/**
+ * 건에 더하는 파일의 이름 — 건의 파일이 한 자문의 본문이면 그 자문의 다음 문서로("[자문4-2] 본문 - 제목.pdf"). 이미 "[자문n]"·"[자문n-k]" 로 시작하는 이름,
+ * 양식·의견서로 보이는 이름, ZIP, 건이 본문 꼴이 아니면 그대로. skip 은 이번에 이미 매긴 문서 수(여럿을 한 번에 더할 때), ignore 는 셈에서 뺄 넣은 파일
+ * (src — 그리로 옮길 따로 둔 파일). 건에 이미 든 본문의 이름도 이 꼴로 맞춘다 — partRenames.
+ */
+export function partName(m, id, name, skip = 0, ignore = []) {
+  const base = baseName(name);
+  const first = firstPart(m, id, ignore);
+  if (!first || /^\s*\[자문\s*\d+\s*(?:-\s*\d+\s*)?\]/.test(base) || /\.zip$/i.test(base) || opinionFileKind(base) || looksLikeForm(base)) return base;
+  const next = Math.max(...filesOf(m, id).filter((f) => !ignore.includes(f.src)).map((f) => bodyPart(f.name).part)) + 1 + skip;
+  return partFileName(bodyPart(first.name).number, next, reportName(base), extOf(base));
+}
+
+/**
+ * 건에 문서를 더할 때 이미 든 본문의 새 이름 — 한 자문의 본문이면 "[자문4] 본문 - 제목" → "[자문4-1] 본문 - 제목", 예전 "[자문4] 본문2 - 제목" → "[자문4-2] 본문 - 제목".
+ * 이름이 그대로인 것은 빼고 [{ file, name }] 를 돌려준다(줄은 고치지 않는다 — 바이트가 든 곳(ZIP·보관함)을 바꾸는 화면이 고친다). ignore 는 partName 과 같다.
+ */
+export function partRenames(m, id, ignore = []) {
+  if (!firstPart(m, id, ignore)) return [];
+  return filesOf(m, id).filter((f) => !ignore.includes(f.src)).map((file) => {
+    const p = bodyPart(file.name);
+    return { file, name: partFileName(p.number, p.part, p.label, extOf(file.name)) };
+  }).filter((x) => x.name !== baseName(x.file.name));
 }
 
 function newWork(m, patch = {}) {
@@ -136,11 +189,14 @@ function sweep(m) {
 /**
  * 올린 파일의 줄을 더한다 — 같은 탭·같은 넣은 파일·같은 경로는 한 번. 자문 파일 탭이면 자문 대상으로 보이는 파일마다 한 건을 짓는다
  * (양식·의뢰서 같은 이름은 건에 넣지 않고 둔다 — looksLikeForm). 한도(MAX_FILES·MAX_WORKS)를 넘는 것은 더하지 않는다.
+ * into 가 있는 건의 id 면 새 건을 짓지 않고 더한 파일을 모두 그 건에 넣는다(사람이 고른 건 — 양식 이름도 넣되, 의견서 양식은 건에 들지 않는다).
+ * 2026-12-15 사용자 지정: "자문파일을 추가해서 자문3이면 현재 파일에 파일을 추가 하고 싶은데."
  * @param {'works'|'experts'} tab
  * @param {{src: string, path?: string, name?: string, size?: number, note?: string}[]} rows
+ * @param {string} [into] 자문 파일 탭에서 파일을 넣을 건의 id
  * @returns {object[]} 더한 줄
  */
-export function addFiles(m, tab, rows) {
+export function addFiles(m, tab, rows, into = '') {
   const added = [];
   for (const r of rows || []) {
     const src = trim(r?.src);
@@ -151,7 +207,21 @@ export function addFiles(m, tab, rows) {
     added.push(f);
   }
   if (tab === 'works') {
-    for (const f of added) if (!opinionFileKind(f.name) && !looksLikeForm(f.name) && m.works.length < MAX_WORKS) f.work = newWork(m).id;
+    const target = into && m.works.some((w) => w.id === into) ? into : '';
+    for (const f of added) {
+      if (opinionFileKind(f.name)) continue;
+      if (target) f.work = target;
+      else if (!looksLikeForm(f.name) && m.works.length < MAX_WORKS) f.work = newWork(m).id;
+    }
+    // 그 건의 파일이 든 ZIP 에 넣은 줄은 목록에서 그 건의 마지막 줄 바로 뒤에 둔다(본문 옆에 보이게 — 넣은 차례대로).
+    const after = new Map();
+    for (const f of added.filter((x) => target && x.work === target)) {
+      const prev = after.get(f.src) || m.files.findLast((x) => x.src === f.src && x.work === target && !added.includes(x));
+      if (!prev) continue;
+      m.files.splice(m.files.indexOf(f), 1);
+      m.files.splice(m.files.indexOf(prev) + 1, 0, f);
+      after.set(f.src, f);
+    }
     sweep(m);
   }
   return added;
@@ -411,22 +481,50 @@ export function mailAttachmentList(files, model) {
   return lines.length ? '[첨부파일 목록]\n' + lines.join('\n') : '';
 }
 
-/** 메일에는 담당 문건만 사람별로 묶는다. 병합한 건의 자동 제목('첫 문건 외 n건')은 파일별로 펼치되 건수와 금액은 바꾸지 않는다. */
-export function mailAssignments(cases, model) {
-  let rows = casesOf(cases);
+// 메일 표시용으로만 번호를 붙인다. 전체 자문 순번을 먼저 정해 위원마다 같은 문서를 같은 번호로 안내한다.
+function mailDocumentRows(cases, model, include) {
+  const label = (tag, title) => title ? `[${tag}] ${title}` : '';
   if (model?.edited) {
-    const works = model.works.flatMap((w) => {
+    const works = model.works.flatMap((w, i) => {
       const files = filesOf(model, w.id);
-      if (w.named || files.length < 2) return [w];
-      return files.map((f) => ({ ...w, report: reportName(f.name) }));
+      // 직접 붙인 통합 제목은 한 줄로 유지하고, 자동 제목은 검토 탭의 문서 순서로 펼친다.
+      const titles = w.named || files.length < 2 ? [w.report] : files.map(f => reportName(f.name));
+      return titles.map((title, j) => ({
+        ...w, report: label(docTag(i + 1, j + 1, titles.length), consultReportTitle(title) || trim(w.topic)),
+      }));
     });
-    rows = casesFrom({ ...model, works });
+    return casesFrom({ ...model, works, experts: (model.experts || []).filter(include) });
   }
+  // 건 목록이 없는 예전 초안은 파일명에 남은 번호를 우선하고 같은 문서는 처음 등장한 번호를 공유한다.
+  const rows = casesOf(cases);
+  const tags = new Map(), used = new Set();
+  for (const row of rows) {
+    const prefix = /^\[\s*자문\s*(\d+)\s*(?:-\s*(\d+)\s*)?\]/.exec(row.report);
+    row.report = consultReportTitle(row.report) || row.topic;
+    if (!prefix) continue;
+    used.add(Number(prefix[1]));
+    row.tag = '자문' + prefix[1] + (prefix[2] ? '-' + prefix[2] : '');
+    tags.set(row.report, row.tag);
+  }
+  let next = 1;
+  for (const row of rows) {
+    if (!row.report) continue;
+    if (!tags.has(row.report)) {
+      while (used.has(next)) next++;
+      tags.set(row.report, '자문' + next++);
+    }
+    row.report = label(row.tag || tags.get(row.report), row.report);
+  }
+  return rows.filter(include);
+}
+
+/** 메일에 표시할 검토요청 문건을 사람별로 묶는다. 건수·금액·회신 추적에 쓰는 배정 정보는 그대로 둔다. */
+export function mailAssignments(cases, model, include = () => true) {
+  const rows = mailDocumentRows(cases, model, include);
   const people = new Map();
   const names = new Set();
   const duplicates = new Set();
-  for (const { name, org, title, email, report, topic } of rows) {
-    const docTitle = consultReportTitle(report) || topic;
+  for (const { name, org, title, email, report: docTitle } of rows) {
     if (!name || !docTitle) continue;
     const key = JSON.stringify([name, org, title, email.toLowerCase()]);
     if (!people.has(key)) {

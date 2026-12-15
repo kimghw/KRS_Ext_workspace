@@ -549,7 +549,8 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
     .map((f) => ({ name: String(f.name || 'file'), type: String(f.type || ''), dataUrl: f.dataUrl }));
   const started = Date.now();
   // 자문 문항은 패널에서 본문을 먼저 추출하므로 호출 기록에 그 내용을 남기지 않는다.
-  const base = { task: msg.task, model: MODEL, input: msg.task === 'consultOpinion' ? `자문 자료 ${input.length}자` : clip(input, 1500),
+  const checkingLocation = msg.task === 'consultLocation';
+  const base = { task: msg.task, model: MODEL, input: msg.task === 'consultOpinion' || checkingLocation ? `자문 자료 ${input.length}자` : clip(input, 1500),
     ...(files.length ? { files: files.map((f) => `${f.name} (${f.type}, ${Math.round((f.dataUrl.length * 3) / 4 / 1024)}KB)`) } : {}) };
   // 증빙과 공문 문서는 글자를 먼저 뽑는다(TEXT_FIRST) — PDF 는 뽑은 글자만 보내고, 그림은 OCR 글자를 그림과 같이 보낸다. 뽑은 글자는
   // 기록에 남기지 않는다(어떻게 읽었는지 read 만 남긴다).
@@ -565,10 +566,12 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
   const how = { ...(textMs != null ? { textMs } : {}), ...(call.read.length ? { read: call.read } : {}) };
   try {
     const { data, costUsd, attach, cli } = await run(task, call.input, call.files, { lean: call.lean });
-    log({ ...base, ok: true, ms: Date.now() - started, costUsd, ...(attach ? { attach } : {}), ...how, ...(cli ? { cli } : {}), data });
+    if (checkingLocation) log({ task: msg.task, ok: true, ms: Date.now() - started, costUsd });
+    else log({ ...base, ok: true, ms: Date.now() - started, costUsd, ...(attach ? { attach } : {}), ...how, ...(cli ? { cli } : {}), data });
     return { ok: true, data, costUsd };
   } catch (e) {
-    log({ ...base, ok: false, ms: Date.now() - started, error: e.message, ...how, ...e.detail });
+    if (checkingLocation) log({ task: msg.task, ok: false, ms: Date.now() - started });
+    else log({ ...base, ok: false, ms: Date.now() - started, error: e.message, ...how, ...e.detail });
     return { ok: false, error: e.message };
   }
 }

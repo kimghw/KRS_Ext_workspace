@@ -1129,4 +1129,63 @@ await ta('장부를 읽지 못하면 연결 갈래의 줄에도 적는다 — �
   assert.equal(g('mtUrl').value, 'http://localhost:5001/mcp', '기본값 그대로');
 });
 
+await ta('위원별로 따로 보낸 자문 메일(같은 consult.batch)은 카드 한 장 — 회신·자문 서류·확인 필요는 합, 위원 칩을 누르면 그 위원의 메일, 지우기는 묶음 모두. 등록 대기도 묶음마다 한 줄·취소는 모두', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const d = window.document;
+  const g = (id) => d.getElementById(id);
+  const isHidden = (id) => g(id).classList.contains('hidden');
+  const consultItem = (id, address, topics, extra = {}) => restat(baseItem(id, '[서면 자문 요청] 화재 예방 외 3건', at('2026-12-15'), {
+    to: [{ name: '', address }], expect: [exp(`addr:${address}`, 'open', [address])], attachments: [att('f1', '양식.docx')],
+    consult: { requestedAt: 1, assignments: [{ address, topics }], batch: 'b1' }, ...extra,
+  }));
+  const b = makeBook();
+  b.items = [
+    consultItem('P1', 'kim@a.org', ['문서 A', '문서 B']),
+    consultItem('P2', 'lee@b.org', ['문서 B'], { replies: [reply('q1', { name: '', address: 'lee@b.org' }, { key: 'addr:lee@b.org' })] }),
+    ...b.items,
+  ];
+  const req = (subject, to, sentAt, batch) => ({ subject, to: [to], sentAt, until: sentAt + 1, messageId: '', userEmail: '', assignments: [], ...(batch ? { batch } : {}) });
+  b.pendingConsults = [req('다른 자문', 'x@c.org', 5, 'b2'), req('다른 자문', 'y@c.org', 7, 'b2'), req('한 통', 'z@c.org', 9)];
+  const fs = fakeSync(b);
+  fs.cancelPendingConsult = async (r) => { fs.calls.push(['cancel', r.to[0]]); b.pendingConsults = b.pendingConsults.filter((x) => x !== r); return b; };
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock, confirmMs: 80 });
+  p.wire();
+  await p.show();
+  const group = g('mtList').querySelector('.mt-batch');
+  assert.ok(group, '묶음 카드');
+  assert.equal(g('mtList').querySelectorAll('.mt-row').length, 3, '묶음 하나 + A + B');
+  assert.equal(g('mtList').querySelector('.mt-item[data-id="P1"]'), null, '묶음의 메일은 따로 서지 않는다');
+  assert.equal(group.querySelector('.mt-badge').textContent, '회신 0/2');
+  assert.match(group.textContent, /위원별 2통 · .* 보냄 · 첨부 1 · 회신 1 · 확인 필요 1/);
+  assert.match(group.querySelector('.mt-consult-count').textContent, /^자문 서류 0\/11$/);
+  assert.deepEqual([...group.querySelectorAll('button.mt-key')].map((x) => [x.textContent, x.dataset.open]), [['kim@a.org', 'P1'], ['lee@b.org', 'P2']]);
+  assert.match(g('mtSummary').textContent, /진행 중 2 · 완료 1/, '묶음은 하나로 센다');
+  // 위원 칩 → 그 위원의 메일 상세, 돌아오면 그 칩에 초점
+  group.querySelector('[data-open="P2"]').click();
+  assert.ok(!isHidden('mtDetail') && isHidden('mtListBox'));
+  g('mtBack').click();
+  assert.equal(d.activeElement?.dataset.open, 'P2');
+  // 등록 대기 — 묶음은 한 줄, 취소는 묶음 모두
+  const pend = [...g('mtPending').querySelectorAll('.mt-check-meta')];
+  assert.deepEqual(pend.map((x) => x.querySelector('button').dataset.cancel), ['0,1', '2']);
+  assert.match(pend[0].textContent, /다른 자문.*위원별 2통 · x@c\.org, y@c\.org/);
+  const cancel = pend[0].querySelector('button');
+  cancel.click();
+  cancel.click();
+  await until(() => fs.calls.filter((c) => c[0] === 'cancel').length === 2, '묶음 대기 취소');
+  assert.deepEqual(fs.calls.filter((c) => c[0] === 'cancel'), [['cancel', 'x@c.org'], ['cancel', 'y@c.org']]);
+  await until(() => g('mtPending').querySelectorAll('.mt-check-meta').length === 1);
+  // 묶음 지우기 — 두 번 눌러 묶음의 등록 모두
+  const rm = g('mtList').querySelector('.mt-item-remove[data-batch="b1"]');
+  assert.match(rm.getAttribute('aria-label'), /위원별 2통/);
+  rm.click();
+  assert.equal(fs.calls.filter((c) => c[0] === 'remove').length, 0);
+  rm.click();
+  await until(() => !g('mtList').querySelector('.mt-batch'), '묶음 지움');
+  assert.deepEqual(fs.calls.filter((c) => c[0] === 'remove'), [['remove', 'P1'], ['remove', 'P2']]);
+  assert.match(g('mtMsg').textContent, /등록을 지웠습니다: \[서면 자문 요청\] 화재 예방 외 3건 — 위원별 2통/);
+  p.hide();   // 보이는 동안 도는 시계를 멈춘다
+});
+
 console.log(`\n${pass} passed`);

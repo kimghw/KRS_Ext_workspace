@@ -4,7 +4,7 @@ import { loadWordBase } from './src/opinionword.js';
 
 async function openOpinion() {
   const key = location.hash.slice(1);
-  if (!/^opinion-[a-f0-9-]{36}$/.test(key)) throw new Error('자문 파일 탭의 ‘웹에서 작성’을 눌러 주세요.');
+  if (!/^opinion-[a-f0-9-]{36}$/.test(key)) throw new Error('자문 파일 탭 자문의견서 칸의 ‘위원 화면 보기’를 눌러 주세요.');
   const next = (await chrome.storage.session.get(key))[key];
   if (next) {
     sessionStorage.setItem(key, JSON.stringify(next));

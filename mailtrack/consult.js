@@ -36,12 +36,21 @@ export function consultPeople(item) {
   return people;
 }
 
-export function consultSummary(item) {
+/** 받은 서류 수·받을 서류 수·다시 확인할 것이 있는가 — 위원별로 따로 보낸 메일 묶음은 이것을 더해 한 줄로 보인다(panel.js batchCard). */
+export function consultCounts(item) {
   const people = consultPeople(item);
-  const total = people.reduce((n, p) => n + p.rows.length, 0);
-  const received = people.reduce((n, p) => n + p.received, 0);
-  const stale = people.some(p => p.stale);
-  return { done: total > 0 && received === total, text: '자문 서류 ' + received + '/' + total + (stale ? ' · 재확인 필요' : '') };
+  return {
+    received: people.reduce((n, p) => n + p.received, 0),
+    total: people.reduce((n, p) => n + p.rows.length, 0),
+    stale: people.some(p => p.stale),
+  };
+}
+
+export const consultText = ({ received, total, stale }) => '자문 서류 ' + received + '/' + total + (stale ? ' · 재확인 필요' : '');
+
+export function consultSummary(item) {
+  const counts = consultCounts(item);
+  return { done: counts.total > 0 && counts.received === counts.total, text: consultText(counts) };
 }
 
 // 원래 파일명에는 위원 성명 등이 들어갈 수 있다. CLI에는 종류·자문 번호와 일치하는 주제만 알린다.

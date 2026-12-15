@@ -153,15 +153,43 @@ export function consultMailAssignments(to, cases, model) {
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+/** 위원별로 따로 보낸 메일 본문의 표 머리 — 그 위원의 행만 든다. */
+export const ONE_TABLE_HEADING = '검토요청 문건';
+
+/**
+ * 위원별로 따로 보낼 메일(2026-12-15 사용자 지정: "이거 자문위원별로 따로따로 메일 보낼 수 있게 해줘, 본문 표도 따로따로.") — 자문위원마다 한 통.
+ * people 은 자문위원 명단(자문위원 탭의 experts — 그 탭을 고치기 전이면 초안의 자문 건 표, 같은 사람의 여러 줄은 하나로). to 는 그 사람의 메일 칸에서 뽑은 주소들이고
+ * (없으면 빈 목록 — 보내지 못한다) table 에는 그 사람이 맡은 문건의 행 하나만 든다(mailAssignments 를 그 사람의 줄로만 — 병합 건을 파일별로 펼치는 것도 한 통으로 보낼 때와 같다).
+ * key 는 주소(소문자, 여럿이면 쉼표로 이은 것), 주소가 없으면 'name:성명' — 같은 key 의 사람은 한 번.
+ * @returns {{key: string, name: string, org: string, to: string[], documents: string[], table: string}[]}
+ */
+export function consultMailPeople(people, cases, model) {
+  const keyOf = (list) => list.map((a) => a.toLowerCase()).join(',');
+  const out = [];
+  const seen = new Set();
+  for (const p of Array.isArray(people) ? people : []) {
+    const name = String(p?.name || '').trim();
+    if (!name) continue;
+    const to = addrsOf(p.email).list;
+    const key = to.length ? keyOf(to) : 'name:' + name;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const same = (r) => String(r?.name || '').trim() === name && keyOf(addrsOf(r?.email).list) === keyOf(to);
+    const own = mailAssignments(cases, model, same);
+    out.push({ key, name, org: String(p.org || '').trim(), to, documents: own.flatMap((r) => r.documents), table: assignmentTable(own.map((r) => ({ ...r, name }))) });
+  }
+  return out;
+}
+
 /** 본문 편집 칸과 별도로 관리하는 표. 메일에서도 읽을 수 있도록 테두리와 여백은 표 자체에 둔다. */
 function assignmentTable(rows) {
   if (!rows.length) return '';
   const body = rows.map(({ name, documents }) => {
-    const docs = documents.map((s) => (documents.length > 1 ? '• ' : '') + esc(s)).join('<br>');
+    const docs = documents.map(esc).join('<br>');
     return `<tr><td align="center">${esc(name)}</td><td>${docs}</td></tr>`;
   }).join('');
   return '<table border="1" bordercolor="#b5c4d5" cellspacing="0" cellpadding="7" width="100%" style="border-collapse:collapse;max-width:680px;table-layout:fixed;overflow-wrap:anywhere;font:inherit;color:#182c43;background:#fff">'
-    + '<thead><tr bgcolor="#edf3fa"><th scope="col" width="24%">자문위원</th><th scope="col">담당 문건</th></tr></thead>'
+    + `<thead><tr bgcolor="#edf3fa"><th scope="col" width="24%">자문위원</th><th scope="col">${ONE_TABLE_HEADING}</th></tr></thead>`
     + `<tbody>${body}</tbody></table>`;
 }
 
@@ -236,8 +264,11 @@ export function opinionWebUrl(value) {
   } catch { return ''; }
 }
 
-/** 발송 미리보기와 발송 기록에 같은 본문을 쓴다. 직접 편집한 글도 일반 텍스트이므로 HTML로 해석하지 않는다. */
-export function mailBody(text, table, bodyType = 'text', attachmentList, web = null) {
+/**
+ * 발송 미리보기와 발송 기록에 같은 본문을 쓴다. 직접 편집한 글도 일반 텍스트이므로 HTML로 해석하지 않는다.
+ * heading 은 표 위의 머리 — 위원별로 따로 보내면 ONE_TABLE_HEADING(그 위원의 행만 든 표).
+ */
+export function mailBody(text, table, bodyType = 'text', attachmentList, web = null, heading = '자문위원별 ' + ONE_TABLE_HEADING) {
   if (attachmentList != null) text = withAttachments(text, attachmentList);
   if (web) text = withSubmission(text, mailOf('consult'), web);
   const url = opinionWebUrl(web?.url);
@@ -252,7 +283,7 @@ export function mailBody(text, table, bodyType = 'text', attachmentList, web = n
   const after = html(lines.slice(index));
   const body = '<div style="font-family:맑은 고딕,Malgun Gothic,sans-serif;font-size:14px;line-height:1.6">'
     + (before ? `<div>${before}</div>` : '')
-    + (table ? '<div style="margin:14px 0 6px"><strong>자문위원별 담당 문건</strong></div>' + table : '')
+    + (table ? `<div style="margin:14px 0 6px"><strong>${esc(heading)}</strong></div>` + table : '')
     + (url ? `<div style="margin:16px 0"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:10px 16px;border-radius:6px;background:#154f86;color:#fff;text-decoration:underline;font-weight:bold">웹 자문의견서 열기</a></div>`
       : '')
     + (after ? `<div>${after}</div>` : '') + '</div>';
@@ -262,7 +293,8 @@ export function mailBody(text, table, bodyType = 'text', attachmentList, web = n
 /**
  * 메일 틀을 초안 값으로 채운다 — 공문 틀과 같은 자리·같은 값(compose). ctx.works 는 위원 배정 전에도 쓸 수 있는 자문 파일 탭의 건이다.
  * ctx.template 은 이 브라우저에서 저장한 제목·본문 틀이다. ctx.edits 에 직접 고친 제목·본문이 있으면 그쪽을 우선한다.
- * @returns {{subject: string, body: string, table: string, attachmentList: string, missing: string[]} | null}
+ * @returns {{subject: string, body: string, table: string, people: object[], attachmentList: string, missing: string[]} | null}
+ *   people 은 위원별로 따로 보낼 때의 한 통씩(consultMailPeople)
  */
 export function composeMail(kind, draft, ctx = {}, recipe = RECIPE) {
   const m = mailOf(kind, recipe);
@@ -277,10 +309,12 @@ export function composeMail(kind, draft, ctx = {}, recipe = RECIPE) {
   const bodyTemplate = tpl.body.replace(MAIL_RATE_TOKEN, () => writtenRate(d, ctx.works ?? ctx.consult?.works));
   const c = compose(kind, d, mailCtx, { title: tpl.subject, body: bodyTemplate, form: '' });
   const table = kind === 'consult' ? assignmentTable(mailAssignments(d.cases, ctx.consult)) : '';
+  // 위원별로 따로 보낼 때의 받는 사람·표 — 명단은 자문위원 탭(고친 뒤)이나 초안의 자문 건 표. 미배정 위원도 선다(표 없이 공통 안내만 받는다).
+  const people = kind === 'consult' ? consultMailPeople(ctx.consult?.experts || d.cases, d.cases, ctx.consult) : [];
   const files = [...(m.files || []).map((f) => ({ name: f.name, fixed: true })), ...(ctx.extras || [])];
   const attachmentList = mailAttachmentList(files, ctx.consult);
   const web = opinionMailFiles(files);
-  const out = { subject: c.title, body: withAttachments(withSubmission(c.body.trimEnd(), m, web), attachmentList), table, attachmentList, missing: c.missing };
+  const out = { subject: c.title, body: withAttachments(withSubmission(c.body.trimEnd(), m, web), attachmentList), table, people, attachmentList, missing: c.missing };
   const edits = ctx.edits;
   if (edits?.subject == null && edits?.body == null) return out;
   const keys = mailTemplateKeys(kind, m);

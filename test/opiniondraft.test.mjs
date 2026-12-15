@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildZip } from '../src/zip.js';
 import { structure, systemPrompt } from '../src/input.js';
 import { tuneOf } from '../src/tasktune.js';
-import { OPINION_LIMITS, blankOpinion, draftOpinion, opinionBytes } from '../src/opiniondraft.js';
+import { OPINION_LIMITS, blankOpinion, draftOpinion, opinionBytes, sourcesOf, spreadNote, docTag } from '../src/opiniondraft.js';
 
 const work = { id: 'w1', report: '[자문4] 본문 - 2차 실증시험 결과보고서', topic: '실측값 검토' };
 const file = (src, path = '') => ({ src, path, name: path.split('/').pop() || src, tab: 'works', work: work.id });
@@ -27,6 +27,8 @@ const answer = () => ({
   kind: 'imo', scope: '표지·요약문·본문·부속서', score: 90,
   questions: Array.from({ length: 25 }, (_, i) => ({ location: '본문 ' + (i + 1) + '항', question: (i + 1) + '번째 조건이 표와 일치하는가?' })),
 });
+// 문서 둘 — 영역마다 첫 문항은 공통, 둘째·셋째는 자문4-1, 넷째·다섯째는 자문4-2(지침 2026-12-15 "공통 5개 정도 하고 각기10개씩", 이름표는 같은 날 "자문4-1, … 자문4-2").
+const spread = (a) => ({ ...a, questions: a.questions.map((q, i) => ({ ...q, location: ['자문4-1·4-2', '자문4-1', '자문4-1', '자문4-2', '자문4-2'][i % 5] + ' ' + q.location })) });
 
 test('기본 문항은 건마다 새로 만들며 문서 종류에 맞는 다섯 영역을 쓴다', () => {
   const report = blankOpinion(work);
@@ -61,18 +63,19 @@ test('정해진 원본과 ZIP 안의 정확한 경로만 읽고, 명단·양식�
   await assert.rejects(opinionBytes(files.at(-1), sources), /원본/);
   await assert.rejects(opinionBytes(file('본문.zip', '검토.docx'), sources), /파일이 없/);
   let seen;
-  const { form, warning } = await draftOpinion({ work, files, sources, ask: async (input, views) => {
+  const { form, warning } = await draftOpinion({ work, no: 4, files, sources, ask: async (input, views) => {
     seen = { input, views };
-    return structure('consultOpinion', answer());
+    return structure('consultOpinion', spread(answer()));
   } });
   assert.deepEqual(seen.views, []);
-  assert.match(seen.input, /실측값 검토.*자료 1.*영문안의 Abstract.*자료 2.*발견한 오차의 범위/s);
+  assert.match(seen.input, /실측값 검토\n문서 이름표 자문4-1 · 자문4-2\n\n\[자문4-1\] 검토\.docx\n영문안의 Abstract\n\n\[자문4-2\] 본문\.txt\n발견한 오차의 범위/);
   assert.doesNotMatch(seen.input, /개인정보|위원 연락처|오래된 문서|서명|다른 보고서/);
   assert.match(systemPrompt('consultOpinion'), /25문항/);
   assert.equal(warning, '');
   assert.equal(form.imo, true);
   assert.equal(form.score, undefined);
-  assert.deepEqual(form.areas[2][1][0], ['본문 11항', '11번째 조건이 표와 일치하는가?']);
+  assert.deepEqual(form.areas[2][1][0], ['자문4-1·4-2 본문 11항', '11번째 조건이 표와 일치하는가?']);
+  assert.deepEqual(form.areas[2][1][3], ['자문4-2 본문 14항', '14번째 조건이 표와 일치하는가?']);
   valid(form);
 });
 
@@ -152,4 +155,36 @@ test('25문항 중 서술문·중복·잘린 질문만 번호를 알리고 바�
   assert.match(warning, /1·4·6번은 기본 문항/);
   assert.equal(questions(form)[2][1], data.questions[2].question);
   assert.equal(questions(form)[24][1], data.questions[24].question);
+});
+
+test('문서가 둘 이상이면 공통 5 · 나머지는 문서마다 고르게 — 어긋나면 알린다. 이름표는 자문4-1 · 자문4-2(예전 자료1 · 자료2 도 읽는다)', async () => {
+  assert.deepEqual([docTag(4, 1, 2), docTag(4, 2, 2), docTag(4, 1, 1), docTag(0, 2, 2)], ['자문4-1', '자문4-2', '자문4', '자료2']);
+  assert.deepEqual(sourcesOf('자문4-1 Table 10·6.4'), [1]);
+  assert.deepEqual(sourcesOf('자문4-1·4-2 결론'), [1, 2]);
+  assert.deepEqual(sourcesOf('자문4-1·2 결론'), [1, 2]);
+  assert.deepEqual(sourcesOf('자문4-1 6.4·자문4-2 Ⅳ'), [1, 2]);
+  assert.deepEqual(sourcesOf('자문12-3 표 2-1'), [3]);
+  assert.deepEqual(sourcesOf('자료1 Table 10·6.4'), [1]);
+  assert.deepEqual(sourcesOf('자료1 5·6장'), [1]);
+  assert.deepEqual(sourcesOf('자료1·2 결론'), [1, 2]);
+  assert.deepEqual(sourcesOf('자료1 6.4·자료2 Ⅳ'), [1, 2]);
+  assert.deepEqual(sourcesOf('본문 3항'), []);
+  const two = [{ number: 1 }, { number: 2 }];
+  const rows = (pick) => Array.from({ length: 25 }, (_, i) => [pick(i), '질문인가?']);
+  assert.equal(spreadNote(rows((i) => ['자료1·2 결론', '자료1 1장', '자료1 2장', '자료2 1장', '자료2 2장'][i % 5]), two), '');
+  assert.match(spreadNote(rows((i) => (i < 20 ? '자료1 1장' : '자료2 1장')), two), /공통 0 · 자료1 20 · 자료2 5입니다 — 지침\(공통 5 · 문서마다 10\)/);
+  const tagged = [{ number: 1, tag: '자문4-1' }, { number: 2, tag: '자문4-2' }];
+  assert.equal(spreadNote(rows((i) => ['자문4-1·4-2 결론', '자문4-1 1장', '자문4-1 2장', '자문4-2 1장', '자문4-2 2장'][i % 5]), tagged), '');
+  assert.match(spreadNote(rows((i) => (i < 20 ? '자문4-1 1장' : '자문4-2 1장')), tagged), /^문서별 문항이 공통 0 · 자문4-1 20 · 자문4-2 5입니다/);
+  assert.equal(spreadNote(rows(() => '본문'), [{ number: 1 }]), '', '자료 하나는 배분을 보지 않는다');
+  // 셋이면 20 을 7 · 7 · 6 으로.
+  const three = [{ number: 1 }, { number: 2 }, { number: 3 }];
+  const seq = ['공통', ...Array(7).fill('자료1'), ...Array(7).fill('자료2'), ...Array(6).fill('자료3'), '공통', '공통', '공통', '공통'];
+  assert.equal(spreadNote(rows((i) => seq[i] + ' 1장'), three), '');
+  // 받은 답 그대로 — 자료 둘인데 자료 번호가 없으면 경고에 든다.
+  const { warning } = await draftOpinion({
+    work, no: 2, files: [file('a.txt'), file('b.txt')], sources: [source('a.txt', '첫 보고서'), source('b.txt', '둘째 보고서')],
+    ask: async () => structure('consultOpinion', answer()),
+  });
+  assert.match(warning, /문서별 문항이 공통 25 · 자문2-1 0 · 자문2-2 0/);
 });

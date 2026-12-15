@@ -289,6 +289,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       const { apiKey, cli } = ai();
       return askClaude('consultOpinion', input, { files, apiKey, useNative: cli });
     },
+    askLocation: (input, files) => {
+      const { apiKey, cli } = ai();
+      return askClaude('consultLocation', input, { files, apiKey, useNative: cli });
+    },
     read: async (src) => {
       const { apiKey, cli } = ai();
       return (await gongmunSmart(src, { kind: st.kind, today: today() }, { apiKey, useNative: cli })).record.cases || [];

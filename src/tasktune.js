@@ -18,6 +18,7 @@ export const TASK_TUNE = Object.freeze({
   // 여러 자문 파일을 한 건으로 읽어 검토 위치와 질문 25개를 쓴다.
   consultOpinion: Object.freeze({ inputMax: 80_000, timeoutMs: 180_000, timeoutFilesMs: 180_000, stream: true }),
   consultReceipt: Object.freeze({ inputMax: 40_000, timeoutMs: 120_000 }),
+  consultLocation: Object.freeze({ inputMax: 80_000, timeoutMs: 180_000, timeoutFilesMs: 180_000, stream: true }),
 });
 
 /**

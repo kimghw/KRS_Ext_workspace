@@ -28,13 +28,13 @@ async function generate(input, n, answers) {
   assert.equal(tables.length, 9);
   assert.equal(all(doc, 'pageBreakBefore').length, 2);
   assert.equal(all(doc, 'pgSz')[0].getAttribute('w:w'), '11906');
-  return { files, xml, doc, cell, marks };
+  return { files, xml, doc, cell, marks, tables };
 }
 
 test('배포용 DOCX는 자문 번호와 25문항을 반영하고 0~4점 선택 칸 및 답변 칸을 비워 둔다', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url) => new Response(await readFile(url)));
   assert.deepEqual(await loadWordBase(), base);
-  const { files, xml, doc, cell, marks } = await generate(form, 12);
+  const { files, xml, doc, cell, marks, tables } = await generate(form, 12);
   assert.equal(all(doc, 'sdt').length, 125);
   assert.equal(all(doc, 'tag')[0].getAttribute('w:val'), 'Part12_Q01_0');
   assert.equal(all(doc, 'tag').at(-1).getAttribute('w:val'), 'Part12_Q25_4');
@@ -44,11 +44,25 @@ test('배포용 DOCX는 자문 번호와 25문항을 반영하고 0~4점 선택 
   assert.match(xml('docProps/core.xml'), /설계 &lt;기준&gt; &amp; 검토/);
   assert.doesNotMatch(xml('word/document.xml'), /\{\{|선적 전|IMO|배터리/);
   assert.equal(files.has('word/media/image1.png'), false);
+  // 검토 위치는 표의 열이 아니라 그 문항에 단 메모다(2026-12-15 "검토위치는 docx 에서 메모로").
+  const notes = new JSDOM(xml('word/comments.xml'), { contentType: 'application/xml' }).window.document;
+  const memo = new Map(all(notes, 'comment').map(c => [c.getAttribute('w:id'), c]));
+  assert.equal(memo.size, 25);
+  assert.match(xml('[Content_Types].xml'), /PartName="\/word\/comments\.xml"/);
+  assert.match(xml('word/_rels/document.xml.rels'), /Target="comments\.xml"/);
+  assert.doesNotMatch(xml('word/document.xml'), />검토 위치</);
   for (const [k, [label, questions]] of form.areas.entries()) {
     assert.ok(text(cell(6, k + 1, 0)).includes(label));
+    assert.equal(all(all(tables[k + 1], 'tr')[0], 'tc').length, 7);
     for (const [j, [where, question]] of questions.entries()) {
-      assert.equal(text(cell(k + 1, j + 1, 1)), where);
-      assert.equal(text(cell(k + 1, j + 1, 2)), question);
+      const ask = cell(k + 1, j + 1, 1);
+      assert.equal(all(all(tables[k + 1], 'tr')[j + 1], 'tc').length, 7);
+      assert.equal(text(ask), question);
+      assert.equal(all(ask, 'gridSpan')[0].getAttribute('w:val'), '2');
+      const id = all(ask, 'commentRangeStart')[0].getAttribute('w:id');
+      assert.equal(all(ask, 'commentReference')[0].getAttribute('w:id'), id);
+      assert.equal(memo.get(id).getAttribute('w:author'), '검토 위치');
+      assert.equal(text(memo.get(id)), where);
     }
     assert.equal(text(cell(k + 1, 6, 1)), '');
   }

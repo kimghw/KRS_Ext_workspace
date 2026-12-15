@@ -122,7 +122,7 @@ function kindOf(text) {
 }
 
 function titleOf(work) {
-  const name = clean(work?.report).replace(/^(?:\[\s*자문\s*\d+\s*\]\s*)?(?:본문\s*(?:\d+\s*)?[-–—_:：]\s*)?/, '')
+  const name = clean(work?.report).replace(/^(?:\[\s*자문\s*\d+\s*(?:-\s*\d+\s*)?\]\s*)?(?:본문\s*(?:\d+\s*)?[-–—_:：]\s*)?/, '')
     .replace(/\.(?:pdf|docx|hwpx|pptx|xlsx|txt|md)$/i, '').trim();
   return short(name || clean(work?.topic) || '자문 대상 문서', OPINION_LIMITS.title);
 }
@@ -198,7 +198,7 @@ async function material(file, sources, pdf, views) {
     const read = pdf || (await import('../doctext/browser.js')).pdfAllText;
     const { pages, total } = await read(bytes);
     if (usable(pages.join(''))) {
-      return { text: pages.map((p, i) => '[PDF ' + (i + 1) + '쪽]\n' + p).join('\n'), cut: total > pages.length };
+      return { text: pages.map((p, i) => '[PDF ' + (i + 1) + '쪽]\n' + p).join('\n'), total, cut: total > pages.length };
     }
   }
   if (views.length >= 5 || bytes.length > 10 * 1024 * 1024 || views.reduce((n, v) => n + v.size, 0) + bytes.length > 20 * 1024 * 1024) {
@@ -217,11 +217,19 @@ function excerpt(text, limit) {
   return [text.slice(0, size), text.slice(middle, middle + size), text.slice(-size)].join('\n…\n');
 }
 
-function inputOf(work, docs) {
-  const header = '검토 대상 ' + titleOf(work) + '\n자문 내역 ' + clean(work.topic).slice(0, 600);
-  const labels = docs.map(({ name, number, image }) => '\n\n[자료 ' + number + '] ' + short(clean(name), 100) + (image ? ' (첨부)' : '') + '\n');
+/**
+ * 한 건에 든 문서의 이름표 — 문서가 둘 이상이면 "자문4-1" · "자문4-2"(자문 번호-몇째 문서), 하나면 "자문4". 자문 번호(no)를 모르면 "자료1".
+ * 검토 위치 앞에 붙고(“자문4-1 표 3” · 공통은 “자문4-1·4-2 결론”) 문항 검토 탭의 문서 단추에도 쓴다.
+ * (2026-12-15 "첫번째 문서는 자문4-1, 두번째는 자문4-2 이렇게 표기해줘.. 검토의견서내 참조 도 이렇게 하도록 해줘")
+ */
+export const docTag = (no, n, total) => (no ? '자문' + no + (total > 1 ? '-' + n : '') : '자료' + n);
+
+export function opinionInput(work, docs, max = INPUT_MAX) {
+  const header = '검토 대상 ' + titleOf(work) + '\n자문 내역 ' + clean(work.topic).slice(0, 600)
+    + (docs.length > 1 ? '\n문서 이름표 ' + docs.map((d) => d.tag).join(' · ') : '');
+  const labels = docs.map(({ name, tag, image }) => '\n\n[' + tag + '] ' + short(clean(name), 100) + (image ? ' (첨부)' : '') + '\n');
   // 짧은 자료를 먼저 배정하고 남은 분량을 나눠 써서 병합한 건에서도 가급적 원문을 보존한다.
-  let room = INPUT_MAX - header.length - labels.join('').length;
+  let room = max - header.length - labels.join('').length;
   [...docs].sort((a, b) => a.text.length - b.text.length).forEach((doc, i) => {
     const share = Math.floor(room / (docs.length - i));
     if (doc.text.length > share) doc.cut = true;
@@ -257,7 +265,7 @@ function markLocations(form, docs) {
         section = para ? (annex ? '부속서 ' + para + '절' : '본문 ' + para + '항')
           : match[1].replace(/(제|[0-9])\s+(?=\d|[장절])/g, '$1');
       }
-      const prefix = docs.length > 1 || doc.number > 1 ? '자료' + doc.number + ' ' : '';
+      const prefix = docs.length > 1 || doc.number > 1 ? doc.tag + ' ' : '';
       const key = /^\d+\.$/.test(section) && match && s.length <= 14 ? s : section || page || (s.length <= 14 && s);
       if (key && prefix.length + key.length <= OPINION_LIMITS.location) {
         points.push({ key: prefix + key, line: s, heading: match && s.slice(match[0].length).trim() });
@@ -288,6 +296,45 @@ function markLocations(form, docs) {
   }
 }
 
+/**
+ * 검토 위치가 가리키는 문서 번호(몇째 문서)들 — "자문4-1 Table 10" → [1], "자문4-1·4-2 결론" · "자문4-1·2 결론" → [1, 2], "자문4-1 6.4·자문4-2 Ⅳ" → [1, 2].
+ * 예전 꼴 "자료1 Table 10" · "자료1·2 결론" 도 읽는다.
+ */
+export function sourcesOf(location) {
+  const out = new Set();
+  const text = String(location ?? '');
+  for (const m of text.matchAll(/자료\s*(\d+(?:\s*[·ㆍ,、~-]\s*\d+)*)/g)) {
+    for (const n of m[1].match(/\d+/g)) out.add(Number(n));
+  }
+  for (const m of text.matchAll(/자문\s*\d+\s*-\s*(\d+)((?:\s*[·ㆍ,、]\s*(?:\d+\s*-\s*)?\d+)*)/g)) {
+    out.add(Number(m[1]));
+    for (const p of m[2].split(/[·ㆍ,、]/).slice(1)) out.add(Number(/(\d+)\s*$/.exec(p)[1]));
+  }
+  return [...out];
+}
+
+/**
+ * 자료가 둘 이상인 건의 문항 배분 — 공통 5문항(영역마다 첫 문항), 남은 20문항은 자료마다 고르게(둘이면 10 · 10, 남는 몫은 분량이 많은 자료).
+ * (2026-12-15 "자문에 2건의 문서가 있을때 … 공통 5개 정도 하고 각기10개씩 각 문서 별로" — 지침은 references/input.yaml consultOpinion.)
+ * 자료 하나만 가리키면 그 자료의 문항, 둘 이상을 가리키거나 자료 표시가 없으면 공통으로 센다. 어긋나면 담당자가 보도록 까닭을, 맞으면 ''.
+ */
+export function spreadNote(rows, docs) {
+  const nums = docs.map((d) => d.number);
+  if (nums.length < 2 || rows.some((r) => !r)) return '';
+  const count = new Map([[0, 0], ...nums.map((n) => [n, 0])]);
+  for (const [location] of rows) {
+    const refs = sourcesOf(location).filter((n) => nums.includes(n));
+    const key = refs.length === 1 ? refs[0] : 0;
+    count.set(key, count.get(key) + 1);
+  }
+  const low = Math.floor(20 / nums.length), high = Math.ceil(20 / nums.length);
+  if (count.get(0) === 5 && nums.every((n) => count.get(n) >= low && count.get(n) <= high)) return '';
+  const per = low === high ? '문서마다 ' + low : '문서마다 ' + low + '~' + high;
+  const tagOf = (n) => docs.find((d) => d.number === n).tag || '자료' + n;
+  return '문서별 문항이 공통 ' + count.get(0) + ' · ' + nums.map((n) => tagOf(n) + ' ' + count.get(n)).join(' · ')
+    + '입니다 — 지침(공통 5 · ' + per + ')과 다릅니다. 검토 위치와 문항을 확인해 주세요.';
+}
+
 // 문항 수가 틀리면 영역을 가릴 수 없다. 차례가 맞으면 중복되거나 길어서 잘린 문항만 기본 질문으로 보완한다.
 function fromAnswer(work, { kind, scope, questions }, body, docs, notes) {
   if (!['guide', 'report', 'imo', 'other'].includes(kind) || !clean(scope) || questions?.length !== 25) {
@@ -310,30 +357,42 @@ function fromAnswer(work, { kind, scope, questions }, body, docs, notes) {
     markLocations(form, docs);
     notes.push(missing.join('·') + '번은 기본 문항으로 보완했습니다. 검토 위치와 질문을 확인해 주세요.');
   }
+  const spread = spreadNote(rows, docs);
+  if (spread) notes.push(spread);
   rows.forEach((row, i) => { if (row) form.areas[Math.floor(i / 5)][1][i % 5] = row; });
   return form;
 }
 
-/**
- * ask(input, files)는 화면에서 제공하는 askClaude('consultOpinion', input, …)다.
- * 파일이나 연결이 없더라도 25문항을 고칠 수 있다. 기본 문항인지와 빠진 파일을 warning에 밝힌다.
- */
-export async function draftOpinion({ work = {}, files = [], sources = [], ask, pdf }) {
+// 위치 대조에는 발췌하기 전의 원문을 쓴다. 읽지 못한 파일도 자리를 남겨 문서 번호가 바뀌지 않게 한다.
+export async function opinionSources({ work = {}, no = 0, files = [], sources = [], pdf, progress = () => {} }) {
   const docs = [], views = [], notes = [];
   const assigned = files.filter((f) => (!f.tab || f.tab === 'works') && (!work.id || !('work' in f) || f.work === work.id));
   for (const [i, file] of assigned.entries()) {
+    // 진행 알림 — 패널이 지금 단계를 보인다(2026-12-15 "자문의견을 만들고 있는지 어쩐지 알 수가 없다").
+    progress({ step: 'read', index: i, total: assigned.length, name: file.name });
     try {
       const doc = await material(file, sources, pdf, views);
       if (!doc.image && !doc.text.trim()) throw new Error('본문 글자가 없습니다');
-      docs.push({ ...doc, name: file.name, number: i + 1 });
+      docs.push({ ...doc, name: file.name, number: i + 1, tag: docTag(no, i + 1, assigned.length) });
     } catch (e) {
+      docs.push({ name: file.name, number: i + 1, tag: docTag(no, i + 1, assigned.length), unavailable: true, text: '' });
       notes.push(file.name + ' — ' + e.message);
     }
   }
-  const input = docs.length ? inputOf(work, docs) : '';
+  return { docs, views, notes };
+}
+
+/** 생성 직후의 위치 대조까지 같은 원문을 재사용한다. 원문과 첨부 바이트는 문항에 저장하지 않는다. */
+export async function draftOpinion({ work = {}, ask, progress = () => {}, onSources, ...args }) {
+  const material = await opinionSources({ ...args, work, progress });
+  onSources?.(material);
+  const { views, notes } = material;
+  const docs = material.docs.filter(d => !d.unavailable).map(d => ({ ...d }));
+  const input = docs.length ? opinionInput(work, docs) : '';
   const body = docs.map((d) => d.text).join('\n').trim();
   if (docs.some((doc) => doc.cut)) notes.push('분량이 길어 일부를 발췌했습니다');
   if (input && ask) {
+    progress({ step: 'ask', total: docs.length });
     try {
       const got = await ask(input, views);
       if (!got?.data) throw new Error(got?.fails?.[0] || 'Claude 연결이 없습니다');

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
-import { addFiles, blankConsult, normalizeConsult, mergeAll, addExpert, toggleExpertWork } from '../src/consult.js';
+import { addFiles, blankConsult, normalizeConsult, mergeAll, addExpert, toggleExpertWork, setFileWork } from '../src/consult.js';
 import { buildZip, readZip } from '../src/zip.js';
 import { zipList } from '../src/officetext.js';
 import { opinionJobs, prepareOpinion, buildOpinionFiles, opinionPackage, formProblem, exportOpinion, openOpinionAttachment } from '../src/opinion.js';
@@ -45,6 +45,29 @@ test('기존 배포 ZIP은 본문만 자문 건으로 분류하고, 같은 번�
   assert.deepEqual(opinionJobs(saved)[0].opinion, got);
   saved.works[0].topic = '검토 범위 변경';
   assert.equal(opinionJobs(saved)[0].opinion, null);
+});
+
+test('한 자문의 본문을 나눠 둔 건(본문 · 본문2 — 2026-12-15 "[자문] 본문2 이런식으로")은 첫 본문의 짝 양식을 그대로 쓰고, 다른 자문을 병합한 건은 쓰지 않는다', async () => {
+  const form = blankOpinion({ report: '시험 보고서' });
+  form.areas[1][1][2] = ['3장', '시험 조건을 밝혔는가?'];
+  const bytes = new Uint8Array(await (await opinionWord(base, form, 4)).arrayBuffer());
+  const { model, sources } = upload([
+    { name: '[자문3] 본문 - 운영 지침.pdf', data: 'c' },
+    { name: '[자문4] 본문 - 시험 보고서.pdf', data: 'd' },
+    { name: '[자문4] 본문2 - 부록.pdf', data: 'e' },
+    { name: '[자문4] 자문의견서 - 시험 보고서.docx', data: bytes },
+  ]);
+  assert.equal(model.works.length, 3);
+  assert.ok(setFileWork(model, model.files.find(f => f.path === '[자문4] 본문2 - 부록.pdf').key, model.works[1].id));
+  const job = opinionJobs(model)[1];
+  assert.deepEqual([job.files.length, job.merged, job.word?.name, job.number], [2, undefined, '[자문4] 자문의견서 - 시험 보고서.docx', 4]);
+  const got = await prepareOpinion(job, sources, { Parser, ask: () => assert.fail('양식이 있으면 본문을 읽지 않는다') });
+  assert.equal(got.origin, 'Word 양식');
+  assert.equal(got.form.areas[1][1][2][1], '시험 조건을 밝혔는가?');
+  // 다른 자문(자문3)의 본문을 더하면 여느 병합 — 양식 하나를 전체에 쓰지 않는다
+  assert.ok(setFileWork(model, model.files.find(f => f.path === '[자문3] 본문 - 운영 지침.pdf').key, model.works[1].id));
+  const merged = opinionJobs(model)[0];
+  assert.deepEqual([merged.files.length, merged.word, merged.merged.length], [3, undefined, 3]);
 });
 
 test('통합 HTML의 문항 JSON만 읽고 실행 코드와 부가 정보는 버린다', async () => {
@@ -104,7 +127,8 @@ test('자문위원 수와 무관하게 병합한 건마다 DOCX 한 부, 전체 
     const blob = await opinionPackage(jobs, sources, { forms, word, bodies, html: '<html lang="ko">' });
     const files = readZip(new Uint8Array(await blob.arrayBuffer()));
     assert.deepEqual(files.map(e => e.name), [
-      ...(bodies ? ['[자문1] 본문 1 - 가.pdf', '[자문1] 본문 2 - 나.pdf'] : []),
+      // 문서가 여럿이면 "[자문1-1] 본문 - …" · "[자문1-2] 본문 - …"(2026-12-15 "첫번째 문서는 자문4-1, 두번째는 자문4-2 … 파일도이렇게 저장하고")
+      ...(bodies ? ['[자문1-1] 본문 - 가.pdf', '[자문1-2] 본문 - 나.pdf'] : []),
       '[자문1] 자문의견서 - 가 외 1건.docx', '자문의견서 및 비용지급서류 작성.html',
     ]);
     if (bodies) assert.equal(new TextDecoder().decode(files[1].data), 'B');
@@ -138,6 +162,101 @@ test('첨부용 DOCX와 통합 HTML은 같은 문항으로 만들고, 새 이름
   assert.match(await saved.blob.text(), /다음 편집 내용인가/);
   forms[1].areas[4][1][4][1] = '';
   await assert.rejects(buildOpinionFiles(jobs), /자문2.*25번/);
+});
+
+test('건 줄의 `이 건 의견서 만들기` 는 그 건에 든 파일만 읽어 그 건의 문항만 만든다', async t => {
+  const { model, sources } = upload([
+    { name: '보고서.txt', data: '첫 본문' }, { name: '가이드라인.txt', data: '둘째 본문' }, { name: '부록.txt', data: '셋째 본문' },
+  ]);
+  // 셋째 파일을 둘째 건에 더한다 — 건 하나에 파일 둘.
+  assert.ok(setFileWork(model, model.files.find(f => f.path === '부록.txt').key, model.works[1].id));
+  assert.equal(model.works.length, 2);
+  const work = { draft: {}, consult: model, files: sources };
+  const { window } = new JSDOM('<div id="gmExperts"></div><div id="gmWorks"></div>');
+  const doc = window.document;
+  const $ = s => doc.querySelector(s);
+  const asked = [];
+  let reply = () => ({ data: {
+    kind: 'report', scope: '본문 전체',
+    questions: Array.from({ length: 25 }, (_, i) => ({ location: (i + 1) + '항', question: (i + 1) + '번째 결과가 표와 맞는가?' })),
+  } });
+  const box = createConsultBox({ doc, current: () => ({ kind: 'consult', work }), askOpinion: async input => { asked.push(input); return reply(); } });
+  box.update();
+  const status = () => $('.gmo-box [role="status"]').textContent;
+  const press = async i => {
+    $(`.gmc-works [data-work="${work.consult.works[i].id}"] [data-act="opinion"]`).click();
+    await t.waitFor(() => assert.ok($('.gmo-box:not([disabled])') && !/만들고 있습니다/.test(status())));
+  };
+
+  await press(1);
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /둘째 본문/);
+  assert.match(asked[0], /셋째 본문/);
+  assert.doesNotMatch(asked[0], /첫 본문/);
+  assert.equal(work.consult.works[1].opinion?.origin, '본문 검토', status());
+  assert.equal(work.consult.works[0].opinion, undefined);
+  assert.match(status(), /\[자문2\] 문항을 만들었습니다\. 남은 1건/);
+  assert.equal($('[data-op="case"]').value, '1');
+  assert.match($('[data-op="auto"]').textContent, /남은 1건 만들기/);
+
+  // 읽지 못하면 기본 문항으로 덮지 않고 그 건을 비워 둔다.
+  reply = () => ({ fails: ['연결 실패'] });
+  await press(0);
+  assert.equal(work.consult.works[0].opinion, undefined);
+  assert.match(status(), /문항을 만들지 않았습니다.*연결 실패/);
+
+  // 이미 만든 건은 묻고, 거절하면 Claude 를 부르지 않는다.
+  const before = work.consult.works[1].opinion;
+  window.confirm = () => false;
+  $(`.gmc-works [data-work="${work.consult.works[1].id}"] [data-act="opinion"]`).click();
+  assert.equal(asked.length, 2);
+  assert.equal(work.consult.works[1].opinion, before);
+  window.confirm = () => true;
+  await press(1);
+  assert.equal(asked.length, 3);
+  assert.match(status(), /기존 문항을 유지/);
+  assert.equal(work.consult.works[1].opinion, before);
+});
+
+test('문항을 만드는 동안 칸 머리 아래 띠가 단계와 흐른 시간을 보이고 그 건의 줄에 표시가 난다', async t => {
+  const { model, sources } = upload([
+    { name: '보고서.txt', data: '첫 본문' }, { name: '가이드라인.txt', data: '둘째 본문' }, { name: '부록.txt', data: '셋째 본문' },
+  ]);
+  assert.ok(setFileWork(model, model.files.find(f => f.path === '부록.txt').key, model.works[1].id));
+  const work = { draft: {}, consult: model, files: sources };
+  const { window } = new JSDOM('<div id="gmExperts"></div><div id="gmWorks"></div>');
+  const doc = window.document;
+  const $ = s => doc.querySelector(s);
+  let answer;
+  const asked = new Promise(ok => { answer = ok; });
+  let release;
+  const box = createConsultBox({ doc, current: () => ({ kind: 'consult', work }), askOpinion: () => {
+    answer();
+    return new Promise(ok => { release = ok; });
+  } });
+  box.update();
+  const id = work.consult.works[1].id;
+  const row = () => $(`.gmc-works li[data-work="${id}"]`);
+  assert.equal($('.gmo-progress'), null);
+  row().querySelector('[data-act="opinion"]').click();
+  await asked;
+  await t.waitFor(() => assert.match($('.gmo-progress .gmo-step').textContent, /^\[자문2\] Claude가 파일 2개를 읽고 문항을 만들고 있습니다$/));
+  assert.match($('.gmo-progress [data-op-elapsed]').textContent, /^\d+초$/);
+  assert.ok(row().classList.contains('gmo-working'));
+  assert.equal(row().getAttribute('aria-busy'), 'true');
+  assert.ok(!$(`.gmc-works li[data-work="${work.consult.works[0].id}"]`).classList.contains('gmo-working'));
+  // 띠는 맨 아래 상태 줄을 차지하지 않는다 — 첨부 갱신 알림이 그 줄에 따로 뜬다.
+  assert.equal($('.gmo-box [role="status"]').textContent, '');
+
+  release({ data: {
+    kind: 'report', scope: '본문 전체',
+    questions: Array.from({ length: 25 }, (_, i) => ({ location: (i + 1) + '항', question: (i + 1) + '번째 결과가 표와 맞는가?' })),
+  } });
+  await t.waitFor(() => assert.ok($('.gmo-box:not([disabled])')));
+  assert.equal($('.gmo-progress'), null);
+  assert.ok(!row().classList.contains('gmo-working'));
+  assert.equal(row().getAttribute('aria-busy'), null);
+  assert.match($('.gmo-box [role="status"]').textContent, /^\[자문2\] 문항을 만들었습니다(\(\d+초\))?\. 남은 1건/);
 });
 
 test('패널의 기본 문항 편집과 선택 건 저장, 다른 건 재생성, 입력 검증', async t => {

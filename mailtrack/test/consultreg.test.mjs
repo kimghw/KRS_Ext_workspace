@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSync } from '../sync.js';
 import { createOutlook } from '../mcp/outlook.js';
-import { normalizeBook } from '../model.js';
+import { normalizeBook, normalizeConsultRequest } from '../model.js';
 import { createBook } from '../store/book.js';
 import { createVault, memoryBackend } from '../store/vault.js';
 import { createMcpFake } from './fixtures/mcpfake.mjs';
@@ -235,4 +235,31 @@ test('목록에서 이미 제목과 받는 사람을 준 경우에도 주소를 
   const [head] = await outlook.listSent();
   assert.deepEqual(head.to.map((t) => t.address), [a, b]);
   assert.deepEqual(fake.names(), ['mail_query_url']);
+});
+
+test('위원별로 따로 보낸 메일(같은 제목, 받는 사람만 다름)은 한 통씩 등록되고 묶음 표시를 지니며, 회신은 그 위원의 메일에만 붙는다', async () => {
+  const { sync, data, open } = setup();
+  const toA = { ...sent, id: G.IDS.sent1, conversationId: 'conv-a', toRecipients: [{ emailAddress: { address: a } }] };
+  const toB = { ...sent, id: G.IDS.sent2, conversationId: 'conv-b', toRecipients: [{ emailAddress: { address: b } }] };
+  data.sent = [toA, toB];
+  const one = (to, topics) => ({ to: [to], subject: sent.subject, sentAt, batch: 'b1765700000000', assignments: [{ address: to, topics }] });
+  const ra = await sync.registerConsult(one(a, ['보고서 1', '보고서 2']));
+  const rb = await sync.registerConsult(one(b, ['보고서 2']));
+  assert.ok(ra.ok && rb.ok);
+  assert.deepEqual([ra.item.id, rb.item.id], [G.IDS.sent1, G.IDS.sent2]);
+  const saved = (await open().load()).items;
+  assert.deepEqual(saved.map((it) => [it.id, it.consult.batch, it.consult.assignments]), [
+    [G.IDS.sent1, 'b1765700000000', [{ address: a, topics: ['보고서 1', '보고서 2'] }]], [G.IDS.sent2, 'b1765700000000', [{ address: b, topics: ['보고서 2'] }]],
+  ]);
+  // 대화가 다른 회신도 제목과 보낸 사람으로 — 그 위원에게 보낸 메일에만 붙는다.
+  data.now += 3600_000;
+  data.inbox = [reply(G.IDS.x, b, { conversationId: 'other-thread' }), reply(G.IDS.y, a, { conversationId: 'conv-a' })];
+  assert.equal((await sync.refresh()).linked, 2);
+  const after = sync.book().items;
+  assert.deepEqual(after.map((it) => [it.id, it.replies.map((r) => r.id)]), [[G.IDS.sent1, [G.IDS.y]], [G.IDS.sent2, [G.IDS.x]]]);
+  // 묶음 표시는 꼴이 맞을 때만 남긴다(model.js batchOf).
+  const req = (batch) => normalizeConsultRequest({ to: [a], subject: 's', sentAt: 1, until: 2, batch });
+  assert.equal(req('b1').batch, 'b1');
+  assert.equal('batch' in req('<b>'), false);
+  assert.equal('batch' in req(undefined), false);
 });

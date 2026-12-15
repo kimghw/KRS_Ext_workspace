@@ -736,7 +736,7 @@ export const casesOf = (list) => (Array.isArray(list) ? list : []).filter((x) =>
 
 /** 자문 주제와 메일의 담당 문건 표에 공통으로 쓰는 제목. 배포용 파일명 앞의 '[자문1] 본문 - '과 확장자를 뗀다. */
 export const consultReportTitle = (report) => String(report ?? '').trim()
-  .replace(/^(?:\[\s*자문\s*\d+\s*\]\s*)?(?:본문\s*\d*\s*[-–—_:：]\s*)?/, '')
+  .replace(/^(?:\[\s*자문\s*\d+\s*(?:-\s*\d+\s*)?\]\s*)?(?:본문\s*\d*\s*[-–—_:：]\s*)?/, '')
   .replace(/\.(?:pdf|docx?|hwpx?|pptx?|xlsx?|txt|md)$/i, '').trim();
 
 /** 자문 파일의 건이나 자문위원별 표에서 주제를 뽑는다. 내역이 없는 건은 보고서 제목을 쓰고 같은 주제는 한 번만 적는다. */

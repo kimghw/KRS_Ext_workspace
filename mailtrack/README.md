@@ -102,6 +102,12 @@ Outlook에서 직접 보낸 뒤 **메일 보내기 완료**를 누르면 `regist
 한 건이 확인되면 실제 발송 시각과 메일 ID로 등록한다. 이미 등록된 메일은 그대로 두고, 등록 대기 중인 메일은 발송 당시의 배정을 사용한다.
 일치하는 메일이 없으면 1초 뒤 한 번 더 조회한다. 그래도 찾지 못하거나 여러 건이면 새 대기 요청을 만들지 않는다.
 
+공문 탭 메일의 **위원별로**(2026-12-15 사용자 지정: "이거 자문위원별로 따로따로 메일 보낼 수 있게 해줘" · "메일 수신대기는... 알아서 잘 처리해주고")는 위원마다 한 통을 보내고
+`registerConsult`도 한 통마다 부르되 같은 `batch`(한 번 누름의 묶음 표시 — `model.js` `batchOf` 꼴만)를 준다. 대기 요청과 `item.consult.batch`에 남고 **회신 잇기에는 쓰지 않는다** —
+메일마다 받는 사람이 달라 위 대조(제목 + To 주소 집합)와 회신 연결(자문은 보낸 주소 키만)이 위원별 메일을 저절로 가른다. 목록은 같은 `batch`의 메일을 카드 한 장으로 묶는다(`panel.js` `batchCard`):
+배지·회신·확인 필요·자문 서류는 메일마다의 합이고, 위원 칩이 단추라 누르면 그 위원의 메일 상세가 열린다. 카드의 지우기는 묶음의 등록을 모두 지우고(두 번 눌러 확인), 머리의 진행 중·완료는 묶음을 하나로 센다.
+등록 대기도 같은 `batch`는 한 줄(`위원별 n통`)이고 그 줄의 등록 취소는 묶음의 대기를 모두 취소한다.
+
 자문은 외부 수신자도 주소별로 분리한다. 발신 주소가 일치하면서 대화나 원본 제목이 연결된 회신을 모은다. 한 사람이 여러 번 나눠 보낼 수 있으므로 **추적 끝내기** 전까지 갱신 대상이다.
 회신 상태와 서류 상태는 별도다. 목록은 제외하지 않은 위원의 회신과 서류가 모두 채워져야 완료로 표시한다. 서류 확인 시 자동 회신, 배달 실패, 보안 알림, 거부한 답, 미연결 후보, 인라인 그림과 발송 양식은 제외한다.
 발송 때 배정한 문건마다 의견서 한 부와 위원마다 신분증 사본·통장 사본·개인정보 이용 동의서·이력서를 확인한다. 배정 정보가 없을 때만 자문 네 건으로 가정한다.
@@ -176,7 +182,7 @@ Outlook에서 직접 보낸 뒤 **메일 보내기 완료**를 누르면 `regist
 |---|---|
 | `sidepanel.html` | `<link rel="stylesheet" href="mailtrack/panel.css" />`, 탭 단추 `#tabMail`(R&D 뒤), `<section id="mail" class="mail hidden">`(`.controls` 앞) |
 | `sidepanel.js` | `import { createMailPanel } from './mailtrack/index.js'`, `el.tabMail`, `isMail`·`isPanelTab`, `const mail = createMailPanel({...})`, `load()` 의 `mail.reload()`, `applyMode` 의 탭·제목·`mail.show/hide`, `mail.wire()`, 복원할 모드 목록의 `'mail'` |
-| `sidepanel.js` · `gongmunpanel.js` · `gmmailbox.js` · `src/gmmail.js` | 발송 성공 또는 **메일 보내기 완료** 시 `registerConsultMail`로 위원별 배정을 전달한다. 공문 탭은 장부에 직접 쓰지 않는다. |
+| `sidepanel.js` · `gongmunpanel.js` · `gmmailbox.js` · `src/gmmail.js` | 발송 성공 또는 **메일 보내기 완료** 시 `registerConsultMail`로 위원별 배정을 전달한다(위원별로 보냈으면 한 통마다, 묶음 표시 `batch` 와 함께). 공문 탭은 장부에 직접 쓰지 않는다. |
 | `src/consultreceipt.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` | `sidepanel.js`가 `readConsultText`와 `askConsultReceipt`를 주입한다. 로컬 OCR과 Claude CLI 전용 판독 작업이다. |
 | `actions/spec/gongmun/mail.yaml` · `actions/spec.js` · `test/consultmailflow.test.mjs` · `test/gmmail.test.mjs` · `test/host.test.mjs` | 자문 메일 발송 후 자동 등록과 CLI 검사 명세·연결 테스트 |
 | `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음) |

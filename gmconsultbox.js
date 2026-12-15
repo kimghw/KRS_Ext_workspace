@@ -6,7 +6,10 @@
 //
 // 자문 파일 탭 — 파일·ZIP 을 끌어 놓거나 골라 넣으면 줄로 보인다(ZIP 은 풀지 않고 안의 파일 이름·크기만 읽어 줄마다 — 누르면 그 파일을 꺼내 연다).
 //   보고서마다 자문 건이 하나 생기고 줄의 메뉴로 다른 건에 넣으면 병합이다. 의견서 DOCX와 통합 HTML은 양식으로 구분해 따로 교체할 수 있다. 건마다 대상(보고서) 이름·
-//   자문 내역·비용을 적는다. 비용을 비운 건은 자문 내역 탭의 건당 자문료를 따른다. 공문에는 '공문 첨부'가 켜진 보고서·자문의견서를 종류별로 묶는다.
+//   자문 내역·비용을 적는다. 건 줄의 '이 건에 파일 더하기' 아이콘으로 고르거나 그 줄 위에 끌어 놓은 파일·ZIP 은 새 건을 짓지 않고 그 건에 든다
+//   (2026-12-15 "자문파일을 추가해서 자문3이면 현재 파일에 파일을 추가 하고 싶은데." — 병합과 같다). 그 건의 파일이 ZIP 안에 있으면 낱개 파일은 그 ZIP 의
+//   본문 바로 뒤에 넣고, 그 건이 한 자문의 본문이면 "[자문4-2] 본문 - 제목" 으로 이름을 붙이고 이미 든 본문은 "[자문4-1] 본문 - 제목" 으로 바꾼다(같은 날 "따로 두지 말고 같이 둬. [자문] 본문2 이런식으로 두면 되잖아" → "첫번째 문서는 자문4-1, 두번째는 자문4-2"). 그 옆 '이 건 의견서 만들기' 아이콘은 그 건의 파일만 Claude 로 읽어
+//   그 건의 의견서 문항만 만든다(같은 날 "특정 파일에 대해서만 의견서 만들기 … 그 해당 자문건에 대해서" — gmopinionbox.js make). 비용을 비운 건은 자문 내역 탭의 건당 자문료를 따른다. 공문에는 '공문 첨부'가 켜진 보고서·자문의견서를 종류별로 묶는다.
 //   자문 요청 메일에도 붙는다(2026-12-14 "보고서에 메일 붙여야지." — 줄의 '메일 첨부' 를 끄면 안 붙인다. 메일 탭의 첨부 목록·한도는 gmmailbox.js).
 // 자문위원 탭 — 명단·이력을 붙여 넣거나(Ctrl+V) 파일·ZIP 으로 넣으면 Claude 가 성명·소속·직위·메일을 뽑아 줄로 넣는다(문서 읽기와 같은 작업 — read). Claude 가 닿지
 //   않으면 붙여 넣은 글만 규칙으로 읽는다(src/consult.js peopleFromText). 사람마다 맡을 자문 건을 번호 단추로 고른다(머리의 건 단추는 모두에게).
@@ -24,12 +27,14 @@
 import {
   blankConsult, normalizeConsult, addFiles, removeSource, setFileWork, mergeAll, splitAll, addWork, removeWork, setWork, autoReport,
   addExpert, removeExpert, setExpert, toggleExpertWork, toggleWorkForAll, absorb, consultFromCases, casesFrom, sameCases, consultStats,
-  peopleFromText, junkEntry, baseName, setHours, mailOn, opinionFileKind, opinionDisplayName, MAX_EXPERTS, MAX_WORKS, MAX_FILES,
+  peopleFromText, junkEntry, baseName, setHours, mailOn, opinionFileKind, opinionDisplayName, firstPart, partName, partRenames, MAX_EXPERTS, MAX_WORKS, MAX_FILES,
 } from './src/consult.js';
 import { GRADES, WRITTEN_FEE, gradeOf, gradeFee, isWritten, hoursOf } from './src/consultfee.js';
 import { moneyOf, won, consultTotal } from './src/gongmun.js';
 import { toBase64 } from './src/consultattach.js';
 import { zipList, unzipEntries, officeKind, officeText, officeTextBlock } from './src/officetext.js';
+import { buildZip } from './src/zip.js';
+import { uniqueName } from './src/mailgrab.js';
 import { RECIPE } from './src/gmrecipe.js';
 import { createOpinionBox } from './gmopinionbox.js';
 import { replaceOpinionFile } from './src/opinionfiles.js';
@@ -84,6 +89,8 @@ function typingIn(target) {
 }
 
 const ICON_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
+const ICON_FILE_ADD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6m-3-3h6"/></svg>';
+const ICON_OPINION = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>';
 
 /** 긴 글을 줄 단위로 max 자 안의 조각들로 — 한 줄이 max 를 넘으면 그 줄은 자른다. */
 function chunkText(text, max = TEXT_ROOM) {
@@ -110,7 +117,7 @@ function chunkText(text, max = TEXT_ROOM) {
  *   read 는 Claude 로 읽기(문서 읽기 작업 — 그 답의 cases 줄들). 없거나 던지면 붙여 넣은 글만 규칙으로 읽는다.
  */
 export function createConsultBox({
-  doc = document, current = () => null, tab = () => '', changed = () => {}, read = null, askOpinion = null, today = () => '',
+  doc = document, current = () => null, tab = () => '', changed = () => {}, read = null, askOpinion = null, askLocation = null, today = () => '',
   openBlob = async (blob, name) => {
     const url = URL.createObjectURL(blob);
     setTimeout(() => URL.revokeObjectURL(url), 600_000);
@@ -128,7 +135,7 @@ export function createConsultBox({
   const panelOf = (t) => (t === 'experts' ? el.experts : el.works);
   const isOn = (kind) => CONSULT_KINDS.includes(kind);
   const work = (c = current()) => c && isOn(c.kind) && c.work ? c.work : null;
-  const opinions = createOpinionBox({ panel: el.works, current: work, save: commit, ask: askOpinion, download: openBlob });
+  const opinions = createOpinionBox({ panel: el.works, current: work, save: commit, ask: askOpinion, askLocation, download: openBlob, open: (key) => openFile(key) });
   const isBusy = () => st.busy.experts || st.busy.works || opinions.isBusy();
   const attachmentIssue = () => st.busy.works ? '자문 파일을 준비하고 있습니다.' : opinions.attachmentIssue();
   const named = (w) => (Array.isArray(w?.draft?.cases) ? w.draft.cases : []).filter((r) => r && String(r.name || '').trim());
@@ -321,6 +328,7 @@ export function createConsultBox({
     const targets = m.files.filter((f) => f.tab === 'works');
     const merged = m.works.some((x) => targets.filter((f) => f.work === x.id).length > 1);
     const many = targets.filter((f) => f.work).length > 1 && m.works.filter((x) => targets.some((f) => f.work === x.id)).length > 1;
+    const busy = st.busy.works ? ' disabled' : '';
     return intakeHtml('works', m.works.length || targets.length, '자문 받을 파일을 넣으세요', '자문 파일 더 넣기 — 파일 · ZIP',
       '드래그 · 눌러서 고르기 — ZIP 은 풀어서 보입니다', 'add-work', '＋ 파일 없이 건 더하기')
       + '<div class="gmc-head"><strong data-count="works"></strong><span class="gmc-sum" data-sum="works"></span></div>'
@@ -332,7 +340,10 @@ export function createConsultBox({
         + `<input type="text" data-f="fee" class="gmc-fee" value="${x.fee != null ? esc(x.fee.toLocaleString('ko-KR')) : ''}" placeholder="비용" aria-label="건 ${i + 1} 비용(원)" inputmode="numeric" autocomplete="off" />`
         + '<span class="gmc-won">원</span><button type="button" class="icon gmc-del" data-act="del-work" title="이 건 지우기 — 든 파일은 남습니다" aria-label="건 지우기">×</button></div>'
         + `<div class="gmc-row"><input type="text" data-f="topic" value="${esc(x.topic)}" placeholder="자문 내역 — 무엇을 자문하는지" aria-label="건 ${i + 1} 자문 내역" autocomplete="off" spellcheck="false"${cap('topic')} />`
-        + '<span class="gmc-meta" data-meta></span></div></li>').join('')}</ol>`
+        + '<span class="gmc-meta" data-meta></span>'
+        + `<button type="button" class="icon gmc-add" data-act="add-file" title="이 건에 파일 더하기 — 파일 · ZIP (이 줄 위에 끌어 놓아도 됩니다)" aria-label="건 ${i + 1}에 파일 더하기"${busy}>${ICON_FILE_ADD}</button>`
+        + `<input hidden type="file" multiple data-pick="works" data-into="${esc(x.id)}" aria-label="건 ${i + 1}에 넣을 파일 고르기"${busy} />`
+        + `<button type="button" class="icon gmc-add" data-act="opinion" title="이 건 의견서 만들기 — 이 건에 든 파일을 모두 Claude로 읽어 이 건의 문항만 새로 만듭니다" aria-label="건 ${i + 1} 의견서 만들기"${busy}>${ICON_OPINION}</button></div></li>`).join('')}</ol>`
       + '<p class="gmc-note" data-note="works"></p>'
       + (m.works.length ? '<div data-opinions></div>' : '')
       + '<div data-work-files></div>';
@@ -515,13 +526,16 @@ export function createConsultBox({
 
   /**
    * 파일·ZIP 을 넣는다 — 바이트는 작업 한 벌의 files 에(원본 첨부 꼴), 줄은 모형에. ZIP 은 안의 파일 이름·크기만 읽는다.
-   * 자문위원 탭이면 넣은 것에서 자문위원 정보를 뽑는다(extract).
+   * 자문위원 탭이면 넣은 것에서 자문위원 정보를 뽑는다(extract). into(자문 파일 탭의 건 id)가 있으면 새 건을 짓지 않고 그 건에 넣는다 —
+   * 그 건의 파일이 ZIP 안에 있으면 낱개 파일은 그 ZIP 에(joinZip), 그 건이 한 자문의 본문이면 이름은 "[자문4-2] 본문 - 제목"(partName)이고
+   * 이미 든 본문도 "[자문4-1] 본문 - 제목" 으로 바꾼다(partRenames — 2026-12-15 "첫번째 문서는 자문4-1, 두번째는 자문4-2 … 파일도이렇게 저장하고").
    */
-  async function ingest(t, fileList) {
+  async function ingest(t, fileList, into = '') {
     const w = work();
     const files = [...(fileList || [])];
     if (!w || !files.length || st.busy[t]) return;
     const m = modelOf(w, true);
+    const target = t === 'works' ? into : '';
     const busy = st.busy;
     const active = () => busy === st.busy && work() === w && w.consult === m;
     busy[t] = true;
@@ -531,17 +545,19 @@ export function createConsultBox({
     const picked = [];
     const rows = [];
     const feeds = [];
+    const joins = [];
+    let parts = 0;
+    let joined = [];
+    let host = null;
+    let renamed = 0;
     try {
       for (const f of files) {
         const label = f.name || '파일';
         if (!f.size) { notes.push(`${label} 은(는) 빈 파일입니다`); continue; }
         if (f.size > SRC_LIMIT) { notes.push(`${label} 은(는) 너무 큽니다(${sizeText(f.size)}) — 파일 하나 ${sizeText(SRC_LIMIT)} 까지`); continue; }
-        if (m.files.length + rows.length >= MAX_FILES) { notes.push(`파일은 ${MAX_FILES}줄까지입니다 — ${label} 부터 넣지 않았습니다`); break; }
+        if (m.files.length + rows.length + joins.length >= MAX_FILES) { notes.push(`파일은 ${MAX_FILES}줄까지입니다 — ${label} 부터 넣지 않았습니다`); break; }
         // 이름은 작업 한 벌 안에서 겹치지 않게(읽은 문서·다른 탭의 파일과도) — 겹치면 _2. 붙여 넣은 그림(image.png)은 무엇인지 보이게 이름을 붙인다.
-        const base = clipShot(f) ? `붙여넣은그림_${today() || '자문'}.${label.split('.').pop().toLowerCase()}` : label;
-        const taken = new Set([...(w.files || []), ...picked].map((x) => x.name));
-        let name = base;
-        for (let i = 2; taken.has(name); i++) name = base.replace(/(\.[^.]+)?$/, (ext) => `_${i}${ext}`);
+        const raw = clipShot(f) ? `붙여넣은그림_${today() || '자문'}.${label.split('.').pop().toLowerCase()}` : label;
         let bytes;
         try {
           bytes = new Uint8Array(await f.arrayBuffer());
@@ -551,12 +567,34 @@ export function createConsultBox({
           continue;
         }
         if (!active()) return;
-        const type = f.type || typeOf(name) || (isZip(f) ? 'application/zip' : 'application/octet-stream');
+        const type = f.type || typeOf(raw) || (isZip(f) ? 'application/zip' : 'application/octet-stream');
         const dataUrl = dataUrlOf(bytes, type);
         // 한 번에 놓은 파일도 함께 비교한다. 이름·크기만 같은 다른 문서는 유지한다.
         const same = (x) => x.consult === t && x.size === f.size && ((x.from || x.name) === label || (isZip(f) && isZip(x)))
           && x.dataUrl?.slice(x.dataUrl.indexOf(',') + 1) === dataUrl.slice(dataUrl.indexOf(',') + 1);
+        // 따로 넣어 둔 같은 파일 — 그 건의 ZIP 으로 옮기니 이름을 매길 때 그 건의 파일로 세지 않는다.
+        const apart = target && !isZip(f) ? (w.files || []).find((x) => same(x) && !isZip(x))?.name || '' : '';
+        const ignore = [...joins.map((x) => x.apart), apart].filter(Boolean);
+        // 건에 더하는 본문은 그 자문의 다음 문서로 — "[자문4-2] 본문 - 제목.pdf"(그 건이 한 자문의 본문일 때만).
+        const base = target && !isZip(f) ? partName(m, target, raw, parts, ignore) : raw;
+        const zip = target && !isZip(f) && !opinionFileKind(base) ? zipHost(m, target) : null;
+        if (zip) {
+          // ZIP 안에 같은 이름·크기가 이미 있으면 넣지 않는다. 따로 넣어 둔 같은 파일은 ZIP 으로 옮긴다(따로 둔 것은 뺀다).
+          const tail = (n) => n.replace(/^\[자문\s*\d+\s*(?:-\s*\d+\s*)?\]\s*본문\s*\d*\s*-\s*/, '');
+          if (joins.some((x) => x.label === label && x.size === f.size)
+            || m.files.some((x) => x.src === zip.src && x.size === f.size && (x.name === label || tail(x.name) === tail(base)))) {
+            notes.push(`${label} 은(는) 이미 넣었습니다`);
+            continue;
+          }
+          joins.push({ name: base, label, size: f.size, bytes, apart });
+          if (base !== raw) parts++;
+          continue;
+        }
+        const taken = new Set([...(w.files || []), ...picked].map((x) => x.name));
+        let name = base;
+        for (let i = 2; taken.has(name); i++) name = base.replace(/(\.[^.]+)?$/, (ext) => `_${i}${ext}`);
         if (picked.some(same) || w.files?.some(same)) { notes.push(`${label} 은(는) 이미 넣었습니다`); continue; }
+        if (base !== raw) parts++;
         picked.push({ name, type, size: f.size, dataUrl, original: true, attachOnly: true, consult: t, ...(name !== label ? { from: label } : {}), ...(t === 'experts' ? { hold: true } : {}) });
         let entries = null;
         if (isZip(f)) {
@@ -571,15 +609,39 @@ export function createConsultBox({
         else rows.push({ src: name, path: '', size: f.size, note: entries ? '빈 ZIP' : isZip(f) ? '열지 못한 ZIP' : '' });
         feeds.push({ name, type, bytes, entries });
       }
-      if (picked.length) {
-        w.files = [...(w.files || []), ...picked];
-        addFiles(m, t, rows);
+      // 문서를 더하면 그 건에 이미 든 본문도 "[자문4-1] 본문 - 제목" 꼴로 — ZIP 안의 것은 다시 묶을 때, 따로 둔 파일은 보관함의 이름을 바꾼다.
+      const renames = parts ? partRenames(m, target, joins.map((x) => x.apart).filter(Boolean)) : [];
+      if (joins.length) {
+        try {
+          const done = await joinZip(w, m, target, joins, active, renames);
+          if (!done) return;
+          ({ host } = done);
+          joined = done.placed;
+          for (const r of done.renamed) {
+            r.file.path = r.path;
+            r.file.name = baseName(r.path);
+            renamed++;
+          }
+          rows.push(...joined.map((x) => ({ src: host.src, path: x.path, size: x.size })));
+          // 따로 넣어 두었던 같은 파일은 ZIP 으로 옮겼으니 뺀다.
+          for (const x of joined) {
+            if (!x.apart) continue;
+            w.files = w.files.filter((y) => !(y.name === x.apart && y.consult === 'works'));
+            removeSource(m, 'works', x.apart);
+          }
+        } catch (err) {
+          if (!active()) return;
+          notes.push(`${joins.map((x) => x.label).join(', ')} 을(를) ZIP 에 넣지 못했습니다 — ${err?.message || err}`);
+        }
       }
+      if (picked.length) w.files = [...(w.files || []), ...picked];
+      if (rows.length) renamed += renameApart(w, m, renames.filter((r) => !r.file.path));
+      if (rows.length) addFiles(m, t, rows, target);
     } finally {
       busy[t] = false;
       if (busy === st.busy && !active()) { st.msg[t] = null; paint(); }
     }
-    if (!picked.length) {
+    if (!rows.length) {
       say(t, notes.join(' · ') || '넣을 파일이 없습니다', 'bad');
       paint();
       return;
@@ -591,10 +653,91 @@ export function createConsultBox({
       const forms = made.filter((f) => opinionFileKind(f.name)).length;
       const others = made.length - inWork - forms;
       if (forms) notes.unshift(`의견서 양식 ${forms}개를 자동으로 구분했습니다. ‘파일 교체’로 바꿀 수 있습니다.`);
+      // 고른 건에 넣었다(읽는 동안 그 건을 지웠으면 addFiles 가 여느 때처럼 건을 지었다).
+      const at = target ? m.works.findIndex((x) => x.id === target) : -1;
+      if (at >= 0) {
+        const put = made.filter((f) => f.work === target).length;
+        const inZip = joined.length ? ` — ${host.src} 안에 ${joined.map((x) => baseName(x.path)).join(', ')}` : '';
+        const moved = joined.filter((x) => x.apart).length;
+        const lead = renamed ? m.files.find((f) => f.work === target && /^\[자문\d+-1\]/.test(f.name)) : null;
+        const fixed = renamed ? `이미 든 본문 ${renamed}개의 이름을 ${lead ? lead.name.match(/^\[[^\]]+\]/)[0] + ' 꼴로' : '번호 꼴로'} 맞췄습니다` : '';
+        say(t, [put ? `건 ${at + 1}에 파일 ${put}개를 더했습니다${inZip}${moved ? `(따로 넣어 둔 ${moved}개를 옮겼습니다)` : ''}` : '', put ? fixed : '', ...notes].filter(Boolean).join(' · '));
+        return;
+      }
       say(t, [`파일 ${made.length}개를 넣었습니다 — 자문 건 ${inWork}건을 지었습니다${others ? `(양식·의뢰서로 보이는 ${others}개는 자문 대상 아님 — 줄의 메뉴로 바꿉니다)` : ''}`, ...notes].join(' · '));
       return;
     }
     await extract(w, m, { feeds, notes });
+  }
+
+  /** 건의 파일이 든 ZIP 의 자리 — 첫 본문(없으면 첫 파일)이 든 ZIP 안에서 그 건의 마지막 줄. 건의 파일이 ZIP 안에 없으면 null. */
+  function zipHost(m, id) {
+    const mine = m.files.filter((f) => f.tab === 'works' && f.work === id);
+    const lead = [firstPart(m, id), ...mine].find((f) => f?.path);
+    return lead ? mine.findLast((f) => f.src === lead.src && f.path) : null;
+  }
+
+  /**
+   * 따로 둔(ZIP 밖) 본문의 이름을 바꾼다 — 보관함(w.files)의 이름과 그 파일의 줄(src·name)을 함께. 겹치면 " (2)". 바꾼 수를 돌려준다.
+   * @param {{file: object, name: string}[]} renames partRenames 가운데 ZIP 밖의 것
+   */
+  function renameApart(w, m, renames) {
+    let n = 0;
+    const taken = new Set((w.files || []).map((x) => x.name.toLowerCase()));
+    for (const { file, name } of renames) {
+      const at = (w.files || []).findIndex((x) => x.name === file.src && x.consult === 'works');
+      if (at < 0) continue;
+      const old = w.files[at];
+      const next = uniqueName(name, taken);
+      w.files = w.files.map((x, i) => (i === at ? { ...x, name: next, from: x.from || x.name } : x));
+      for (const f of m.files) {
+        if (f.tab !== 'works' || f.src !== old.name) continue;
+        f.src = next;
+        if (!f.path) f.name = next;
+      }
+      n++;
+    }
+    return n;
+  }
+
+  /**
+   * 건의 파일이 든 ZIP 에 낱개 파일을 넣어 다시 묶는다 — 그 건의 마지막 파일 바로 뒤, 같은 폴더에(경로가 겹치면 " (2)"). 묶는 동안 다른 일(의견서 첨부)이
+   * 보관함을 바꿨으면 바뀐 것으로 다시 묶는다. renames(partRenames) 가운데 그 ZIP 안의 것은 같은 폴더에서 이름을 바꾼다(겹치는 이름이 있으면 그대로 둔다).
+   * 넣은 자리({ host, placed: [{ path, size, apart }], renamed: [{ file, path }] })를 돌려준다 — 그만뒀으면 null. 줄(file)은 부르는 쪽이 고친다.
+   */
+  async function joinZip(w, m, id, adds, active, renames = []) {
+    for (let tries = 0; tries < 3; tries++) {
+      const host = zipHost(m, id);
+      const before = w.files;
+      const source = host && stored(w, 'works', host.src);
+      if (!source?.dataUrl) throw new Error('그 건의 ZIP 이 남아 있지 않습니다 — 다시 넣어 주세요');
+      const entries = await unzipEntries(bytesOf(source.dataUrl), { maxBytes: UNZIP_MAX });
+      if (!active()) return null;
+      if (w.files !== before) continue;
+      const dir = host.path.slice(0, host.path.lastIndexOf('/') + 1);
+      const taken = new Set([...entries.keys()].map((x) => x.toLowerCase()));
+      const renamed = [];
+      for (const { file, name } of renames) {
+        if (file.src !== host.src || !file.path || !entries.has(file.path)) continue;
+        const to = file.path.slice(0, file.path.lastIndexOf('/') + 1) + name;
+        if (taken.has(to.toLowerCase())) continue;
+        taken.add(to.toLowerCase());
+        renamed.push({ file, path: to });
+      }
+      const renameOf = new Map(renamed.map((r) => [r.file.path, r.path]));
+      const placed = adds.map((a) => ({ path: uniqueName(dir + a.name, taken), size: a.size, bytes: a.bytes, apart: a.apart }));
+      const put = placed.map((a) => ({ name: a.path, data: a.bytes }));
+      const out = [];
+      for (const [path, data] of entries) {
+        out.push({ name: renameOf.get(path) || path, data });
+        if (path === host.path) out.push(...put);
+      }
+      if (!entries.has(host.path)) out.push(...put);
+      const bytes = buildZip(out);
+      w.files = w.files.map((x) => (x === source ? { ...x, size: bytes.length, dataUrl: dataUrlOf(bytes, x.type || 'application/zip') } : x));
+      return { host, placed: placed.map(({ bytes: _, ...rest }) => rest), renamed };
+    }
+    throw new Error('자문 파일이 계속 바뀌고 있습니다 — 잠시 뒤 다시 넣어 주세요');
   }
 
   /** 넣은 파일(ZIP 이면 안의 파일들)을 읽기 재료로 — 그림·PDF 는 그대로, 문서 파일(워드·엑셀·파워포인트·한글 hwpx)은 글자를 뽑는다. */
@@ -843,7 +986,7 @@ export function createConsultBox({
     if (t.dataset.pick) {
       const files = [...(t.files || [])];
       t.value = '';
-      ingest(t.dataset.pick, files);
+      ingest(t.dataset.pick, files, t.dataset.into || '');
       return;
     }
     if (!w) return;
@@ -894,6 +1037,16 @@ export function createConsultBox({
     const t = tabOf(btn);
     if (act === 'open') return void openFile(btn.dataset.key);
     if (act === 'del-src') return void dropSource(t, btn.closest('[data-src]')?.dataset.src || '');
+    if (act === 'add-file') {
+      if (st.busy.works) return;
+      return void btn.parentElement.querySelector('input[data-into]')?.click();
+    }
+    if (act === 'opinion') {
+      if (st.busy.works) return;
+      if (opinions.isBusy()) return say('works', '의견서를 준비하고 있습니다 — 끝나면 다시 눌러 주세요.', 'warn');
+      say('works', '');
+      return void opinions.make(btn.closest('[data-work]')?.dataset.work || '');
+    }
     if (act === 'pick-form' || act === 'restore-form') {
       if (st.busy.works) return;
       if (opinions.isBusy()) return say('works', '의견서 준비가 끝나면 파일을 교체해 주세요.', 'warn');
@@ -952,25 +1105,37 @@ export function createConsultBox({
   }
 
   const hasFiles = (e) => !!e.dataTransfer?.types && [...e.dataTransfer.types].includes('Files');
+  /** 자문 파일 탭의 건 줄 — 그 위에 놓은 파일은 그 건에 든다(그 밖은 넣는 상자와 같다). */
+  const dropRow = (panel, node) => (panel === el.works && node?.closest?.('.gmc-works .gmc-item[data-work]')) || null;
+  const unmark = (panel, keep = null) => { for (const li of panel.querySelectorAll('.gmc-item.over')) if (li !== keep) li.classList.remove('over'); };
   function onDrag(e) {
     if (!hasFiles(e) || !work()) return;
-    const t = tabOf(e.currentTarget);
+    const panel = e.currentTarget;
+    const t = tabOf(panel);
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = st.busy[t] ? 'none' : 'copy';
-    const zone = e.currentTarget.querySelector('.gmc-intake');
+    const zone = panel.querySelector('.gmc-intake');
     if (e.type === 'dragleave') {
-      if (!e.currentTarget.contains(e.relatedTarget)) zone?.classList.remove('over');
+      if (!panel.contains(e.relatedTarget)) {
+        zone?.classList.remove('over');
+        unmark(panel);
+      }
       return;
     }
-    zone?.classList.toggle('over', !st.busy[t]);
+    const row = dropRow(panel, e.target);
+    unmark(panel, row);
+    row?.classList.toggle('over', !st.busy[t]);
+    zone?.classList.toggle('over', !row && !st.busy[t]);
   }
   function onDrop(e) {
     if (!hasFiles(e) || !work()) return;
+    const panel = e.currentTarget;
     e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.querySelector('.gmc-intake')?.classList.remove('over');
-    ingest(tabOf(e.currentTarget), [...e.dataTransfer.files]);
+    panel.querySelector('.gmc-intake')?.classList.remove('over');
+    unmark(panel);
+    ingest(tabOf(panel), [...e.dataTransfer.files], dropRow(panel, e.target)?.dataset.work || '');
   }
 
   /**

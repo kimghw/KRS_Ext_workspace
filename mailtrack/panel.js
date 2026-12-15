@@ -18,7 +18,7 @@
 // 메일 본문(HTML)은 태그를 떼어 글자로만 보인다 — 메일에서 온 HTML 을 innerHTML 에 넣지 않고, 메일에서 온 글은 모두 escape 하거나 textContent 로 넣는다.
 
 import { buildZip } from '../src/zip.js';
-import { consultSummary } from './consult.js';
+import { consultCounts, consultSummary, consultText } from './consult.js';
 import { createConsultView } from './consultview.js';
 
 /** 지우기 버튼은 두 번 누른다 — 처음 누르면 이만큼 동안 "한 번 더 누르면 지웁니다" 로 바뀌고, 그 안에 다시 누르면 지운다(rndpanel.js 와 같은 방식). */
@@ -113,6 +113,23 @@ export function createMailPanel({
   const settingsOf = () => ({ ...SETTINGS_FALLBACK, ...(st.book?.settings || {}) });
   const isComplete = (it) => statusOf(it).done && (!it.consult || consultSummary(it).done);
   const isOpen = (it) => !it.closed && !isComplete(it);
+  /**
+   * 목록의 단위 — 위원별로 따로 보낸 자문 메일(같은 consult.batch — 공문 탭 메일의 '위원별로', 2026-12-15 사용자 지정: "이거 자문위원별로 따로따로 메일 보낼 수 있게 해줘" ·
+   * "메일 수신대기는... 알아서 잘 처리해주고")은 한 단위(카드 한 장), 나머지는 메일 하나가 한 단위. 차례는 묶음의 첫 메일이 선 자리.
+   * 묶음은 하나라도 진행 중이면 진행 중, 모두 완료면 완료, 모두 닫았으면 닫음.
+   */
+  function unitsOf(list) {
+    const out = [];
+    const at = new Map();
+    for (const it of list) {
+      const b = it.consult?.batch;
+      if (b && at.has(b)) { at.get(b).push(it); continue; }
+      const unit = [it];
+      if (b) at.set(b, unit);
+      out.push(unit);
+    }
+    return out;
+  }
   const port = () => portOf(settingsOf().mcpUrl);
   const consult = createConsultView({
     root: q('mtConsult'), list: el.expectRows, esc, fmtTime, sync, now, log, ask: askConsultReceipt, readText: readConsultText,
@@ -197,9 +214,10 @@ export function createMailPanel({
 
   function paintSummary() {
     const list = items();
-    const done = list.filter(isComplete).length;
-    const open = list.filter(isOpen).length;
-    const closed = list.filter((x) => x.closed && !isComplete(x)).length;
+    const units = unitsOf(list);
+    const done = units.filter((u) => u.every(isComplete)).length;
+    const open = units.filter((u) => u.some(isOpen)).length;
+    const closed = units.filter((u) => u.every((x) => x.closed) && !u.every(isComplete)).length;
     // 아직 수락·거부하지 않은 회신 — 닫지 않은 메일 것만(닫은 메일의 회신은 더 보지 않는다).
     const pending = list.reduce((n, x) => n + pendingOf(x), 0);
     el.summary.innerHTML = `<span class="mt-summary-open">진행 중 <strong>${open}</strong></span> · <span class="mt-summary-done">완료 <strong>${done}</strong></span>${closed ? ` · <span>닫음 <strong>${closed}</strong></span>` : ''}`
@@ -355,9 +373,53 @@ export function createMailPanel({
     const pending = arr(st.book?.pendingConsults);
     el.empty.classList.toggle('hidden', list.length > 0 || pending.length > 0);
     el.pending.parentElement.classList.toggle('hidden', !pending.length);
-    el.pending.innerHTML = pending.map((r, i) => `<div class="mt-check-meta"><span>${esc(r.subject)}<small>${esc(fmtTime(r.sentAt))} · ${esc(r.to.join(', '))}</small></span>`
-      + `<button type="button" class="small ghost" data-cancel="${i}">등록 취소</button></div>`).join('');
-    el.list.innerHTML = list.map(itemCard).join('');
+    // 등록 대기도 위원별로 따로 보낸 메일은 한 줄로 — 등록 취소는 그 묶음의 대기를 모두 취소한다(data-cancel 에 차례들).
+    const rows = [];
+    const at = new Map();
+    pending.forEach((r, i) => {
+      if (r.batch && at.has(r.batch)) { at.get(r.batch).push(i); return; }
+      const row = [i];
+      if (r.batch) at.set(r.batch, row);
+      rows.push(row);
+    });
+    el.pending.innerHTML = rows.map((row) => {
+      const r = pending[row[0]];
+      const to = row.flatMap((i) => pending[i].to);
+      return `<div class="mt-check-meta"><span>${esc(r.subject)}<small>${esc(fmtTime(r.sentAt))} · ${row.length > 1 ? `위원별 ${row.length}통 · ` : ''}${esc(to.join(', '))}</small></span>`
+        + `<button type="button" class="small ghost" data-cancel="${row.join(',')}">등록 취소</button></div>`;
+    }).join('');
+    el.list.innerHTML = unitsOf(list).map((u) => (u.length > 1 ? batchCard(u) : itemCard(u[0]))).join('');
+  }
+
+  /**
+   * 위원별로 따로 보낸 자문 메일 묶음의 카드 — 제목·보낸 날은 묶음의 것, 회신·자문 서류·확인 필요는 메일마다의 합. 위원(받을 곳) 칩이 단추라 누르면 그 위원의 메일 상세가 열린다.
+   * 지우기는 묶음의 등록을 모두 지운다(두 번 눌러 확인 — removeBatch).
+   */
+  function batchCard(unit) {
+    const first = unit[0];
+    const sum = unit.reduce((n, it) => {
+      const s = statusOf(it);
+      const d = consultCounts(it);
+      return {
+        responded: n.responded + s.responded, expected: n.expected + s.expected, received: n.received + d.received, total: n.total + d.total,
+        stale: n.stale || d.stale, replies: n.replies + (it.replies || []).length, pending: n.pending + pendingOf(it),
+      };
+    }, { responded: 0, expected: 0, received: 0, total: 0, stale: false, replies: 0, pending: 0 });
+    const done = unit.every(isComplete);
+    const closed = unit.every((it) => it.closed);
+    const last = unit.reduce((a, it) => (String(it.sentAt || '') > String(a.sentAt || '') ? it : a), first);
+    const atts = (first.attachments || []).filter((a) => !a.isInline).length;
+    const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">회신 ${sum.responded}/${sum.expected}</span>`;
+    const keys = unit.flatMap((it) => (it.expect || []).map((e) => keyChip(e, it.id))).join('');
+    const subject = first.subject || '(제목 없음)';
+    return `<li class="mt-row"><div class="mt-item mt-batch${done ? ' done' : ''}${closed ? ' closed' : ''}" title="${esc(first.subject || '')}">`
+      + `<span class="mt-item-top"><span class="mt-subj">${esc(subject)}</span>${badge}</span>`
+      + `<span class="mt-item-meta">${closed ? '닫음 · ' : ''}위원별 ${unit.length}통 · ${esc(fmtDay(last.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${sum.replies}${sum.pending ? ` · <span class="mt-pending">확인 필요 ${sum.pending}</span>` : ''}</span>`
+      + `<span class="mt-item-meta mt-consult-count">${consultText(sum)}</span>`
+      + (keys ? `<span class="mt-keys">${keys}</span>` : '')
+      + '</div>'
+      + `<button type="button" class="small ghost mt-item-remove" data-batch="${esc(first.consult.batch)}" aria-label="등록 지우기: ${esc(subject)} — 위원별 ${unit.length}통" title="위원별 ${unit.length}통의 등록과 받아 둔 본문·첨부를 지웁니다(메일함은 그대로)">지우기</button>`
+      + '</li>';
   }
 
   function itemCard(it) {
@@ -365,7 +427,7 @@ export function createMailPanel({
     const docs = it.consult && consultSummary(it);
     const done = s.done && (!docs || docs.done);
     const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">${docs ? '회신 ' : ''}${s.responded}/${s.expected}</span>`;
-    const keys = (it.expect || []).map(keyChip).join('');
+    const keys = (it.expect || []).map((e) => keyChip(e)).join('');
     const atts = (it.attachments || []).filter((a) => !a.isInline).length;
     const replies = (it.replies || []).length;
     const pending = pendingOf(it);
@@ -380,9 +442,11 @@ export function createMailPanel({
       + '</li>';
   }
 
-  function keyChip(e) {
+  /** 받을 곳 칩 — open 에 메일 id 를 주면(묶음 카드) 그 메일의 상세를 여는 단추. */
+  function keyChip(e, open = '') {
     const state = stateOf(e);
     const tip = [e.label || e.key, STATE_TEXT[state], (e.addresses || []).join(', ')].filter(Boolean).join(' · ');
+    if (open) return `<button type="button" class="mt-key ${state}" data-open="${esc(open)}" title="${esc(tip)} — 누르면 이 위원의 메일">${esc(e.label || e.key)}</button>`;
     return `<span class="mt-key ${state}" title="${esc(tip)}">${esc(e.label || e.key)}</span>`;
   }
 
@@ -413,7 +477,7 @@ export function createMailPanel({
     st.itemId = null;
     disarm(el.remove);
     paint();
-    [...el.list.querySelectorAll('.mt-item')].find((b) => b.dataset.id === id)?.focus();
+    [...el.list.querySelectorAll('.mt-item[data-id], [data-open]')].find((b) => (b.dataset.id || b.dataset.open) === id)?.focus();
   }
 
   function paintDetail(it) {
@@ -955,6 +1019,28 @@ export function createMailPanel({
     }
   }
 
+  /** 위원별로 따로 보낸 메일 묶음의 등록을 모두 지운다 — 목록 카드의 지우기(두 번 눌러 확인). 하나를 못 지우면 거기서 멈추고 까닭을 말한다. */
+  async function removeBatch(batch, btn) {
+    const unit = items().filter((x) => x.consult?.batch === batch);
+    if (!unit.length || !confirmTwice(btn, '한 번 더 누르면 지웁니다')) return;
+    btn.disabled = true;
+    let gone = 0;
+    try {
+      for (const it of unit) {
+        absorb(await sync.remove(it.id));
+        if (itemOf(it.id) && st.book) st.book = { ...st.book, items: st.book.items.filter((x) => x.id !== it.id) };
+        gone++;
+      }
+      setMsg(`등록을 지웠습니다: ${unit[0].subject || '(제목 없음)'} — 위원별 ${gone}통`);
+      log('mail', true, `메일 등록 지움: ${unit[0].subject || ''} — 위원별 ${gone}통`, { ids: unit.map((x) => x.id) });
+    } catch (e) {
+      fail('등록 지우기', e);
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
+      paint();
+    }
+  }
+
   const armed = new Map();
   /** 처음 누르면 글이 바뀌고(confirmMs 동안), 그 안에 다시 누르면 true — 글은 그때 되돌린다. */
   function confirmTwice(btn, text) {
@@ -1235,14 +1321,23 @@ export function createMailPanel({
     el.regCancel.addEventListener('click', closeReg);
     el.pending.addEventListener('click', e => {
       const btn = closest(e, '[data-cancel]');
-      const req = btn && st.book?.pendingConsults?.[Number(btn.dataset.cancel)];
-      if (!req || !confirmTwice(btn, '한 번 더 눌러 취소')) return;
-      act(btn, '등록 대기 취소', () => sync.cancelPendingConsult(req), '자문 메일 자동 등록 대기를 취소했습니다.');
+      // 위원별로 따로 보낸 메일은 한 줄에 대기가 여럿 — 모두 취소한다.
+      const reqs = btn ? btn.dataset.cancel.split(',').map((i) => st.book?.pendingConsults?.[Number(i)]).filter(Boolean) : [];
+      if (!reqs.length || !confirmTwice(btn, '한 번 더 눌러 취소')) return;
+      act(btn, '등록 대기 취소', async () => {
+        let ret;
+        for (const req of reqs) ret = await sync.cancelPendingConsult(req);
+        return ret;
+      }, reqs.length > 1 ? `자문 메일 자동 등록 대기 ${reqs.length}건을 취소했습니다.` : '자문 메일 자동 등록 대기를 취소했습니다.');
     });
     el.reg.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeReg(); });
     el.list.addEventListener('click', (e) => {
       const r = closest(e, '.mt-item-remove[data-id]');
       if (r) return removeItem(itemOf(r.dataset.id), r);
+      const rb = closest(e, '.mt-item-remove[data-batch]');
+      if (rb) return removeBatch(rb.dataset.batch, rb);
+      const k = closest(e, '[data-open]');
+      if (k) return openDetail(k.dataset.open);
       const b = closest(e, '.mt-item[data-id]');
       if (b) openDetail(b.dataset.id);
     });

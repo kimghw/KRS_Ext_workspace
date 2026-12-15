@@ -5723,7 +5723,7 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
     assert.match($('gmBody').value, /자문 개요[\s\S]*자문위원 : 백준식\(HD한국조선해양 팀장\) · 전현진\(현대글로비스 책임\)\n/);
     assert.match($('gmCases').textContent, /자문 건 0건/);
     assert.equal($('gmMailTo').value, 'bjs@hd.com, jhj@glovis.net');
-    assert.equal($('gmMailAssignments').querySelector('table'), null, '문건을 맡기기 전에는 메일에 담당 문건 표가 없다');
+    assert.equal($('gmMailAssignments').querySelector('table'), null, '문건을 맡기기 전에는 메일에 검토요청 문건 표가 없다');
     assert.equal($('gmStatus').textContent, '', '참고 문서의 상태 줄은 조용하다');
   });
   // 건 1 은 백준식만, 건 2 는 모두에게 — 표 3줄 · 건당 200,000원
@@ -5759,15 +5759,15 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
     assert.match($('gmMailFiles').querySelector('.gm-mail-total').textContent, /^모두 2개 · /);
     assert.equal($('gmExperts').querySelector('[data-sum="experts"]').textContent, '자문 건 2건 · 표 3줄 · 전체 예산 600,000원');
   });
-  t('메일의 담당 문건 표는 자문위원마다 한 줄로 묶고 메일 주소와 자문료는 싣지 않는다', () => {
+  t('메일의 검토요청 문건 표는 위원마다 전체 자문 번호를 유지하고 메일 주소와 자문료는 싣지 않는다', () => {
     const panel = $('gmMailAssignments');
     assert.equal(panel.querySelectorAll('table').length, 1);
-    assert.deepEqual([...panel.querySelector('tr').cells].map((cell) => cell.textContent.trim()), ['자문위원', '담당 문건']);
+    assert.deepEqual([...panel.querySelector('tr').cells].map((cell) => cell.textContent.trim()), ['자문위원', '검토요청 문건']);
     const rows = [...panel.querySelectorAll('tbody tr')];
     assert.deepEqual(rows.map((row) => row.cells[0].textContent.trim()), ['백준식', '전현진']);
-    assert.match(rows[0].cells[1].textContent, /화재 위험성 평가 보고서[\s\S]*소화 설비 검토 보고서/);
+    assert.equal(rows[0].cells[1].innerHTML, '[자문1] 화재 위험성 평가 보고서<br>[자문2] 소화 설비 검토 보고서');
     assert.ok(rows[0].cells[1].querySelector('br, li'));
-    assert.match(rows[1].cells[1].textContent, /소화 설비 검토 보고서/);
+    assert.equal(rows[1].cells[1].textContent, '[자문2] 소화 설비 검토 보고서');
     assert.doesNotMatch(rows[1].cells[1].textContent, /화재 위험성 평가 보고서/);
     assert.doesNotMatch(panel.innerHTML, /@|자문료|[246]00,?000/);
   });

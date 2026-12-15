@@ -54,7 +54,8 @@ function asConsult(item, req, me) {
   if (item.consult) return item;
   const expect = expectOf({ to: item.to, me: [me, item.from.address], byAddress: true })
     .map((e) => item.expect.find((prev) => prev.key === e.key) || e);
-  const consult = { requestedAt: req.sentAt, assignments: req.assignments };
+  // 위원별로 따로 보낸 메일이면 묶음 표시(batch)도 옮긴다 — 목록이 카드 한 장으로 묶는다(panel.js batchCard).
+  const consult = { requestedAt: req.sentAt, assignments: req.assignments, ...(req.batch ? { batch: req.batch } : {}) };
   const next = { ...item, expect, consult };
   const replies = item.replies.map((r) => {
     if (!r.key || expect.some((e) => e.key === r.key)) return r;

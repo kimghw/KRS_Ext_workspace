@@ -365,7 +365,7 @@
                 <textarea id="gmMailTplBody" rows="14" spellcheck="false"></textarea>
                 <p class="gm-label">자동 입력 항목 <small>누르면 커서 위치에 들어갑니다.</small></p>
                 <div id="gmMailTplVars" class="gm-var-group"></div>
-                <p class="gm-edited">담당 문건 표는 배정 내역에 따라 자동으로 들어갑니다. {첨부파일목록}을 옮겨 목록 위치를 바꿀 수 있습니다.</p>
+                <p class="gm-edited">검토요청 문건 표는 배정 내역에 따라 자동으로 들어갑니다. {첨부파일목록}을 옮겨 목록 위치를 바꿀 수 있습니다.</p>
               </div>
               <div id="gmMailTplResult" class="gm-tpl-preview" hidden>
                 <p id="gmMailTplResultNote" class="gm-tpl-preview-note"></p>
@@ -382,9 +382,17 @@
             </section>
             <div id="gmMailCompose">
               <p id="gmMailNote" class="gm-mail-note" hidden>임시 틀입니다 — 템플릿과 고정 파일을 받으면 바뀝니다.</p>
+              <!-- 보내는 방식(2026-12-15 사용자 지정: "이거 자문위원별로 따로따로 메일 보낼 수 있게 해줘, 본문 표도 따로따로.") — 한 통으로(받는 사람 칸) · 위원별로(위원 줄 —
+                   위원마다 한 통, 표에는 그 위원의 행만). 위원 줄은 gmmailbox.js paintPeople 이 그린다. -->
               <div class="gm-mail-addr">
+                <span id="gmMailModeLabel" class="gm-label">발송</span>
+                <div id="gmMailMode" class="gm-tpl-mode gm-mail-mode" role="group" aria-labelledby="gmMailModeLabel">
+                  <button type="button" id="gmMailModeOne" aria-pressed="true" title="받는 사람 모두에게 한 통 — 검토요청 문건 표에 모든 위원이 들어갑니다">한 통으로</button>
+                  <button type="button" id="gmMailModeEach" aria-pressed="false" title="자문위원마다 한 통 — 받는 사람은 그 위원뿐, 표에는 그 위원의 문건만">위원별로</button>
+                </div>
                 <label for="gmMailTo" class="gm-label">받는 사람</label>
                 <input type="text" id="gmMailTo" placeholder="메일 주소 — 메일 목록을 붙여 넣으면 주소만 들어갑니다" autocomplete="off" spellcheck="false" />
+                <ul id="gmMailPeople" class="gm-mail-people" aria-label="위원별 받는 사람" hidden></ul>
                 <label for="gmMailCc" class="gm-label">참조</label>
                 <input type="text" id="gmMailCc" placeholder="없으면 비워 둡니다" autocomplete="off" spellcheck="false" />
               </div>
@@ -400,8 +408,8 @@
               <textarea id="gmMailBody" rows="12" spellcheck="false"></textarea>
               <p id="gmMailEdited" class="gm-edited hidden">직접 고친 글은 유지하고 빈 자리와 기존 제출 안내를 갱신합니다. <button type="button" id="gmMailRegen" class="ghost small">틀로 다시 채우기</button></p>
               <div id="gmMailAssignments" class="gm-mail-assignments" hidden>
-                <div class="gm-label">자문위원별 담당 문건 <small>본문에 자동 삽입 · 모든 수신자에게 표시</small></div>
-                <div id="gmMailRendered" class="gm-mail-rendered" tabindex="0" role="region" aria-label="담당 문건 표"></div>
+                <div id="gmMailAssignLabel" class="gm-label">자문위원별 검토요청 문건 <small>본문에 자동 삽입 · 모든 수신자에게 표시</small></div>
+                <div id="gmMailRendered" class="gm-mail-rendered" tabindex="0" role="region" aria-label="검토요청 문건 표"></div>
               </div>
               <p class="gm-label">첨부 <small>아래 파일 목록이 본문에 자동으로 들어갑니다.</small></p>
               <ul id="gmMailFiles" class="gm-mail-files"></ul>

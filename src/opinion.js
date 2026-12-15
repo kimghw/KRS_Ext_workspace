@@ -1,10 +1,10 @@
 // 자문 파일 탭의 배포 단위는 자문위원 수와 관계없이 자문 건 하나다.
 import { unzipEntries } from './officetext.js';
 import { buildZip } from './zip.js';
-import { isOpinionWebFile, MAX_WORKS, OPINION_HTML_NAME } from './consult.js';
+import { firstPart, isOpinionWebFile, MAX_WORKS, OPINION_HTML_NAME } from './consult.js';
 import { OPINION_LIMITS, blankOpinion, draftOpinion, opinionBytes } from './opiniondraft.js';
 
-const bodyName = /^\[자문(\d+)\]\s*본문(?:\s*\d+)?\s*-\s*(.+)\.[^.]+$/i;
+const bodyName = /^\[자문(\d+)(?:-\d+)?\]\s*본문(?:\s*\d+)?\s*-\s*(.+)\.[^.]+$/i;
 const wordName = /^\[자문(\d+)\]\s*자문\s*의견서\s*-\s*(.+)\.docx$/i;
 const norm = s => String(s).normalize('NFC').replace(/\s/g, '').toLowerCase();
 
@@ -24,12 +24,17 @@ function pairedFiles(body, rows) {
 /** 병합·제외·제목·요청 내용 변경은 해당 건만 다시 만든다. 자문료와 위원 배정은 문항에 영향을 주지 않는다. */
 export function opinionJobs(m) {
   const rows = m.files.filter(f => f.tab === 'works');
-  return m.works.map(work => {
+  return m.works.map((work, i) => {
     const files = rows.filter(f => f.work === work.id);
     const key = JSON.stringify([work.report, work.topic, files.map(f => f.key)]);
     const opinion = work.opinion?.key === key ? work.opinion : null;
-    const job = { work, files, key, opinion };
+    // no — 이 건의 자문 번호(건 차례, "[자문4]"). 문서가 여럿이면 검토 위치·일괄 ZIP 의 본문이 "자문4-1" · "자문4-2".
+    const job = { work, no: i + 1, files, key, opinion };
     if (files.length === 1) return { ...job, ...pairedFiles(files[0], rows) };
+    // 한 자문의 본문을 나눠 둔 것(본문 · 본문2 …)이면 첫 본문의 짝 양식을 그대로 쓴다(2026-12-15 "[자문] 본문2 이런식으로 두면 되잖아").
+    const first = firstPart(m, work.id);
+    const pair = first && pairedFiles(first, rows);
+    if (pair?.word || pair?.html) return { ...job, ...pair };
     // 병합 전 각 본문의 양식은 교체 대상이지만 그중 하나의 문항을 전체에 적용하지 않는다.
     return { ...job, merged: files.map(f => pairedFiles(f, rows)).filter(Boolean) };
   });
@@ -64,7 +69,7 @@ function imported(data, title = data.title) {
 
 async function fromWord(job, sources, Parser) {
   const bytes = await opinionBytes(job.word, sources);
-  const parts = await unzipEntries(bytes, { want: 'word/document.xml', maxBytes: 5 * 1024 * 1024 });
+  const parts = await unzipEntries(bytes, { want: ['word/document.xml', 'word/comments.xml'], maxBytes: 5 * 1024 * 1024 });
   const xml = new TextDecoder().decode(parts.get('word/document.xml'));
   if (!xml || /<!DOCTYPE/i.test(xml)) throw new Error('Word 본문을 읽을 수 없습니다.');
   const doc = new Parser().parseFromString(xml, 'application/xml');
@@ -76,6 +81,20 @@ async function fromWord(job, sources, Parser) {
     if (t.localName === 'tab') return '\t';
     return t.localName === 't' ? t.textContent : '';
   }).join('').trim();
+  // 검토 위치는 평가 표의 열(예전 양식)이나 문항에 단 메모(2026-12-15 부터 — word/comments.xml)에 있다.
+  const memos = new Map();
+  const notes = parts.get('word/comments.xml');
+  if (notes) {
+    const src = new TextDecoder().decode(notes);
+    if (/<!DOCTYPE/i.test(src)) throw new Error('Word 메모를 읽을 수 없습니다.');
+    for (const c of nodes(new Parser().parseFromString(src, 'application/xml'), 'comment')) {
+      memos.set(c.getAttributeNS(ns, 'id'), nodes(c, 'p').map(text).join('\n').trim());
+    }
+  }
+  const memo = cell => {
+    const mark = nodes(cell, 'commentRangeStart')[0] || nodes(cell, 'commentReference')[0];
+    return (mark && memos.get(mark.getAttributeNS(ns, 'id'))) || '';
+  };
   const tables = nodes(doc, 'tbl');
   const rows = t => nodes(t, 'tr').map(row => nodes(row, 'tc').map(text));
   const summary = rows(tables[6]);
@@ -83,7 +102,10 @@ async function fromWord(job, sources, Parser) {
   const scope = first.split('\t').at(-1).replace(/^검토\s*범위\s*/, '').trim();
   const areas = tables.slice(1, 6).map((t, i) => {
     const area = summary[i + 1][0].replace(/^[가-마]\.\s*/, '');
-    const questions = rows(t).slice(1, 6).map(row => [row[1], row[2]]);
+    const questions = nodes(t, 'tr').slice(1, 6).map(row => {
+      const cells = nodes(row, 'tc');
+      return cells.length === 7 || cells.length === 3 ? [memo(cells[1]), text(cells[1])] : [text(cells[1]), text(cells[2])];
+    });
     return [area, questions];
   });
   return imported({ scope, areas, imo: /INFDecision_|IMO 정보문서 제출 의견/.test(xml) }, blankOpinion(job.work).title);
@@ -109,7 +131,7 @@ async function fromHtml(job, sources) {
 }
 
 /** 짝이 맞는 양식을 먼저 가져온다. 실패하면 원문을 보내지 않고 기본 문항과 안내를 남긴다. */
-export async function prepareOpinion(job, sources, { ask, mode = 'auto', Parser = globalThis.DOMParser } = {}) {
+export async function prepareOpinion(job, sources, { ask, mode = 'auto', Parser = globalThis.DOMParser, progress, onSources } = {}) {
   const save = (form, origin, warning = '') => ({ key: job.key, form, origin, warning });
   if (mode === 'auto' && (job.word || job.html)) {
     if (job.word) {
@@ -121,8 +143,9 @@ export async function prepareOpinion(job, sources, { ask, mode = 'auto', Parser 
     return save(blankOpinion(job.work), '기본 문항', '기존 양식을 읽지 못했습니다. 문항을 수정하거나 본문으로 다시 만들어 주세요.');
   }
   if (mode === 'manual') return save(blankOpinion(job.work), '기본 문항');
-  const { form, warning, generated, reason } = await draftOpinion({ work: job.work, files: job.files, sources, ask });
-  if (mode === 'redo' && !generated) throw new Error('본문을 다시 읽지 못해 기존 문항을 유지했습니다. ' + reason);
+  const { form, warning, generated, reason } = await draftOpinion({ work: job.work, no: job.no, files: job.files, sources, ask, progress, onSources });
+  // 건 하나만 만들 때(건 줄의 아이콘)는 아직 문항이 없는 건도 redo 로 온다 — 기본 문항으로 덮지 않고 그대로 둔다.
+  if (mode === 'redo' && !generated) throw new Error((job.opinion ? '본문을 다시 읽지 못해 기존 문항을 유지했습니다. ' : '본문을 읽지 못해 문항을 만들지 않았습니다. ') + reason);
   return save(form, generated ? '본문 검토' : '기본 문항', warning);
 }
 
@@ -178,10 +201,11 @@ export async function opinionPackage(jobs, sources, { forms, word, html, bodies 
         if (total + f.size > MAX_BYTES) throw new Error('본문이 200MB를 넘습니다. 본문 포함을 해제하고 양식만 저장해 주세요.');
         const bytes = await opinionBytes(f, sources);
         total += bytes.length;
-        const suffix = files.length > 1 ? ' ' + (j + 1) : '';
-        const title = files.length > 1 ? f.name.replace(/^\[자문\d+\]\s*본문(?:\s*\d+)?\s*-\s*/, '').replace(/\.[^.]+$/, '') : forms[i].title;
+        // 문서가 여럿이면 "[자문4-1] 본문 - 제목" · "[자문4-2] 본문 - 제목" — 의견서의 검토 위치(자문4-1 …)와 같은 이름표(2026-12-15).
+        const tag = files.length > 1 ? (i + 1) + '-' + (j + 1) : String(i + 1);
+        const title = files.length > 1 ? f.name.replace(/^\[자문\d+(?:-\d+)?\]\s*본문(?:\s*\d+)?\s*-\s*/, '').replace(/\.[^.]+$/, '') : forms[i].title;
         const ext = /\.[^.]+$/.exec(f.name)?.[0] || '';
-        entries.push({ name: '[자문' + (i + 1) + '] 본문' + suffix + ' - ' + safe(title + ext), data: bytes });
+        entries.push({ name: '[자문' + tag + '] 본문 - ' + safe(title + ext), data: bytes });
       }
     }
     entries.push(await wordEntry(word, forms[i], i + 1));
