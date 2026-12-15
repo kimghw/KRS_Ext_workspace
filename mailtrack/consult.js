@@ -53,6 +53,25 @@ export function consultSummary(item) {
   return { done: counts.total > 0 && counts.received === counts.total, text: consultText(counts) };
 }
 
+/**
+ * 수신처별 표시 상태 — 자문은 회신만 와서는 완료가 아니다. 서류를 검사해 모두 수신이어야 완료이고, 그 전에는 검사의 단계로 보인다
+ * (2026-12-16 사용자 지정: "수신만 했는데 완료라고 하면 안되지.. 검사하고 확인해야지"). 기다림·제외·손으로 정한 완료(완료로 표시)는 회신 상태 그대로.
+ * checking(person)은 지금 검사하는 위원인가, failed(person)은 이 회신으로 검사가 실패했는가(consultview.js 가 안다).
+ * @returns {Map<string, 'open'|'done'|'excluded'|'checking'|'ready'|'failed'|'review'|'missing'>} 받을 곳 키 → 상태
+ */
+export function consultStates(item, { checking = () => false, failed = () => false } = {}) {
+  const people = new Map(consultPeople(item).map(p => [p.address, p]));
+  return new Map((item?.expect || []).map(e => {
+    const state = e.state === 'done' || e.state === 'excluded' ? e.state : 'open';
+    const p = people.get(lower(e.addresses?.[0]));
+    if (state !== 'done' || e.manual || !p) return [e.key, state];
+    if (checking(p)) return [e.key, 'checking'];
+    if (p.received === p.rows.length) return [e.key, 'done'];
+    const rows = p.rows.map(row => row.state);
+    return [e.key, rows.includes('ready') ? (failed(p) ? 'failed' : 'ready') : rows.includes('review') ? 'review' : 'missing'];
+  }));
+}
+
 // 원래 파일명에는 위원 성명 등이 들어갈 수 있다. CLI에는 종류·자문 번호와 일치하는 주제만 알린다.
 const compact = s => String(s).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const redact = s => String(s).replace(/\S+@\S+|(?:\d[\s./_()-]*){6,}/g, '***');

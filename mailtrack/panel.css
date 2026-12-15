@@ -191,6 +191,10 @@
 .mail .mt-expect .mt-state-cell { padding: 0 7px; border: 1px solid color-mix(in srgb, var(--pick) 20%, var(--line)); border-radius: 6px; background: var(--pick-soft); color: var(--pick); font-size: 12px; font-weight: 550; line-height: 20px; white-space: nowrap; }
 .mail .mt-expect .done .mt-state-cell { border-color: var(--free-line); background: var(--free); color: var(--fg); }
 .mail .mt-expect .excluded .mt-state-cell { border-color: var(--line); background: var(--surface); color: var(--muted); }
+/* 자문 위원은 회신이 와도 서류 검사가 끝나야 완료 — 검사 중·검사 전은 기다림과 같은 파랑, 확인 필요는 노랑, 서류 부족·검사 실패는 빨강(consult.js consultStates). */
+.mail .mt-expect .mt-state-cell[data-docs="checking"], .mail .mt-expect .mt-state-cell[data-docs="ready"] { border-color: color-mix(in srgb, var(--pick) 20%, var(--line)); background: var(--pick-soft); color: var(--pick); }
+.mail .mt-expect .mt-state-cell[data-docs="review"] { border-color: var(--unknown); background: color-mix(in srgb, var(--unknown) 14%, var(--surface)); color: var(--fg); }
+.mail .mt-expect .mt-state-cell[data-docs="missing"], .mail .mt-expect .mt-state-cell[data-docs="failed"] { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); background: var(--surface); color: var(--danger); }
 .mail .mt-expect .mt-exp-extra { grid-column: 1 / -1; line-height: 26px; }
 /* 단추 옆에는 접힌 요약만 놓고, 펼친 서류는 행 너비를 다 쓴다. */
 .mail .mt-expect .mt-btns { float: right; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; margin-left: 6px; }

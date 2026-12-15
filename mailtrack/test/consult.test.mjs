@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { buildZip } from '../../src/zip.js';
 import { createMailPanel } from '../index.js';
-import { consultPeople, checkConsult, consultSummary } from '../consult.js';
+import { consultPeople, checkConsult, consultStates, consultSummary } from '../consult.js';
 import { createVault, memoryBackend } from '../store/vault.js';
 import { createMcpFake } from './fixtures/mcpfake.mjs';
 import { normalizeBook } from '../model.js';
@@ -130,7 +130,7 @@ test('수신처 행에 서류를 접어 두고 수동 완료·제외·포함 뒤
   assert.equal(row(address).querySelector('.mt-expect-state').textContent, '기다림');
 });
 
-test('메일 상세에서 한 명 검사 → 장부에 저장 → 거부하면 이전 결과 무효화. 실패 시에도 결과·연결 유지', async t => {
+test('회신 첨부가 오면 바로 검사 → 서류가 모두 수신이어야 완료 → 거부하면 다시 검사. 실패는 되풀이하지 않고 결과·연결 유지', async t => {
   const { window } = new JSDOM('<section id="mail"></section>');
   const $ = id => window.document.getElementById(id);
   const store = { mailtrackBook: sample() };
@@ -138,13 +138,16 @@ test('메일 상세에서 한 명 검사 → 장부에 저장 → 거부하면 �
   const vaultBackend = memoryBackend();
   const vault = createVault(vaultBackend);
   for (const f of files) await vault.putFile(f);
-  let attempts = 0;
+  let attempts = 0, fail = false, release;
+  const held = new Promise(r => { release = r; });
   const logs = [];
   const mail = createMailPanel({ root: $('mail'), now, storage, vaultBackend, fetch: createMcpFake().fetch,
     logEvent: (...args) => logs.push(args), readConsultText: readText,
-    askConsultReceipt: async () => {
-      if (attempts++) throw new Error('가상인 개인정보');
-      return received(8);
+    askConsultReceipt: async input => {
+      if (++attempts === 1) await held;
+      if (fail) throw new Error('가상인 개인정보');
+      const { requests } = JSON.parse(input);
+      return requests.length === 8 ? received(8) : { checks: requests.map(r => ({ slot: r.slot, state: 'missing', source: 0 })) };
     },
   });
   mail.wire();
@@ -152,28 +155,65 @@ test('메일 상세에서 한 명 검사 → 장부에 저장 → 거부하면 �
   await mail.show();
   await mail.state().bg;
   $('mtList').querySelector('button').click();
-  assert.equal(attempts, 0);
-  $('mtConsultList').querySelector('summary').click();
-  const check = () => $('mtConsultList').querySelector('[data-check="0"]').click();
+  const row = a => $('mtExpect').querySelector(`tr[data-key="addr:${a}"]`);
+  const shown = a => row(a).querySelector('.mt-expect-state').textContent;
   const idle = () => $('mtConsult').getAttribute('aria-busy') === 'false';
-  check();
-  await until(idle);
-  assert.equal(attempts, 1);
-  assert.ok($('mtConsultList').querySelector('details').open);
+  const quiet = () => new Promise(r => setTimeout(r, 60));
+  // 단추를 누르지 않아도 회신 첨부가 있는 위원부터 검사한다. 회신이 다 와도 검사 전에는 완료가 아니다.
+  await until(() => attempts === 1);
+  assert.equal(shown(address), '검사 중');
+  assert.equal(shown(second), '검사 중');
+  assert.match($('mtStatus').textContent, /2\/2 · 진행 중/);
+  release();
+  await until(() => idle() && store.mailtrackBook.items[0].consult.review?.people.length === 2);
+  assert.equal(attempts, 2);
+  assert.equal(shown(address), '완료');
+  assert.equal(row(address).querySelector('[data-docs]'), null);
+  assert.equal(row(address).querySelector('summary .mt-badge').textContent, '8/8');
+  assert.equal(shown(second), '서류 부족');
+  assert.equal(row(second).querySelector('[data-docs]').dataset.docs, 'missing');
+  assert.match($('mtStatus').textContent, /진행 중/);
   assert.equal($('mtConsultList').querySelectorAll('.received').length, 8);
-  assert.equal(store.mailtrackBook.items[0].consult.review.people.length, 1);
   assert.equal(store.mailtrackBook.items[0].replies[0].review, 'pending');
-  check();
-  await until(idle);
+  await quiet();
+  assert.equal(attempts, 2, '다시 그려도 같은 회신은 다시 검사하지 않는다');
+  // 단추로 다시 검사하다 실패해도 이전 결과는 남는다.
+  fail = true;
+  $('mtConsultList').querySelector('[data-check="0"]').click();
+  await until(() => idle() && attempts === 3);
   assert.match($('mtConsultMsg').textContent, /실패 1명/);
   assert.doesNotMatch($('mtConsultMsg').textContent, /가상인/);
-  assert.doesNotMatch(JSON.stringify(logs), /가상인|example\.org|신분증/);
   assert.equal($('mtConsultList').querySelectorAll('.received').length, 8);
+  assert.equal(shown(address), '완료');
+  // 회신을 거부하면 남은 첨부로 바로 다시 검사한다. 실패하면 검사 실패로 두고 되풀이하지 않는다.
   $('mtReplies').querySelector('[data-reply="one"] [data-state="rejected"]').click();
-  await until(() => $('mtConsultList').textContent.includes('재확인 필요'));
+  await until(() => idle() && attempts === 4 && shown(address) === '검사 실패');
+  assert.ok($('mtConsultList').textContent.includes('재확인 필요'));
   assert.equal($('mtConsultList').querySelectorAll('.received').length, 0);
+  await quiet();
+  assert.equal(attempts, 4, '실패한 회신을 저절로 되풀이하지 않는다');
+  assert.ok(logs.some(l => l[2] === '자문 서류 자동 확인'));
+  assert.doesNotMatch(JSON.stringify(logs), /가상인|example\.org|신분증/);
   $('mtBack').click();
   assert.match($('mtList').textContent, /자문 서류 0\/12/);
+  assert.equal($('mtList').querySelector('.mt-key.done'), null, '목록의 위원 칩도 회신만으로는 완료가 아니다');
+});
+
+test('consultStates — 회신만 오면 검사 전, 검사해 모두 수신이어야 완료. 기다림·제외·손으로 정한 완료는 회신 상태 그대로', () => {
+  const item = sample().items[0];
+  const key = 'addr:' + address, other = 'addr:' + second;
+  assert.deepEqual([...consultStates(item)], [[key, 'ready'], [other, 'ready']]);
+  assert.equal(consultStates(item, { checking: p => p.address === address }).get(key), 'checking');
+  assert.equal(consultStates(item, { failed: () => true }).get(other), 'failed');
+  item.consult.review = { people: consultPeople(item).map(p => ({
+    address: p.address, stamp: p.stamp, checkedAt: now(), checks: p.rows.map((_, i) => ({ state: p.address === address ? 'received' : i ? 'missing' : 'review' })),
+  })) };
+  assert.deepEqual([...consultStates(item)], [[key, 'done'], [other, 'review']]);
+  item.expect[1] = { ...item.expect[1], manual: true };
+  assert.equal(consultStates(item).get(other), 'done');
+  item.expect[1] = { ...item.expect[1], state: 'excluded' };
+  item.expect[0] = { ...item.expect[0], state: 'open' };
+  assert.deepEqual([...consultStates(item)], [[key, 'open'], [other, 'excluded']]);
 });
 
 test('등록 대기는 다시 찾아 등록하거나 취소할 수 있고 수동 등록 대화는 수신자 주소로도 찾는다', async t => {
