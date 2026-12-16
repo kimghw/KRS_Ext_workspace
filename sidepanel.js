@@ -2102,6 +2102,7 @@ const mail = createMailPanel({
   root: $('mail'), $, escapeHtml, logEvent, connRoot: $('connOutlook'),
   flash: (btn, text, ms) => flash(btn, text, ms), copyText: (text) => copyText(text),
   askConsultReceipt, readConsultText, consultBundle: consultBundleDeps,
+  clearConsultFiles: (done, open) => gongmun.clearConsultFiles(done, open),
 });
 
 /** 내가 넣은 예약을 며칠간 기억한다. 지난 날짜는 버린다. */

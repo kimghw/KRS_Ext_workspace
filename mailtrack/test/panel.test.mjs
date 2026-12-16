@@ -180,6 +180,18 @@ function fakeSync(book) {
       }
       return restat(it);
     },
+    async complete(id, { downloads = [] } = {}) {
+      s.calls.push(['complete', id, downloads]);
+      const it = book.items.find((x) => x.id === id);
+      const gone = (l) => (l || []).map((a) => ({ ...a, gone: true }));
+      Object.assign(it, { closed: true, cleanedAt: '2026-12-16T00:00:00Z', downloads, attachments: gone(it.attachments), replies: (it.replies || []).map((r) => ({ ...r, attachments: gone(r.attachments) })) });
+      return { item: it, bodies: 1, files: 2 };
+    },
+    async addDownload(id, rec) {
+      const it = book.items.find((x) => x.id === id);
+      it.downloads = [...(it.downloads || []), rec];
+      return it;
+    },
     async close(id, on = true) {
       s.calls.push(['close', id, on]);
       itemOf(id).closed = !!on;
@@ -642,11 +654,12 @@ await ta('받을 곳 단추 → sync.expect(itemId, key, state) — 되돌리기
   ]);
   assert.ok(logs.some((l) => l.ok && l.text === '받을 곳 bar.com: 회신대로 셉니다'));
 });
-await ta('추적 끝내기/다시 추적 → sync.close(itemId, on) — 상태 줄에 "닫음"', async () => {
-  assert.ok(!hidden('mtClose'));
-  assert.equal($('mtClose').textContent, '추적 끝내기');
-  $('mtClose').click();
-  await until(() => $('mtStatus').textContent.endsWith(' · 닫음') && !$('mtClose').disabled);
+await ta('예전에 추적만 끝낸 메일(파일은 남음)은 "닫음" — 다시 추적 → sync.close(itemId, false)', async () => {
+  assert.equal($('mtClose').textContent, '완료');
+  await s.close('A', true);
+  $('mtBack').click();
+  card('A').click();
+  assert.ok($('mtStatus').textContent.endsWith(' · 닫음'));
   assert.equal($('mtClose').textContent, '다시 추적');
   $('mtClose').click();
   await until(() => !$('mtStatus').textContent.endsWith(' · 닫음') && !$('mtClose').disabled);
@@ -1243,6 +1256,104 @@ await ta('자문 — 붙잡힌 메일이 같은 위원의 다른 자문 메일�
   assert.match(show('NEW').notes[0], /의견서 송부/, '제목이 다르면 제목을 보인다');
   assert.match(show('NDR').notes[0], /배달 실패.*Delivery failure — .*전달되지 않았을 수/);
   p.hide();
+});
+
+await ta('완료 — 두 번 눌러야 받은 파일·다운로드·자문 카드의 파일을 지우고 추적을 끝낸다. 카드가 작업 중이면 아무것도 지우지 않고, 묶음은 목록에서 한 번에(2026-12-16)', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const d = window.document;
+  const g = (id) => d.getElementById(id);
+  const consultItem = (id, address, batch) => restat(baseItem(id, '자문 ' + id, at('2026-12-15'), {
+    to: [{ name: '', address }], expect: [exp(`addr:${address}`, 'open', [address])], attachments: [{ ...att('f1', '양식.docx'), stored: true }],
+    consult: { requestedAt: 1, assignments: [{ address, topics: ['문서 A'] }], ...(batch ? { batch } : {}) },
+  }));
+  const b = makeBook();
+  b.items = [consultItem('S', 'kim@a.org'), consultItem('P1', 'kim@a.org', 'b1'), consultItem('P2', 'lee@b.org', 'b1')];
+  b.items[0].downloads = [{ id: 7, at: 1 }, { id: 8, at: 1 }];
+  b.settings.autoRefreshMin = 0;
+  const fs = fakeSync(b);
+  const cleared = [], removed = [];
+  let busy = true;
+  const p = createMailPanel({
+    root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock, confirmMs: 1000, download: async () => 42,
+    removeDownloads: async (l) => { removed.push(l); return { removed: 1, left: [l[1]], lost: 0 }; },
+    clearConsultFiles: async (done, open) => {
+      if (busy) throw new Error('자문 카드에서 진행 중인 작업이 끝난 뒤 다시 눌러 주세요.');
+      cleared.push([done.length, open.length]);
+      return { files: open.length ? 0 : 3, waiting: open.length, unmatched: 0 };
+    },
+  });
+  p.wire();
+  await p.show();
+  const count = () => fs.calls.filter((c) => c[0] === 'complete').length;
+  g('mtList').querySelector('.mt-item[data-id="S"]').click();
+  const btn = g('mtClose');
+  assert.equal(btn.textContent, '완료');
+  btn.click();
+  assert.equal(btn.textContent, '미완료 1곳 · 한 번 더 누르면 파일을 지웁니다');
+  assert.equal(count() + removed.length, 0, '한 번으로는 지우지 않는다');
+  btn.click();
+  await until(() => /진행 중인 작업/.test(g('mtMsg').textContent) && !btn.disabled, '카드 작업 중');
+  assert.equal(count() + removed.length, 0, '카드가 작업 중이면 다른 것도 지우지 않는다');
+  busy = false;
+  btn.click();
+  btn.click();
+  await until(() => count() === 1 && !btn.disabled, '완료');
+  assert.deepEqual([removed[0].map((r) => r.id), fs.calls.find((c) => c[0] === 'complete')[2]], [[7, 8], [{ id: 8, at: 1 }]], '못 지운 기록은 남긴다');
+  assert.deepEqual(cleared, [[1, 2]]);
+  assert.match(g('mtMsg').textContent, /받은 첨부 2개 · 다운로드 파일 1개를 지웠습니다.*메일 2통이 진행 중이라.*1개는 지우지 못했습니다/);
+  assert.equal(btn.textContent, '다시 추적');
+  assert.match(g('mtStatus').textContent, / · 완료$/);
+  assert.ok(g('mtAllZip').classList.contains('hidden'));
+  assert.equal(g('mtSentAtts').querySelector('.mt-att-off').textContent, '지움');
+  assert.equal(g('mtSentAtts').querySelector('[data-act="dl"]'), null);
+  g('mtBack').click();
+  const done = g('mtList').querySelector('.mt-item-done[data-batch="b1"]');
+  done.click();
+  done.click();
+  await until(() => count() === 3, '묶음 완료');
+  assert.deepEqual(cleared.at(-1), [2, 0], '마지막 메일까지 끝나면 카드의 파일도');
+  assert.match(g('mtMsg').textContent, /자문 카드 파일 3개를 지웠습니다/);
+  assert.equal(g('mtList').querySelector('.mt-item-done'), null);
+  assert.ok(g('mtList').querySelector('.mt-batch').classList.contains('done'));
+  p.hide();
+});
+await ta('내려받은 기록은 항목에 남기고, 완료할 때 이 확장이 그때 받은 것만 다운로드 폴더에서 지운다', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const g = (id) => window.document.getElementById(id);
+  const b = makeBook();
+  const start = (ms) => new Date(clock + ms).toISOString();
+  const rows = {
+    1: { byExtensionId: 'me', state: 'complete', exists: true, startTime: start(-5000) },
+    2: { byExtensionId: 'other', state: 'complete', exists: true, startTime: start(-5000) },
+    3: { byExtensionId: 'me', state: 'complete', exists: true, startTime: start(-86_400_000) },
+    4: { byExtensionId: 'me', state: 'interrupted', exists: false, startTime: start(-5000) },
+    5: { byExtensionId: 'me', state: 'complete', exists: true, startTime: start(-5000), locked: true },
+  };
+  const files = [];
+  const before = globalThis.chrome;
+  globalThis.chrome = { ...before, runtime: { ...before?.runtime, id: 'me' }, downloads: {
+    search: async ({ id }) => (rows[id] ? [rows[id]] : []), erase: async () => [],
+    removeFile: async (id) => { if (rows[id].locked) throw new Error('locked'); files.push(id); },
+  } };
+  try {
+    const fs = fakeSync(b);
+    const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock, confirmMs: 1000, download: async () => 1 });
+    p.wire();
+    await p.show();
+    g('mtList').querySelector('.mt-item[data-id="A"]').click();
+    g('mtReplies').querySelector('[data-reply="r1"] [data-act="dl"]').click();
+    await until(() => b.items[0].downloads?.length === 1, '기록');
+    assert.deepEqual(b.items[0].downloads, [{ id: 1, at: clock }]);
+    b.items[0].downloads.push(...[2, 3, 4, 5, 6].map((id) => ({ id, at: clock })));
+    g('mtClose').click();
+    g('mtClose').click();
+    await until(() => fs.calls.some((c) => c[0] === 'complete'), '완료');
+    assert.deepEqual(files, [1], '다른 확장·다른 때의 것, 취소한 것은 건드리지 않는다');
+    assert.deepEqual(fs.calls.find((c) => c[0] === 'complete')[2].map((r) => r.id), [5]);
+    p.hide();
+  } finally { globalThis.chrome = before; }
 });
 
 console.log(`\n${pass} passed`);

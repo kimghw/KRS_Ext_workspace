@@ -5,6 +5,7 @@ import { setImmediate as settle } from 'node:timers/promises';
 import { JSDOM } from 'jsdom';
 import { createGongmunPanel } from '../gongmunpanel.js';
 import { blankDraft } from '../src/gongmun.js';
+import { consultMailAssignments } from '../src/gmmail.js';
 import { addExpert, addFiles, blankConsult, casesFrom } from '../src/consult.js';
 
 const html = readFileSync(new URL('../sidepanel.html', import.meta.url), 'utf8');
@@ -40,7 +41,7 @@ function fixture(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const save = async () => { t.mock.timers.tick(500); await settle(); };
 
-  async function open(compareTab = '') {
+  async function open(compareTab = '', show = true) {
     const { window } = new JSDOM(html);
     t.after(() => window.close());
     const { document, Element, HTMLElement } = window;
@@ -53,7 +54,7 @@ function fixture(t) {
       escapeHtml: s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
     });
     panel.wire();
-    await panel.show();
+    if (show) await panel.show();
     const input = (sel, val) => {
       const el = $(sel);
       el.value = val;
@@ -62,7 +63,7 @@ function fixture(t) {
     const click = async sel => { $(sel).click(); await settle(); };
     const selected = () => $('.gm-card-pick[aria-pressed="true"]').dataset.card;
     const remote = draft => listeners.forEach(fn => fn({ gongmunDraft: { newValue: structuredClone(draft) } }, 'local'));
-    return { $, input, click, selected, remote, state: panel.state };
+    return { $, input, click, selected, remote, state: panel.state, clear: panel.clearConsultFiles };
   }
   return { open, save, files, store };
 }
@@ -183,6 +184,37 @@ test('카드 이름과 완료 표시를 보존하고 삭제를 확인한 카드�
   assert.equal(store.gongmunDraft.consultOthers?.length ?? 0, 0);
   assert.equal(store.gongmunMail[other].subject, '남길 메일');
   assert.ok(!store.gongmunMail.consult && !files.has('consult'));
+  assert.equal(store.gongmunDraft.edu.draft.course, '기존 교육');
+});
+
+// 2026-12-16 사용자 지정: "'완료' 하면 다운받고 생성한 모든 파일을 삭제하도록 해줘"
+test('메일을 완료하면 그 메일이 나온 카드의 파일만 지우고 적은 내용과 파일 목록은 남긴다', async t => {
+  const { open, save, store, files } = fixture(t);
+  const view = await open();
+  const mail = [{ address: 'kim@example.org', topics: consultMailAssignments(['kim@example.org'], store.gongmunDraft.consult.draft.cases, store.gongmunDraft.consult.consult)[0].topics }];
+  assert.deepEqual(await view.clear([[{ ...mail[0], topics: ['다른 문건'] }], [{ address: 'lee@example.org', topics: mail[0].topics }]]), { files: 0, waiting: 0, unmatched: 2 });
+  assert.deepEqual(await view.clear([mail], [mail]), { files: 0, waiting: 1, unmatched: 0 });
+  assert.ok(files.has('consult'), '맞는 카드가 아니거나 같은 카드의 다른 메일이 진행 중이면 남긴다');
+  assert.deepEqual(await view.clear([mail, mail]), { files: 1, waiting: 0, unmatched: 0 });
+  assert.ok(!files.has('consult'));
+  await view.click('#gmViewWorks');
+  assert.match(view.$('#gmWorks').textContent, /보고서\.pdf[\s\S]*파일이 남아 있지 않습니다/);
+  await save();
+  assert.ok(!files.has('consult'), '다시 저장해도 돌아오지 않는다');
+  assert.equal(store.gongmunDraft.consult.hasFiles, false);
+  const again = await open();
+  assert.equal(again.$('#gmBody').value, '기존 공문');
+  assert.equal(again.state.work.consult.consult.files.length, 1);
+});
+
+test('공문 탭을 열기 전에 메일을 완료해도 카드의 파일을 지운다', async t => {
+  const { open, store, files } = fixture(t);
+  const { draft, consult } = store.gongmunDraft.consult;
+  const mail = consultMailAssignments(['kim@example.org'], draft.cases, consult);
+  const view = await open('', false);
+  assert.deepEqual(await view.clear([mail]), { files: 1, waiting: 0, unmatched: 0 });
+  assert.ok(!files.has('consult'));
+  assert.equal(store.gongmunDraft.consult.hasFiles, false);
   assert.equal(store.gongmunDraft.edu.draft.course, '기존 교육');
 });
 

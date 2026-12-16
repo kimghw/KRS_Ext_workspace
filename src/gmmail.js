@@ -162,6 +162,19 @@ export function consultMailAssignments(to, cases, model) {
   }));
 }
 
+/**
+ * 보낸 메일의 배정(assignments — 위원 주소와 맡은 문건)이 이 카드의 것인가 — 위원이 모두 카드에 있고 맡은 문건도 같을 때만. 메일에는 카드 번호가 없어
+ * 완료할 때 어느 카드의 파일을 지울지 이것으로 정한다(틀린 카드를 지우지 않게 비슷한 것은 치지 않는다).
+ */
+export function sameAssignments(assignments, cases, model) {
+  if (!assignments?.length) return false;
+  const known = new Set([...(model?.experts || []), ...casesOf(cases)].flatMap((p) => addrsOf(p.email).list.map((a) => a.toLowerCase())));
+  if (assignments.some((a) => !known.has(a.address.toLowerCase()))) return false;
+  const titles = (list) => JSON.stringify(list.map((s) => String(s).normalize('NFC').trim()).sort());
+  const now = consultMailAssignments(assignments.map((a) => a.address), cases, model);
+  return assignments.every((a, i) => titles(a.topics) === titles(now[i].topics));
+}
+
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /** 위원별로 따로 보낸 메일 본문의 표 머리 — 그 위원의 행만 든다. */

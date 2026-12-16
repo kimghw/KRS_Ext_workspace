@@ -67,8 +67,12 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
   ZIP 안의 경로 `body`·`file`(없으면 null — 큰 첨부·파일 아닌 첨부), `mcpUrl` 과 다시 받을 도구 `howTo`), 메일마다 폴더(`00_보낸 메일`, `01_도메인_날짜` …)에 `본문.txt`(머리에
   제목·보낸 사람·날짜·**메일 ID**·첨부마다 **첨부 ID**)와 첨부 바이트. 2026-10-15 사용자 지정 "메일 수신후 다운로드 받을 때 … 내용이나 첨부 파일 다운받을 수 있는 id도 같이 다운받게" —
   ID 는 `mail_query_if_emaidID`(본문)·`mail_attachment_meta`(첨부 목록)·`mail_attachment_download`(`{message_id, attachment_id}`)에 그대로 넣는 값이다.
-  **추적 끝내기**는 회신 현황(진행률) 줄 오른쪽에 바로 보인다(2026-10-15 사용자 지정 "종료 기능이 없네" — 접힌 칸에 있어 안 보였다). 끝낸 메일은 상태에 **닫음**이 붙고
-  새로고침에서 회신을 찾지 않으며, 같은 자리의 **다시 추적**으로 되돌린다. **등록 지우기**는 상세 맨 아래 ZIP 단추 밑에 바로 보이고(접힌 "추적 관리" 는 없앴다 — 같은 날
+  **완료**는 회신 현황(진행률) 줄 오른쪽에 바로 보인다(2026-10-15 사용자 지정 "종료 기능이 없네"로 둔 추적 끝내기를 2026-12-16 사용자 지정 "'완료' 하면 다운받고 생성한 모든 파일을
+  삭제하도록 해줘" 로 바꿈). 한 번 더 눌러 확인하면(`미완료 n곳`도 말한다) `panel.js complete` 가 ① 이어진 자문 카드의 파일(`deps.clearConsultFiles` = `gongmunpanel.js`) ② 다운로드 폴더에 저장한
+  파일(`defaultRemoveDownloads` — 항목의 `downloads` 에 적어 둔 id 가운데 이 확장이 그때 받은 것만) ③ 금고의 본문·첨부(`sync.complete`) ④ 합본(`consultview.js forget`)을 지우고 추적을 끝낸다.
+  위원별로 보낸 묶음은 목록 카드의 **완료**로 한 번에 한다. 회신·서류 확인 기록과 첨부 이름(`gone` — `지움`)은 남고 Outlook 메일은 건드리지 않는다. 서류 검사로 저절로 완료가 될 때는 지우지 않는다.
+  자문 카드는 위원 주소와 맡은 문건이 모두 같은 카드가 **하나**일 때만, 같은 카드의 다른 메일이 남지 않았을 때만 비운다(`src/gmmail.js sameAssignments`). 카드가 작업 중이면 아무것도 지우지 않는다.
+  남는 것: `서버에 저장`한 파일, 새 탭의 PDF 보기에서 직접 저장한 파일, 이 기능 전에 내려받은 파일. 끝낸 메일은 새로고침에서 회신을 찾지 않으며, 같은 자리의 **다시 추적**으로 되돌린다(지운 파일은 돌아오지 않는다). **등록 지우기**는 상세 맨 아래 ZIP 단추 밑에 바로 보이고(접힌 "추적 관리" 는 없앴다 — 같은 날
   "등록한 메일을 취소하는 기능이 안보임"), 목록에서도 줄마다 오른쪽 아래 **지우기**로 지운다. 어느 쪽이든 두 번 눌러 확인한다(한 번 누르면 "한 번 더 누르면 지웁니다").
 - 상세 진입·목록 복귀 시 키보드 포커스를 옮기며 본문 접기 버튼과 진행률에는 접근성 정보를 붙인다. 스타일은 `panel.css`의 `.mail` 범위에 둔다.
 
@@ -212,6 +216,7 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 | `sidepanel.js` | `import { createMailPanel } from './mailtrack/index.js'`, `el.tabMail`, `isMail`·`isPanelTab`, `const mail = createMailPanel({...})`, `load()` 의 `mail.reload()`, `applyMode` 의 탭·제목·`mail.show/hide`, `mail.wire()`, 복원할 모드 목록의 `'mail'` |
 | `sidepanel.js` · `gongmunpanel.js` · `gmmailbox.js` · `src/gmmail.js` | 발송 성공 또는 **메일 보내기 완료** 시 `registerConsultMail`로 위원별 배정을 전달한다(위원별로 보냈으면 한 통마다, 묶음 표시 `batch` 와 함께). 공문 탭은 장부에 직접 쓰지 않는다. |
 | `src/consultreceipt.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` | `sidepanel.js`가 `readConsultText`와 `askConsultReceipt`를 주입한다. 로컬 OCR과 Claude CLI 전용 판독 작업이다. |
+| `gongmunpanel.js` · `src/gmmail.js` · `sidepanel.js` · `test/gmconsultcards.test.mjs` | 완료할 때 자문 카드의 파일 지우기 — `clearConsultFiles(done, open)`(배정으로 카드를 찾음, 2026-12-16) |
 | `src/consultreceipt.js` · `src/wordpdf.js` · `native/topdf.mjs` · `native/topdf.ps1` · `native/host.mjs` · `sidepanel.js` · `test/consultbundle.test.mjs` | 자문 서류 합본에 `consultBundle: consultBundleDeps`(PDF 묶기 `src/pdf.js buildPdf` · 워드 → PDF `wordToPdf`(다리 작업 `topdf`·`stashRead`) · 위원 성명·소속 `consultExpert`)를 주입한다. 모두 쓸 때 불러온다. |
 | `actions/spec/gongmun/mail.yaml` · `actions/spec.js` · `test/consultmailflow.test.mjs` · `test/gmmail.test.mjs` · `test/host.test.mjs` | 자문 메일 발송 후 자동 등록과 CLI 검사 명세·연결 테스트 |
 | `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음) |

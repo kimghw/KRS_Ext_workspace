@@ -137,6 +137,8 @@ function normalizeAtt(raw) {
   if (!id) return null;
   const a = { id, name: str(o.name), contentType: str(o.contentType), size: num(o.size), isInline: o.isInline === true, odataType: str(o.odataType || o['@odata.type']), stored: o.stored === true, missing: o.missing === true };
   if (str(o.serverPath)) a.serverPath = str(o.serverPath);
+  // 완료할 때 바이트를 지운 첨부(sync.complete). stored 는 그대로 둔다 — 서류 확인 기록의 stamp 가 그 값을 본다(consult.js).
+  if (o.gone === true) a.gone = true;
   return a;
 }
 /** 첨부 목록 — 본문 속 그림은 문서가 아니라 뺀다(서명 그림이 회신마다 붙어 "첨부 3" 으로 보이지 않게). */
@@ -218,6 +220,9 @@ function recount(expect, replies) {
   });
 }
 
+/** 메일 탭에서 다운로드 폴더에 저장한 기록 — chrome.downloads 의 id 와 저장한 때. */
+const downloadsOf = (list) => arr(list).map((d) => ({ id: obj(d).id, at: num(obj(d).at) })).filter((d) => Number.isInteger(d.id) && d.id >= 0);
+
 /** 항목 하나의 꼴(없는 칸은 기본값, status 는 다시 셈). id 가 없으면 null. subjectKey 는 늘 다시 만든다 — 제목 규칙이 바뀌어도 장부가 따라오게. */
 export function normalizeItem(raw) {
   const o = obj(raw);
@@ -240,6 +245,9 @@ export function normalizeItem(raw) {
     // 제목이 다른 메일 보안 알림까지 찾기(2026-12-16, match.js heldKeyOf) 전에 훑은 자문은 보낸 때부터 한 번 더 훑는다 — heldScan 은 그렇게 훑었다는 표시.
     status: null, synced: o.synced === true && (!Array.isArray(consult.assignments) || o.heldScan === true), closed: o.closed === true, note: str(o.note),
     ...(o.heldScan === true ? { heldScan: true } : {}),
+    // 완료해 파일을 지운 때와, 다운로드 폴더에 저장한 기록(완료할 때 지운다 — panel.js complete).
+    ...(str(o.cleanedAt) ? { cleanedAt: str(o.cleanedAt) } : {}),
+    ...(downloadsOf(o.downloads).length ? { downloads: downloadsOf(o.downloads) } : {}),
     ...(Array.isArray(consult.assignments) ? { consult: {
       requestedAt: num(consult.requestedAt), assignments: assignmentsOf(consult.assignments, to.map((a) => a.address)),
       ...(batchOf(consult.batch) ? { batch: batchOf(consult.batch) } : {}),

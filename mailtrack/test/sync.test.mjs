@@ -458,6 +458,25 @@ await ta('refresh — 메일 보안(block@krs.co.kr)의 인증 요청 알림: �
   const rf = await failing.sync.refresh();
   assert.deepEqual([rf.ok, rf.kind, failing.book.state.items[0].replies], [false, 'timeout', []], '알림 본문이 안 오면 이번 갱신을 접는다(다음 갱신이 다시)');
 });
+await ta('complete — 금고의 본문·첨부를 지우고 닫되 회신·첨부 이름은 남긴다(gone). 금고를 못 지우면 닫지 않고 던진다', async () => {
+  const ctx = await registered({ outlook: { inbox: INBOX, metas: R_METAS, files: R_FILES } });
+  await ctx.sync.refresh();
+  await ctx.sync.addDownload('s1', { id: 3, at: 5 });
+  assert.deepEqual(ctx.book.state.items[0].downloads, [{ id: 3, at: 5 }]);
+  const real = ctx.vault.removeItem;
+  ctx.vault.removeItem = async () => { throw new Error('locked'); };
+  await assert.rejects(ctx.sync.complete('s1'), /locked/);
+  assert.deepEqual([ctx.book.state.items[0].closed, ctx.book.state.items[0].cleanedAt], [false, undefined]);
+  ctx.vault.removeItem = real;
+  assert.ok((await ctx.vault.files('s1')).length > 0);
+  const was = ctx.book.state.items[0];
+  await ctx.sync.complete('s1');
+  const it = ctx.book.state.items[0];
+  assert.deepEqual([(await ctx.vault.files('s1')).length, it.closed, !!it.cleanedAt, it.downloads], [0, true, true, undefined]);
+  assert.deepEqual(it.replies.map((r) => [r.id, r.counted, r.attachments.map((a) => [a.id, a.stored])]), was.replies.map((r) => [r.id, r.counted, r.attachments.map((a) => [a.id, a.stored])]), '서류 확인 기록이 보는 값은 그대로');
+  assert.ok([...it.attachments, ...it.replies.flatMap((r) => r.attachments)].every((a) => a.gone));
+  await assert.rejects(ctx.sync.complete('none'), /찾지 못했습니다/);
+});
 await ta('refresh — 자문 메일은 제목이 닿지 않는 메일 보안 알림도 본문을 받아 위원이 보낸 것만 잇고, 이 찾기 전에 훑은 자문은 보낸 때부터 한 번 더 훑는다(2026-12-16)', async () => {
   const BLOCK = 'block@krs.co.kr';
   const html = (subject, from) => `<table><tr><td>Subject</td><td>${subject}</td></tr><tr><td>From</td><td>${from}</td></tr><tr><td>To</td><td>${ME}</td></tr></table>`;

@@ -2,7 +2,7 @@
 // "받을 곳" 으로 세우고, 받은 메일에서 회신을 찾아 이어 N/M 으로 센다. 찾기·잇기·저장·병합은 sync(mailtrack/sync.js)가 하고 여기는 그것을 화면에 잇기만 한다.
 //
 //   머리(연결 칩 · 새로고침 · 등록 + · 마지막 갱신 · 진행 중/완료) → 등록 대화(보낸 메일 고르기) → 목록(메일마다 N/M 배지와 받을 곳 칩)
-//   → 상세(보낸 메일 머리·그 첨부·회신 현황이 한 카드, 추적 끝내기는 회신 현황 옆 · 받을 곳 표 · 회신(수락·거부) · 양식 병합 · 모두 zip · 등록 지우기) → 메일 설정(접힌 칸)
+//   → 상세(보낸 메일 머리·그 첨부·회신 현황이 한 카드, 완료는 회신 현황 옆 · 받을 곳 표 · 회신(수락·거부) · 양식 병합 · 모두 zip · 등록 지우기) → 메일 설정(접힌 칸)
 //   보낸 메일 머리 바로 아래에 그 첨부, 그 다음에 수신처별 회신 — 2026-10-16 사용자 지정 "보낸메일, 보낸 메일 첨부가 있어야 하고 그 다음 수신처별 회신".
 //   첨부는 회신 현황(진행률) 위, 같은 카드 안에 두고 보낸 메일·받은 회신 머리에 보낸/받은 아이콘 — 2026-10-17 사용자 지정 "첨부파일은 회신 현황 위로 빼고 … 보낸/받은 아이콘을 붙여줘".
 //   MCP 주소·내 메일 주소·연결 확인은 connRoot(패널 설정의 연결 갈래 — 2026-10-16 사용자 지정 "연결에는 mcp 서버 내용")가 있으면 거기에 그린다(connTemplate).
@@ -51,6 +51,7 @@ const HELD_HINT = '알림 메일에서 [수신]을 누르면 받은 회신으로
 const HELD_TIP = '메일 보안(block@krs.co.kr)이 인증을 기다리며 붙잡아 둔 회신입니다 — 아직 받은 것으로 세지 않습니다. Outlook에서 알림을 열어 [수신]을 누르면 원 메일이 받은 편지함에 오고, 새로고침이 회신으로 잇습니다';
 /** 붙잡힌 것이 위원 쪽 메일 서버의 배달 실패 통지일 때 — 회신이 아니라 보낸 메일이 닿지 않았다는 뜻이다. */
 const BOUNCE_TIP = '받는 쪽 메일 서버가 보낸 배달 실패 통지입니다 — 보낸 메일이 전달되지 않았을 수 있습니다';
+const COMPLETE_TIP = '받아 둔 본문·첨부와 합본, 메일 탭에서 다운로드한 파일, 이어진 자문 카드의 파일을 지우고 추적을 끝냅니다. 회신·서류 확인 기록과 Outlook 메일은 남습니다';
 const MIME_ZIP = 'application/zip';
 /**
  * 양식 갈래마다 병합하지 못하는 같은 집안의 형식 — 옛 이진 형식(.xls·.doc)과 매크로·서식 파일(ooxml/merge.js mergeKind 가 받지 않는 것).
@@ -70,7 +71,7 @@ const UNSUPPORTED = { xlsx: /\.(xls|xlsm|xlsb|xltx|xltm)$/i, docx: /\.(doc|docm|
  *   connRoot 은 (있으면) MCP 주소·내 메일 주소·연결 확인을 그릴 다른 칸 — 패널 설정의 연결 갈래(sidepanel.html #connOutlook). 없으면 메일 설정 칸 맨 위에 그린다.
  */
 export function createMailPanel({
-  root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload,
+  root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload, removeDownloads = defaultRemoveDownloads, clearConsultFiles = null,
   askConsultReceipt, readConsultText, consultBundle = null,
   openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS,
 } = {}) {
@@ -124,7 +125,9 @@ export function createMailPanel({
   const items = () => (Array.isArray(st.book?.items) ? st.book.items : []);
   const itemOf = (id) => items().find((x) => x.id === id) || null;
   const settingsOf = () => ({ ...SETTINGS_FALLBACK, ...(st.book?.settings || {}) });
-  const isComplete = (it) => statusOf(it).done && (!it.consult || consultSummary(it).done);
+  /** 사람이 완료를 눌러 파일을 지우고 추적을 끝낸 메일(complete). */
+  const isFinished = (it) => it.closed && !!it.cleanedAt;
+  const isComplete = (it) => isFinished(it) || (statusOf(it).done && (!it.consult || consultSummary(it).done));
   const isOpen = (it) => !it.closed && !isComplete(it);
   /**
    * 목록의 단위 — 위원별로 따로 보낸 자문 메일(같은 consult.batch — 공문 탭 메일의 '위원별로', 2026-12-15 사용자 지정: "이거 자문위원별로 따로따로 메일 보낼 수 있게 해줘" ·
@@ -146,7 +149,7 @@ export function createMailPanel({
   const port = () => portOf(settingsOf().mcpUrl);
   const consult = createConsultView({
     root: q('mtConsult'), list: el.expectRows, esc, fmtTime, sync, now, log, ask: askConsultReceipt, readText: readConsultText,
-    download, openTab: (url) => openTab(url), bundle: consultBundle, icon,
+    download: (file, itemId) => keepDownload(itemId, file), openTab: (url) => openTab(url), bundle: consultBundle, icon,
     items, current: () => itemOf(st.itemId), changed: () => { absorb(null); paint(); },
   });
 
@@ -424,7 +427,8 @@ export function createMailPanel({
       };
     }, { responded: 0, expected: 0, received: 0, total: 0, stale: false, replies: 0, pending: 0, held: 0 });
     const done = unit.every(isComplete);
-    const closed = unit.every((it) => it.closed);
+    const finished = unit.every(isFinished);
+    const closed = !finished && unit.every((it) => it.closed);
     const last = unit.reduce((a, it) => (String(it.sentAt || '') > String(a.sentAt || '') ? it : a), first);
     const atts = (first.attachments || []).filter((a) => !a.isInline).length;
     const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">회신 ${sum.responded}/${sum.expected}</span>`;
@@ -439,14 +443,16 @@ export function createMailPanel({
       + `<span class="mt-item-meta mt-consult-count">${consultText(sum)}</span>`
       + (keys ? `<span class="mt-keys">${keys}</span>` : '')
       + '</div>'
-      + `<button type="button" class="small ghost mt-item-remove" data-batch="${esc(first.consult.batch)}" aria-label="등록 지우기: ${esc(subject)} — 위원별 ${unit.length}통" title="위원별 ${unit.length}통의 등록과 받아 둔 본문·첨부를 지웁니다(메일함은 그대로)">지우기</button>`
+      + '<span class="mt-item-tools">'
+      + (finished || typeof sync.complete !== 'function' ? '' : `<button type="button" class="small ghost mt-item-done" data-batch="${esc(first.consult.batch)}" title="${COMPLETE_TIP}">완료</button>`)
+      + `<button type="button" class="small ghost mt-item-remove" data-batch="${esc(first.consult.batch)}" aria-label="등록 지우기: ${esc(subject)} — 위원별 ${unit.length}통" title="위원별 ${unit.length}통의 등록과 받아 둔 본문·첨부를 지웁니다(메일함은 그대로)">지우기</button></span>`
       + '</li>';
   }
 
   function itemCard(it) {
     const s = statusOf(it);
     const docs = it.consult && consultSummary(it);
-    const done = s.done && (!docs || docs.done);
+    const done = isComplete(it);
     const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">${docs ? '회신 ' : ''}${s.responded}/${s.expected}</span>`;
     const shown = shownStates(it);
     const keys = (it.expect || []).map((e) => keyChip(e, shown.get(e.key))).join('');
@@ -456,7 +462,7 @@ export function createMailPanel({
     // 지우기 단추는 줄 단추의 형제(단추 안에 단추는 못 둔다) — 줄 오른쪽 아래에 겹쳐 놓고, 두 번 눌러 확인한다(removeItem).
     return `<li class="mt-row"><button type="button" class="mt-item${done ? ' done' : ''}${it.closed ? ' closed' : ''}" data-id="${esc(it.id)}" title="${esc(it.subject || '')}">`
       + `<span class="mt-item-top"><span class="mt-subj">${esc(it.subject || '(제목 없음)')}</span>${badge}</span>`
-      + `<span class="mt-item-meta">${it.closed ? '닫음 · ' : ''}${esc(fmtDay(it.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${replies}${pending ? ` · <span class="mt-pending">확인 필요 ${pending}</span>` : ''}${heldText(heldOf(it))}</span>`
+      + `<span class="mt-item-meta">${it.closed && !isFinished(it) ? '닫음 · ' : ''}${esc(fmtDay(it.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${replies}${pending ? ` · <span class="mt-pending">확인 필요 ${pending}</span>` : ''}${heldText(heldOf(it))}</span>`
       + (docs ? `<span class="mt-item-meta mt-consult-count">${docs.text}</span>` : '')
       + (keys ? `<span class="mt-keys">${keys}</span>` : '')
       + '</button>'
@@ -543,15 +549,16 @@ export function createMailPanel({
       + '</dl>'
       + (web ? `<button type="button" class="small ghost mt-web" data-act="web" data-url="${esc(web)}">Outlook에서 열기${icon('external')}</button>` : '')
       + '</details>';
-    el.status.textContent = `${s.responded}/${s.expected} · ${complete ? '완료' : '진행 중'}${s.excluded ? ` · 제외 ${s.excluded}` : ''}${it.closed ? ' · 닫음' : ''}`;
+    el.status.textContent = `${s.responded}/${s.expected} · ${complete ? '완료' : '진행 중'}${s.excluded ? ` · 제외 ${s.excluded}` : ''}${it.closed && !isFinished(it) ? ' · 닫음' : ''}`;
     el.status.classList.toggle('done', complete);
     el.progress.max = Math.max(1, s.expected);
     el.progress.value = s.responded;
     el.progress.setAttribute('aria-valuetext', `전체 ${s.expected}곳 중 ${s.responded}곳 회신${s.excluded ? `, ${s.excluded}곳 제외` : ''}`);
     el.progress.classList.toggle('done', complete);
-    // 추적 끝내기/다시 추적 — sync.close 가 있을 때만(계약 밖 덧붙임).
-    el.close.classList.toggle('hidden', typeof sync.close !== 'function');
-    el.close.textContent = it.closed ? '다시 추적' : '추적 끝내기';
+    // 완료(파일을 지우고 추적을 끝낸다)/다시 추적. 확인을 기다리는 중이면 그 글을 둔다.
+    if (!armed.has(el.close)) el.close.textContent = it.closed ? '다시 추적' : '완료';
+    el.close.title = it.closed ? '새로고침에서 이 메일의 회신을 다시 찾습니다. 지운 파일은 돌아오지 않습니다' : COMPLETE_TIP;
+    el.allZip.classList.toggle('hidden', isFinished(it));
     paintExpect(it);
     paintSent(it);
     paintReplies(it);
@@ -607,7 +614,7 @@ export function createMailPanel({
     const bodies = st.cache?.itemId === st.itemId ? st.cache.bodies : null;
     if (!bodies) return null;
     const b = bodies.find((x) => x.messageId === messageId);
-    if (!b) return '본문이 저장되지 않았습니다 — 새로고침하면 다시 받아 둡니다.';
+    if (!b) return itemOf(st.itemId)?.cleanedAt ? '완료할 때 지웠습니다 — 본문은 Outlook에서 여세요.' : '본문이 저장되지 않았습니다 — 새로고침하면 다시 받아 둡니다.';
     const content = String(b.content ?? '');
     return /html/i.test(String(b.contentType || '')) ? htmlToText(content) : content;
   }
@@ -632,6 +639,7 @@ export function createMailPanel({
     // stored:false 인데 missing 이 아닌 것은 파일이 아닌 첨부(메일 첨부 등)라 받을 길이 없다.
     const act = path
       ? `<span class="mt-path" title="서버 PC 에 저장된 곳: ${esc(path)}">${esc(path)}</span><button type="button" class="small ghost" data-act="copy-path" data-path="${esc(path)}">경로 복사</button>`
+      : a.gone ? '<span class="mt-att-off" title="완료할 때 지웠습니다 — 원본은 Outlook 메일에 있습니다">지움</span>'
       : a.missing
         ? '<button type="button" class="small ghost" data-act="server" title="큰 첨부는 서버가 확장으로 보내 주지 않습니다 — 서버 PC 의 downloads/mailtrack 에 저장합니다">서버에 저장</button>'
         : a.stored === false
@@ -785,8 +793,8 @@ export function createMailPanel({
 
   function paintMerge(it) {
     const { tpls, tpl, kind } = curTemplate(it);
-    el.merge.classList.toggle('hidden', !tpl);
-    if (!tpl) return;
+    el.merge.classList.toggle('hidden', !tpl || !!it.cleanedAt);
+    if (!tpl || it.cleanedAt) return;
     el.mergeTpl.innerHTML = tpls.map((t) => `<option value="${esc(t.attachmentId)}">${esc(t.name || '(이름 없음)')}${t.stored === false ? ' (저장 안 됨)' : ''}</option>`).join('');
     el.mergeTpl.value = tpl.attachmentId;
     el.mergeHdrRow.classList.toggle('hidden', kind !== 'xlsx');
@@ -832,8 +840,13 @@ export function createMailPanel({
     return c.files;
   }
 
-  async function save(file) {
-    await download({ name: safeName(file.name), bytes: file.bytes, mime: file.mime || 'application/octet-stream' });
+  async function save(file, itemId) {
+    await keepDownload(itemId, { name: safeName(file.name), bytes: file.bytes, mime: file.mime || 'application/octet-stream' });
+  }
+  /** 내려받고 그 기록을 항목에 적는다 — 완료할 때 다운로드 폴더에서도 지울 수 있게. */
+  async function keepDownload(itemId, file) {
+    const id = await download(file);
+    if (Number.isInteger(id) && typeof sync.addDownload === 'function') absorb(await sync.addDownload(itemId, { id, at: now() }));
   }
 
   async function toggleSentBody() {
@@ -874,7 +887,7 @@ export function createMailPanel({
         setMsg('이 첨부는 확장에 저장되지 않았습니다 — 새로고침하거나, 큰 파일이면 서버에 저장을 쓰세요.', 'error');
         return;
       }
-      await save({ name: f.name, bytes: f.bytes, mime: f.contentType });
+      await save({ name: f.name, bytes: f.bytes, mime: f.contentType }, itemId);
       flash(btn.querySelector('.mt-button-label') || btn, '내려받음 ✓');
     } catch (e) {
       fail('첨부 내려받기', e);
@@ -1018,7 +1031,7 @@ export function createMailPanel({
     reportLines([`회신 ${picks.length}개를 합치는 중…`]);
     try {
       const out = await sync.mergeFiles(it.id, { templateAttachmentId: tpl.attachmentId, picks, options });
-      await save({ name: out?.name || `${safeBase(it.subject)}_병합.${kind}`, bytes: out?.bytes, mime: out?.mime });
+      await save({ name: out?.name || `${safeBase(it.subject)}_병합.${kind}`, bytes: out?.bytes, mime: out?.mime }, it.id);
       const r = out?.report || {};
       const skipped = arr(r.skipped);
       const warnings = arr(r.warnings);
@@ -1059,7 +1072,7 @@ export function createMailPanel({
       const entries = zipEntries(it, bodies, files, { mcpUrl: settingsOf().mcpUrl, at: now() });
       const bytes = buildZip(entries, { date: new Date(now()) });
       const name = `${safeBase(it.subject)}_메일_${ymd(now())}.zip`;
-      await save({ name, bytes, mime: MIME_ZIP });
+      await save({ name, bytes, mime: MIME_ZIP }, it.id);
       const text = `${name} — 본문 ${bodies.length}개 · 첨부 ${files.length}개`;
       setMsg(text);
       log('mail', true, `메일 zip 저장: ${text}`, { itemId: it.id });
@@ -1091,6 +1104,61 @@ export function createMailPanel({
       fail('등록 지우기', e);
     } finally {
       btn.disabled = false;
+    }
+  }
+
+  /**
+   * 완료 — 이 메일(묶음이면 위원별 메일 모두)에서 받고 만든 파일을 지우고 추적을 끝낸다(2026-12-16 사용자 지정: "'완료' 하면 다운받고 생성한 모든 파일을 삭제하도록 해줘").
+   * 지우는 것: 금고의 본문·첨부, 합본 PDF, 메일 탭에서 다운로드 폴더에 저장한 파일, 이어진 자문 카드의 파일(같은 카드의 다른 메일이 진행 중이면 남긴다).
+   * 두 번 눌러 확인하고, 검사·합치기·카드 작업 중이면 아무것도 지우지 않는다. 서류 검사로 저절로 완료가 될 때는 부르지 않는다.
+   */
+  async function complete(unit, btn) {
+    unit = unit.filter((it) => !isFinished(it));
+    if (!unit.length) return;
+    const left = unit.reduce((n, it) => { const shown = shownStates(it); return n + (it.expect || []).filter((e) => !['done', 'excluded'].includes(shown.get(e.key))).length; }, 0);
+    if (!confirmTwice(btn, `${left ? `미완료 ${left}곳 · ` : ''}한 번 더 누르면 파일을 지웁니다`)) return;
+    if (st.merging || unit.some((it) => consult.busy(it.id))) {
+      setMsg('서류 확인이나 합치기가 끝난 뒤 완료를 눌러 주세요.', 'error');
+      return;
+    }
+    btn.disabled = true;
+    const sum = { files: 0, bundles: 0, downloads: 0, card: 0 };
+    const notes = [];
+    try {
+      const ids = new Set(unit.map((it) => it.id));
+      const asked = (list) => list.filter((it) => it.consult).map((it) => it.consult.assignments);
+      // 카드가 작업 중이면 던진다 — 다른 것을 지우기 전에 먼저.
+      if (clearConsultFiles && unit.some((it) => it.consult)) {
+        const card = await clearConsultFiles(asked(unit), asked(items().filter((it) => !it.closed && !ids.has(it.id))));
+        sum.card = num(card?.files);
+        if (card?.waiting) notes.push(`같은 자문의 메일 ${card.waiting}통이 진행 중이라 자문 카드의 파일은 남겼습니다`);
+        if (card?.unmatched) notes.push('이어진 자문 카드를 정확히 찾지 못해 카드의 파일은 그대로 두었습니다');
+      }
+      let lost = 0, kept = 0;
+      for (const it of unit) {
+        const got = it.downloads?.length ? await removeDownloads(it.downloads) : { removed: 0, left: [], lost: 0 };
+        sum.downloads += got.removed;
+        lost += got.lost;
+        kept += got.left.length;
+        const r = await sync.complete(it.id, { downloads: got.left });
+        sum.files += num(r?.files);
+        sum.bundles += consult.forget(it.id);
+        if (st.cache?.itemId === it.id) st.cache = null;
+        absorb(null);
+      }
+      if (kept) notes.push(`다운로드 폴더의 파일 ${kept}개는 지우지 못했습니다(열려 있으면 닫고 직접 지워 주세요)`);
+      if (lost) notes.push(`다운로드 기록이 없어 찾지 못한 파일 ${lost}개는 직접 지워 주세요`);
+      const paths = unit.flatMap((it) => [it, ...(it.replies || [])]).flatMap((x) => x.attachments || []).filter((a) => a.serverPath);
+      if (paths.length) notes.push(`서버에 저장한 파일 ${paths.length}개는 남아 있습니다`);
+      const parts = [['받은 첨부', sum.files], ['합본', sum.bundles], ['다운로드 파일', sum.downloads], ['자문 카드 파일', sum.card]].filter(([, n]) => n).map(([k, n]) => `${k} ${n}개`);
+      setMsg([`완료했습니다 — ${parts.length ? `${parts.join(' · ')}를 지웠습니다` : '지울 파일이 없었습니다'}`, ...notes].join('. '));
+      log('mail', true, `메일 완료: ${unit[0].subject || ''} — ${parts.join(' · ') || '지운 파일 없음'}`, { ids: [...ids], ...sum, kept, lost });
+    } catch (e) {
+      absorb(null);
+      fail('완료', e);
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
+      paint();
     }
   }
 
@@ -1409,6 +1477,8 @@ export function createMailPanel({
     el.list.addEventListener('click', (e) => {
       const r = closest(e, '.mt-item-remove[data-id]');
       if (r) return removeItem(itemOf(r.dataset.id), r);
+      const cb = closest(e, '.mt-item-done[data-batch]');
+      if (cb) return complete(items().filter((x) => x.consult?.batch === cb.dataset.batch), cb);
       const rb = closest(e, '.mt-item-remove[data-batch]');
       if (rb) return removeBatch(rb.dataset.batch, rb);
       const k = closest(e, '[data-open]');
@@ -1450,9 +1520,9 @@ export function createMailPanel({
     el.allZip.addEventListener('click', allZip);
     el.close.addEventListener('click', () => {
       const it = itemOf(st.itemId);
-      if (!it || typeof sync.close !== 'function') return;
-      const on = !it.closed;
-      act(el.close, on ? '추적 끝내기' : '다시 추적', () => sync.close(it.id, on), on ? '추적을 끝냈습니다 — 새로고침에서 이 메일의 회신은 찾지 않습니다' : '다시 추적합니다');
+      if (!it) return;
+      if (it.closed) act(el.close, '다시 추적', () => sync.close(it.id, false), '다시 추적합니다');
+      else complete([it], el.close);
     });
     el.remove.addEventListener('click', () => removeItem());
     el.url.addEventListener('change', onUrlChange);
@@ -1597,7 +1667,7 @@ const TEMPLATE = `
       <pre id="mtSentText" class="mt-body hidden"></pre>
     </section>
     <div class="mt-progress-area">
-      <div class="mt-progress-head"><span class="mt-progress-label">회신 현황</span><div class="mt-progress-tools"><p id="mtStatus" class="mt-status"></p><button type="button" id="mtClose" class="small ghost mt-close hidden" title="추적을 끝낸 메일은 새로고침에서 회신을 찾지 않습니다(기록은 남고, 다시 추적으로 되돌립니다)">추적 끝내기</button></div></div>
+      <div class="mt-progress-head"><span class="mt-progress-label">회신 현황</span><div class="mt-progress-tools"><p id="mtStatus" class="mt-status"></p><button type="button" id="mtClose" class="small ghost mt-close">완료</button></div></div>
       <progress id="mtProgress" class="mt-progress" value="0" max="1" aria-label="수신처 회신 진행률"></progress>
     </div>
   </div>
@@ -1961,13 +2031,42 @@ async function defaultCopy(text) {
   }
 }
 
-/** 바이트를 파일로 내려받는다 — 확장의 downloads 권한으로(저장 위치를 묻는다), 없으면 링크를 눌러서(rndpanel.js defaultDownload 와 같은 방식). */
+/**
+ * 적어 둔 내려받기({ id, at })를 다운로드 폴더에서 지운다 — 이 확장이 그때 시작한 것만(기록을 지운 뒤 id 가 다시 쓰였을 수 있다). 이미 없거나 취소한 것은 지운 것으로 세지 않는다.
+ * → { removed, left: 못 지운 기록, lost: 크롬의 다운로드 기록이 없어 찾지 못한 수 }
+ */
+async function defaultRemoveDownloads(list) {
+  const api = globalThis.chrome?.downloads;
+  const out = { removed: 0, left: [], lost: 0 };
+  for (const rec of list) {
+    const find = async () => (await api.search({ id: rec.id }))[0];
+    try {
+      const d = await find();
+      const started = Date.parse(d?.startTime);
+      if (!d || d.byExtensionId !== chrome.runtime.id || started > rec.at + 60_000 || started < rec.at - 3_600_000) { out.lost++; continue; }
+      if (d.state === 'in_progress') { out.left.push(rec); continue; }
+      if (d.state === 'complete') {
+        try {
+          await api.removeFile(rec.id);
+          out.removed++;
+        } catch {
+          if ((await find())?.exists) { out.left.push(rec); continue; }
+        }
+      }
+      await api.erase({ id: rec.id });
+    } catch {
+      out.left.push(rec);
+    }
+  }
+  return out;
+}
+
+/** 바이트를 파일로 내려받는다 — 확장의 downloads 권한으로(저장 위치를 묻는다), 없으면 링크를 눌러서(rndpanel.js defaultDownload 와 같은 방식). → 내려받기 id(없으면 undefined) */
 async function defaultDownload({ name, bytes, mime = 'application/octet-stream' }) {
   const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
   try {
     if (globalThis.chrome?.downloads?.download) {
-      await chrome.downloads.download({ url, filename: name, saveAs: true });
-      return;
+      return await chrome.downloads.download({ url, filename: name, saveAs: true });
     }
     const a = document.createElement('a');
     a.href = url;

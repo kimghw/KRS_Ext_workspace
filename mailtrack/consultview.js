@@ -6,6 +6,8 @@ import { buildBundles } from './consultbundle.js';
 const labels = { received: '수신', review: '확인 필요', unreadable: '판독 불가', missing: '미수신', ready: '검사 전', waiting: '회신 대기' };
 const who = (id, p) => id + '\u0001' + p.address;
 const keyOf = (id, p) => who(id, p) + '\u0001' + p.stamp;
+/** 읽을 첨부가 있는 위원인가 — 완료할 때 지운 첨부(gone)는 읽을 수 없다. */
+const readable = p => p.attachments.some(a => !a.gone);
 
 /**
  * bundle 은 자문 서류 합본(consultbundle.js)에 꽂을 것 — { buildPdf, toPdf(워드 → PDF), expert(주소 → { name, org }) }. download 는 패널의 내려받기({ name, bytes, mime }),
@@ -24,7 +26,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   const pdfUrl = bytes => URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
 
   function paintStatus(item, people = consultPeople(item)) {
-    const canCheck = people.some(p => p.attachments.length);
+    const canCheck = people.some(readable);
     hint.classList.toggle('hidden', !canCheck);
     go.disabled = !!active || !canCheck;
     go.textContent = active === item.id ? '확인 중…' : 'Claude로 서류 확인';
@@ -34,7 +36,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     const changedCount = people.filter(p => p.stale).length;
     const showNotice = notice && canCheck && (active === item.id || notice.failed || !changedCount);
     message.textContent = showNotice ? notice.text : changedCount ? '회신이 변경된 위원 ' + changedCount + '명의 서류를 다시 확인하세요.'
-      : canCheck ? '' : people.length ? '새로고침으로 회신 첨부를 받은 뒤 확인할 수 있습니다.' : '확인할 수신자가 없습니다.';
+      : canCheck ? '' : item.cleanedAt ? '완료할 때 받은 파일을 지웠습니다. 서류 확인 기록만 남아 있습니다.' : people.length ? '새로고침으로 회신 첨부를 받은 뒤 확인할 수 있습니다.' : '확인할 수신자가 없습니다.';
     message.classList.toggle('error', !!(showNotice && notice.failed));
   }
 
@@ -52,14 +54,14 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
       const rows = p.rows.map(row => `<li><span>${esc(row.label)}${sub(row) ? `<small>${esc(sub(row))}</small>` : ''}</span>`
         + `<span class="mt-chip ${row.state}">${labels[row.state]}</span></li>`).join('');
       const warnings = (p.result?.warnings || []).map(w => `<li>${esc(w)}</li>`).join('');
-      const button = people.length > 1 && p.attachments.length
+      const button = people.length > 1 && readable(p)
         ? `<button class="small ghost" type="button" data-check="${i}"${active ? ' disabled' : ''}>이 위원만 확인</button>` : '';
       const caption = running.has(who(item.id, p)) ? '검사 중…' : p.result ? fmtTime(p.result.checkedAt) + ' 확인'
         : p.unavailable ? '첨부 목록 확인 필요' : failed.has(keyOf(item.id, p)) ? '검사 실패' : button ? labels.ready : '';
       // 합본 보기 — 자문의견서·개인 서류를 각각 PDF 한 파일로 합쳐 바로 연다(2026-12-16 사용자 지정: "총 2개 파일로 양식읜 전문가자문의견서_김거똥_한양대, 그리고 전문가개인정보_김거화_한양대"
       // · "최종은 PDF로 출력해서 주도록 해줘," · "여기서 바로 보기 했으면 좋겠음"). 접힌 칸 안에 두지 않고 요약 줄에 둔다(누르면 펼치지 않는다 — 아래 click).
       const merging = bundling.has(who(item.id, p));
-      const merge = bundle && typeof download === 'function' && p.attachments.length
+      const merge = bundle && typeof download === 'function' && readable(p)
         ? `<button type="button" class="small ghost mt-bundle" data-bundle="${i}"${merging ? ' disabled' : ''} title="자문의견서와 개인 서류(이력서·동의서·신분증·통장)를 각각 PDF 한 파일로 합쳐 새 탭에 엽니다">`
           + `${icon('file')}<span>${merging ? '합치는 중…' : '합본 보기'}</span></button>` : '';
       // 만든 합본 — 접힌 칸 밖, 위원 줄에 파일마다 보기·받기.
@@ -86,7 +88,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   async function run(id, pick = null, auto = false) {
     const item = items().find(it => it.id === id);
     if (!item?.consult || active) return;
-    const people = consultPeople(item).filter(p => p.attachments.length && (!pick || pick.includes(p.address)));
+    const people = consultPeople(item).filter(p => readable(p) && (!pick || pick.includes(p.address)));
     if (!people.length) return;
     active = id;
     for (const p of people) running.add(who(id, p));
@@ -156,7 +158,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
       if (active) return;
       for (const it of items()) {
         if (!it?.consult || it.closed) continue;
-        const due = consultPeople(it).filter(p => p.attachments.length && !p.result && !tried.has(keyOf(it.id, p)));
+        const due = consultPeople(it).filter(p => readable(p) && !p.result && !tried.has(keyOf(it.id, p)));
         if (due.length) {
           run(it.id, due.map(p => p.address), true);
           return;
@@ -172,9 +174,9 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   async function makeBundle(id, address) {
     const item = items().find(it => it.id === id);
     const person = item?.consult && consultPeople(item).find(p => p.address === address);
-    if (!person?.attachments.length || bundling.has(who(id, person))) return;
+    if (!person || !readable(person) || bundling.has(who(id, person))) return;
     const key = who(id, person);
-    const open = files => { for (const f of files) openFile(f); };
+    const open = files => { for (const f of files) openFile(f, id); };
     // 같은 회신으로 이미 만든 합본은 다시 만들지 않고 연다.
     const kept = made.get(key);
     if (kept?.stamp === person.stamp && kept.files.length) {
@@ -218,10 +220,26 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   }
 
   /** 합본 하나를 새 탭(브라우저의 PDF 보기)에 연다. 탭을 열 수 없으면 내려받는다. */
-  function openFile(f) {
-    if (typeof openTab === 'function') {
-      Promise.resolve(openTab(f.url)).catch(() => download({ name: f.name, bytes: f.bytes, mime: 'application/pdf' }));
-    } else download({ name: f.name, bytes: f.bytes, mime: 'application/pdf' });
+  function openFile(f, id) {
+    const save = () => download({ name: f.name, bytes: f.bytes, mime: 'application/pdf' }, id);
+    if (typeof openTab === 'function') Promise.resolve(openTab(f.url)).catch(save);
+    else save();
+  }
+
+  /** 이 메일의 서류를 검사하거나 합본을 만드는 중인가 — 그동안은 완료(파일 지우기)를 받지 않는다. */
+  const busy = id => active === id || [...bundling].some(k => k.startsWith(id + '\u0001'));
+
+  /** 이 메일에서 만든 합본을 버린다(완료). 버린 파일 수를 돌려준다. */
+  function forget(id) {
+    let n = 0;
+    for (const [k, v] of [...made]) {
+      if (!k.startsWith(id + '\u0001')) continue;
+      for (const f of v.files) URL.revokeObjectURL(f.url);
+      n += v.files.length;
+      made.delete(k);
+    }
+    notices.delete(id);
+    return n;
   }
 
   go.addEventListener('click', () => {
@@ -235,8 +253,8 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
       const [i, j] = (pick.dataset.view || pick.dataset.save).split(':').map(Number);
       const person = it && consultPeople(it)[i];
       const f = person && made.get(who(it.id, person))?.files[j];
-      if (f && pick.dataset.view != null) openFile(f);
-      else if (f) download({ name: f.name, bytes: f.bytes, mime: 'application/pdf' });
+      if (f && pick.dataset.view != null) openFile(f, it.id);
+      else if (f) download({ name: f.name, bytes: f.bytes, mime: 'application/pdf' }, it.id);
       return;
     }
     const m = event.target.closest('[data-bundle]');
@@ -252,5 +270,5 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     const person = it && consultPeople(it)[Number(b.dataset.check)];
     if (person) run(it.id, [person.address]);
   });
-  return { paint, states, auto: schedule };
+  return { paint, states, auto: schedule, busy, forget };
 }

@@ -456,6 +456,32 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     /** (계약 밖 덧붙임) 추적 끝내기/다시 열기 — 닫은 항목은 갱신 조회와 잇기에서 빠진다. → 고친 항목 | null */
     close: (itemId, on = true) => updateItem(itemId, (it) => ({ ...it, closed: !!on })),
 
+    /** 다운로드 폴더에 저장한 것을 적어 둔다 — 완료할 때 지운다. → 고친 항목 | null */
+    addDownload: (itemId, rec) => updateItem(itemId, (it) => ({ ...it, downloads: [...(it.downloads || []), rec] })),
+
+    /**
+     * 완료 — 금고의 본문·첨부를 지우고 추적을 끝낸다(2026-12-16 사용자 지정: "'완료' 하면 다운받고 생성한 모든 파일을 삭제"). 회신·서류 확인 기록은 남고 첨부는 gone 이 된다.
+     * downloads 는 다운로드 폴더에서 지우지 못해 남은 기록. 먼저 닫아 갱신이 새로 받지 않게 하고, 금고를 못 지우면 되돌리고 던진다. → { item, bodies, files }
+     */
+    async complete(itemId, { downloads = [] } = {}) {
+      await running;
+      const was = last.items.find((it) => it.id === itemId)?.closed === true;
+      if (!await updateItem(itemId, (it) => ({ ...it, closed: true }))) throw fail('notfound', '등록한 메일을 찾지 못했습니다');
+      let n;
+      try {
+        n = await vault.removeItem(itemId);
+      } catch (e) {
+        await updateItem(itemId, (it) => ({ ...it, closed: was }));
+        throw e;
+      }
+      const gone = (atts) => atts.map((a) => ({ ...a, gone: true }));
+      const item = await updateItem(itemId, (it) => ({
+        ...it, closed: true, cleanedAt: isoTime(now()), downloads, attachments: gone(it.attachments), templates: it.templates.map((t) => ({ ...t, stored: false })),
+        replies: it.replies.map((r) => ({ ...r, bodyStored: false, attachments: gone(r.attachments) })),
+      }));
+      return { item, bodies: Number(n?.bodies) || 0, files: Number(n?.files) || 0 };
+    },
+
     /** 금고의 본문들(보낸 메일 + 회신, 받은 차례). */
     bodies: (itemId) => vault.bodies(itemId),
     /** 금고의 첨부들(바이트 포함). */

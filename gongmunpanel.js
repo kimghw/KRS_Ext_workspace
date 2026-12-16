@@ -57,7 +57,7 @@ import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
 import { createConsultCards, newCard, savedConsults } from './gmconsultcards.js';
 import { mailFilesOf } from './src/consult.js';
 import { consultAttachments, packConsultAttachments, toBase64 } from './src/consultattach.js';
-import { mailOf } from './src/gmmail.js';
+import { mailOf, sameAssignments } from './src/gmmail.js';
 import { memoSuggest } from './src/memo.js';
 import { idbBackend } from './src/evidence.js';
 import { fetchAcct, fiscalYearOf } from './src/eacct.js';
@@ -1329,6 +1329,52 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         (el.root.querySelector('.gm-card-pick[aria-pressed="true"]') || $('gmCardNew')).focus();
       }
     }
+  }
+
+  /**
+   * 메일 탭의 완료 — 그 메일들이 나온 자문 카드의 파일(보고서·의견서 양식·경량 PDF)을 지운다(2026-12-16 사용자 지정: "'완료' 하면 다운받고 생성한 모든 파일을 삭제").
+   * done·open 은 완료하는 메일과 아직 진행 중인 메일들의 배정. 카드가 하나로 정해지고 그 카드의 다른 메일이 남지 않았을 때만 지운다. 적은 내용과 파일 목록은 남아
+   * 자문 파일 탭에 "파일이 남아 있지 않습니다" 로 선다. → { files: 지운 수, waiting: 진행 중인 메일 수, unmatched: 카드를 못 찾은 메일 수 }
+   */
+  async function clearConsultFiles(done, open = []) {
+    const kept = st.loaded ? null : (await chrome.storage.local.get(DRAFT_KEY))?.[DRAFT_KEY] || {};
+    const works = kept ? savedConsults(kept) : consultWorks();
+    const of = (w) => (a) => sameAssignments(a, w.draft.cases, w.consult);
+    const out = { files: 0, waiting: 0, unmatched: 0 };
+    const targets = new Set();
+    for (const a of done) {
+      const hit = works.filter((w) => of(w)(a));
+      if (hit.length === 1) targets.add(hit[0]);
+      else out.unmatched++;
+    }
+    const ready = [];
+    for (const w of targets) {
+      const waiting = open.filter(of(w)).length;
+      if (waiting) out.waiting += waiting;
+      else ready.push(w);
+    }
+    if (!kept && ready.includes(st.work.consult) && consultBusy()) throw new Error('자문 카드에서 진행 중인 작업이 끝난 뒤 다시 눌러 주세요.');
+    for (const w of ready) {
+      const id = w.card.id;
+      await fileWrites.get(id);
+      const count = (w.files || (await filesBackend.get(id))?.files || []).length;
+      if (kept) {
+        for (const x of [kept.consult, ...(kept.consultOthers || [])]) if (x && (x.card?.id ?? 'consult') === id) x.hasFiles = false;
+        await chrome.storage.local.set({ [DRAFT_KEY]: { ...kept, by: 'mail' } });
+      } else {
+        Object.assign(w, { files: [], cut: null, hasFiles: false });
+        delete st.filed[id];
+        saveWork();
+        if (await flushWork() === false) throw new Error('자문 카드를 저장하지 못했습니다.');
+      }
+      await filesBackend.delete(id);
+      out.files += count;
+      if (!kept && st.kind === 'consult' && w === cur()) {
+        paintDraft();
+        paintIntake();
+      }
+    }
+    return out;
   }
 
   function resetWork() {
@@ -3646,5 +3692,5 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintIntake();
   }
 
-  return { wire, show, hide, reload, paintReady, state: st, compareTab: st.compareTab };
+  return { wire, show, hide, reload, paintReady, clearConsultFiles, state: st, compareTab: st.compareTab };
 }

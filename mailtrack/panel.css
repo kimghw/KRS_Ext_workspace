@@ -100,6 +100,11 @@
 .mail .mt-row { position: relative; }
 .mail .mt-row .mt-item-meta, .mail .mt-row .mt-keys { padding-right: 60px; }
 .mail button.mt-item-remove { position: absolute; right: 10px; bottom: 11px; min-height: 24px; padding: 2px 8px; border: 1px solid transparent; border-radius: 7px; background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 500; line-height: 18px; }
+.mail .mt-item-tools { position: absolute; right: 10px; bottom: 11px; display: flex; gap: 2px; }
+.mail .mt-item-tools button.mt-item-remove, .mail .mt-item-tools button.mt-item-done { position: static; min-height: 24px; padding: 2px 8px; border: 1px solid transparent; border-radius: 7px; background: var(--surface); font-size: 12px; font-weight: 500; line-height: 18px; }
+.mail .mt-item-tools button.mt-item-done { color: var(--pick); }
+.mail .mt-row:has(.mt-item-done) .mt-item-meta, .mail .mt-row:has(.mt-item-done) .mt-keys { padding-right: 104px; }
+.mail .mt-item-tools button.armed, .mail button.mt-close.armed { border-color: transparent; background: var(--danger); color: #fff; font-weight: 600; }
 .mail button.mt-item-remove:hover { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); color: var(--danger); }
 .mail button.mt-item-remove.armed { border-color: transparent; background: var(--danger); color: #fff; font-weight: 600; }
 .mail .mt-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 0; padding: 28px 20px; color: var(--muted); font-size: 13px; line-height: 1.7; text-align: center; }
