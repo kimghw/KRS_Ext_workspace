@@ -749,6 +749,30 @@ export function consultSubject(rows) {
   return [...titles].join('\n');
 }
 
+export function taggedConsultCases(cases) {
+  // 건 목록이 없는 예전 초안은 파일명에 남은 번호를 우선하고 같은 문서는 처음 등장한 번호를 공유한다.
+  const rows = casesOf(cases);
+  const tags = new Map(), used = new Set();
+  for (const row of rows) {
+    const prefix = /^\[\s*자문\s*(\d+)\s*(?:-\s*(\d+)\s*)?\]/.exec(row.report);
+    row.report = consultReportTitle(row.report) || row.topic;
+    if (!prefix) continue;
+    used.add(Number(prefix[1]));
+    row.tag = '자문' + prefix[1] + (prefix[2] ? '-' + prefix[2] : '');
+    tags.set(row.report, row.tag);
+  }
+  let next = 1;
+  for (const row of rows) {
+    if (!row.report) continue;
+    if (!tags.has(row.report)) {
+      while (used.has(next)) next++;
+      tags.set(row.report, '자문' + next++);
+    }
+    row.tag ||= tags.get(row.report);
+  }
+  return rows;
+}
+
 /** 한 건의 자문료 — 그 줄에 적은 금액, 없으면 건당 자문료. 둘 다 없으면 null. */
 export const caseFee = (row, unit) => moneyOf(row?.fee) ?? moneyOf(unit);
 
@@ -1485,12 +1509,42 @@ const span = (from, to) => {
 /** 여러 줄 칸(한 줄에 하나 — 자문 주제 여러 건, 2026-12-14)의 줄들 — 빈 줄은 뺀다. */
 const linesOf = (v) => String(v ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
+export function firstTopicSummary(value) {
+  const lines = linesOf(value);
+  return lines.length > 1 ? lines[0] + ' 외 ' + (lines.length - 1) + '건' : (lines[0] || '');
+}
+
+// 메일 주제는 검토요청 문건 표와 같은 자문 건 번호를 쓴다. 여러 문서를 묶은 건도 주제는 한 줄이다.
+function consultTopics(subject, works, cases) {
+  const lines = linesOf(subject);
+  if (!lines.length) return '';
+  const topics = works?.length
+    ? works.map(({ topic, report }, i) => ({ title: String(topic || '').trim() || consultReportTitle(report), number: i + 1 }))
+    : taggedConsultCases(cases).filter(r => r.tag).map(r => ({ title: r.topic || r.report, number: Number(r.tag.match(/\d+/)[0]) }));
+  const tag = /^\[\s*자문\s*(\d+)\s*(?:-\s*\d+\s*)?\]/;
+  const numbers = lines.map((line, i) => Number(tag.exec(line)?.[1])
+    || (topics[i]?.title === line ? topics[i] : topics.find(t => t.title === line))?.number);
+  // 여러 건을 아우르는 제목을 직접 한 줄로 썼으면 특정 건에만 붙이지 않는다.
+  if (lines.length === 1 && !numbers[0] && new Set(topics.map(t => t.number)).size > 1) return `   ${lines[0]}`;
+  // 일부 제목을 직접 바꿔도 명시된 번호나 건과 일치하는 번호를 중복 배정하지 않는다.
+  const used = new Set(numbers);
+  let next = 1;
+  return lines.map((line, i) => {
+    if (tag.test(line)) return `   ${line}`;
+    while (used.has(next)) next++;
+    return `   [자문${numbers[i] || next++}] ${line}`;
+  }).join('\n');
+}
+
 // 서면으로 바꾼 뒤에도 장소 칸에 예전 회의실이 남을 수 있다. 반대로 대면·온라인으로 바꾸면 이전의 '서면'은 장소로 쓰지 않는다.
 function consultPlace(method, place) {
   const where = String(place ?? '').trim();
   const mode = String(method ?? '').trim();
-  if (mode === WRITTEN || where === WRITTEN) return mode || where;
-  return where || mode;
+  if (mode === WRITTEN) return WRITTEN;
+  const label = mode === '대면' ? '면담' : mode;
+  if (!label) return where === '대면' ? '면담' : where;
+  if (!where || [WRITTEN, '대면', '면담', '온라인'].includes(where)) return label;
+  return where.startsWith(label) ? where : label + ' (' + where + ')';
 }
 
 /** 틀 자리의 꼴 — 레시피 body_spec.yaml 의 show. period·qty 는 두 칸([시작, 끝]·[수량, 단위])을 받는다. join·first·numbered 는 여러 줄 칸을 한 줄에 ` · ` 로 · '첫 줄 외 n건' · 줄마다 번호(혼자 한 줄을 차지하는 자리). */
@@ -1510,7 +1564,8 @@ const SHOW = {
   consultType: (method, place) => consultPlace(method, place) === WRITTEN ? '서면 자문' : '자문',
   consultPlace,
   consultRoster,
-  first: (v) => { const l = linesOf(v); return l.length > 1 ? `${l[0]} 외 ${l.length - 1}건` : (l[0] || ''); },
+  consultTopics,
+  first: firstTopicSummary,
   // 자리가 한 줄을 혼자 차지할 때 쓴다(fillTemplate 이 그 값의 앞 빈칸을 지킨다) — 한 건이면 번호 없이, 여러 건이면 1) 2) … 줄마다. 들여쓰기는 세 칸.
   numbered: (v) => { const l = linesOf(v); return l.length > 1 ? l.map((x, i) => `   ${i + 1}) ${x}`).join('\n') : (l[0] ? `   ${l[0]}` : ''); },
   // 건당 금액 × 건수 — [건당 금액, 목록]. 목록의 줄마다 금액(fee)이 비었거나 건당 금액과 같을 때만 '(건당 500,000원 × 8건)', 아니면 빈 글(건마다 다르면 합계만 —
@@ -1531,6 +1586,7 @@ const slotValue = (slot, row, me, parent = null) => {
   const from = [].concat(slot.from);
   const args = from.map((k) => row?.[k]);
   if (slot.show === 'consultRoster') args.push(row.people);
+  if (slot.show === 'consultTopics') args.push(row.works, row.cases);
   const out = SHOW[slot.show || 'text'](...args);
   if (String(out).trim() || !slot.or) return out;
   if (slot.or === 'me') return me;
@@ -1547,7 +1603,7 @@ const listsFor = (kind, draft = {}, me = '') => Object.fromEntries(Object.entrie
  * 틀에 넣을 값. 공통 자리(부서·과제·계정·첨부 — 레시피 registries/vars.yaml)는 여기서 채우고, 갈래의 자리는 레시피 body_spec.yaml 의 vars
  * (어느 칸을 어떤 꼴로)대로 채운다.
  */
-export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult } = {}) {
+export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult, works } = {}) {
   const p = normalizePreset(preset);
   const name = project?.name || '';
   const vars = {
@@ -1562,7 +1618,7 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
   let d = kind === 'edu' ? { ...draft, mode: eduModeOf(draft) } : draft;
   if (kind === 'consult') {
     const doc = consultDocument(draft, consult?.experts);
-    d = { ...doc.draft, people: doc.people };
+    d = { ...doc.draft, people: doc.people, works: works ?? consult?.works };
   }
   for (const [name, slot] of Object.entries((RECIPE.purposes[kind] || RECIPE.purposes.purchase).vars)) vars[name] = slotValue(slot, d, me);
   if (kind === 'consult' && !d.cases.length) vars.자문건수 = '0';

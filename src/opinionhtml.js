@@ -33,8 +33,8 @@ const json = data => JSON.stringify(data).replace(/</g, '\\u003c');
 /** 작성자용 독립 파일. 인터넷 연결과 확장 설치가 없어도 채점·서명·저장을 할 수 있다. */
 export async function opinionHtml(forms, base) {
   const { html, assets } = await loadReview();
-  const input = forms.map(({ title, scope, areas, imo }) => ({
-    title, scope, imo: imo === true,
+  const input = forms.map(({ title, scope, areas, imo, customized }) => ({
+    title, scope, imo: imo === true, ...(customized === true ? { customized: true } : {}),
     areas: areas.map(([name, questions]) => [name, questions.map(([where, question]) => [where, question])]),
   }));
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));

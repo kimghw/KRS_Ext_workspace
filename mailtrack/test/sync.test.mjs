@@ -443,9 +443,9 @@ await ta('refresh — 메일 보안(block@krs.co.kr)의 인증 요청 알림: �
   const it = ctx.book.state.items[0];
   const n1 = it.replies.find((x) => x.id === 'n1');
   assert.deepEqual([n1.via, n1.from, n1.subject, n1.key, n1.kind, n1.counted, n1.review, n1.bodyStored, n1.attachments, n1.receivedAt],
-    ['block', { name: '박', address: 'park@bar.org' }, 'RE: 2026 실적 자료 요청', 'bar.org', 'reply', true, 'pending', true, [], '2026-10-12T01:00:00Z']);
+    ['block', { name: '박', address: 'park@bar.org' }, 'RE: 2026 실적 자료 요청', 'bar.org', 'reply', false, 'pending', true, [], '2026-10-12T01:00:00Z'], '알림은 잇되 세지 않는다(2026-12-16)');
   assert.equal('via' in it.replies.find((x) => x.id === 'r1'), false);
-  assert.deepEqual(it.expect.map((e) => [e.key, e.state, e.by]), [['foo.com', 'done', 'kim@foo.com'], ['addr:lee@krs.co.kr', 'open', ''], ['bar.org', 'done', 'park@bar.org']]);
+  assert.deepEqual(it.expect.map((e) => [e.key, e.state, e.by]), [['foo.com', 'done', 'kim@foo.com'], ['addr:lee@krs.co.kr', 'open', ''], ['bar.org', 'open', '']], '알림만 온 곳은 기다림');
   assert.equal((await ctx.vault.getBody('s1', 'n1')).content, html, '본문은 알림 그대로(패널은 글자로만 보인다)');
 
   ctx.outlook.reset();
@@ -457,6 +457,28 @@ await ta('refresh — 메일 보안(block@krs.co.kr)의 인증 요청 알림: �
   failing.outlook.data.fail = { attachmentMeta: toolError('timeout', '응답 없음') };
   const rf = await failing.sync.refresh();
   assert.deepEqual([rf.ok, rf.kind, failing.book.state.items[0].replies], [false, 'timeout', []], '알림 본문이 안 오면 이번 갱신을 접는다(다음 갱신이 다시)');
+});
+await ta('refresh — 자문 메일은 제목이 닿지 않는 메일 보안 알림도 본문을 받아 위원이 보낸 것만 잇고, 이 찾기 전에 훑은 자문은 보낸 때부터 한 번 더 훑는다(2026-12-16)', async () => {
+  const BLOCK = 'block@krs.co.kr';
+  const html = (subject, from) => `<table><tr><td>Subject</td><td>${subject}</td></tr><tr><td>From</td><td>${from}</td></tr><tr><td>To</td><td>${ME}</td></tr></table>`;
+  const note = (id, subject) => inboxMail(id, A(BLOCK), { subject: subject + ' [인증 요청] 본 메일은 인증 요청 메일 입니다.', conversationId: 'conv-' + id, receivedAt: '2026-10-12T01:00:00Z' });
+  const inbox = [note('n1', '의견서 송부'), note('n2', 'Product Release Notes')];
+  const meta = (m, from) => ({ ...m, body: { contentType: 'html', content: html('x', from) }, attachments: [] });
+  const ctx = await registered({ outlook: { inbox, metas: { n1: meta(inbox[0], 'park@bar.org'), n2: meta(inbox[1], 'news@shop.example') } } });
+  const s = ctx.book.state;
+  // 이 찾기가 생기기 전의 장부 — 자문으로 등록해 이미 훑은 것(synced, heldScan 없음).
+  await ctx.book.save(normalizeBook({ ...s, syncedUntil: '2026-10-12T05:00:00Z', items: [{ ...s.items[0], synced: true, consult: { requestedAt: 1, assignments: [] },
+    expect: [{ key: 'addr:park@bar.org', label: 'park@bar.org', kind: 'address', addresses: ['park@bar.org'], state: 'open' }] }] }));
+  const r = await ctx.sync.refresh();
+  assert.deepEqual([r.ok, r.linked, r.unmatched], [true, 1, 1]);
+  const since = () => ctx.outlook.calls.filter((c) => c[0] === 'fetchInbox').at(-1)[1].since;
+  assert.ok(Date.parse(since()) <= Date.parse(SENT_AT), '보낸 때부터');
+  assert.deepEqual(ctx.outlook.calls.find((c) => c[0] === 'attachmentMeta')[1], ['n1', 'n2']);
+  const it = ctx.book.state.items[0];
+  assert.deepEqual(it.replies.map((x) => [x.id, x.key, x.via, x.counted]), [['n1', 'addr:park@bar.org', 'block', false]]);
+  assert.deepEqual([it.expect[0].state, it.synced, it.heldScan], ['open', true, true]);
+  await ctx.sync.refresh();
+  assert.ok(Date.parse(since()) > Date.parse(SENT_AT), '다음부터는 마지막 갱신 뒤만');
 });
 await ta('probe → 받은 메일 도구(test_handler)가 없다고 하면 갱신은 대체 도구(mail_fetch_filter)로, 설정에서 서버를 바꾸면 다시 본다', async () => {
   const ctx = await registered({ outlook: { inbox: INBOX, metas: R_METAS, files: R_FILES, probe: { ...PROBE_OK, ok: true, tools: ['mail_fetch_filter'], has: { ...PROBE_OK.has, inbox: false, inboxFallback: true } } } });

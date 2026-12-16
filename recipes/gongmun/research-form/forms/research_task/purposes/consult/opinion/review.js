@@ -5,17 +5,70 @@ export function startReview(opinionWord, input, base, assets) {
   const {pdfFont}=assets;
   const $=id=>document.getElementById(id);
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const forms=input.map(({title,scope,areas,imo},i)=>({
-    title,scope,areas,imo,
+  const two=n=>String(n).padStart(2,'0'), letters='가나다라마바사아자차카타파하';
+  const rangeLabel=(first,last)=>first===last?two(first):two(first)+'~'+two(last);
+  // 화면·인쇄·PDF의 문항 번호와 페이지 경계를 맞춘다. 단위는 PDF의 pt.
+  const rowHeight=35,headerHeight=22,noteHeight=60,gridGap=15,summaryRow=18.8;
+  function layout(title,scope,areas,imo){
+    let total=0;
+    const ranges=areas.map(([,questions])=>{
+      const start=total;
+      total+=questions.length;
+      return {start,end:total,max:questions.length*4,label:rangeLabel(start+1,total)};
+    });
+    const pages=[];
+    function newPage(){
+      const top=pages.length?130:162+(imo?23:0);
+      const page={blocks:[],top,summary:false};
+      pages.push(page);
+      return page;
+    }
+    let page=newPage(),y=page.top;
+    const bottom=770,gridHeader=2*headerHeight;
+    for(const [k,[,questions]] of areas.entries()){
+      const count=questions.length;
+      let from=0;
+      while(from<count){
+        const height=gridHeader+(count-from)*rowHeight+noteHeight;
+        // 일반 영역은 함께 배치하고, 한 쪽을 넘는 영역만 나눈다. 의견란은 끝에 한 번 둔다.
+        if(page.blocks.length&&(page.blocks.length>=3||y+gridGap+height>bottom)){
+          page=newPage();y=page.top;
+        }
+        if(page.blocks.length)y+=gridGap;
+        const to=y+height<=bottom?count:Math.min(count-1,from+13);
+        page.blocks.push({k,from,to});
+        y+=gridHeader+(to-from)*rowHeight+(to===count?noteHeight:0);
+        from=to;
+      }
+    }
+    // 표 위 여백·제목, 머리·합계·영역 행, 종합 의견 제목, 제출 판단, 의견란과 서명.
+    const summaryHeight=17+18+20+23+areas.length*summaryRow+32+(imo?23:0)+72+51;
+    if(y+summaryHeight>bottom)page=newPage();
+    page.summary=true;
+    for(const [i,p] of pages.entries()){
+      if(!i){
+        p.head=title;p.right='검토 범위　'+scope;
+        p.method=p.summary?'문항별 점수(0~4점)와 영역별 의견을 작성하고 '+(imo?'제출 판단을 하나 선택한':'총점을 확인한')+' 뒤 서명해 주십시오.':
+          '문항마다 0~4점 중 한 칸을 선택하고 영역별로 개인 평가 의견을 적어 주십시오.';
+      }else if(p.summary){
+        p.head=imo?'종합 평가와 제출 의견':'종합 평가와 수정 제안';
+        p.right='총 '+total+'문항　100점 만점';
+        p.method=imo?'총점과 별도로 제출 의견을 한 가지 선택하고 판단 근거를 적은 뒤 서명해 주십시오.':
+          '총점을 확인하고 먼저 고칠 부분과 그 이유를 적은 뒤 서명해 주십시오.';
+      }else{
+        const first=p.blocks[0],last=p.blocks.at(-1);
+        p.head='평가 문항 '+rangeLabel(ranges[first.k].start+first.from+1,ranges[last.k].start+last.to);
+        p.right=scope;
+        p.method='검토 위치에서 근거를 확인하고 구체적인 수정안을 제안해 주십시오.';
+      }
+    }
+    const firstStatus=pages.length>1&&(ranges.length!==5||ranges.some(r=>r.max!==20));
+    return {ranges,total,pages,firstStatus};
+  }
+  const forms=input.map(({title,scope,areas,imo,customized},i)=>({
+    title,scope,areas,imo,customized,...layout(title,scope,areas,imo),
     filename:'[자문'+(i+1)+'] 자문의견서 - '+Array.from(title.replace(/[\\/:*?"<>|\x00-\x1F\u202a-\u202e\u2066-\u2069]/g,'_')).slice(0,72).join('').replace(/[ .]+$/,''),
     mast:imo?'IMO 정보문서 검토':'전문가 서면 자문',
-    heads:[title,'평가 문항 11~20',imo?'종합 평가와 제출 의견':'종합 평가와 수정 제안'],
-    methods:[
-      '문항마다 0~4점 중 한 칸을 선택하고 5문항마다 개인 평가 의견을 적어 주십시오.',
-      '검토 위치에서 근거를 확인하고 구체적인 수정안을 제안해 주십시오.',
-      imo?'총점과 별도로 제출 의견을 한 가지 선택하고 판단 근거를 적은 뒤 서명해 주십시오.':
-        '총점을 확인하고 먼저 고칠 부분과 그 이유를 적은 뒤 서명해 주십시오.',
-    ],
     ...(imo?{
       focus:'제출 대상과 목적, 이번 회기에 정보를 공유할 이유가 분명합니까?',
       closing:'IMO 정보문서 제출 의견',
@@ -24,11 +77,11 @@ export function startReview(opinionWord, input, base, assets) {
     }:{}),
   }));
   const numbers=forms.map((_,i)=>i+1);
-  document.querySelector('.tabs').innerHTML=forms.map(({title},i)=>{
+  document.querySelector('.tabs').innerHTML=forms.map(({title,total},i)=>{
     const n=i+1;
     return '<button type="button" id="tab'+n+'" role="tab" aria-controls="pages" title="'+esc(title)+'">'+
       '<span class="tabtitle"><span class="tabcode">[자문'+n+']</span><span class="tabname">'+esc(title)+'</span></span>'+
-      '<span class="tabmeta"><span id="stat'+n+'">0/25 · —점</span><span class="changed" id="changed'+n+'" hidden>저장 필요</span></span></button>';
+      '<span class="tabmeta"><span id="stat'+n+'">0/'+total+' · —점</span><span class="changed" id="changed'+n+'" hidden>저장 필요</span></span></button>';
   }).join('');
   document.querySelector('.reportGrid').innerHTML=forms.map(({title},i)=>{
     const n=i+1;
@@ -133,7 +186,7 @@ export function startReview(opinionWord, input, base, assets) {
     const textCell = (cell, skip = 0) => all(cell, "p").slice(skip).map(textOf).join("\n").trim();
     const body = children(doc, "body")[0];
     const tables = children(body, "tbl").map(t => children(t, "tr").map(r => children(r, "tc")));
-    if (tables.length < 9 || tables[0][0]?.length !== 6 || tables[8][0]?.length !== 4) bad();
+    if (tables[0]?.[0]?.length !== 6) bad();
     // 검토 위치는 평가 표의 열(예전 양식) 또는 문항에 단 메모(word/comments.xml)로 온다.
     const narrow = row => row?.length === 7 || row?.length === 3;
     const memos = new Map();
@@ -147,11 +200,13 @@ export function startReview(opinionWord, input, base, assets) {
     const actual=Number(/^Part(\d+)_Q01_0$/.exec(tag)?.[1]);
     if(!forms[actual-1])fail('이 통합본에 해당하는 자문 번호를 찾지 못했습니다.');
     const compact=s=>s.normalize('NFC').replace(/\s/g,'');
-    const profile = tables[0][0], last = tables[8][0];
+    const {areas}=forms[actual-1], lastIndex=areas.length+3;
+    if (tables[lastIndex]?.[0]?.length !== 4) bad();
+    const profile = tables[0][0], last = tables[lastIndex][0];
     const date = textCell(profile[5]);
     const result = {reportIndex:actual, scores: [], affiliation: textCell(profile[1]), name: textCell(profile[3]) || textCell(last[1]),
                     date: date.replace(/\s/g, "") === "년월일" ? "" : date, notes: [],
-                    overall: textCell(tables[7][0]?.[0]), signature: textCell(last[3])};
+                    overall: textCell(tables[lastIndex-1][0]?.[0]), signature: textCell(last[3])};
     const w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
     function marked(cell, question, score) {
       const tag = val(all(cell, "tag")[0]);
@@ -177,13 +232,13 @@ export function startReview(opinionWord, input, base, assets) {
       if ((shown === "선택" || shown === "") && (!selected || selected === "선택")) return null;
       fail(question+"번 문항의 점수를 읽을 수 없습니다. 0~4점 중 하나를 선택해 주세요.");
     }
-    for (let k = 1; k <= 5; ++k) {
-      const rows = tables[k];
-      if (rows.length !== 7 || rows[6].length !== 2 || !textCell(rows[6][0]).replace(/\s/g, "").includes("개인평가의견")) bad();
-      for (let j = 1; j <= 5; ++j) {
+    for (let k = 1; k <= areas.length; ++k) {
+      const rows = tables[k], questions = areas[k-1][1];
+      if (rows.length !== questions.length+2 || rows.at(-1).length !== 2 || !textCell(rows.at(-1)[0]).replace(/\s/g, "").includes("개인평가의견")) bad();
+      for (let j = 1; j <= questions.length; ++j) {
         const row = rows[j], question = result.scores.length + 1;
         if (Number(textCell(row[0])) !== question) bad();
-        const [location,prompt]=forms[actual-1].areas[k-1][1][j-1];
+        const [location,prompt]=questions[j-1];
         // 열이 없는 양식에서 메모를 지웠으면 질문만 맞춰 본다.
         const off = narrow(row) ? 1 : 2, ask = row[off];
         const anchor = all(ask, "commentRangeStart")[0] || all(ask, "commentReference")[0];
@@ -197,7 +252,7 @@ export function startReview(opinionWord, input, base, assets) {
         } else if (row.length === 3 || row.length === 4) result.scores.push(dropdown(row[off + 1], question));
         else bad();
       }
-      result.notes.push(textCell(rows[6][1]));
+      result.notes.push(textCell(rows.at(-1)[1]));
     }
     if(forms[actual-1].imo){
       const selected=[];
@@ -232,23 +287,26 @@ export function startReview(opinionWord, input, base, assets) {
     return result;
   }
   const unpack64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-  const two=n=>String(n).padStart(2,'0'), letters='가나다라마';
   const scoreNames=['매우 미흡','미흡','보통','우수','매우 우수'];
   const fields=(id,label,hint='')=>'<input type="text" id="'+id+'" aria-label="'+label+'" placeholder="'+hint+'" autocomplete="off"><span class="print" id="print'+id+'"></span>';
 
   const nums=[0,1,2,3,4];
-  function matrix(k){
+  function matrix({k,from,to}){
     const [name,questions]=form.areas[k],heading=esc(name);
-    let s='<section id="group'+k+'"><div class="areahead"><h2><em>'+letters[k]+'.</em> '+heading+'</h2><div class="sub">소계 <span class="score" id="subtotal'+k+'"></span> / 20점</div></div>';
+    const range=form.ranges[k];
+    let s=(from?'<section>':'<section id="group'+k+'">')+'<div class="areahead"><h2><em>'+letters[k]+'.</em> '+heading+(from?' (계속)':'')+'</h2>';
+    if(!from)s+='<div class="sub">소계 <span class="score" id="subtotal'+k+'"></span> / '+range.max+'점</div>';
+    s+='</div>';
     s+='<table class="eval" aria-label="'+heading+'"><colgroup><col class="numcol"><col class="refcol"><col>'+nums.map(()=>'<col class="markcol">').join('')+'</colgroup><thead><tr><th scope="col">번호</th><th scope="col" class="refhead">검토 위치</th><th scope="col">'+(form.focus?'IMO 제출 전 검토 사항':'평가 문항')+'</th>'+nums.map(s=>'<th scope="col">'+s+'점</th>').join('')+'</tr></thead><tbody>';
-    questions.forEach(([ref,text],j)=>{
-      const n=5*k+j+1;
+    questions.slice(from,to).forEach(([ref,text],j)=>{
+      const n=range.start+from+j+1;
       s+='<tr id="row'+n+'"><td class="num">'+two(n)+'</td><td class="ref">'+esc(ref)+'</td><td class="text" id="question'+n+'">'+esc(text)+'</td>';
       for(const v of nums)s+='<td class="choice"><label title="'+v+'점 · '+scoreNames[v]+'"><input type="radio" id="q'+n+'v'+v+'" name="score'+n+'" value="'+v+'" data-n="'+n+'" aria-label="'+n+'번 '+v+'점 '+scoreNames[v]+'" aria-describedby="question'+n+'"><span>'+v+'</span></label></td>';
       s+='</tr>';
     });
-    s+='</tbody></table><div class="comments"><b>개인 평가 의견</b><div><textarea id="note'+k+'" placeholder="검토 위치, 판단 근거, 수정 제안을 적어 주십시오." rows="3" aria-label="'+heading+' 개인 평가 의견"></textarea><div id="printnote'+k+'" class="print"></div></div></div></section>';
-    return s;
+    s+='</tbody></table>';
+    if(to===questions.length)s+='<div class="comments"><b>개인 평가 의견</b><div><textarea id="note'+k+'" placeholder="검토 위치, 판단 근거, 수정 제안을 적어 주십시오." rows="3" aria-label="'+heading+' 개인 평가 의견"></textarea><div id="printnote'+k+'" class="print"></div></div></div>';
+    return s+'</section>';
   }
   let infVerdict='';
   function showVerdict(){
@@ -264,8 +322,8 @@ export function startReview(opinionWord, input, base, assets) {
   }
   function review(){
     return '<div class="areahead" id="summary"><h2>영역별 점수와 총점</h2><span class="hint" id="notice"></span></div><table class="result"><colgroup><col style="width:49%"><col style="width:17%"><col style="width:14%"><col style="width:20%"></colgroup><thead><tr><th>평가 영역</th><th>문항 번호</th><th>배점</th><th>평가 점수</th></tr></thead><tbody>'+
-    form.areas.map(([name],k)=>'<tr><td><em>'+letters[k]+'.</em> '+esc(name)+'</td><td>'+two(5*k+1)+'~'+two(5*k+5)+'</td><td>20점</td><td id="s'+k+'"></td></tr>').join('')+
-    '</tbody><tfoot><tr><td>총점</td><td>01~25</td><td>100점</td><td id="grand"></td></tr></tfoot></table>'+
+    form.areas.map(([name],k)=>'<tr><td><em>'+letters[k]+'.</em> '+esc(name)+'</td><td>'+form.ranges[k].label+'</td><td>'+form.ranges[k].max+'점</td><td id="s'+k+'"></td></tr>').join('')+
+    '</tbody><tfoot><tr><td>'+totalLabel(form)+'</td><td>'+rangeLabel(1,form.total)+'</td><td>100점</td><td id="grand"></td></tr></tfoot></table>'+
     '<div class="areahead"><h2>'+(form.closing||'종합 의견과 우선 수정 제안')+'</h2></div>'+
     infSelection()+
     '<textarea id="overall" placeholder="'+(form.prompt||'가장 먼저 보완할 부분의 위치와 수정안을 적어 주십시오.')+'" aria-label="'+(form.closing||'종합 의견과 우선 수정 제안')+'" rows="3"></textarea><div class="print" id="printoverall"></div>'+
@@ -279,57 +337,70 @@ export function startReview(opinionWord, input, base, assets) {
     '<p id="sigHint" class="screen">서명 칸을 클릭하고 Ctrl+V 또는 ⌘V로 붙여넣거나 이미지 파일을 끌어다 놓으세요.</p></div>';
   }
 
-  function sheet(p){
-    const heads=form.heads;
-    return '<article class="sheet"><div class="mast"><span>'+form.mast+'</span><span>[자문'+part+']　자문의견서</span></div>'+
-     '<div class="title"><h1>'+esc(heads[p])+'</h1><span>'+(p===2?'총 25문항　100점 만점':(p===0?'검토 범위　':'')+esc(form.scope))+'</span></div>'+
+  function sheet(page,p){
+    return '<article class="sheet"><div class="mast"><span>'+form.mast+'</span>'+
+     (p===0&&form.firstStatus?'<span class="print" id="firstProgress"></span>':'')+'<span>[자문'+part+']　자문의견서</span></div>'+
+     '<div class="title"><h1>'+esc(page.head)+'</h1><span>'+esc(page.right)+'</span></div>'+
      (p===0?'<div class="screen sharedBanner"><b>공통 정보</b><span>소속·직위, 성명, 작성일은 모든 탭에 함께 반영됩니다.</span></div><div class="meta"><label for="affiliation">소속·직위</label>'+fields('affiliation','소속·직위')+'<label for="name">성명</label>'+fields('name','성명')+'<label for="date">작성일</label>'+fields('date','작성일','년 / 월 / 일')+'</div>':'')+
      (p===0&&form.focus?'<div class="infFocus"><b>핵심 질문</b><span>'+form.focus+'</span></div>':'')+
-     '<div class="how"><b>평가 방법</b>'+form.methods[p]+'</div><div class="key"><b>평가 기준</b>'+scoreNames.map((n,k)=>'<span><strong>'+k+'점</strong> '+n+'</span>').join('')+'</div>'+
-     matrix(p*2)+(p<2?matrix(p*2+1):review())+'<div class="sheetfoot"><span><b>[자문'+part+']</b>　'+esc(form.title)+'</span><span class="authorLine" id="authorLine'+p+'"></span><span>'+(p+1)+'　/　3</span></div></article>';
+     '<div class="how"><b>평가 방법</b>'+page.method+'</div><div class="key"><b>평가 기준</b>'+scoreNames.map((n,k)=>'<span><strong>'+k+'점</strong> '+n+'</span>').join('')+'</div>'+
+     page.blocks.map(matrix).join('')+(page.summary?review():'')+'<div class="sheetfoot"><span><b>[자문'+part+']</b>　'+esc(form.title)+'</span><span class="authorLine" id="authorLine'+p+'"></span><span>'+(p+1)+'　/　'+form.pages.length+'</span></div></article>';
   }
-  let scores=Array(25).fill(null),ink='',timer;
+  let scores=[],ink='',timer;
   const write=(id,s)=>{$(id).textContent=s;};
   function notify(s,time=4500){
     clearTimeout(timer);write('status',s);$('status').hidden=false;
     timer=setTimeout(()=>$('status').hidden=true,time);
   }
-  function blockStats(scores){
+  function blockStats(scores,normalize){
     const values=scores.filter(s=>s!==null);
-    const sum=values.reduce((a,b)=>a+b,0);
+    const raw=values.reduce((a,b)=>a+b,0);
+    const sum=normalize?Math.round(1000*raw/(4*scores.length))/10:raw;
     const n=values.length;
     return {sum,n,value:n?String(sum)+(n===scores.length?'':'*'):''};
   }
+  const totalStats=scores=>blockStats(scores,true);
+  const areaStats=(scores,{start,end})=>blockStats(scores.slice(start,end),false);
+  const totalLabel=f=>f.total*4===100?'총점':'총점 (100점 환산)';
+  // 긴 의견서도 회신의 첫 쪽에서 응답 수를 확인할 수 있게 한다.
+  function progressLabel({total},n){
+    return n===total?total+'문항 평가 완료':'총 '+total+'문항 중 미응답 '+(total-n)+'문항';
+  }
+  function scoreNotice(f,n){
+    if(!n)return f.total*4===100?'문항당 4점　총점 100점 만점':f.total+'문항 × 4점　100점 환산';
+    return n===f.total?progressLabel(f,n):'* '+progressLabel(f,n)+'을 제외한 점수입니다.';
+  }
   function update(){
     reflectTab(part);
-    for(let k=0;k<5;k++){
-      const b=blockStats(scores.slice(k*5,k*5+5));
+    for(const [k,range] of form.ranges.entries()){
+      const b=areaStats(scores,range);
       write('subtotal'+k,b.n?b.value:'(　　　 )');
       write('s'+k,b.n?b.value+'점':'　　　점');
-      write('quick'+k,(b.n?b.sum:'–')+' / 20');
+      write('quick'+k,(b.n?b.sum:'–')+' / '+range.max);
     }
-    const t=blockStats(scores),complete=t.n===25;
+    const {total}=form,t=totalStats(scores),complete=t.n===total;
     write('grand',t.n?t.value+'점':'　　　점');
-    write('notice',complete?'25문항 평가 완료':t.n?'* 미응답 '+(25-t.n)+'문항을 제외한 합계입니다.':'문항당 4점　영역당 20점');
-    write('progressText',t.n+' / 25문항 응답'+(complete?' 완료':'　·　'+(25-t.n)+'문항 남음'));
-    write('mobileStat',t.n+' / 25문항　·　'+(complete?'총점 ':'합계 ')+(t.n?t.sum:'–')+' / 100점');
-    write('tLabel',complete?'최종 점수':'현재 합계');write('tot',t.n?t.sum:'–');
+    write('notice',scoreNotice(form,t.n));
+    if(form.firstStatus)write('firstProgress',progressLabel(form,t.n));
+    write('progressText',t.n+' / '+total+'문항 응답'+(complete?' 완료':'　·　'+(total-t.n)+'문항 남음'));
+    write('mobileStat',t.n+' / '+total+'문항　·　'+(complete?'총점 ':'현재 점수 ')+(t.n?t.sum:'–')+' / 100점');
+    write('tLabel',complete?'최종 점수':total*4===100?'현재 합계':'현재 환산 점수');write('tot',t.n?t.sum:'–');
     write('next',complete?'종합 평가 및 서명':'미응답 문항 찾기');
     write('mobileNext',complete?'종합 평가':'미응답 찾기');
-    $('line').style.width=(4*t.n)+'%';
-    for(let i=1;i<=25;i++)$('row'+i).classList.toggle('answered',scores[i-1]!==null);
+    $('line').style.width=(100*t.n/total)+'%';
+    for(let i=1;i<=total;i++)$('row'+i).classList.toggle('answered',scores[i-1]!==null);
     for(const input of scoreInputs)input.checked=scores[Number(input.dataset.n)-1]===Number(input.value);
   }
   function sync(){
     const line=profileLine(readProfile());
-    for(let j=0;j<3;j++)write('authorLine'+j,line);
+    for(const j of form.pages.keys())write('authorLine'+j,line);
     for(const elm of document.querySelectorAll('#pages input[type=text],#pages textarea')){
       const text=elm.value;
       write('print'+elm.id,elm.id==='date'&&!text?'　　 년　 월　 일':text);
     }
   }
   function fieldsNow(){
-    return {...(form.decisions?{decision:infVerdict}:{}),scores:scores.slice(),affiliation:$('affiliation').value,name:$('name').value,date:$('date').value,notes:nums.map(i=>$('note'+i).value),overall:$('overall').value,signature:$('signature').value,ink};
+    return {...(form.decisions?{decision:infVerdict}:{}),scores:scores.slice(),affiliation:$('affiliation').value,name:$('name').value,date:$('date').value,notes:form.areas.map((_,i)=>$('note'+i).value),overall:$('overall').value,signature:$('signature').value,ink};
   }
   // This one signature lives in the open page only. It never fills a field during navigation.
   let priorSign=null;
@@ -399,7 +470,7 @@ export function startReview(opinionWord, input, base, assets) {
     scores=a.scores.slice();
     for(const k of ['affiliation','name','date','overall','signature'])$(k).value=a[k]||'';
     $('lastName').value=$('name').value;
-    for(const k of nums)$('note'+k).value=a.notes?.[k]||'';
+    for(const k of form.areas.keys())$('note'+k).value=a.notes?.[k]||'';
     sigVersion++;ink=a.ink||'';if(ink)$('signature').value='';redraw();update();
   }
   function gotoNext(){
@@ -551,7 +622,7 @@ export function startReview(opinionWord, input, base, assets) {
   };
 
   function mount(){
-  $('pages').innerHTML=[0,1,2].map(sheet).join('');
+  $('pages').innerHTML=form.pages.map(sheet).join('');
   $('sections').innerHTML=form.areas.map(([v],i)=>'<button data-link="'+i+'"><span>'+letters[i]+'. '+esc(v)+'</span><b id="quick'+i+'"></b></button>').join('');
   scoreInputs=Array.from(document.querySelectorAll('.choice input'));
   for(const input of scoreInputs)input.addEventListener('click',()=>{
@@ -634,15 +705,15 @@ export function startReview(opinionWord, input, base, assets) {
     sync();
   }
 
-  function emptyRecord(){return {scores:Array(25).fill(null),notes:Array(5).fill('')};}
-  const records=forms.map(()=>({value:emptyRecord(),dirty:false,revision:0,y:0}));
+  function emptyRecord(f=form){return {scores:Array(f.total).fill(null),notes:Array(f.areas.length).fill('')};}
+  const records=forms.map(f=>({value:emptyRecord(f),dirty:false,revision:0,y:0}));
   const current=()=>records[part-1];
   function reflectTab(n){
-    const rec=records[n-1],t=blockStats(n===part?scores:rec.value.scores);
+    const rec=records[n-1],t=totalStats(n===part?scores:rec.value.scores);
     const tab=$('tab'+n);
     tab.setAttribute('aria-selected',String(part===n));
     tab.tabIndex=n===part?0:-1;
-    const label=t.n+'/25 · '+(t.n?t.sum+'점':'—점');
+    const label=t.n+'/'+forms[n-1].total+' · '+(t.n?t.sum+'점':'—점');
     write('stat'+n,label);
     $('changed'+n).hidden=!rec.dirty;
     tab.setAttribute('aria-label','자문'+n+' '+forms[n-1].title+' '+label+(rec.dirty?' 저장 필요':''));
@@ -712,8 +783,8 @@ export function startReview(opinionWord, input, base, assets) {
         if(!confirm('불러올 문서의 공통 정보가 다릅니다. 모든 탭에 아래 변경을 적용하고 문서를 불러올까요?\n\n'+diff+'\n\n다른 탭에 입력한 평가와 서명은 유지됩니다. 취소하면 문서를 불러오지 않습니다.'))return;
       }
       activate(dest);replaceCurrent(data);
-      const b=blockStats(scores);
-      notify('[자문'+dest+'] '+(b.n?b.n+'문항을 불러왔습니다. 합계는 '+b.sum+'점입니다.':'빈 양식을 불러왔습니다.'));
+      const b=totalStats(scores);
+      notify('[자문'+dest+'] '+(b.n?b.n+'문항을 불러왔습니다. 현재 점수는 '+b.sum+'점입니다.':'빈 양식을 불러왔습니다.'));
     }catch(e){notify(e.message,8500);}
     finally{$('open').disabled=false;}
   };
@@ -870,10 +941,10 @@ export function startReview(opinionWord, input, base, assets) {
     if(makingZip||packageBox.open||dlg.open)return;
     let n=0;
     for(const i of numbers){
-      const value=getRecord(i),b=blockStats(value.scores),has=hasReview(value);
+      const value=getRecord(i),b=totalStats(value.scores),has=hasReview(value);
       $('inc'+i).checked=!!has;
       if(has)n++;
-      write('incInfo'+i,(b.n?b.n+'/25문항 · '+b.sum+'점':'0/25문항')+(value.ink||value.signature?.trim()?' · 서명 있음':' · 서명 없음'));
+      write('incInfo'+i,b.n+'/'+forms[i-1].total+'문항'+(b.n?' · '+b.sum+'점':'')+(value.ink||value.signature?.trim()?' · 서명 있음':' · 서명 없음'));
     }
     if(!n)$('inc'+part).checked=true;
     renderFiles();
@@ -1357,11 +1428,13 @@ export function startReview(opinionWord, input, base, assets) {
 
   async function reportPdf(i,a){
     const f=forms[i-1],p=a4Document();
-    const {text,fit,rect,line}=p,L=44,R=551,W=507,num=n=>String(n).padStart(2,'0');
-    const long=[],summary=blockStats(a.scores),tag='[자문'+i+']';
+    const {text,fit,rect,line}=p,L=44,R=551,W=507;
+    const long=[],summary=totalStats(a.scores),tag='[자문'+i+']';
     const label=(s,x,y,w,h,c='light',bold=true)=>{rect(x,y,w,h,c);fit(s,x,y,w,h,9.6,'navy',bold,'center',3);};
-    function head(title,right){
-      p.page();text(f.mast,L,33,10.1,'navy',true);text(tag+'   자문의견서',R,33,10.2,'teal',true,'right');
+    function head(title,right,status){
+      p.page();text(f.mast,L,33,10.1,'navy',true);
+      if(status)text(status,(L+R)/2,33,9,'muted',false,'center');
+      text(tag+'   자문의견서',R,33,10.2,'teal',true,'right');
       line(L,42,R,42,'teal',1.1);
       fit(title,L,44,313,40,17,'navy',true,'left',0);
       fit(right,R-184,44,184,40,10,'teal',true,'right',0);
@@ -1384,29 +1457,31 @@ export function startReview(opinionWord, input, base, assets) {
     }
     function scale(page,y){
       text('평가 방법',L,y,9.5,'navy',true);
-      fit(f.methods[page],L+53,y-10,W-53,15,9.2,'ink',false,'left',0);
+      fit(page.method,L+53,y-10,W-53,15,9.2,'ink',false,'left',0);
       text('평가 기준',L,y+19,9.5,'navy',true);
       scoreNames.forEach((s,j)=>{text(j+'점',L+53+j*81,y+19,9.6,'teal',true);text(s,L+73+j*81,y+19,9.4);});
     }
-    function grid(k,y){
-      const [heading,qs]=f.areas[k],stat=blockStats(a.scores.slice(k*5,k*5+5));
+    function grid({k,from,to},y){
+      const [heading,qs]=f.areas[k],range=f.ranges[k],stat=areaStats(a.scores,range);
       text(letters[k]+'.',L,y+14,13,'teal',true);
-      fit(heading,L+21,y-2,382,21,13,'navy',true,'left',0);
-      text('소계',R-94,y+13,10,'teal',true);
-      text((stat.n?stat.value+'점':'(          )')+'   /   20점',R,y+13,10,'navy',true,'right');
-      y+=22;
+      fit(heading+(from?' (계속)':''),L+21,y-2,360,21,13,'navy',true,'left',0);
+      if(!from){
+        text('소계',R-120,y+13,10,'teal',true);
+        text((stat.n?stat.value+'점':'(          )')+'   /   '+range.max+'점',R,y+13,10,'navy',true,'right');
+      }
+      y+=headerHeight;
       // 검토 위치 열은 화면에만 둔다. PDF는 그 폭을 평가 문항에 준다(2026-12-15 사용자 지정).
       const widths=[29,333,29,29,29,29,29];let x=L;
       for(const [j,name] of ['번호',f.focus?'IMO 제출 전 검토 사항':'평가 문항','0점','1점','2점','3점','4점'].entries()){
-        rect(x,y,widths[j],22,'navy');fit(name,x,y,widths[j],22,9.3,'white',true,'center',1);x+=widths[j];
+        rect(x,y,widths[j],headerHeight,'navy');fit(name,x,y,widths[j],headerHeight,9.3,'white',true,'center',1);x+=widths[j];
       }
-      y+=22;
-      for(let j=0;j<5;j++){
-        const n=5*k+j;const h=35;let x=L;
+      y+=headerHeight;
+      for(let j=from;j<to;j++){
+        const n=range.start+j;const h=rowHeight;let x=L;
         for(let t=0;t<widths.length;t++){
           const w=widths[t],chosen=t>=2&&a.scores[n]===t-2;
           rect(x,y,w,h,chosen?'mint':(j%2?'pale':'white'));
-          if(t===0)fit(num(n+1),x,y,w,h,9.6,'navy',true,'center',1);
+          if(t===0)fit(two(n+1),x,y,w,h,9.6,'navy',true,'center',1);
           else if(t===1)fit(qs[j][1],x,y,w,h,9.9,'ink',false,'left',6.3);
           else{
             const mx=x+w/2,my=y+h/2;
@@ -1417,20 +1492,22 @@ export function startReview(opinionWord, input, base, assets) {
         }
         y+=h;
       }
-      label('개인 평가 의견',L,y,90,60,'mint');
-      rect(L+90,y,W-90,60);
-      normal(a.notes?.[k],heading+' · 개인 평가 의견',L+90,y,W-90,60,9.4,'left',4);
-      return y+60;
+      if(to<qs.length)return y;
+      label('개인 평가 의견',L,y,90,noteHeight,'mint');
+      rect(L+90,y,W-90,noteHeight);
+      normal(a.notes?.[k],heading+' · 개인 평가 의견',L+90,y,W-90,noteHeight,9.4,'left',4);
+      return y+noteHeight;
     }
     function scoresTable(y){
       text('영역별 점수와 총점',L,y+10,12.7,'navy',true);
-      text(summary.n===25?'25문항 평가 완료':(summary.n?'* 미응답 '+(25-summary.n)+'문항을 제외한 합계입니다.':'문항당 4점    영역당 20점'),R,y+10,9,'muted',false,'right');
+      text(scoreNotice(f,summary.n),R,y+10,9,'muted',false,'right');
       y+=18;
       const widths=[242,96,74,95];
-      for(let r=-1;r<6;r++){
-        const title=r===-1,final=r===5,stat=title?null:final?summary:blockStats(a.scores.slice(r*5,r*5+5));
-        const values=title?['평가 영역','문항 번호','배점','평가 점수']:[final?'총점':letters[r]+'.  '+f.areas[r][0],final?'01~25':num(r*5+1)+'~'+num(r*5+5),final?'100점':'20점',stat.n?stat.value+'점':'　　　점'];
-        const h=title?20:final?23:18.8;
+      for(let r=-1;r<=f.areas.length;r++){
+        const title=r===-1,final=r===f.areas.length,range=f.ranges[r];
+        const stat=title?null:final?summary:areaStats(a.scores,range);
+        const values=title?['평가 영역','문항 번호','배점','평가 점수']:[final?totalLabel(f):letters[r]+'.  '+f.areas[r][0],final?rangeLabel(1,f.total):range.label,final?'100점':range.max+'점',stat.n?stat.value+'점':'　　　점'];
+        const h=title?20:final?23:summaryRow;
         let x=L;
         values.forEach((s,j)=>{
           rect(x,y,widths[j],h,title?'navy':final?'mint':'white');
@@ -1441,21 +1518,19 @@ export function startReview(opinionWord, input, base, assets) {
       }
       return y;
     }
-    for(let page=0;page<3;page++){
-      head(f.heads[page],page===2?'총 25문항    100점 만점':(page===0?'검토 범위    ':'')+f.scope);
-      if(page===0)meta();
-      const extra=page===0&&f.focus?23:0;
+    for(const [index,page] of f.pages.entries()){
+      head(page.head,page.right,index===0&&f.firstStatus?progressLabel(f,summary.n):'');
+      if(index===0)meta();
+      const extra=index===0&&f.focus?23:0;
       if(extra){
         rect(L,120,W,20,'mint','mint');rect(L,120,2,20,'teal','teal');
         text('핵심 질문',L+8,133.5,9.3,'teal',true);
         fit(f.focus,L+59,120,W-64,20,9.2,'navy',true,'left',1);
       }
-      scale(page,page===0?133+extra:99);
-      let y=grid(page*2,page===0?162+extra:130);
-      if(page<2){
-        y=grid(page*2+1,y+15);
-        if(page===0)text('문항별로 한 칸에 표시해 주십시오. 영역별 배점은 20점이며 총점은 100점입니다.',L,y+17,8.7,'muted');
-      }else{
+      scale(page,index===0?133+extra:99);
+      let y=page.top;
+      for(const [idx,block] of page.blocks.entries())y=grid(block,y+(idx?gridGap:0));
+      if(page.summary){
         y=scoresTable(y+17);
         text(f.closing||'종합 의견과 우선 수정 제안',L,y+24,12.7,'navy',true);
         y+=32;

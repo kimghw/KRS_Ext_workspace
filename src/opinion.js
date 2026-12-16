@@ -2,7 +2,9 @@
 import { unzipEntries } from './officetext.js';
 import { buildZip } from './zip.js';
 import { firstPart, isOpinionWebFile, MAX_WORKS, OPINION_HTML_NAME } from './consult.js';
-import { OPINION_LIMITS, blankOpinion, draftOpinion, opinionBytes } from './opiniondraft.js';
+import { OPINION_LIMITS, blankOpinion, draftOpinion, locationLimit, opinionBytes, reportTypeOf, sourcesOf } from './opiniondraft.js';
+import { isResponsePart, isReportPair } from './opinioncriteria.js';
+import { structureProblem } from './opinionstructure.js';
 
 const bodyName = /^\[자문(\d+)(?:-\d+)?\]\s*본문(?:\s*\d+)?\s*-\s*(.+)\.[^.]+$/i;
 const wordName = /^\[자문(\d+)\]\s*자문\s*의견서\s*-\s*(.+)\.docx$/i;
@@ -30,6 +32,7 @@ export function opinionJobs(m) {
     const opinion = work.opinion?.key === key ? work.opinion : null;
     // no — 이 건의 자문 번호(건 차례, "[자문4]"). 문서가 여럿이면 검토 위치·일괄 ZIP 의 본문이 "자문4-1" · "자문4-2".
     const job = { work, no: i + 1, files, key, opinion };
+    if (isResponsePart(work, m.works)) job.responsePart = true;
     if (files.length === 1) return { ...job, ...pairedFiles(files[0], rows) };
     // 한 자문의 본문을 나눠 둔 것(본문 · 본문2 …)이면 첫 본문의 짝 양식을 그대로 쓴다(2026-12-15 "[자문] 본문2 이런식으로 두면 되잖아").
     const first = firstPart(m, work.id);
@@ -40,17 +43,22 @@ export function opinionJobs(m) {
   });
 }
 
-export function formProblem(form) {
+export function formProblem(form, documentCount) {
   const valid = (s, field) => typeof s === 'string' && s.trim() && s.length <= OPINION_LIMITS[field];
   if (!valid(form?.title, 'title')) return '제목을 확인해 주세요.';
   if (!valid(form.scope, 'scope')) return '검토 범위를 확인해 주세요.';
-  if (!Array.isArray(form.areas) || form.areas.length !== 5) return '평가 영역은 5개여야 합니다.';
+  const problem = structureProblem(form);
+  if (problem) return problem;
+  // 메일에서 직접 연 통합 HTML에는 본문 목록이 없으므로 검토 위치의 문서 이름표로 구분한다.
+  const count = documentCount ?? (form.areas.some(area => Array.isArray(area?.[1]) &&
+    area[1].some(row => typeof row?.[0] === 'string' && sourcesOf(row[0]).length)) ? 2 : 1);
+  const limit = locationLimit(count);
+  let n = 0;
   for (const [i, area] of form.areas.entries()) {
     if (!Array.isArray(area) || !valid(area[0], 'area')) return (i + 1) + '번째 영역 이름을 확인해 주세요.';
-    if (!Array.isArray(area[1]) || area[1].length !== 5) return '각 영역에 5문항이 필요합니다.';
-    for (const [j, pair] of area[1].entries()) {
-      const n = i * 5 + j + 1;
-      if (!Array.isArray(pair) || !valid(pair[0], 'location')) return n + '번 검토 위치를 확인해 주세요.';
+    for (const pair of area[1]) {
+      n++;
+      if (!Array.isArray(pair) || typeof pair[0] !== 'string' || !pair[0].trim() || pair[0].length > limit) return n + '번 검토 위치를 확인해 주세요.';
       if (!valid(pair[1], 'question') || !/[?？]$/.test(pair[1].trim())) return n + '번 문항을 물음표로 끝나는 질문으로 적어 주세요.';
     }
   }
@@ -58,11 +66,12 @@ export function formProblem(form) {
 }
 
 // 원본 양식에서 이름·응답·서명·임의의 속성은 가져오지 않는다. HTML은 데이터만 JSON으로 읽고 실행하지 않는다.
-function imported(data, title = data.title) {
-  const why = formProblem({ title, scope: data.scope, areas: data.areas });
+function imported(data, title = data.title, documentCount) {
+  const why = formProblem({ title, scope: data.scope, areas: data.areas }, documentCount);
   if (why) throw new Error(why);
   return {
     title, scope: data.scope, imo: data.imo === true || Array.isArray(data.decisions),
+    ...(data.customized === true ? { customized: true } : {}),
     areas: data.areas.map(([area, questions]) => [area, questions.map(([loc, q]) => [loc, q])]),
   };
 }
@@ -97,18 +106,22 @@ async function fromWord(job, sources, Parser) {
   };
   const tables = nodes(doc, 'tbl');
   const rows = t => nodes(t, 'tr').map(row => nodes(row, 'tc').map(text));
-  const summary = rows(tables[6]);
+  // 작성자 표와 끝의 집계·종합 의견·서명 표 사이에 영역별 평가 표가 있다.
+  const summaryIndex = tables.length - 3;
+  const summary = rows(tables[summaryIndex]);
+  if (summary.length !== summaryIndex + 1) throw new Error('평가 영역과 집계표가 일치하지 않습니다.');
   const first = text(nodes(doc, 'p')[0]);
   const scope = first.split('\t').at(-1).replace(/^검토\s*범위\s*/, '').trim();
-  const areas = tables.slice(1, 6).map((t, i) => {
-    const area = summary[i + 1][0].replace(/^[가-마]\.\s*/, '');
-    const questions = nodes(t, 'tr').slice(1, 6).map(row => {
+  const areas = tables.slice(1, summaryIndex).map((t, i) => {
+    const area = summary[i + 1][0].replace(/^[가나다라마바사아자차카타파하]\.\s*/, '');
+    const questions = nodes(t, 'tr').slice(1, -1).map(row => {
       const cells = nodes(row, 'tc');
       return cells.length === 7 || cells.length === 3 ? [memo(cells[1]), text(cells[1])] : [text(cells[1]), text(cells[2])];
     });
     return [area, questions];
   });
-  return imported({ scope, areas, imo: /INFDecision_|IMO 정보문서 제출 의견/.test(xml) }, blankOpinion(job.work).title);
+  const customized = nodes(doc, 'bookmarkStart').some(b => b.getAttributeNS(ns, 'name') === '_KROpinionCustom');
+  return imported({ scope, areas, customized, imo: /INFDecision_|IMO 정보문서 제출 의견/.test(xml) }, blankOpinion(job.work).title, job.files.length);
 }
 
 function htmlForms(bytes) {
@@ -127,12 +140,15 @@ async function fromHtml(job, sources) {
   if (!form || (!sameSession && ![form.title, form.filename?.replace(/^\[자문\d+\]\s*/, '')].some(s => s && norm(s) === norm(job.label)))) {
     throw new Error('통합본과 본문의 제목이 다릅니다.');
   }
-  return imported(form, blankOpinion(job.work).title);
+  return imported(form, blankOpinion(job.work).title, job.files.length);
 }
 
 /** 짝이 맞는 양식을 먼저 가져온다. 실패하면 원문을 보내지 않고 기본 문항과 안내를 남긴다. */
-export async function prepareOpinion(job, sources, { ask, mode = 'auto', Parser = globalThis.DOMParser, progress, onSources } = {}) {
-  const save = (form, origin, warning = '') => ({ key: job.key, form, origin, warning });
+export async function prepareOpinion(job, sources, { ask, mode = 'auto', reportType = 'auto', Parser = globalThis.DOMParser, progress, onSources } = {}) {
+  const save = (form, origin, warning = '') => ({ key: job.key, form, origin, warning,
+    ...(origin === 'Word 양식' || origin === '통합 양식' ? { importedAt: Date.now() } : { createdAt: Date.now() }) });
+  const preset = warning => ({ ...save(blankOpinion(job.work, reportType, job), '기본 문항', warning),
+    reportType: reportType === 'auto' && isReportPair(job.files) ? 'report' : reportTypeOf(job.work, reportType, '', job.responsePart) });
   if (mode === 'auto' && (job.word || job.html)) {
     if (job.word) {
       try { return save(await fromWord(job, sources, Parser), 'Word 양식'); } catch { /* 통합본도 확인한다. */ }
@@ -140,13 +156,14 @@ export async function prepareOpinion(job, sources, { ask, mode = 'auto', Parser 
     if (job.html) {
       try { return save(await fromHtml(job, sources), '통합 양식'); } catch { /* 형식이 다르면 기본 문항을 쓴다. */ }
     }
-    return save(blankOpinion(job.work), '기본 문항', '기존 양식을 읽지 못했습니다. 문항을 수정하거나 본문으로 다시 만들어 주세요.');
+    return preset('기존 양식을 읽지 못했습니다. 문항을 수정하거나 본문으로 다시 만들어 주세요.');
   }
-  if (mode === 'manual') return save(blankOpinion(job.work), '기본 문항');
-  const { form, warning, generated, reason } = await draftOpinion({ work: job.work, no: job.no, files: job.files, sources, ask, progress, onSources });
+  if (mode === 'manual') return preset();
+  const { form, warning, generated, reason, reportType: applied } = await draftOpinion({
+    work: job.work, no: job.no, files: job.files, sources, ask, reportType, responsePart: job.responsePart, progress, onSources });
   // 건 하나만 만들 때(건 줄의 아이콘)는 아직 문항이 없는 건도 redo 로 온다 — 기본 문항으로 덮지 않고 그대로 둔다.
   if (mode === 'redo' && !generated) throw new Error((job.opinion ? '본문을 다시 읽지 못해 기존 문항을 유지했습니다. ' : '본문을 읽지 못해 문항을 만들지 않았습니다. ') + reason);
-  return save(form, generated ? '본문 검토' : '기본 문항', warning);
+  return { ...save(form, generated ? '본문 검토' : '기본 문항', warning), reportType: applied };
 }
 
 const safe = s => String(s).replace(/[<>:"/\\|?*\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '_').trim().replace(/[. ]+$/, '') || '자문';
@@ -159,7 +176,7 @@ function checkedForms(jobs, index = null) {
   const forms = structuredClone(jobs.map(job => job.opinion?.form));
   for (const [i, form] of forms.entries()) {
     if (index !== null && i !== index) continue;
-    const error = formProblem(form);
+    const error = formProblem(form, jobs[i].files?.length);
     if (error) throw new Error('[자문' + (i + 1) + '] ' + error);
   }
   return forms;

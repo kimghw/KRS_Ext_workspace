@@ -8,8 +8,12 @@
 // 같은 주소의 '[AntiSpam] 스팸 리포트' 는 알림이 아니다(하루치 목록 — 붙잡힌 메일마다 알림이 따로 온다). 받은 때는 알림의 receivedAt(Exchange 시각) 그대로 둔다
 // — 본문의 Date 는 시간대 없는 한국 시각이라 보낸 때와 견주기에 못 쓴다.
 // 서버 쪽 mail_list_period 는 이 주소를 기본으로 걸러 내지만, 갱신이 쓰는 test_handler·mail_fetch_filter 는 거르지 않는다(KR_MS365_mcp spec_도구정의.md 2026-10-16).
+//
+// 2026-12-16 사용자 지정: "일단 보완메일은 인증 필요하다는 알림 정도만 주면 좋을듯 해" — 풀어 이은 알림(via:'block')은 회신으로 세지 않고(model.js normalizeReply)
+// 화면에는 "보안 인증 필요" 알림으로만 선다. 사람이 알림의 [수신] 을 눌러 원 메일이 받은 편지함에 와 이어지면 그 알림은 풀린 것이다(heldOpen).
+// 같은 회신 한 통이 알림 카드와 원 메일 카드 둘로 보여 "이건 왜 2건이지?" 가 된 것(같은 날 실제 메일함 — 알림 Date 와 원 메일의 보낸 때가 같았다)을 고친 것.
 
-import { toAddr, normalizeSubject } from './model.js';
+import { toAddr, normalizeSubject, timeOf } from './model.js';
 
 /** 메일 보안이 알림을 보내는 주소. */
 export const BLOCK_FROM = 'block@krs.co.kr';
@@ -41,6 +45,15 @@ export function mayMatch(mail, items) {
     const k = it?.subjectKey || normalizeSubject(it?.subject);
     return !!k && (s.includes(k) || k.startsWith(s));
   });
+}
+
+/**
+ * 제목이 닿지 않아도 본문을 받아 볼 알림인가 — 자문 메일을 보낸 뒤에 온 것(2026-12-16 사용자 지정: "인증안된 메일도 검색해서 확인해 주고"). 자문 위원은 새 제목으로도
+ * 보내고, 위원 쪽 서버의 배달 실패 통지('Delivery failure')도 붙잡힌다 — 보낸 사람은 알림의 본문에만 있다. 누구의 것인지는 match.js 가 가린다.
+ */
+export function mayHold(mail, items) {
+  const got = timeOf(mail?.receivedAt);
+  return (Array.isArray(items) ? items : []).some((it) => it?.consult && !(got < timeOf(it.sentAt)) && (it.expect || []).some((e) => e.state !== 'excluded'));
 }
 
 const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -125,4 +138,24 @@ export function unwrapNotice(mail, body) {
     to: to ? [{ name: '', address: toAddr(to[0]).address }] : Array.isArray(mail?.to) ? mail.to : [],
     via: 'block',
   };
+}
+
+/**
+ * 항목의 회신 중 아직 메일 보안에 붙잡혀 있는 것(via:'block' 알림) — 같은 사람이 같은 제목(머리표 뗀 것)으로 보낸 원 메일이 알림보다 늦게 이어졌으면 풀린 것이다
+ * ([수신] 을 누르면 원 메일은 그때 받은 편지함에 들어오므로 받은 때가 알림보다 늦다). 원 메일 하나는 알림 하나만 푼다(이른 알림부터). 받은 차례로.
+ */
+export function heldOpen(item) {
+  const replies = (Array.isArray(item?.replies) ? item.replies : []).filter(Boolean);
+  const at = (r) => timeOf(r.receivedAt) || 0;
+  const held = replies.filter((r) => r.via === 'block').sort((a, b) => at(a) - at(b));
+  if (!held.length) return [];
+  const real = replies.filter((r) => r.via !== 'block').sort((a, b) => at(a) - at(b));
+  const used = new Set();
+  return held.filter((h) => {
+    const who = toAddr(h.from).address;
+    const subject = normalizeSubject(h.subject);
+    const got = real.find((r) => !used.has(r.id) && at(r) >= at(h) && toAddr(r.from).address === who && normalizeSubject(r.subject) === subject);
+    if (got) used.add(got.id);
+    return !got;
+  });
 }

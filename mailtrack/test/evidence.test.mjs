@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildZip } from '../../src/zip.js';
 import { collectEvidence } from '../evidence.js';
+import { opinionDocx } from './fixtures/opinion.mjs';
 
 const encode = text => new TextEncoder().encode(text);
 const word = (xml, extra = []) => buildZip([{ name: 'word/document.xml', data: '<w:document>' + xml + '</w:document>' }, ...extra]);
@@ -11,9 +12,9 @@ const common = run('전문가 이력서 ■ 인적사항 성명 주민등록번�
   run('전문가 자문료 지급 및 개인정보 동의서 ■ 전문가 인적정보 성명 주민등록번호 직장 기관명 직장 전화') +
   run('은행 은행명 계좌번호(본인) ■ 개인정보 동의서 개인정보를 제공하고 이용 및 제3자 제공에 동의합니다.') +
   run('증빙서류 ■ 신분증 사본 ■ 통장 사본');
-function opinion(i, answers) {
+function opinion(i, answers, total = 25) {
   const check = (id, on) => '<w:sdt><w:tag w:val="' + id + '"/><w14:checked w14:val="' + Number(on) + '"/></w:sdt>';
-  const controls = Array.from({ length: 25 }, (_, k) => check('Part' + i + '_Q' + String(k + 1).padStart(2, '0') + '_0', k < answers));
+  const controls = Array.from({ length: total }, (_, k) => check('Part' + i + '_Q' + String(k + 1).padStart(2, '0') + '_0', k < answers));
   return word(run('영역별 점수와 총점') + controls.join('') + check('INFDecision_1', true) + check('Part' + i + '_Q01_1', answers > 0), [
     { name: 'docProps/core.xml', data: '<dc:title>[자문' + i + '] 자문의견서 - 대상 ' + i + '</dc:title>' },
   ]);
@@ -21,7 +22,7 @@ function opinion(i, answers) {
 
 test('통합본 ZIP · 의견서 4건과 공통 서류 4종을 읽고 번호·이름·원문을 내보내지 않는다', async () => {
   const zip = buildZip([
-    ...[1, 2, 3, 4].map(i => ({ name: '[자문' + i + '] 자문의견서 - 대상 ' + i + '_평가결과.docx', data: opinion(i, 25) })),
+    ...[1, 2, 3, 4].map(i => ({ name: '[자문' + i + '] 자문의견서 - 대상 ' + i + '_평가결과.docx', data: opinionDocx(i) })),
     { name: '첨부서류/전문가 이력서.docx', data: word(run('전문가 이력서 성명 가상인 주민등록번호 소속 가상회사 직위 가상직위')) },
     { name: '첨부서류/전문가 자문료 지급 및 개인정보 동의서.pdf', data: '개인정보 동의서 성명 가상인 주민등록번호 010203-4567890 예금주 계좌번호(본인) 000-000-000001 동의합니다. 증빙서류 신분증 사본 통장 사본' },
     { name: '첨부서류/주민등록증 사본.png', data: '주민등록증 가상인 010203-4567890' },
@@ -31,7 +32,7 @@ test('통합본 ZIP · 의견서 4건과 공통 서류 4종을 읽고 번호·�
   assert.deepEqual(result.warnings, []);
   const docs = result.documents.map(d => d.text);
   assert.equal(docs.length, 8);
-  for (let i = 1; i <= 4; i++) assert.equal(docs[i - 1], '[자문' + i + '] 자문의견서 - 대상 ' + i + ' · 응답 25/25');
+  for (let i = 1; i <= 4; i++) assert.equal(docs[i - 1], '[자문' + i + '] 자문의견서 - 대상 ' + i + ' · 응답 25/25 · 작성일 기재 · 서명 있음');
   assert.match(docs[4], /전문가 이력서.*성명 기재.*소속 기재/);
   assert.match(docs[5], /개인정보 동의서.*성명 기재.*동의 문구 있음/);
   assert.doesNotMatch(docs[5], /통장|신분증/);
@@ -53,6 +54,25 @@ test('빈 배포 양식·작성 중인 의견서·동의 거부·PDF 응답 완�
   assert.match(documents[2].text, /응답 3\/25.*작성 중/);
   assert.match(documents[3].text, /자문3.*자료 3.*응답 25\/25/);
   assert.match(documents[4].text, /동의하지 않음.*작성 중/);
+});
+
+test('편집한 평가표의 실제 문항 수를 기준으로 Word와 PDF 응답 여부를 확인한다', async () => {
+  const { documents } = await collectEvidence([
+    { name: '1.docx', bytes: opinion(1, 1, 1) },
+    { name: '2.docx', bytes: opinion(2, 25, 100) },
+    { name: '3.docx', bytes: opinion(3, 100, 100) },
+    { name: '4.pdf', bytes: encode('[자문4] 자문의견서\n자료 4 검토 범위 본문\n3문항 평가 완료') },
+    { name: '5.pdf', bytes: encode('[자문5] 자문의견서\n총 7문항 중 미응답 2문항을 제외한 점수입니다.') },
+    { name: '6.pdf', bytes: encode('[자문6] 자문의견서\n총 100문항 중 미응답 100문항') },
+    { name: '7.pdf', bytes: encode('[자문7] 자문의견서\n영역별 점수와 총점 미응답 1문항') },
+  ], readText);
+  assert.match(documents[0].text, / · 응답 1\/1 · 작성일 확인 불가 · 서명 확인 불가$/, '이름표 칸이 없으면 작성일·서명을 알 수 없다');
+  assert.match(documents[1].text, /응답 25\/100.*작성 중/);
+  assert.match(documents[2].text, / · 응답 100\/100 · 작성일/);
+  assert.match(documents[3].text, / · 응답 3\/3 · 작성일/);
+  assert.match(documents[4].text, /응답 5\/7.*작성 중/);
+  assert.match(documents[5].text, /응답 0\/100.*빈 양식/);
+  assert.match(documents[6].text, /응답 24\/25.*작성 중/);
 });
 
 test('지급 서류에 삽입된 사본은 로컬 OCR로 확인하고 외부 링크와 서명 이미지는 건너뛴다', async () => {
@@ -84,4 +104,28 @@ test('미수신 바이트·해독 실패·스크립트·과다 ZIP은 이름만 
   assert.ok(result.documents.slice(0, 5).every(d => d.text === ''));
   assert.match(result.documents[5].text, /자료 1.*의견 기재/);
   assert.doesNotMatch(JSON.stringify(result), /010203|4567890|메시지|script|별도의 검토/);
+  assert.deepEqual(result.documents.map(d => !!d.unread), [false, true, true, true, true, false],
+    '바이트를 받았는데 읽지 못한 것만 판독 불가(받지 못한 이력서는 아님)');
+});
+
+test('자문의견서의 서명·작성일 — DOCX는 이름표 옆 칸(글자·그린 서명)에서, PDF는 작성일만 글에서. 값은 내보내지 않는다', async () => {
+  const pdf = date => encode('[자문5] 자문의견서\n자료 5 검토 범위 본문\n소속·직위 성명 작성일 ' + date + '\n25문항 평가 완료\n자문위원 성명 서명');
+  const { documents } = await collectEvidence([
+    { name: '1.docx', bytes: opinionDocx(1) },
+    { name: '2.docx', bytes: opinionDocx(2, { sign: 'ink' }) },
+    { name: '3.docx', bytes: opinionDocx(3, { date: '', sign: '' }) },
+    { name: '4.docx', bytes: opinionDocx(4, { sign: '(인)', answers: 23 }) },
+    { name: '5.pdf', bytes: pdf('2026. 12. 15.') },
+    { name: '6.pdf', bytes: pdf('년      월      일') },
+  ], readText);
+  const tail = d => d.text.split(' · 응답 ')[1];
+  assert.deepEqual(documents.map(tail), [
+    '25/25 · 작성일 기재 · 서명 있음',
+    '25/25 · 작성일 기재 · 서명 있음',
+    '25/25 · 작성일 없음 · 서명 없음',
+    '23/25 · 작성 중 · 작성일 기재 · 서명 없음',
+    '25/25 · 작성일 기재 · 서명 확인 불가',
+    '25/25 · 작성일 없음 · 서명 확인 불가',
+  ]);
+  assert.doesNotMatch(JSON.stringify(documents), /가상인|2026/);
 });

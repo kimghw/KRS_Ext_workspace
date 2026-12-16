@@ -21,6 +21,148 @@ function upload(entries) {
   return { model, sources: [{ name: '검토.zip', consult: 'works', dataUrl: toURL(zip) }] };
 }
 
+test('유형은 건별로 적용하고 교체 취소·검증 실패 시 원래 의견서와 자동 첨부를 지킨다', async t => {
+  const { model, sources } = upload([{ name: '첫째.txt', data: '제1장 배경' }, { name: '둘째.txt', data: '제1장 조사' }]);
+  const work = { draft: {}, consult: model, files: sources };
+  const { window } = new JSDOM('<div id="gmExperts"></div><div id="gmWorks"></div>');
+  t.after(() => window.close());
+  t.mock.method(globalThis, 'fetch', async url => new Response(await readFile(url)));
+  const doc = window.document, calls = [];
+  let offline = true;
+  const box = createConsultBox({
+    doc, current: () => ({ kind: 'consult', work }),
+    askOpinion: async input => {
+      calls.push(JSON.parse(input.split('\n')[0]).reportType);
+      return { data: { kind: 'other', scope: '제1장', questions: Array.from({ length: 25 }, (_, i) =>
+        ({ location: '제1장', question: (i + 1) + '번째 국가별 기준은 명확한가?' })) } };
+    },
+    askLocation: async input => {
+      if (offline) throw Error('검증 중 연결 끊김');
+      return { data: { checks: JSON.parse(input.split('\n')[0]).rows.map(({ n }) =>
+        ({ n, state: 'matched', suggestion: null, reason: '원문에 관련 근거가 있습니다.' })) } };
+    },
+  });
+  box.update();
+  const choose = (index, type) => {
+    const select = doc.querySelector('[data-op="reportType"][data-index="' + index + '"]');
+    select.value = type;
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  const click = async key => {
+    doc.querySelector('[data-op="' + key + '"]').click();
+    await t.waitFor(() => assert.ok(!box.isBusy()), { timeout: 10_000 });
+  };
+  choose(0, 'report');
+  choose(1, 'analysis');
+  await click('manual');
+  const [a, b] = work.consult.works;
+  assert.equal(a.opinion.reportType, 'report');
+  assert.equal(b.opinion.reportType, 'analysis');
+  assert.ok(a.opinion.createdAt > 0 && b.opinion.createdAt > 0);
+  assert.equal(doc.querySelectorAll('.gmc-works [data-opinion-time][datetime]').length, 2);
+  assert.equal(doc.querySelector('[data-current-type] time').textContent, '방금 생성');
+  assert.equal(normalizeConsult(work.consult).works[0].opinion.createdAt, a.opinion.createdAt);
+  const first = a.opinion, second = structuredClone(b.opinion), files = structuredClone(work.consult.files);
+  choose(0, 'trend');
+  window.confirm = () => false;
+  await click('redo');
+  assert.deepEqual(calls, []);
+  assert.equal(a.opinion, first);
+  window.confirm = msg => /국제동향/.test(msg);
+  await click('redo');
+  assert.equal(a.opinion, first);
+  assert.deepEqual(work.consult.files, files);
+  offline = false;
+  await click('redo');
+  assert.deepEqual(calls, ['trend', 'trend']);
+  assert.equal(a.opinion.reportType, 'trend');
+  assert.ok(a.opinion.createdAt > first.createdAt);
+  assert.match(doc.querySelector('[data-current-type]').textContent, /국제동향/);
+  assert.deepEqual(b.opinion, second);
+  assert.equal(a.opinion.form.areas[0][1][0][1], first.form.areas[0][1][0][1]);
+  assert.equal(a.opinion.form.areas[0][1][4][1], '5번째 국가별 기준은 명확한가?');
+  assert.equal(a.opinion.check.rows.filter(r => r.state === 'matched').length, 25);
+  assert.equal(normalizeConsult(work.consult).works[0].opinion.reportType, 'trend');
+  assert.equal(work.consult.files.filter(f => f.opinionFor).length, 3);
+});
+
+test('패널에서 지침을 새로 만들 때만 규격 번호 질문을 간결하게 바꾸고 위치와 직접 고친 문항은 유지한다', async t => {
+  const { model, sources } = upload([{ name: '운영 지침.txt', data: '제1장 운영\n표 1-5 적용 대상\n표 1-9 SP 980 예외 사항' }]);
+  const work = { draft: {}, consult: model, files: sources };
+  const { window } = new JSDOM('<div id="gmExperts"></div><div id="gmWorks"></div>');
+  t.after(() => window.close());
+  t.mock.method(globalThis, 'fetch', async url => new Response(await readFile(url)));
+  window.confirm = () => true;
+  const doc = window.document, prompts = [], checked = [];
+  const location = '표 1-5·표 1-9', concise = '지침의 적용 대상과 예외 사항을 명확하게 구분했는가?';
+  const specific = 'SP 980의 예외 사항을 구분했는가?';
+  const custom = ['야간 운항 의무를 구분했는가?', '차량 점검 기준이 명확한가?', '운항 중 보고 순서가 명확한가?', '승선 점검표의 용어가 일관되는가?'];
+  const box = createConsultBox({
+    doc, current: () => ({ kind: 'consult', work }),
+    askOpinion: async input => {
+      prompts.push(JSON.parse(input.split('\n')[0]).criteria[4]);
+      const questions = Array.from({ length: 25 }, (_, i) => ({ location: '제1장', question: (i + 1) + '번째 기준이 명확한가?' }));
+      questions[4] = { location, question: specific };
+      custom.forEach((q, i) => { questions[9 + i * 5].question = q; });
+      return { data: { kind: 'guide', scope: '제1장', questions } };
+    },
+    askLocation: async input => {
+      const { rows } = JSON.parse(input.split('\n')[0]);
+      checked.push(rows.find(r => r.n === 5)?.question);
+      return { data: { checks: rows.map(({ n }) => ({ n, state: 'matched', reason: '원문과 일치합니다.' })) } };
+    },
+  });
+  box.update();
+  const op = key => doc.querySelector('[data-op="' + key + '"]');
+  assert.match(doc.querySelector('.gmo-guidance summary').textContent, /작성 지침.*공통 20문항.*유형 맞춤 5문항/);
+  assert.ok(doc.querySelector('.gmo-guidance').textContent.includes(concise));
+  const field = key => doc.querySelector('[data-op-field="' + key + '"][data-num="4"]');
+  const settled = () => t.waitFor(() => assert.ok(!box.isBusy() && !op('verify').disabled), { timeout: 10_000 });
+  const generate = async action => {
+    op(action).click();
+    await settled();
+    if (action === 'auto') op('edit').click();
+    assert.ok(prompts.at(-1).includes('(예시) ' + concise));
+    assert.deepEqual([field('location').value, field('question').value], [location, concise]);
+    assert.deepEqual(work.consult.works[0].opinion.form.areas.slice(1).map(([, rows]) => rows[4][1]), custom);
+  };
+  await generate('auto');
+  field('question').value = specific;
+  field('question').dispatchEvent(new window.Event('input', { bubbles: true }));
+  await settled();
+  op('verify').click();
+  await settled();
+  assert.deepEqual([field('location').value, field('question').value], [location, specific]);
+  await generate('redo');
+  assert.equal(prompts.length, 2);
+  assert.deepEqual(checked, [concise, specific, specific, concise]);
+});
+
+test('같은 지침의 후편은 자동 작성과 기본 문항 모두에서 앞편과 다른 공통 기준 4개를 쓴다', async () => {
+  const works = ['선적 전 점검과 화재 예방', '화재 탐지와 비상 대응'].map((report, i) => ({ report, id: 'w' + i }));
+  const files = [{ tab: 'works', name: '후편.txt', work: 'w1', key: 'k', src: '후편.txt' }];
+  const sources = [{ name: '후편.txt', consult: 'works', dataUrl: 'data:text/plain;base64,' + Buffer.from('제5장 화재 탐지 및 감시').toString('base64') }];
+  const [a, b] = opinionJobs({ works, files });
+  const first = await prepareOpinion(a, [], { mode: 'manual', reportType: 'guide' });
+  const second = await prepareOpinion(b, [], { mode: 'manual' });
+  const rows = opinion => opinion.form.areas.flatMap(([, group]) => group.map(r => r[1]));
+  const ref = rows(second);
+  assert.equal(second.reportType, 'guide');
+  assert.deepEqual(rows(first).flatMap((q, i) => i % 5 !== 4 && q !== ref[i] ? [i + 1] : []), [3, 6, 17, 19]);
+  let prompt;
+  const generated = await prepareOpinion(b, sources, { ask: async text => {
+    prompt = JSON.parse(text.split('\n')[0]);
+    return { data: { scope: '제5~6장', kind: 'guide', questions: ref.map((_, i) => ({ location: '제5장', question: i + '번 기준인가?' })) } };
+  } });
+  assert.equal(generated.origin, '본문 검토');
+  assert.equal(prompt.criteria[2], ref[2]);
+  assert.match(prompt.criteria[24], /부록의 분석 결과/);
+  assert.deepEqual(rows(generated), ref);
+  const other = await prepareOpinion(b, [], { mode: 'manual', reportType: 'report' });
+  assert.equal(other.reportType, 'report');
+  assert.notEqual(rows(other)[2], ref[2]);
+});
+
 test('기존 배포 ZIP은 본문만 자문 건으로 분류하고, 같은 번호와 제목의 Word에서 답변 없이 문항만 가져온다', async () => {
   const form = blankOpinion({ report: 'IMO 정보문서' });
   form.areas[0][1][0] = ['요약문\n본문 3항', '표와 본문이 일치하는가?'];
@@ -37,6 +179,7 @@ test('기존 배포 ZIP은 본문만 자문 건으로 분류하고, 같은 번�
   const job = opinionJobs(model)[0];
   const got = await prepareOpinion(job, sources, { Parser, ask: () => assert.fail('원문을 보내지 않는다') });
   assert.equal(got.origin, 'Word 양식');
+  assert.ok(got.importedAt > 0 && !got.createdAt);
   assert.deepEqual(got.form, form);
   assert.doesNotMatch(JSON.stringify(got), /기존답변|이전작성자/);
   job.work.opinion = got;
@@ -80,6 +223,7 @@ test('통합 HTML의 문항 JSON만 읽고 실행 코드와 부가 정보는 버
   const got = await prepareOpinion(opinionJobs(model)[0], sources);
   assert.deepEqual(got.form, form);
   assert.equal(got.origin, '통합 양식');
+  assert.ok(got.importedAt > 0 && !got.createdAt);
   got.form.areas[2][1][3][1] = '서술형으로 끝났다.';
   assert.match(formProblem(got.form), /14번/);
 });

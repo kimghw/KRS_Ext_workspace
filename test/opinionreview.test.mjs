@@ -3,13 +3,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
-import { addFiles, blankConsult } from '../src/consult.js';
+import { addFiles, blankConsult, setFileWork } from '../src/consult.js';
+import { buildOpinionFiles, formProblem, opinionJobs, prepareOpinion } from '../src/opinion.js';
 import { buildZip } from '../src/zip.js';
 import { zipList } from '../src/officetext.js';
 import { createConsultBox } from '../gmconsultbox.js';
-import { mountReview, fieldProblem } from '../src/opinionreview.js';
+import { mountReview, fieldProblem, QUESTION_DRAG_TYPE } from '../src/opinionreview.js';
+import { COMMON_ITEMS, REPORT_TYPES } from '../src/opinioncriteria.js';
 
 const toURL = bytes => 'data:application/zip;base64,' + Buffer.from(bytes).toString('base64');
+// 편집 대기 시간 외에 실제 문서 압축과 한글 글꼴을 포함한 HTML 조립까지 기다린다.
+const waitForFiles = (t, check) => t.waitFor(check, { timeout: 10_000 });
 function upload(entries) {
   const zip = buildZip(entries);
   const model = blankConsult();
@@ -75,8 +79,147 @@ test('문서가 둘 이상인 건의 문서 단추는 "자문4-1" · "자문4-2"
   for (const f of listeners) f({ op: 'state', card: '전기차 화재', editable: true, works: [{ id: 'w4', no: 4, report: '[자문4] 본문 - 2차 폭발', form: blankOpinion({ report: '2차 폭발' }), files, warning: '', origin: '' }] });
   const tags = [...page.document.querySelectorAll('.rv-src b')].map((b) => b.textContent);
   assert.deepEqual(tags, ['자문4-1', '자문4-2']);
+  const pageMix = () => page.document.querySelector('[data-case-mix]').textContent;
+  assert.equal(pageMix(), '공통 15 · 맞춤 10');
+  assert.deepEqual([...page.document.querySelectorAll('[data-kind="맞춤"] span')].slice(0, 2).map(el => el.textContent), tags);
+  const location = page.document.querySelector('[data-f=location]');
+  location.value = '자문4-2 보고서 전체';
+  location.dispatchEvent(new page.Event('input', { bubbles: true }));
+  assert.equal(pageMix(), '공통 14 · 맞춤 11');
+  assert.equal(page.document.querySelector('.rv-criterion').dataset.kind, '맞춤');
   page.document.querySelectorAll('.rv-src')[1].click();
   assert.deepEqual(sent.at(-1), { op: 'open', id: 'w4', key: 'f2' });
+});
+
+test('기존 양식도 문항 배치 기준으로 분류하고, 유형별 기준명은 새 기준을 적용한 뒤에 표시한다', async () => {
+  const { blankOpinion } = await import('../src/opiniondraft.js');
+  const page = new JSDOM('<div id="app"></div>').window;
+  const q = s => page.document.querySelector(s);
+  const all = s => [...page.document.querySelectorAll(s)];
+  const [port, panel] = portPair('review');
+  const sent = [], prompts = [];
+  let allow = false;
+  panel.onMessage.addListener(m => sent.push(m));
+  mountReview({ doc: page.document, connect: () => port, confirm: text => { prompts.push(text); return allow; } });
+  const item = { id: 'w3', no: 3, files: [{ key: 'f1', name: '자료.txt' }], form: blankOpinion({ report: '시험' }), reportType: '' };
+  const push = () => panel.postMessage({ op: 'state', card: '시험', editable: true, works: [item] });
+  const choose = type => {
+    const select = q('[data-report-type]');
+    select.value = type;
+    for (const event of ['input', 'change']) select.dispatchEvent(new page.Event(event, { bubbles: true }));
+  };
+  const redo = () => q('[data-act="redo"]').click();
+  await push();
+  assert.equal(q('.rv-criteria strong').textContent, '기존 양식 · 공통 20 · 맞춤 5 · 문항 배치 기준');
+  assert.equal(q('[data-case-mix]').textContent, '공통 20 · 맞춤 5');
+  assert.equal(q('[data-report-type]').value, 'auto');
+  assert.deepEqual(all('[data-report-type] option').map(o => o.textContent), Object.values(REPORT_TYPES));
+  choose('analysis');
+  await redo();
+  assert.match(prompts[0], /자문3.*분석보고서.*공통 20문항.*맞춤 5문항/);
+  assert.match(prompts[0], /파일 1개/);
+  assert.match(prompts[0], /직접 수정/);
+  assert.deepEqual(sent, [{ op: 'hello' }]);
+  allow = true;
+  await redo();
+  assert.deepEqual(sent.at(-1), { op: 'redo', id: 'w3', reportType: 'analysis' });
+  await push();
+  assert.equal(q('[data-report-type]').value, 'analysis');
+  assert.equal(all('.rv-criterion').length, 25);
+  assert.equal(all('[data-kind="공통"]').length, 20);
+  assert.equal(all('[data-kind="맞춤"]').length, 5);
+  assert.equal(q('.rv-criterion span').textContent, item.form.areas[0][0]);
+  item.reportType = 'analysis';
+  await push();
+  choose('guide');
+  assert.match(q('.rv-criteria strong').textContent, /분석보고서/);
+  assert.deepEqual(all('[data-kind="공통"] span').map(el => el.textContent), COMMON_ITEMS);
+  const custom = all('[data-kind="맞춤"]');
+  assert.deepEqual(custom.map(el => +el.closest('tr').querySelector('.rv-no').textContent), [5, 10, 15, 20, 25]);
+  assert.ok(custom.every(el => el.querySelector('span').textContent === '분석보고서'));
+
+  item.files = [];
+  await push();
+  assert.equal(q('[data-report-type]').value, 'analysis');
+  choose('guide');
+  allow = false;
+  await redo();
+  assert.match(prompts.at(-1), /본문 없이 기본 문항/);
+  assert.equal(sent.length, 2);
+  allow = true;
+  await redo();
+  assert.deepEqual(sent.at(-1), { op: 'redo', id: 'w3', reportType: 'guide' });
+});
+
+test('번호만 끌어 문항을 복사하거나 단추로 저장한다. 저장 응답은 입력 칸을 다시 그리지 않는다', async t => {
+  const { blankOpinion } = await import('../src/opiniondraft.js');
+  const token = crypto.randomUUID();
+  const page = new JSDOM('<div id="app"></div>', { url: 'chrome-extension://ext/opinionreview.html#' + token }).window;
+  t.after(() => page.close());
+  const doc = page.document;
+  const [port, panel] = portPair('review');
+  const sent = [];
+  panel.onMessage.addListener(m => sent.push(m));
+  mountReview({ doc, connect: () => port });
+  const item = { id: 'w3', no: 3, files: [], form: blankOpinion({ report: '시험' }), reportType: 'guide' };
+  await panel.postMessage({ op: 'state', card: '시험', editable: true, works: [item] });
+
+  const buttons = [...doc.querySelectorAll('button[data-act="saveQuestion"][draggable="true"]')];
+  assert.deepEqual(buttons.map(b => +b.dataset.n), Array.from({ length: 25 }, (_, i) => i + 1));
+  const button = buttons[14];
+  assert.equal(button.getAttribute('aria-label'), '15번 문항 저장');
+  const hint = doc.getElementById(button.getAttribute('aria-describedby')).textContent;
+  assert.match(hint, /저장 문항.*끌.*누르면/);
+  assert.doesNotMatch(hint, /사이드 패널/);
+  const row = button.closest('tr');
+  const field = row.querySelector('[data-f="question"]');
+  const drag = target => {
+    const payload = {};
+    const transfer = { setData(key, data) { payload[key] = data; } };
+    const event = new page.Event('dragstart', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: transfer });
+    target.dispatchEvent(event);
+    return { payload, canceled: event.defaultPrevented, effect: transfer.effectAllowed };
+  };
+  assert.deepEqual(drag(field), { payload: {}, canceled: false, effect: undefined }, '문장 선택·끌기는 그대로 둔다');
+  const { payload, canceled, effect } = drag(button);
+  assert.equal(canceled, false);
+  assert.equal(effect, 'copy');
+  assert.deepEqual(Object.keys(payload), ['application/x-krs-opinion-question']);
+  const source = JSON.parse(payload[QUESTION_DRAG_TYPE]);
+  assert.ok(source.token);
+  assert.notEqual(source.token, token, '카드 연결 토큰을 드래그에 싣지 않는다');
+  assert.deepEqual(source, { token: source.token, id: 'w3', n: 15 });
+  button.dispatchEvent(new page.Event('dragend', { bubbles: true }));
+  const next = JSON.parse(drag(button).payload[QUESTION_DRAG_TYPE]);
+  assert.notEqual(next.token, source.token, '같은 문항도 매번 다른 식별자로 옮긴다');
+  button.dispatchEvent(new page.Event('dragend', { bubbles: true }));
+  await button.click();
+  assert.deepEqual(sent, [{ op: 'hello' }, { op: 'saveQuestion', id: 'w3', n: 15 }]);
+
+  field.focus();
+  field.value = '새로 입력 중인 문항인가?';
+  field.setSelectionRange(2, 5);
+  const reply = { op: 'savedQuestion', id: 'w3', n: 15, ok: true, message: '문항을 저장했습니다.' };
+  await panel.postMessage(reply);
+  const result = row.querySelector('[data-save-result="15"]');
+  assert.equal(result.getAttribute('aria-live'), 'polite');
+  assert.equal(result.textContent, '15번 · 문항을 저장했습니다.');
+  assert.equal(row.dataset.saved, 'yes');
+  assert.equal(doc.activeElement, field);
+  assert.equal(field.value, '새로 입력 중인 문항인가?');
+  assert.deepEqual([field.selectionStart, field.selectionEnd], [2, 5]);
+  await panel.postMessage({ ...reply, id: 'w4', ok: false });
+  assert.equal(row.dataset.saved, 'yes', '다른 자문 건의 응답은 무시한다');
+  await panel.postMessage({ ...reply, ok: false, message: '저장 실패 <b>오류</b>' });
+  assert.equal(row.dataset.saved, 'no');
+  assert.equal(result.textContent, '15번 · 저장 실패 <b>오류</b>');
+  assert.equal(result.querySelector('b'), null);
+  field.dispatchEvent(new page.Event('input', { bubbles: true }));
+  assert.equal(result.textContent, '');
+  await panel.disconnect();
+  assert.ok(button.matches(':disabled'));
+  assert.equal(drag(button).canceled, true);
 });
 
 test('칸마다 빈 칸·물음표를 본다', () => {
@@ -84,6 +227,44 @@ test('칸마다 빈 칸·물음표를 본다', () => {
   assert.match(fieldProblem('question', '맞는가'), /물음표/);
   assert.match(fieldProblem('location', ' '), /비어/);
   assert.equal(fieldProblem('imo', false), '');
+});
+
+test('두 문서의 검토 위치를 탭과 패널에서 편집하고 DOCX 메모 및 통합 HTML에 보존한다', async t => {
+  const fake = fakeChrome();
+  t.after(() => { delete globalThis.chrome; });
+  t.mock.method(globalThis, 'fetch', async url => new Response(await readFile(url)));
+  const files = [{ name: '[자문1] 본문 - 시험 보고서.txt', data: '첫 본문' }, { name: '[자문1] 본문2 - 부록.txt', data: '둘째 본문' }];
+  const { model, sources } = upload(files);
+  assert.ok(setFileWork(model, model.files[1].key, model.works[0].id));
+  const work = { draft: {}, consult: model, files: sources };
+  const panel = new JSDOM('<div id="gmExperts"></div><div id="gmWorks"></div>').window;
+  const page = new JSDOM('<div id="app"></div>').window;
+  t.after(() => { panel.close(); page.close(); });
+  const $ = s => panel.document.querySelector(s);
+  const box = createConsultBox({ doc: panel.document, current: () => ({ kind: 'consult', work }) });
+  box.update();
+  $('[data-op="manual"]').click();
+  await waitForFiles(t, () => assert.ok($('.gmo-box:not([disabled]) [data-op="review"]')));
+  assert.equal($('[data-op-field="location"]').maxLength, 36);
+  $('[data-op="review"]').click();
+  await t.waitFor(() => assert.equal(fake.created.length, 1));
+  mountReview({ doc: page.document, connect: fake.connect('opinion-review:' + fake.created[0].url.split('#')[1]) });
+  const field = () => page.document.querySelector('[data-f="location"]');
+  await t.waitFor(() => assert.equal(field()?.maxLength, 36));
+  const location = '자문1-1 6쪽·자문1-2 2·41쪽';
+  field().value = location;
+  field().dispatchEvent(new page.Event('input', { bubbles: true }));
+  await t.waitFor(() => assert.equal($('[data-op-field="location"]').value, location));
+  const jobs = opinionJobs(work.consult);
+  assert.equal(formProblem(jobs[0].opinion.form, 2), '');
+  assert.match(formProblem(jobs[0].opinion.form, 1), /검토 위치/);
+  const { words, html } = await buildOpinionFiles(jobs);
+  for (const attachment of [words[0], html]) {
+    const next = upload([...files, attachment]);
+    assert.ok(setFileWork(next.model, next.model.files[1].key, next.model.works[0].id));
+    const got = await prepareOpinion(opinionJobs(next.model)[0], next.sources, { Parser: panel.DOMParser });
+    assert.equal(got.form.areas[0][1][0][0], location, attachment.name);
+  }
 });
 
 test('`탭에서 검토` 는 카드에 묶인 탭을 열고, 탭에서 고친 칸이 패널의 문항과 첨부로 들어간다', async t => {
@@ -100,8 +281,8 @@ test('`탭에서 검토` 는 카드에 묶인 탭을 열고, 탭에서 고친 �
   const box = createConsultBox({ doc: panel.document, current: () => ({ kind: 'consult', work: shown }), openBlob: (blob, name) => { saved.push(name); } });
   box.update();
   $('[data-op="manual"]').click();
-  await t.waitFor(() => assert.ok($('.gmo-box:not([disabled]) [data-op="review"]')));
-  await t.waitFor(() => assert.ok(work.consult.files.some(f => f.opinionFor === 'all')));
+  await waitForFiles(t, () => assert.ok($('.gmo-box:not([disabled]) [data-op="review"]')));
+  await waitForFiles(t, () => assert.ok(work.consult.files.some(f => f.opinionFor === 'all')));
 
   // 패널의 단추 — 지금 탭 바로 옆에 #토큰 으로 연다. 다시 누르면 그 탭으로 간다.
   $('[data-op="review"]').click();
@@ -124,7 +305,11 @@ test('`탭에서 검토` 는 카드에 묶인 탭을 열고, 탭에서 고친 �
   assert.equal(page.document.querySelectorAll('textarea[data-f="question"]').length, 25);
   assert.equal(q('[data-live]').textContent, '패널과 연결됨');
   assert.equal(q('[data-body]').disabled, false);
+  assert.equal($('[data-op-library], .gmo-library, [data-lib]'), null);
+  assert.ok(q('[data-op-library] > details.gmo-library'));
   assert.equal(q('.rv-src').textContent, '보고서.txt', '문서가 하나면 이름표를 붙이지 않는다');
+  assert.equal(q('[data-f="location"]').maxLength, 16);
+  assert.equal($('[data-op-field="location"]').maxLength, 16);
 
   // 7번(나 영역 둘째) 문항을 고친다 → 패널의 문항이 바뀌고 첨부를 다시 만든다.
   const seven = page.document.querySelectorAll('textarea[data-f="question"]')[6];
@@ -136,7 +321,7 @@ test('`탭에서 검토` 는 카드에 묶인 탭을 열고, 탭에서 고친 �
   seven.dispatchEvent(new page.Event('input', { bubbles: true }));
   assert.ok(!seven.classList.contains('bad'));
   await t.waitFor(() => assert.equal(work.consult.works[0].opinion.form.areas[1][1][1][1], '용어를 바꿔 썼는가?'));
-  await t.waitFor(() => assert.match($('.gmo-box [role="status"]').textContent, /반영했습니다/));
+  await waitForFiles(t, () => assert.match($('.gmo-box [role="status"]').textContent, /반영했습니다/));
 
   // 제목도 — 건 단추의 이름이 따라간다.
   const title = q('[data-f="title"]');
@@ -154,11 +339,13 @@ test('`탭에서 검토` 는 카드에 묶인 탭을 열고, 탭에서 고친 �
 
   // 둘째 건으로 — 그 건의 문항.
   page.document.querySelectorAll('[data-case]')[1].click();
-  assert.equal(q('[data-case][aria-pressed="true"]').textContent, '[자문2] 가이드라인');
+  assert.equal(q('[data-case][aria-pressed="true"] [data-case-title]').textContent, '[자문2] 가이드라인');
   assert.match(q('.rv-src').textContent, /가이드라인\.txt/);
+  assert.equal(q('[data-opinion-time]').textContent, '방금 생성');
+  assert.equal(Date.parse(q('[data-opinion-time]').dateTime), work.consult.works[1].opinion.createdAt);
   // 탭의 DOCX 저장은 탭에서 고른 건 — 패널에서 고른 건이 아니다.
   q('[data-act="word"]').click();
-  await t.waitFor(() => assert.deepEqual(saved, ['[자문2] 자문의견서 - 가이드라인.docx']));
+  await waitForFiles(t, () => assert.deepEqual(saved, ['[자문2] 자문의견서 - 가이드라인.docx']));
 
   // 패널이 다른 카드를 보이면 탭은 고치지 못한다고 보인다.
   shown = other;

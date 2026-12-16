@@ -12,36 +12,68 @@ const label = s => String(s || '').slice(0, 500).normalize('NFKC')
   .replace(/[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069<>]/g, ' ')
   .replace(/\S+@\S+|(?:\d[\s./_()-]*){6,}/g, '***').trim().slice(0, 120);
 const leaf = name => String(name || '').split(/[\\/]/).pop();
+/** 검사 결과(checks[].name)에 남는 파일 이름 꼴 — 합본(consultbundle.js)이 검사가 짚은 파일을 다시 찾을 때 같은 셈을 쓴다. */
+export const docLabel = name => label(leaf(name));
 
-// 통합본은 제목과 자문 번호를 Word 문서 속성에, 응답을 25×5개 선택 칸에 저장한다.
+// 통합본은 제목과 자문 번호를 Word 문서 속성에, 응답을 문항마다 5개 선택 칸에 저장한다.
 // Word에서 직접 체크하면 '응답 현황'은 그대로다. IMO 제출 판단과 중복 체크는 문항 수에 넣지 않는다.
 function countAnswers(xml) {
   if (!xml || !/Part\d+_Q\d+_/.test(xml)) return null;
   const answered = new Set();
-  for (const control of findAll(xml, 'sdt', 0, xml.length, 500)) {
+  let total = 0;
+  for (const control of findAll(xml, 'sdt', 0, xml.length, 503)) {
     const tag = attrAny(findFirst(control.inner, 'tag')?.attrs, 'val');
-    const id = /^Part\d+_Q(0[1-9]|1\d|2[0-5])_[0-4]$/.exec(tag)?.[1];
+    const id = /^Part\d+_Q(0[1-9]|[1-9]\d|100)_[0-4]$/.exec(tag)?.[1];
+    if (!id) continue;
+    total = Math.max(total, Number(id));
     const checked = attrAny(findFirst(control.inner, 'checked')?.attrs, 'val');
-    if (id && (checked ? /^(1|true|on)$/i.test(checked) : /[☑☒]/.test(control.inner))) answered.add(id);
+    if (checked ? /^(1|true|on)$/i.test(checked) : /[☑☒]/.test(control.inner)) answered.add(id);
   }
-  return answered.size;
+  return { answered: answered.size, total };
 }
 
-function opinionSignals(raw, title, checked) {
+// 통합본의 '작성일'·'서명' 칸은 이름표 바로 오른쪽 칸이다(첫 표 · 마지막 표). 값은 돌려주지 않고 기재 여부만 본다.
+// 서명은 글자나 그림(그린 서명). 칸을 찾지 못하면 null — 글(PDF)에서 작성일만 다시 찾는다.
+function formFields(xml) {
+  const out = { date: null, sign: null };
+  if (!xml) return out;
+  const textIn = cell => findAll(cell.inner, 't', 0, cell.inner.length, 2000).map(t => unesc(t.inner)).join('');
+  for (const row of findAll(xml, 'tr', 0, xml.length, 2000)) {
+    const cells = findAll(row.inner, 'tc', 0, row.inner.length, 20);
+    for (let i = 0; i < cells.length - 1; i++) {
+      const name = compact(textIn(cells[i]));
+      if (name === '작성일' && out.date === null) out.date = /\d/.test(textIn(cells[i + 1]));
+      if (name === '서명' && out.sign === null) {
+        const typed = compact(textIn(cells[i + 1])).replace(/\(?(?:인|서명|印)\)?/g, '');
+        out.sign = /\p{L}/u.test(typed) || /<(?:\w+:)?(?:drawing|pict|object)\b/.test(cells[i + 1].inner);
+      }
+    }
+  }
+  return out;
+}
+
+function opinionSignals(raw, title, checked, form = {}) {
   const s = compact(raw);
-  const standard = checked !== null || /영역별점수와총점|문항당4점영역당20점|25문항평가완료/.test(s);
+  const complete = s.match(/(?:^|\D)(100|[1-9]\d?)문항평가완료/);
+  const missed = s.match(/미응답(100|[1-9]\d?)문항/);
+  const declared = s.match(/총(100|[1-9]\d?)문항/);
+  const standard = checked !== null || complete || (declared && missed) || /영역별점수와총점|문항당4점영역당20점/.test(s);
   if (!standard && !/자문의견서|검토의견서/.test(s)) return '';
   const tag = raw.match(/\[자문\s*\d+\]\s*자문의견서/)?.[0];
   const pdfTitle = tag && raw.match(/자문의견서\s*\n([^\n]{1,90}?)\s+검토\s*범위/)?.[1];
   const heading = /^\[자문\d+\]\s*자문의견서/.test(title) ? title : pdfTitle ? tag + ' - ' + pdfTitle : tag;
   const fields = [label(heading) || '자문의견서'];
   if (standard) {
-    const full = s.includes('25문항평가완료');
-    const missed = s.match(/미응답(\d{1,2})문항/);
-    const n = checked ?? (full ? 25 : missed && +missed[1] <= 25 ? 25 - Number(missed[1]) : null);
-    if (n !== null) fields.push('응답 ' + n + '/25');
-    if (!n) fields.push('빈 양식 또는 응답 확인 필요');
-    else if (n < 25) fields.push('작성 중');
+    // 종전 PDF는 미응답 문구에 전체 문항 수가 없을 때도 25문항이다.
+    const total = checked?.total ?? Number(declared?.[1] || complete?.[1] || 25);
+    const n = checked?.answered ?? (missed ? total - Number(missed[1]) : complete ? Number(complete[1]) : null);
+    if (n !== null && total > 0 && n >= 0 && n <= total) fields.push('응답 ' + n + '/' + total);
+    if (!n || n < 0 || n > total) fields.push('빈 양식 또는 응답 확인 필요');
+    else if (n < total) fields.push('작성 중');
+    // 자문의견서는 서명·작성일·평가 점수만 본다(2026-12-16 사용자 지정). PDF는 그린 서명이 글자로 나오지 않아 서명을 알 수 없다.
+    const date = form.date ?? (/작성일'?\d/.test(s) ? true : /작성일년월일/.test(s) ? false : null);
+    fields.push(date ? '작성일 기재' : date === false ? '작성일 없음' : '작성일 확인 불가');
+    fields.push(form.sign ? '서명 있음' : form.sign === false ? '서명 없음' : '서명 확인 불가');
   } else {
     // 자체 양식은 대상 문건만 남긴다. 평가 내용과 인적사항은 보내지 않는다.
     const subject = raw.match(/(?:대상\s*(?:문건|보고서)|자문\s*(?:주제|제목))\s*[:：]?\s*([^\n]{1,90})/);
@@ -92,16 +124,17 @@ function personalSignals(raw) {
   return s.includes('(작성중)') ? lines.map(line => line + ' · 작성 중') : lines;
 }
 
-function summarize(raw, title = '', checked = null) {
+function summarize(raw, title = '', checked = null, form = {}) {
   const text = String(raw || '').slice(0, 64000).normalize('NFKC').trim();
   if (!text || /<(?:script|html|iframe)\b/i.test(text)) return '';
-  return [opinionSignals(text, title, checked), ...personalSignals(text)].filter(Boolean).join('\n');
+  return [opinionSignals(text, title, checked, form), ...personalSignals(text)].filter(Boolean).join('\n');
 }
 
 /** 한 수신자의 실제 회신들에서 모은 첨부. text가 비면 파일명만 알며 수신 판단의 근거로 쓰지 않는다.
+ * unread는 바이트는 받았는데 글자를 읽지 못한 첨부(판독 불가)다 — 바이트를 받지 못한 첨부에는 없다.
  * @param {{name:string, bytes:Uint8Array|null}[]} files
  * @param {(file:{name:string, bytes:Uint8Array}) => Promise<string>} readText 로컬 PDF 글자·OCR
- * @returns {Promise<{documents:{name:string, text:string}[], warnings:string[]}>}
+ * @returns {Promise<{documents:{name:string, text:string, unread?:true}[], warnings:string[]}>}
  */
 export async function collectEvidence(files, readText) {
   const documents = [], warnings = new Set();
@@ -128,7 +161,7 @@ export async function collectEvidence(files, readText) {
     const body = sections.map(xml => findAll(xml, 't', 0, xml.length, 10000).map(t => unesc(t.inner)).join('\n')).join('\n');
     const title = unesc(findFirst(getXml(parts, 'docProps/core.xml') || '', 'title')?.inner || '');
     const checked = countAnswers(doc);
-    const lines = [summarize(body, title, checked)];
+    const lines = [summarize(body, title, checked, formFields(doc || sections.join('')))];
     // 대상 문서에 실제로 삽입된 그림만 본다. 서명은 사본이 아니므로 통합본 서명 그림은 제외한다.
     const media = new Set();
     if (doc) {
@@ -153,9 +186,10 @@ export async function collectEvidence(files, readText) {
     }
     const filename = leaf(file?.name);
     const name = label(filename) || '첨부';
-    let text = '';
+    let text = '', size = 0;
     try {
       const bytes = asBytes(file.bytes);
+      size = bytes.length;
       if (bytes.length && bytes.length <= 25 * MiB) {
         if (/\.zip$/i.test(filename) && depth < 2 && archives-- > 0) {
           const parts = await unpack(bytes, false);
@@ -167,7 +201,7 @@ export async function collectEvidence(files, readText) {
       }
     } catch { /* 암호·손상·글자 추출 오류. 원문이나 예외 메시지를 밖으로 내보내지 않는다. */ }
     if (!text) warnings.add(name + ' — 내용을 확인하지 못했습니다.');
-    documents.push({ name, text: text.slice(0, 500) });
+    documents.push({ name, text: text.slice(0, 500), ...(!text && size ? { unread: true } : {}) });
   }
   for (const file of files || []) await visit(file, 0);
   return { documents, warnings: [...warnings] };

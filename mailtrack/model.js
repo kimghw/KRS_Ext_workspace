@@ -17,7 +17,8 @@
 //                   review('pending' 확인 필요 · 'accepted' 수락 · 'rejected' 거부), reviewedAt, via? }
 //   (꼴의 원본은 계획서 3.2 — 병렬 작업의 계약이라 이름을 바꾸지 않는다. lastSync.kind 는 덧붙인 것: 마지막 실패의 갈래(auth·offline…)를 패널이 다시 열었을 때도 말하려고.
 //    review·reviewedAt 도 덧붙인 것(2026-10-15 사용자 지정 "받은거 accept 할지 거부할지") — 사람이 회신을 보고 수락(센다)·거부(세지 않고 그 받을 곳은 다시 기다림)한다.
-//    via 도 덧붙인 것(2026-10-16) — 'block' 이면 메일 보안(block@krs.co.kr)이 붙잡아 둔 메일의 인증 요청 알림을 원 메일로 푼 회신(block.js). 없으면 칸이 없다.)
+//    via 도 덧붙인 것(2026-10-16) — 'block' 이면 메일 보안(block@krs.co.kr)이 붙잡아 둔 메일의 인증 요청 알림을 원 메일로 푼 회신(block.js). 없으면 칸이 없다.
+//    via 'block' 은 세지 않는다(2026-12-16 사용자 지정 "보완메일은 인증 필요하다는 알림 정도만") — 화면에는 알림으로만 선다.)
 
 /** 장부의 chrome.storage 키 — store/book.js 의 BOOK_KEY 와 같은 값(서로 import 하지 않는다). */
 export const BOOK_KEY = 'mailtrackBook';
@@ -153,7 +154,10 @@ function normalizeExpect(raw) {
   };
 }
 
-/** 회신 하나의 꼴. 키가 없으면 null("대상 아님" — 받는 사람에 없던 사람이 답했다). review 가 없거나 모르는 값이면 pending(옛 장부의 회신은 확인 필요로 선다). */
+/**
+ * 회신 하나의 꼴. 키가 없으면 null("대상 아님" — 받는 사람에 없던 사람이 답했다). review 가 없거나 모르는 값이면 pending(옛 장부의 회신은 확인 필요로 선다).
+ * 메일 보안이 붙잡은 회신(via 'block')은 counted 가 늘 false — 원 메일이 아직 오지 않았다(2026-12-16).
+ */
 export function normalizeReply(raw) {
   const o = obj(raw);
   const id = str(o.id);
@@ -162,7 +166,7 @@ export function normalizeReply(raw) {
   return {
     id, from: toAddr(o.from), key: key || null, receivedAt: str(o.receivedAt), subject: str(o.subject), conversationId: str(o.conversationId),
     hasAttachments: o.hasAttachments === true, kind: REPLY_KINDS.includes(o.kind) ? o.kind : 'reply', score: intIn(o.score, 0, 3, 0),
-    counted: o.counted === true, manual: o.manual === true, attachments: attachmentsOf(o.attachments), bodyStored: o.bodyStored === true, webLink: str(o.webLink),
+    counted: o.counted === true && o.via !== 'block', manual: o.manual === true, attachments: attachmentsOf(o.attachments), bodyStored: o.bodyStored === true, webLink: str(o.webLink),
     review: REVIEW_STATES.includes(o.review) ? o.review : 'pending', reviewedAt: str(o.reviewedAt),
     ...(o.via === 'block' ? { via: 'block' } : {}),
   };
@@ -201,6 +205,19 @@ export function normalizeConsultRequest(raw) {
   return { subject, to, sentAt, until, messageId: str(o.messageId), userEmail: lower(o.userEmail), assignments: assignmentsOf(o.assignments, to), ...(batch ? { batch } : {}) };
 }
 
+/**
+ * 옛 장부에서 메일 보안 알림(via 'block')으로 센 받을 곳을 회신대로 다시 맞춘다(2026-12-16 부터 알림은 세지 않는다) — 손으로 정한 곳·제외한 곳은 그대로,
+ * 나머지는 센 회신이 있으면 완료(가장 먼저 답한 것), 없으면 기다림(match.js settle 의 수동 아닌 갈래와 같다).
+ */
+function recount(expect, replies) {
+  const counted = replies.filter((r) => r.counted && r.key).sort((a, b) => (timeOf(a.receivedAt) || 0) - (timeOf(b.receivedAt) || 0));
+  return expect.map((e) => {
+    if (e.manual || e.state === 'excluded') return e;
+    const r = counted.find((x) => x.key === e.key);
+    return r ? { ...e, state: 'done', by: r.from.address, doneAt: r.receivedAt } : { ...e, state: 'open', by: '', doneAt: '' };
+  });
+}
+
 /** 항목 하나의 꼴(없는 칸은 기본값, status 는 다시 셈). id 가 없으면 null. subjectKey 는 늘 다시 만든다 — 제목 규칙이 바뀌어도 장부가 따라오게. */
 export function normalizeItem(raw) {
   const o = obj(raw);
@@ -209,15 +226,20 @@ export function normalizeItem(raw) {
   const subject = str(o.subject);
   const consult = obj(o.consult);
   const to = addrs(o.to);
+  const replies = uniqBy(arr(o.replies).map(normalizeReply).filter(Boolean), 'id');
+  const expect = uniqBy(arr(o.expect).map(normalizeExpect).filter(Boolean), 'key');
+  const heldCounted = arr(o.replies).some((r) => obj(r).via === 'block' && obj(r).counted === true);
   return withStatus({
     id, conversationId: str(o.conversationId), internetMessageId: str(o.internetMessageId), subject, subjectKey: normalizeSubject(subject),
     sentAt: str(o.sentAt), registeredAt: str(o.registeredAt), webLink: str(o.webLink),
     from: toAddr(o.from), to, cc: addrs(o.cc),
-    expect: uniqBy(arr(o.expect).map(normalizeExpect).filter(Boolean), 'key'),
-    replies: uniqBy(arr(o.replies).map(normalizeReply).filter(Boolean), 'id'),
+    expect: heldCounted ? recount(expect, replies) : expect,
+    replies,
     attachments: attachmentsOf(o.attachments),
     templates: uniqBy(arr(o.templates).map(normalizeTemplate).filter(Boolean), 'attachmentId'),
-    status: null, synced: o.synced === true, closed: o.closed === true, note: str(o.note),
+    // 제목이 다른 메일 보안 알림까지 찾기(2026-12-16, match.js heldKeyOf) 전에 훑은 자문은 보낸 때부터 한 번 더 훑는다 — heldScan 은 그렇게 훑었다는 표시.
+    status: null, synced: o.synced === true && (!Array.isArray(consult.assignments) || o.heldScan === true), closed: o.closed === true, note: str(o.note),
+    ...(o.heldScan === true ? { heldScan: true } : {}),
     ...(Array.isArray(consult.assignments) ? { consult: {
       requestedAt: num(consult.requestedAt), assignments: assignmentsOf(consult.assignments, to.map((a) => a.address)),
       ...(batchOf(consult.batch) ? { batch: batchOf(consult.batch) } : {}),

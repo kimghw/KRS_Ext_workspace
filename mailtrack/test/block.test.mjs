@@ -1,10 +1,11 @@
 // 메일 보안(block@krs.co.kr) 인증 요청 알림 풀기(mailtrack/block.js) — 알림 가리기·제목 꼬리 떼기·본문 표(HTML)와 글 본문 읽기·원 메일로 풀기·
-// 본문을 받아 볼 알림 고르기, 그리고 푼 메일이 match.js 에서 점수 2 로 이어지는지. 본문 꼴은 2026-10-16 실제 알림의 표 모양을 따르되 주소는 가짜다.
+// 본문을 받아 볼 알림 고르기, 그리고 푼 메일이 match.js 에서 점수 2 로 이어지되 세지 않는지(2026-12-16 — 알림으로만), 원 메일이 오면 알림이 풀리는지(heldOpen).
+// 본문 꼴은 2026-10-16 실제 알림의 표 모양을 따르되 주소는 가짜다.
 import assert from 'node:assert/strict';
 
-import { BLOCK_FROM, isBlockFrom, isNotice, noticeSubject, mayMatch, parseNotice, unwrapNotice } from '../block.js';
-import { newItem, normalizeReply } from '../model.js';
-import { matchAll, scoreOf } from '../match.js';
+import { BLOCK_FROM, isBlockFrom, isNotice, noticeSubject, mayMatch, mayHold, parseNotice, unwrapNotice, heldOpen } from '../block.js';
+import { newItem, normalizeItem, normalizeReply } from '../model.js';
+import { applyReplies, heldKeyOf, linkReply, matchAll, scoreOf, setReview } from '../match.js';
 
 let pass = 0;
 const t = (name, fn) => { fn(); pass++; console.log('  ok  ' + name); };
@@ -79,14 +80,16 @@ t('unwrapNotice — 보낸 사람(이름은 Header From)·제목·받는 사람�
   assert.deepEqual([bare.from, bare.subject, bare.to], [{ name: '', address: 'kim@foo.com' }, 'Re: "Gangway Design" AIP 견적·계약서 송부', [A(ME)]], '본문에 제목이 없으면 알림 제목에서 꼬리를 떼어, 이름이 주소뿐이면 빈 이름');
   assert.equal(unwrapNotice(n, { contentType: 'html', content: '<p>알림 꼴이 아님</p>' }), null);
 });
-t('푼 알림은 점수 2(머리표 뗀 제목 같음 + 받을 곳의 사람)로 이어져 센다, via 가 회신에 남는다 — 풀지 않은 알림은 0', () => {
+t('푼 알림은 점수 2(머리표 뗀 제목 같음 + 받을 곳의 사람)로 이어지되 세지 않는다(받을 곳은 기다림), via 가 회신에 남는다 — 풀지 않은 알림은 0', () => {
   const n = notice('n1', 'Re: "Gangway Design" AIP 견적·계약서 송부');
   assert.equal(scoreOf(n, ITEM, { me: ME }), 0, 'block@krs.co.kr 은 받을 곳이 아니고 대화 id 도 다르다');
   const m = unwrapNotice(n, noticeHtml({ subject: 'Re: &quot;Gangway Design&quot; AIP 견적·계약서 송부', from: 'kim@foo.com', header: '김' }));
   assert.equal(scoreOf(m, ITEM, { me: ME }), 2);
   const { linked, unmatched } = matchAll([m], [ITEM], { me: ME });
   assert.equal(unmatched, 0);
-  assert.deepEqual(linked.map((l) => [l.itemId, l.reply.id, l.reply.key, l.reply.kind, l.reply.counted, l.reply.via, l.reply.from.address]), [['s1', 'n1', 'foo.com', 'reply', true, 'block', 'kim@foo.com']]);
+  assert.deepEqual(linked.map((l) => [l.itemId, l.reply.id, l.reply.key, l.reply.kind, l.reply.counted, l.reply.via, l.reply.from.address]), [['s1', 'n1', 'foo.com', 'reply', false, 'block', 'kim@foo.com']]);
+  const after = applyReplies(ITEM, linked.map((l) => l.reply));
+  assert.equal(after.expect.find((e) => e.key === 'foo.com').state, 'open', '알림만 온 받을 곳은 아직 기다림');
   const early = unwrapNotice({ ...n, receivedAt: '2026-10-14T00:00:00Z' }, noticeHtml({ subject: 'Re: 견적', from: 'kim@foo.com' }));
   assert.equal(scoreOf(early, ITEM, { me: ME }), 0, '보낸 때보다 먼저 받은 알림은 답이 아니다(알림의 Exchange 시각으로 가른다)');
 });
@@ -94,6 +97,92 @@ t('normalizeReply — via 는 block 일 때만 칸이 선다(옛 회신 꼴은 �
   assert.equal(normalizeReply({ id: 'r', via: 'block' }).via, 'block');
   assert.equal('via' in normalizeReply({ id: 'r' }), false);
   assert.equal('via' in normalizeReply({ id: 'r', via: 'other' }), false);
+  assert.equal(normalizeReply({ id: 'r', via: 'block', counted: true }).counted, false, '메일 보안 알림은 세지 않는다(2026-12-16)');
+  assert.equal(normalizeReply({ id: 'r', counted: true }).counted, true);
+});
+
+/* 같은 회신 한 통 — 12-15 16:00 에 붙잡혀 알림이 오고, 다음 날 [수신] 으로 원 메일이 받은 편지함에 온 것(2026-12-16 실제 메일함의 꼴, 주소는 가짜). */
+const heldReply = (id, extra = {}) => normalizeReply({
+  id, from: A('han@uni.ac.kr', 'han'), key: 'uni.ac.kr', receivedAt: '2026-12-15T07:00:59Z', subject: 'Re: 서면 자문 요청_ 화재 예방 외 3건', kind: 'reply', score: 2,
+  review: 'pending', via: 'block', webLink: 'https://outlook/held', ...extra,
+});
+const realReply = (id, extra = {}) => normalizeReply({
+  id, from: A('han@uni.ac.kr', 'Han'), key: 'uni.ac.kr', receivedAt: '2026-12-15T22:21:12Z', subject: 'Re: 서면 자문 요청_ 화재 예방 외 3건', kind: 'reply', score: 3,
+  counted: true, hasAttachments: true, review: 'pending', ...extra,
+});
+const heldItem = (replies) => normalizeItem({
+  id: 'c1', subject: '서면 자문 요청_ 화재 예방 외 3건', sentAt: '2026-12-14T08:45:56Z', from: A(ME), to: [A('han@uni.ac.kr')],
+  expect: [{ key: 'uni.ac.kr', label: 'uni.ac.kr', addresses: ['han@uni.ac.kr'], state: 'open' }], replies,
+});
+t('heldOpen — 원 메일(같은 사람 · 머리표 뗀 제목 같음 · 알림보다 늦게 받음)이 이어지면 알림은 풀린다, 원 메일 하나는 알림 하나만 푼다', () => {
+  assert.deepEqual(heldOpen(heldItem([heldReply('n1')])).map((r) => r.id), ['n1'], '원 메일이 오기 전에는 알림이 남는다');
+  assert.deepEqual(heldOpen(heldItem([heldReply('n1'), realReply('m1')])), [], '[수신] 으로 원 메일이 오면 풀린다');
+  assert.deepEqual(heldOpen(heldItem([heldReply('n1'), realReply('m1', { subject: '[외부] RE: 서면 자문 요청_ 화재 예방 외 3건' })])), [], '머리표는 떼고 견준다');
+  assert.deepEqual(heldOpen(heldItem([heldReply('n1'), realReply('m1', { receivedAt: '2026-12-15T06:00:00Z' })])).map((r) => r.id), ['n1'], '알림보다 먼저 온 메일은 그 원 메일이 아니다');
+  assert.deepEqual(heldOpen(heldItem([heldReply('n1'), realReply('m1', { from: A('lee@uni.ac.kr') })])).map((r) => r.id), ['n1'], '같은 곳의 다른 사람이 보낸 메일은 풀지 않는다');
+  assert.deepEqual(heldOpen(heldItem([heldReply('n1'), realReply('m1', { subject: 'Re: 다른 건' })])).map((r) => r.id), ['n1'], '제목이 다르면 풀지 않는다');
+  const two = heldItem([heldReply('n1'), heldReply('n2', { receivedAt: '2026-12-15T09:00:00Z' }), realReply('m1')]);
+  assert.deepEqual(heldOpen(two).map((r) => r.id), ['n2'], '이른 알림부터 푼다 — 원 메일 하나로 둘을 풀지 않는다');
+  assert.deepEqual(heldOpen(null), []);
+});
+t('옛 장부에서 알림으로 센 받을 곳은 읽을 때 회신대로 다시 맞춘다 — 원 메일이 센 곳은 완료, 알림뿐인 곳은 기다림, 손으로 정한 곳은 그대로', () => {
+  const old = (replies, extra = {}) => normalizeItem({
+    id: 'c1', subject: 'x', sentAt: '2026-12-14T08:45:56Z', from: A(ME), to: [A('han@uni.ac.kr')],
+    expect: [{ key: 'uni.ac.kr', label: 'uni.ac.kr', addresses: ['han@uni.ac.kr'], state: 'done', by: 'han@uni.ac.kr', doneAt: '2026-12-15T07:00:59Z', ...extra }], replies,
+  });
+  const onlyHeld = old([{ ...heldReply('n1'), counted: true }]);
+  assert.deepEqual([onlyHeld.expect[0].state, onlyHeld.status.responded, onlyHeld.replies[0].counted], ['open', 0, false]);
+  const both = old([{ ...heldReply('n1'), counted: true }, realReply('m1')]);
+  assert.deepEqual([both.expect[0].state, both.expect[0].doneAt, both.status.done], ['done', '2026-12-15T22:21:12Z', true], '완료 시각은 원 메일의 것');
+  assert.equal(old([{ ...heldReply('n1'), counted: true }], { manual: true }).expect[0].state, 'done', '손으로 완료로 표시한 곳은 그대로');
+  assert.equal(normalizeItem(onlyHeld).expect[0].state, 'open', '두 번 읽어도 같다');
+});
+t('수락·거부·연결은 메일 보안 알림에 하지 않는다 — 원 메일이 와야 정한다', () => {
+  const it = heldItem([heldReply('n1')]);
+  for (const next of [setReview(it, 'n1', 'accepted'), setReview(it, 'n1', 'rejected'), linkReply(it, 'n1', 'uni.ac.kr')]) {
+    assert.deepEqual([next.replies[0].counted, next.replies[0].review, next.expect[0].state], [false, 'pending', 'open']);
+  }
+});
+
+/* 자문 메일 — 위원이 새 제목으로 보낸 것·위원 쪽 서버의 배달 실패 통지가 붙잡힌 것(2026-12-16 실제 메일함의 꼴, 주소는 가짜). */
+const consultOf = (id, addresses, sentAt, extra = {}) => normalizeItem({
+  id, subject: '[서면 자문 요청] 화재 예방 외 3건', sentAt, conversationId: 'conv-' + id, from: A(ME), to: addresses.map((a) => A(a)),
+  expect: addresses.map((a) => ({ key: 'addr:' + a, label: a, kind: 'address', addresses: [a], state: 'open' })), replies: [], consult: { requestedAt: 1, assignments: [] }, ...extra,
+});
+const heldMail = (id, from, subject, receivedAt) => unwrapNotice({ ...notice(id, subject), receivedAt }, noticeHtml({ subject, from }));
+t('mayHold — 자문 메일을 보낸 뒤에 온 알림은 제목과 상관없이 본문을 받는다. 자문이 아닌 메일만 있거나 보내기 전 알림·모두 제외한 자문은 아니다', () => {
+  const c = consultOf('c1', ['han@uni.ac.kr'], '2026-12-15T07:57:00Z');
+  const n = { ...notice('n1', 'Delivery failure'), receivedAt: '2026-12-15T07:58:00Z' };
+  assert.equal(mayMatch(n, [c]), false);
+  assert.equal(mayHold(n, [c]), true);
+  assert.equal(mayHold({ ...n, receivedAt: '2026-12-15T07:00:00Z' }, [c]), false);
+  assert.equal(mayHold(n, [ITEM]), false);
+  assert.equal(mayHold(n, [consultOf('c2', [], '2026-12-15T07:57:00Z')]), false);
+});
+t('자문 — 다른 제목으로 온 위원의 붙잡힌 메일은 후보로 잇고(세지 않음), [수신] 으로 온 원 메일도 같은 받을 곳에 이어져 알림이 풀린다(한 번에 와도)', () => {
+  const c = consultOf('c1', ['han@uni.ac.kr', 'lee@corp.com'], '2026-12-15T07:57:00Z');
+  const held = heldMail('n1', 'han@uni.ac.kr', '자문의견서 송부드립니다', '2026-12-15T09:00:00Z');
+  const real = { id: 'm1', from: A('han@uni.ac.kr', '한'), to: [A(ME)], subject: '자문의견서 송부드립니다', receivedAt: '2026-12-16T01:00:00Z', conversationId: 'x' };
+  assert.equal(matchAll([real], [c], { me: ME }).linked.length, 0, '붙잡힌 적 없는 다른 제목의 메일은 그대로 잇지 않는다');
+  const first = matchAll([held], [c], { me: ME }).linked;
+  assert.deepEqual(first.map((l) => [l.reply.key, l.reply.kind, l.reply.counted, l.reply.via]), [['addr:han@uni.ac.kr', 'candidate', false, 'block']]);
+  const after = applyReplies(c, first.map((l) => l.reply));
+  assert.deepEqual([after.expect[0].state, heldOpen(after).map((r) => r.id)], ['open', ['n1']]);
+  const second = matchAll([real], [after], { me: ME }).linked;
+  assert.deepEqual(second.map((l) => [l.reply.key, l.reply.kind]), [['addr:han@uni.ac.kr', 'candidate']], '세는 것은 사람이 연결할 때');
+  assert.deepEqual(heldOpen(applyReplies(after, second.map((l) => l.reply))), []);
+  const both = applyReplies(c, matchAll([held, real], [c], { me: ME }).linked.map((l) => l.reply));
+  assert.deepEqual([both.replies.length, heldOpen(both)], [2, []]);
+  assert.equal(matchAll([heldMail('n2', 'kim@corp.com', '견적 문의', '2026-12-15T09:00:00Z')], [c], { me: ME }).linked.length, 0, '같은 회사의 다른 사람 메일은 위원 것이 아니다');
+});
+t('자문 — 위원 쪽 서버(하위 도메인)의 배달 실패 통지는 그 위원의, 나중에 보낸 메일에 잇는다. 같은 도메인 위원이 둘이면 잇지 않는다', () => {
+  const old = consultOf('c1', ['han@uni.ac.kr', 'lee@corp.com'], '2026-12-14T08:45:00Z');
+  const late = consultOf('c2', ['han@uni.ac.kr'], '2026-12-15T07:57:00Z');
+  const ndr = heldMail('n1', 'postmaster@sniper.uni.ac.kr', 'Delivery failure', '2026-12-15T07:58:00Z');
+  const { linked } = matchAll([ndr], [old, late], { me: ME });
+  assert.deepEqual(linked.map((l) => [l.itemId, l.reply.key, l.reply.kind, l.reply.counted]), [['c2', 'addr:han@uni.ac.kr', 'ndr', false]]);
+  assert.equal(heldKeyOf(ndr, consultOf('c3', ['han@uni.ac.kr', 'kim@uni.ac.kr'], '2026-12-14T08:45:00Z')), null);
+  assert.equal(heldKeyOf(heldMail('n2', 'postmaster@notuni.ac.kr', 'Delivery failure', '2026-12-15T07:58:00Z'), late), null, '글자만 이어지는 도메인은 다르다');
 });
 
 console.log(`\n${pass} passed`);

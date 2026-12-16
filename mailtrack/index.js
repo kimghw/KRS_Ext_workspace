@@ -30,6 +30,7 @@ import { createOutlook } from './mcp/outlook.js';
  * @param {() => number} [deps.now] 시각 — sync 와 화면이 같이 쓴다
  * @param {Function} [deps.askConsultReceipt] 자문 회신 단서 → Claude CLI의 검증된 서류 판정
  * @param {Function} [deps.readConsultText] 이 PC에서 PDF·이미지 글자 읽기
+ * @param {{ buildPdf?: Function, toPdf?: Function, expert?: Function }} [deps.consultBundle] 자문 서류 합본(consultbundle.js) — PDF 묶기·워드 → PDF(이 PC 의 Word)·위원의 성명·소속
  * @returns {{ wire: () => void, show: () => Promise<void>, hide: () => void, reload: () => Promise<any>, loadSettings: () => Promise<void>, registerConsult: (payload: object) => Promise<object>, state: () => object }}
  */
 export function createMailPanel(deps = {}) {

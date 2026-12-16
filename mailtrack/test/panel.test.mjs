@@ -66,10 +66,13 @@ function makeBook() {
         key: 'baz.com', counted: true,
         attachments: [{ ...att('a4', 'big.xlsx', { size: 30_000_000 }), stored: false, missing: true }, { ...att('a5', '회신서_baz.docx'), stored: true, missing: false }],
       }),
-      // r5 는 메일 보안(block@krs.co.kr)이 붙잡아 둔 메일의 알림을 푼 것(via block) — 칩 "보안 인증 대기".
-      reply('r5', { name: '', address: 'x@qux.com' }, { key: 'qux.com', kind: 'auto', subject: '자동 회신: 견적 양식 회신 부탁', via: 'block' }),
+      reply('r5', { name: '', address: 'x@qux.com' }, { key: 'qux.com', kind: 'auto', subject: '자동 회신: 견적 양식 회신 부탁' }),
       // 옛 형식(.xls) 첨부 — 병합 칸에 잠근 줄로만 보인다(합칠 수 없는 까닭과 함께).
       reply('r6', { name: '', address: 'someone@other.com' }, { attachments: [{ ...att('a6', '견적_old.xls'), stored: true, missing: false }] }),
+      // r7·r8 은 메일 보안(block@krs.co.kr)이 붙잡아 둔 회신의 알림을 푼 것(via block) — 회신 카드가 아니라 "보안 인증 필요" 알림(2026-12-16).
+      // r7 은 원 메일이 아직 오지 않았고(알림이 선다), r8 은 같은 사람·같은 제목의 r1 이 이어져 풀렸다(알림도 없다).
+      reply('r7', { name: '박', address: 'c@bar.com' }, { key: 'bar.com', score: 2, conversationId: 'n7', via: 'block', bodyStored: false, webLink: 'https://outlook.office365.com/owa/?ItemID=n7' }),
+      reply('r8', { name: '김철수', address: 'a@foo.com' }, { key: 'foo.com', score: 2, conversationId: 'n8', via: 'block', bodyStored: false }),
     ],
     // 보낸 첨부 — 양식 둘(받아 둠), 서버가 바이트를 주지 않은 큰 것(missing), 파일이 아닌 첨부(stored:false · missing:false), 본문 그림(inline).
     attachments: [
@@ -355,7 +358,7 @@ await ta('show() — 장부를 읽어 그리고, 서버를 확인하는 동안 �
   assert.equal(callsOf(s, 'load').length, 1);
   assert.equal($('mtState').dataset.state, 'checking');
   assert.equal($('mtState').textContent, '확인 중…');
-  assert.equal($('mtSummary').textContent, '진행 중 1 · 완료 1 · 확인 필요 5', '수락·거부하지 않은 회신 수(수락한 r1 은 빼고)');
+  assert.equal($('mtSummary').textContent, '진행 중 1 · 완료 1 · 확인 필요 5 · 보안 인증 필요 1', '수락·거부하지 않은 회신 수(수락한 r1 은 빼고) · 풀리지 않은 메일 보안 알림(r7 — r8 은 r1 로 풀림)');
   assert.equal($('mtStamp').textContent, '아직 갱신하지 않았습니다');
   assert.ok(panel.state().tick, '보이는 동안 "n분 전" 을 고치는 타이머');
   s.probeGate = null;
@@ -460,8 +463,8 @@ t('메일마다 N/M 배지 — 다 받으면 초록 "완료", 진행 중인 것�
 });
 t('받을 곳 칩은 상태 색(done·open·excluded) · 첨부 수(본문 그림은 빼고) · 회신 수', () => {
   const chips = [...card('A').querySelectorAll('.mt-key')].map((k) => [k.textContent, [...k.classList].filter((c) => c !== 'mt-key').join()]);
-  assert.deepEqual(chips, [['foo.com', 'done'], ['bar.com', 'open'], ['baz.com', 'done'], ['kim@krs.co.kr', 'done'], ['qux.com', 'open'], ['zed.com', 'excluded']]);
-  assert.match(card('A').querySelector('.mt-item-meta').textContent, /^2026-10-1\d 보냄 · 첨부 4 · 회신 6 · 확인 필요 5$/);
+  assert.deepEqual(chips, [['foo.com', 'done'], ['bar.com', 'held'], ['baz.com', 'done'], ['kim@krs.co.kr', 'done'], ['qux.com', 'open'], ['zed.com', 'excluded']]);
+  assert.match(card('A').querySelector('.mt-item-meta').textContent, /^2026-10-1\d 보냄 · 첨부 4 · 회신 6 · 확인 필요 5 · 보안 인증 필요 1$/, '메일 보안 알림은 회신 수에 넣지 않는다');
   assert.doesNotMatch(card('B').querySelector('.mt-item-meta').textContent, /확인 필요/, '확인할 회신이 없으면 적지 않는다');
 });
 t('메일에서 온 제목은 글자로만 — <img onerror> 가 요소가 되지 않는다', () => {
@@ -546,7 +549,7 @@ await ta('고른 것만 sync.register 로 — 거르기를 해도 고른 것은 
   assert.equal($('mtRegMsg').textContent, '등록 2 · 건너뜀 0');
   assert.ok(regInput('n1').disabled && regInput('n3').disabled && !regInput('n2').disabled);
   assert.equal($('mtList').querySelectorAll('.mt-item').length, 4);
-  assert.equal($('mtSummary').textContent, '진행 중 3 · 완료 1 · 확인 필요 5');
+  assert.equal($('mtSummary').textContent, '진행 중 3 · 완료 1 · 확인 필요 5 · 보안 인증 필요 1');
   assert.ok(logs.some((l) => l.ok && l.text === '메일 등록: 등록 2 · 건너뜀 0'));
   // 등록 전에 이미 와 있던 회신이 바로 이어지게 — 그리고 칩도 연결됨으로 돌아온다.
   await until(() => callsOf(s, 'refresh').length === refreshes + 1 && !$('mtRefresh').disabled, '등록 뒤 새로고침');
@@ -605,7 +608,7 @@ t('목록을 누르면 상세 — 머리(제목·받는 사람·참조) · 상�
   assert.match(fold.querySelector('summary').textContent, / · 받는 사람 2명 · 참조 1명$/);
   assert.equal($('mtStatus').textContent, '3/5 · 진행 중 · 제외 1');
   const btns = (key) => [...expRow(key).querySelectorAll('button')].map((b) => b.textContent);
-  assert.deepEqual(btns('bar.com'), ['완료로 표시', '제외']);
+  assert.deepEqual(btns('bar.com'), ['알림 열기', '완료로 표시', '제외']);
   assert.deepEqual(btns('foo.com'), ['제외'], '회신으로 완료된 곳은 회신의 "거부" 로 되돌린다');
   assert.deepEqual(btns('addr:kim@krs.co.kr'), ['되돌리기', '제외'], '손으로 정한 것만 되돌리기');
   assert.deepEqual(btns('zed.com'), ['포함']);
@@ -654,15 +657,34 @@ const reviewBtn = (rid, state) => replyCard(rid).querySelector(`[data-act="revie
 t('회신 카드 — 종류 칩 · 확인 칩(확인 필요/수락/거부) · 집계됨, 수락/거부는 지금 상태가 아닌 쪽만, 받을 곳이 없으면 수락 잠김, 후보·대상 아님에는 연결', () => {
   assert.equal($('mtReplyCount').textContent, '6');
   assert.deepEqual(['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map(chipsOf), [
-    ['회신', '수락'], ['후보', '확인 필요'], ['배달 실패', '확인 필요'], ['회신', '확인 필요', '집계됨'], ['자동 회신', '확인 필요', '보안 인증 대기'], ['대상 아님', '확인 필요'],
+    ['회신', '수락'], ['후보', '확인 필요'], ['배달 실패', '확인 필요'], ['회신', '확인 필요', '집계됨'], ['자동 회신', '확인 필요'], ['대상 아님', '확인 필요'],
   ]);
-  assert.match(replyCard('r5').querySelector('.mt-chip.held').title, /block@krs\.co\.kr.*\[수신\]/, '붙잡힌 회신 칩의 풀이 — 알림에서 [수신] 을 누르면 원 메일이 온다');
   const acts = (rid) => [...replyCard(rid).querySelectorAll('[data-act="review"]')].map((b) => `${b.textContent}${b.disabled ? '(잠김)' : ''}`);
   assert.deepEqual(['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map(acts), [['거부'], ['수락', '거부'], ['수락(잠김)', '거부'], ['수락', '거부'], ['수락', '거부'], ['수락(잠김)', '거부']]);
   assert.ok(replyCard('r1').classList.contains('accepted') && replyCard('r4').classList.contains('pending'));
   assert.ok(!replyCard('r1').querySelector('.mt-link-key'));
   assert.equal(replyCard('r2').querySelector('.mt-link-key').value, 'bar.com', '후보는 짐작한 받을 곳이 골라져 있다');
   assert.ok(replyCard('r3').querySelector('.mt-link-key') && replyCard('r6').querySelector('.mt-link-key'));
+});
+t('메일 보안이 붙잡은 회신 — 카드가 아니라 받은 회신 맨 위의 "보안 인증 필요" 알림 한 줄, 원 메일이 이어진 것은 보이지 않는다, 받을 곳 줄에 칩(2026-12-16)', () => {
+  const notes = [...$('mtReplies').querySelectorAll('.mt-held')];
+  assert.deepEqual(notes.map((n) => n.dataset.reply), ['r7'], 'r8 은 r1(같은 사람·같은 제목)로 풀렸다');
+  assert.equal($('mtReplies').firstElementChild, notes[0], '받은 회신 맨 위');
+  assert.equal($('mtReplies').querySelectorAll('.mt-reply').length, 6, '알림은 회신 카드가 아니다');
+  const n = notes[0];
+  assert.equal(n.querySelector('strong').textContent, '보안 인증 필요');
+  assert.match(n.querySelector('.mt-held-who').textContent, /^박 · c@bar\.com · /);
+  assert.match(n.querySelector('.mt-held-hint').textContent, /\[수신\]/);
+  assert.deepEqual([...n.querySelectorAll('button')].map((b) => [b.dataset.act, b.dataset.url]), [['web', 'https://outlook.office365.com/owa/?ItemID=n7']], '수락·거부·본문 없이 Outlook에서 열기만');
+  assert.match(n.title, /block@krs\.co\.kr.*\[수신\]/);
+  // 2026-12-16 사용자 지정: "인증이 필요한건 인증이라고 표기해줘" — 기다림 대신 인증, 줄에서 바로 알림을 연다.
+  const cell = expRow('bar.com').querySelector('.mt-state-cell');
+  assert.deepEqual([cell.textContent, cell.dataset.docs], ['인증', 'held']);
+  assert.match(cell.title, /block@krs\.co\.kr.*\[수신\]/);
+  assert.ok(expRow('bar.com').classList.contains('open'), '세지는 않는다 — 회신 상태는 기다림');
+  assert.deepEqual([...expRow('bar.com').querySelectorAll('button')].map((b) => b.textContent), ['알림 열기', '완료로 표시', '제외']);
+  assert.equal(expRow('bar.com').querySelector('[data-act="web"]').dataset.url, 'https://outlook.office365.com/owa/?ItemID=n7');
+  assert.equal(expRow('foo.com').querySelector('.mt-expect-state').textContent, '완료', '풀린 곳(foo.com — r8)에는 없다');
 });
 await ta('수락/거부 → sync.review(itemId, replyId, state) — 거부하면 받을 곳이 다시 기다림(N/M 내려감)·병합 칸에서 잠김, 수락하면 되돌아온다', async () => {
   reviewBtn('r1', 'rejected').click();
@@ -680,13 +702,13 @@ await ta('수락/거부 → sync.review(itemId, replyId, state) — 거부하면
   assert.deepEqual(mergeRows().find((r) => r[0] === '견적_foo.xlsx').slice(1, 3), [true, false], '수락하면 다시 고를 수 있다');
   reviewBtn('r5', 'accepted').click();
   await until(() => $('mtStatus').textContent.startsWith('4/5'), '자동 회신 수락');
-  assert.deepEqual(chipsOf('r5'), ['자동 회신', '수락', '보안 인증 대기'], '자동 회신도 수락하면 센다(어디서 왔는지 칩은 남는다)');
+  assert.deepEqual(chipsOf('r5'), ['자동 회신', '수락'], '자동 회신도 수락하면 센다');
   reviewBtn('r5', 'rejected').click();
   await until(() => $('mtStatus').textContent.startsWith('3/5'), '자동 회신 거부');
   assert.deepEqual(callsOf(s, 'review'), [['review', 'A', 'r1', 'rejected'], ['review', 'A', 'r1', 'accepted'], ['review', 'A', 'r5', 'accepted'], ['review', 'A', 'r5', 'rejected']]);
   assert.ok(logs.some((l) => l.ok && l.text === '회신을 거부했습니다 — 받을 곳은 다시 기다립니다'));
   assert.ok(logs.some((l) => l.ok && l.text === '회신을 수락했습니다 — 받을 곳을 완료로 셉니다'));
-  assert.match($('mtSummary').textContent, / · 확인 필요 4$/, '머리의 확인 필요도 줄어든다(r1 수락 · r5 거부)');
+  assert.match($('mtSummary').textContent, / · 확인 필요 4 · 보안 인증 필요 1$/, '머리의 확인 필요도 줄어든다(r1 수락 · r5 거부)');
   assert.equal(callsOf(s, 'counted').length, 0, '옛 세기/빼기는 부르지 않는다');
 });
 await ta('후보·대상 아님은 받을 곳을 골라 연결 → sync.link(itemId, replyId, key)', async () => {
@@ -847,7 +869,8 @@ await ta('본문·첨부 모두 zip — 요약 · 메일ID.json · 메일마다 
   assert.match(text(0), /^제목: 견적 양식 회신 부탁\n메일 ID: A\n/, '요약 머리에 보낸 메일의 ID');
   assert.match(text(0), /상태: 3\/5 · 진행 중/);
   assert.match(text(0), /· a@foo\.com · reply · 수락 · 셈 · RE: 견적 양식 회신 부탁 · 메일 ID: r1$/m, '요약에 회신의 확인 상태와 메일 ID');
-  assert.match(text(0), /· x@qux\.com · auto · 거부 · 보안 인증 대기\(block@krs\.co\.kr 알림\) · .* · 메일 ID: r5$/m);
+  assert.match(text(0), /· x@qux\.com · auto · 거부 · 자동 회신: 견적 양식 회신 부탁 · 메일 ID: r5$/m);
+  assert.match(text(0), /· c@bar\.com · reply · 확인 필요 · 메일 보안 알림\(block@krs\.co\.kr — 세지 않음\) · RE: 견적 양식 회신 부탁 · 메일 ID: r7$/m);
   assert.match(text(0), /메일ID\.json 과 각 본문\.txt 머리에/);
   // 메일ID.json — 2026-10-15 사용자 지정 "내용이나 첨부 파일 다운받을 수 있는 id도 같이 다운받게": 메일 ID·첨부 ID 와 zip 안 경로, 다시 받을 도구.
   const ids = JSON.parse(text(1));
@@ -865,14 +888,14 @@ await ta('본문·첨부 모두 zip — 요약 · 메일ID.json · 메일마다 
   assert.deepEqual(ids.sent.attachments.map((a) => [a.attachmentId, a.name, a.file, a.missing === true]), [
     ['t1', '견적양식.xlsx', '00_보낸 메일/견적양식.xlsx', false], ['t2', '회신서.docx', null, false], ['s3', '안내.pdf', null, true], ['s4', '전달한 메일', null, false],
   ]);
-  assert.deepEqual(ids.replies.map((r) => r.messageId), ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'], '회신은 받은 차례');
+  assert.deepEqual(ids.replies.map((r) => r.messageId), ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8'], '회신은 받은 차례(메일 보안 알림도 기록으로 남는다)');
   const r4 = ids.replies.find((r) => r.messageId === 'r4');
   assert.equal(r4.from, 'b@baz.com');
   assert.equal(r4.key, 'baz.com');
   assert.equal(r4.review, 'pending');
   assert.equal(r4.counted, true);
   assert.equal('via' in r4, false);
-  assert.equal(ids.replies.find((r) => r.messageId === 'r5').via, 'block', '붙잡힌 회신은 via');
+  assert.equal(ids.replies.find((r) => r.messageId === 'r7').via, 'block', '붙잡힌 회신은 via');
   assert.equal(noDay(r4.folder), '04_baz.com_D');
   assert.equal(noDay(r4.body), '04_baz.com_D/본문.txt');
   assert.deepEqual(r4.attachments.map((a) => [a.attachmentId, a.name, a.file && noDay(a.file), a.missing === true]), [['a4', 'big.xlsx', null, true], ['a5', '회신서_baz.docx', '04_baz.com_D/회신서_baz.docx', false]]);
@@ -1186,6 +1209,40 @@ await ta('위원별로 따로 보낸 자문 메일(같은 consult.batch)은 카�
   assert.deepEqual(fs.calls.filter((c) => c[0] === 'remove'), [['remove', 'P1'], ['remove', 'P2']]);
   assert.match(g('mtMsg').textContent, /등록을 지웠습니다: \[서면 자문 요청\] 화재 예방 외 3건 — 위원별 2통/);
   p.hide();   // 보이는 동안 도는 시계를 멈춘다
+});
+
+await ta('자문 — 붙잡힌 메일이 같은 위원의 다른 자문 메일에 이어졌어도 인증으로 보이고, 배달 실패 통지면 그렇다고 알린다(2026-12-16)', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const d = window.document;
+  const g = (id) => d.getElementById(id);
+  const consultItem = (id, sentAt, addresses, replies = []) => restat(baseItem(id, '자문 ' + id, sentAt, {
+    to: addresses.map((address) => ({ name: '', address })), expect: addresses.map((a) => exp(`addr:${a}`, 'open', [a])),
+    consult: { requestedAt: 1, assignments: addresses.map((address) => ({ address, topics: ['문서 A'] })) }, replies,
+  }));
+  const held = (id, address, key, extra) => reply(id, { name: '', address }, { key: `addr:${key}`, via: 'block', receivedAt: at('2026-12-15'), webLink: `https://outlook.office365.com/owa/?ItemID=${id}`, ...extra });
+  const b = makeBook();
+  b.items = [
+    consultItem('OLD', at('2026-12-14'), ['kim@a.org', 'lee@b.org', 'han@c.org']),
+    consultItem('NEW', at('2026-12-14'), ['kim@a.org'], [held('h1', 'kim@a.org', 'kim@a.org', { kind: 'candidate', subject: '의견서 송부' })]),
+    consultItem('NDR', at('2026-12-14'), ['lee@b.org'], [held('h2', 'postmaster@mx.b.org', 'lee@b.org', { kind: 'ndr', subject: 'Delivery failure' })]),
+    consultItem('LATE', at('2026-12-16'), ['lee@b.org']),
+  ];
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fakeSync(b), logEvent: () => {}, flash: () => {}, now: () => clock });
+  p.wire();
+  await p.show();
+  const show = (id) => {
+    g('mtList').querySelector(`.mt-item[data-id="${id}"]`).click();
+    const rows = [...g('mtConsultList').querySelectorAll('tr.mt-exp')].map((r) => [r.dataset.key, r.querySelector('.mt-expect-state').textContent, !!r.querySelector('.mt-chip.ndr'), r.querySelector('[data-act="web"]')?.dataset.url.slice(-2) || '']);
+    const notes = [...g('mtReplies').querySelectorAll('.mt-held')].map((n) => n.textContent);
+    g('mtBack').click();
+    return { rows, notes };
+  };
+  assert.deepEqual(show('OLD').rows, [['addr:kim@a.org', '인증', false, 'h1'], ['addr:lee@b.org', '인증', true, 'h2'], ['addr:han@c.org', '기다림', false, '']]);
+  assert.deepEqual(show('LATE').rows, [['addr:lee@b.org', '기다림', false, '']], '이 메일을 보내기 전의 알림은 이 메일의 것이 아니다');
+  assert.match(show('NEW').notes[0], /의견서 송부/, '제목이 다르면 제목을 보인다');
+  assert.match(show('NDR').notes[0], /배달 실패.*Delivery failure — .*전달되지 않았을 수/);
+  p.hide();
 });
 
 console.log(`\n${pass} passed`);

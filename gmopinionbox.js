@@ -4,14 +4,27 @@
 // 같은 문항을 고친다(2026-12-15 "이건 왼쪽 탭에서 수정검토할 수 있게 해줘,"). 문항의 주인은 늘 패널이다 — 탭은 보이고 고친 칸을 보낼 뿐.
 import { opinionJobs, prepareOpinion, exportOpinion, buildOpinionFiles } from './src/opinion.js';
 import { syncOpinionFiles } from './src/opinionfiles.js';
-import { OPINION_LIMITS } from './src/opiniondraft.js';
+import { OPINION_LIMITS, locationLimit, questionLabel } from './src/opiniondraft.js';
+import { REPORT_TYPES, kindOf, questionMix } from './src/opinioncriteria.js';
 import { createLocationChecks } from './src/opinionchecks.js';
+import { opinionClock } from './src/opiniontime.js';
+import { AREA, changeStructure, questionCount, questionNumber, questionIndex, questionRow, structureSummary } from './src/opinionstructure.js';
+import { locationDisplay } from './src/opinionreview.js';
 
 // 배분은 문항 수정 때마다 다시 세므로 최초 생성 당시의 배분 경고는 중복 표시하지 않는다.
 const warningOf = opinion => (opinion?.warning || '').replace(/(?: · )?문서별 문항이 공통 .*?검토 위치와 문항을 확인해 주세요\.$/, '');
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const button = (act, label, cls = '', tip = '') => `<button type="button" class="small ${cls}" data-op="${act}"${tip ? ` title="${tip}"` : ''}>${label}</button>`;
+const knownType = type => typeof type === 'string' && Object.hasOwn(REPORT_TYPES, type);
+const currentType = opinion => knownType(opinion?.reportType) && opinion.reportType !== 'auto' ? opinion.reportType : '';
+const typeSelect = (job, choice) => {
+  const guess = kindOf([job.work.report, job.work.topic].filter(Boolean).join(' '));
+  const tip = guess !== 'other' ? ` title="제목과 검토 범위로 예상한 유형 · ${esc(REPORT_TYPES[guess])}"` : '';
+  return `<select data-op="reportType" data-index="${job.no - 1}" aria-label="자문${job.no} 새 문항의 보고서 유형">` +
+    Object.entries(REPORT_TYPES).map(([key, label]) =>
+      `<option value="${key}"${key === 'auto' ? tip : ''}${choice === key ? ' selected' : ''}>${esc(label)}</option>`).join('') + '</select>';
+};
 const input = (field, value, label) => `<input type="text" aria-label="${label}" data-op-field="${field}" autocomplete="off" maxlength="${OPINION_LIMITS[field]}" value="${esc(value)}">`;
 const since = t => {
   const s = Math.max(0, Math.round((Date.now() - t) / 1000));
@@ -23,9 +36,9 @@ const progressHtml = task => `<div class="gmo-progress"><span class="gmo-spin" a
   + `<span class="gmo-step" aria-live="polite">${esc(task.step || '의견서를 준비하고 있습니다')}</span>`
   + `<span class="gmo-time" data-op-elapsed title="흐른 시간">${since(task.started)}</span></div>`;
 
-function editor(form, area) {
+function editor(form, area, documentCount) {
   const [heading, questions] = form.areas[area];
-  const menu = form.areas.map(([name], i) => `<option value="${i}"${i === area ? ' selected' : ''}>${'가나다라마'[i]}. ${esc(name)}</option>`).join('');
+  const menu = form.areas.map(([name], i) => `<option value="${i}"${i === area ? ' selected' : ''}>${AREA[i]}. ${esc(name)}</option>`).join('');
   return `<div class="gmo-editor">
     <label>제목${input('title', form.title, '의견서 제목')}</label>
     <label>검토 범위${input('scope', form.scope, '검토 범위')}</label>
@@ -34,31 +47,74 @@ function editor(form, area) {
     <label>영역 이름${input('area', heading, '평가 영역 이름')}</label>
     <div class="gmo-grid"><span></span><span>검토 위치</span><span>평가 문항</span>
       ${questions.map(([location, question], i) => {
-        const n = area * 5 + i + 1;
-        return `<span class="gmc-no">${n}</span><textarea rows="2" aria-label="${n}번 검토 위치" data-op-field="location" data-num="${i}" maxlength="${OPINION_LIMITS.location}">${esc(location)}</textarea>
+        const n = questionNumber(form, area, i);
+        return `<span class="gmc-no">${n}</span><textarea rows="2" aria-label="${n}번 검토 위치" data-op-field="location" data-num="${i}" maxlength="${locationLimit(documentCount)}">${esc(location)}</textarea>
           <textarea rows="2" aria-label="${n}번 평가 문항" data-op-field="question" data-num="${i}" maxlength="${OPINION_LIMITS.question}">${esc(question)}</textarea>
           <p data-check-row="${n}" hidden></p>`;
       }).join('')}
     </div>
-    <div class="gmo-line"><span>5개 영역 · 각 5문항 · 총 100점</span>${button('redo', 'Claude로 이 건 다시 만들기', 'ghost')}</div>
+    <div class="gmo-line"><span>${structureSummary(form)}</span>${button('review', '그룹·문항 구성', 'ghost', '검토 탭에서 그룹과 문항을 추가하거나 옮기고 삭제합니다.')}</div>
   </div>`;
 }
 
 /** 작업을 바꾼 뒤 도착한 답은 버린다. 건을 추가하면 새 건만 채워 나머지 건에서 편집한 문항은 유지한다. */
 export function createOpinionBox({ panel, current, save, ask, askLocation, download, open = () => {} }) {
+  const clock = opinionClock(panel);
   let owner, host, shape, message = '', error = false, busy = null;
   let selected = 0, area = 0, editing = false, bodies = true;
   let pendingBuild = null, timer, buildError = '', ticker;
+  // 선택은 새로 작성할 때만 쓴다. 건을 옮기거나 화면을 다시 그려도 다른 건으로 옮겨 가지 않는다.
+  const typeChoices = new WeakMap();
+  const choiceOf = job => typeChoices.get(job.work) || currentType(job.opinion) || 'auto';
   // 검토 탭 — 토큰 하나가 자문 카드(작업) 하나. 패널이 닫히면 포트가 끊기고 탭은 고치지 못한다고 보인다.
   const reviews = new Map();
+  // 검토 탭에서 교체를 확인하는 사이에 같은 건의 양식을 새로 만든 경우를 구별한다.
+  const formVersions = new WeakMap();
+  function formVersion(form) {
+    if (!form) return '';
+    if (!formVersions.has(form)) formVersions.set(form, crypto.randomUUID());
+    return formVersions.get(form);
+  }
   let pushTimer, refreshTimer;
   const runtime = globalThis.chrome?.runtime;
   runtime?.onConnect?.addListener(connectReview);
-  const checks = createLocationChecks({
-    currentJob: id => current()?.consult === owner && owner ? opinionJobs(owner).find(j => j.work.id === id) : null,
+  const checkOptions = {
     sources: () => (current()?.files || []).filter(f => f.consult === 'works'),
     ask: askLocation,
-    changed: () => { paintCheck(); save(); notify(); },
+    progress: (job, count, phase) => {
+      if (busy?.preparing && busy.work === job.work.id) {
+        busy.step = `[자문${job.no}] ${count}문항의 ` + (phase === 'final'
+          ? '대체 위치를 최종 검증하고 있습니다' : '대체 위치를 원문에서 찾고 있습니다');
+        const label = host?.querySelector('.gmo-step');
+        if (label) label.textContent = busy.step;
+      }
+      paintCheck();
+      notify();
+    },
+  };
+  const checks = createLocationChecks({
+    ...checkOptions,
+    currentJob: id => current()?.consult === owner && owner ? opinionJobs(owner).find(j => j.work.id === id) : null,
+    changed: (job, corrected) => {
+      if (corrected.length) {
+        // 자동 보정으로 바뀐 위치만 편집기에 반영한다. 입력 이벤트를 다시 일으키지 않는다.
+        if (editing && owner.works[selected] === job.work) {
+          for (const n of corrected) {
+            const at = questionIndex(job.opinion.form, n);
+            if (at?.a !== area) continue;
+            const num = at.i;
+            const input = host?.querySelector(`[data-op-field="location"][data-num="${num}"]`);
+            if (input) input.value = job.opinion.form.areas[area][1][num][0];
+          }
+        }
+        owner.opinionDirty = true;
+        // 새 문항을 만드는 중이면 생성 작업 끝에서 한 번만 조립한다.
+        if (!busy?.preparing && opinionJobs(owner).every(j => j.opinion)) scheduleBuild(0);
+      }
+      paintCheck();
+      save();
+      notify();
+    },
   });
 
   function cancelBuild() {
@@ -68,6 +124,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
   }
 
   function reset(model = null) {
+    clock.stop();
     checks.reset();
     notify();
     cancelBuild();
@@ -90,6 +147,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     if (jobs.some(j => !j.opinion)) return '자문 파일에서 변경된 건의 의견서를 만들어 주세요.';
     if (m === owner && buildError) return '자문 파일에서 의견서를 확인해 주세요. ' + buildError;
     if (m.opinionDirty || (m === owner && pendingBuild)) return '자문의견서 첨부를 갱신하고 있습니다.';
+    if (m === owner && checks.correcting()) return '자문의견서 검토 위치를 확인하고 있습니다.';
     return '';
   }
 
@@ -162,6 +220,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
 
   function paint(force = false) {
     draw(force);
+    if (!busy && owner && host && checks.resume(opinionJobs(owner))) paintCheck();
     markRow();
     notify();
   }
@@ -173,24 +232,42 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     const jobs = opinionJobs(owner);
     const job = jobs[selected];
     if (!job?.opinion) return;
-    const { rows, busy: running, note, spread } = checks.state(job);
-    const counts = ['matched', 'review', 'error', 'pending'].map(s => rows.filter(r => r.state === s).length);
-    const text = ['일치', '확인 필요', '오류', '미검증'].flatMap((s, i) => counts[i] ? [s + ' ' + counts[i]] : []);
-    const issues = jobs.flatMap((j, i) => j.opinion && checks.state(j).rows.some(r => r.state === 'error') ? [i + 1] : []);
+    const states = jobs.map(j => checks.state(j));
+    const { rows, note, spread } = states[selected];
+    const view = locationDisplay(states[selected], job.files.length, questionCount(job.opinion.form));
+    const { running, issues } = view;
+    const others = states.flatMap((s, i) => i !== selected && s?.busy ? [i + 1] : []);
+    const errors = states.flatMap((s, i) => i !== selected && s?.rows.some(r => r.state === 'error') ? [i + 1] : []);
     const summary = box.querySelector('[data-check-text]');
-    summary.textContent = running ? '검토 위치 대조 중…' : text.join(' · ');
-    box.querySelector('[data-op="verify"]').disabled = running || !job.files.length;
+    summary.querySelector('b').textContent = view.heading;
+    summary.querySelector('span').textContent = view.detail;
+    const verify = box.querySelector('[data-op="verify"]');
+    verify.disabled = running || !job.files.length;
+    verify.textContent = view.button;
     const info = box.querySelector('[data-check-note]');
-    info.textContent = [issues.length ? '위치 오류가 있는 자문 ' + issues.join('·') + '번' : '',
-      spread, !running && note, !running && !note && counts[3] ? '탭에서 검토를 열어 문항별 근거를 확인하세요.' : ''].filter(Boolean).join(' · ');
+    info.textContent = [!running && note, spread,
+      others.length && '자문 ' + others.join('·') + '번 검증 중'].filter(Boolean).join(' · ');
     info.hidden = !info.textContent;
-    info.classList.toggle('gmo-warn', !!issues.length || !!spread);
+    info.classList.toggle('gmo-warn', !!spread || states[selected].status === 'failed');
+    const otherIssues = box.querySelector('[data-other-issues]');
+    otherIssues.hidden = !errors.length;
+    otherIssues.textContent = errors.map(no =>
+      '[자문' + no + '] 위치 오류 ' + states[no - 1].rows.filter(r => r.state === 'error').length + '개').join(' · ');
+    const details = box.querySelector('[data-check-issues]');
+    details.hidden = !issues.length;
+    details.querySelector('summary').textContent = `문항별 사유 보기 (${issues.length})`;
+    details.querySelector('ul').innerHTML = issues.map(r => {
+      const location = questionRow(job.opinion.form, r.n)?.[0];
+      return `<li><b>${esc(r.n)}번 · ${view.label(r)} · ${esc(location || '빈칸')}</b><p>${esc(r.reason)}</p></li>`;
+    }).join('');
     for (const line of host.querySelectorAll('[data-check-row]')) {
       const r = rows[Number(line.dataset.checkRow) - 1];
-      line.hidden = r.state === 'matched';
+      if (!r) { line.hidden = true; continue; }
+      line.hidden = r.state === 'matched' && r.previousLocation == null;
       line.classList.toggle('gmo-warn', r.state === 'error');
-      line.textContent = r.state === 'pending' ? (running ? '대조 중…' : '미검증') :
-        (r.state === 'error' ? '오류 · ' : '확인 필요 · ') + r.reason;
+      line.textContent = r.state === 'matched' ? `자동 보정 · 이전 위치 ‘${r.previousLocation || '빈칸'}’ · 최종 검증 완료` :
+        r.state === 'pending' ? (running ? '대조 중…' : '미검증') :
+        view.label(r) + ' · ' + r.reason;
       if (r.suggestion && !running) {
         const b = panel.ownerDocument.createElement('button');
         b.type = 'button';
@@ -206,7 +283,10 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
   /** 문항을 만드는 건의 줄(자문 파일 탭)에 표시 — 그 줄의 의견서 아이콘이 돈다. 줄은 상자 밖(panel)에 있어 그릴 때마다 다시 붙인다. */
   function markRow() {
     const id = busy?.preparing ? busy.work : null;
+    const jobs = owner ? opinionJobs(owner) : [];
     for (const li of panel.querySelectorAll('li.gmc-item[data-work]')) {
+      const job = jobs.find(j => j.work.id === li.dataset.work);
+      clock.show(li.querySelector('[data-opinion-time]'), job?.opinion);
       const on = li.dataset.work === id;
       li.classList.toggle('gmo-working', on);
       if (on) li.setAttribute('aria-busy', 'true');
@@ -251,39 +331,61 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
       scheduleBuild();
     }
     const count = jobs.reduce((n, j) => n + j.files.length, 0);
-    const sig = JSON.stringify(jobs.map(j => [j.work.id, j.key, j.opinion?.origin]));
+    const sig = JSON.stringify(jobs.map(j => [j.work.id, j.key, j.opinion?.origin, j.opinion?.reportType, formVersion(j.opinion?.form), j.word?.key, j.html?.key]));
     if (!force && host === next && shape === sig) return;
     if (shape !== sig && !busy && !pendingBuild && !buildError) message = '';
     shape = sig;
     host = next;
     if (!jobs[selected]?.opinion) selected = Math.max(0, jobs.findIndex(j => j.opinion));
     const active = jobs[selected].opinion;
+    if (!active?.form.areas[area]) area = 0;
     const paired = pending.filter(j => j.word || j.html).length;
     const changed = pending.filter(j => j.work.opinion?.form && j.files.length);
     const warnings = jobs.map((j, i) => warningOf(j.opinion) ? i + 1 : 0).filter(Boolean);
-    const buttonText = pending.length === jobs.length ? '의견서 만들기' : '남은 ' + pending.length + '건 만들기';
+    const buttonText = paired === pending.length ? '기존 양식 불러오기' : pending.length === jobs.length ? '의견서 만들기' : '남은 ' + pending.length + '건 만들기';
     const hint = changed.length ? '직접 고친 문항을 보존하려면 위에서 기존 문항 유지·재검증을 선택하세요. 아래에서 새로 만들면 이전 문항이 교체됩니다.'
-      : paired === pending.length ? '기존 양식의 문항을 유지하고 위치를 대조합니다. 추가 자료로 새 질문을 만들려면 건별 의견서 만들기를 누르세요.'
+      : paired === pending.length ? '기존 양식을 불러오면 원래 문항과 검토 위치를 유지합니다.'
       : !count ? '본문 없이 기본 문항으로 시작합니다. 제목과 문항을 직접 편집할 수 있습니다.'
       : (paired ? '기존 양식 ' + paired + '건을 불러오고 나머지는 ' : '') + 'Claude로 본문을 읽어 문항을 만듭니다. 직접 편집하려면 기본 문항을 선택하세요.';
     host.innerHTML = `<fieldset class="gmo-box"${busy ? ' disabled' : ''}>
-      <div class="gmo-line"><strong>자문의견서</strong><span>${ready ? 'DOCX ' + jobs.length + '부 · 통합 HTML 1개' : '건당 25문항 · 100점'}</span></div>
+      <div class="gmo-line"><strong>자문의견서</strong><span>${ready ? 'DOCX ' + jobs.length + '부 · 통합 HTML 1개' : '기본 25문항 · 100점'}</span></div>
       ${busy?.preparing ? progressHtml(busy) : ''}
+      <details class="gmo-guidance">
+        <summary>기본 작성 지침 · ${questionMix(jobs[selected].files.length)}</summary>
+        <p>한 건에 문서가 두 개면 영역마다 두 문서에 공통으로 묻는 질문 3개, 첫 문서와 둘째 문서에 각각 묻는 질문 1개씩을 둡니다. 공통 문항은 전체의 60%입니다.</p>
+        <p>맞춤 문항은 보고서에 맞춰 한 가지 기준만 간결하게 묻습니다. 근거 제시, 내용의 일관성과 현장 활용성을 중심으로 평가합니다. 표·조항 번호는 검토 위치에 표시합니다.</p>
+        <p>구성·일관성·가독성·편집을 묻는 21~24번은 보고서 전체를 검토합니다. ‘참고’에 표시한 쪽이나 도표부터 살펴보세요.</p>
+        <p>예시 질문　지침의 적용 대상과 예외 사항을 명확하게 구분했는가?</p>
+        <p>검토 위치는 보고서에 인쇄된 쪽수와 표·절 번호로 적습니다. 예를 들어 18쪽 표 6-7처럼 씁니다. 쪽수가 없으면 실제 표나 절 번호를 씁니다.</p>
+        <p>같은 지침을 나눈 두 편을 함께 작성할 때 화재 탐지와 비상 대응 편은 3·6·17·19번을 적용 범위, 탐지 설비, 대응 방안, 훈련에 맞춥니다.</p>
+      </details>
       ${changed.map(j => `<div class="gmo-line"><span>자문${j.no} · 자료 또는 검토 범위 변경</span>
         <button type="button" class="small ghost" data-op="reuse" data-index="${j.no - 1}" title="기존 질문과 위치를 유지하고 변경된 본문을 Claude로 대조합니다.">기존 문항 유지·재검증</button></div>`).join('')}
-      ${!ready ? `<p>${hint}</p><div class="gmo-line">${count ? button('auto', buttonText, 'primary') : ''}${button('manual', '기본 문항으로 시작', count ? 'ghost' : 'primary')}</div>` : ''}
+      ${!ready ? `<div class="gmo-types" role="group" aria-label="미작성 건별 보고서 유형">${pending.map(j => {
+        const label = esc('자문' + j.no + ' · ' + (j.work.report || j.work.topic || '보고서 유형'));
+        return `<div class="gmo-type"><span title="${label}">${label}</span>${typeSelect(j, choiceOf(j))}
+          ${j.word || j.html ? `<button type="button" class="small ghost" data-op="one" data-index="${j.no - 1}" title="기존 양식 대신 이 건의 본문과 선택한 유형으로 문항을 만듭니다.">새로 작성</button>` : ''}</div>`;
+      }).join('')}</div>
+        <p>${hint}</p>
+        ${paired ? '<p>기존 양식에는 유형 선택이 적용되지 않습니다. 선택한 유형으로 만들려면 해당 건의 ‘새로 작성’을 누르세요.</p>' : ''}
+        <div class="gmo-line">${count ? button('auto', buttonText, 'primary') : ''}${button('manual', '기본 문항으로 시작', count ? 'ghost' : 'primary')}</div>` : ''}
       ${warnings.length ? `<p class="gmo-warn">자문 ${warnings.join('·')}번은 문항과 검토 위치를 확인해 주세요.</p>` : ''}
       ${active ? `<div class="gmo-pick">
         <select data-op="case" aria-label="자문의견서 선택">${jobs.map((j, i) =>
           `<option value="${i}"${selected === i ? ' selected' : ''}${j.opinion ? '' : ' disabled'}>[자문${i + 1}] ${esc(j.opinion?.form.title || j.work.report)}</option>`).join('')}</select>
         ${button('edit', editing ? '편집 닫기' : '문항 수정')}${button('review', '탭에서 검토')}${button('word', 'DOCX 저장')}</div>
+        <div class="gmo-type"><span data-current-type>현재 · ${esc(REPORT_TYPES[currentType(active)] || '기존 양식')}<time data-opinion-time hidden></time></span>
+          ${typeSelect(jobs[selected], choiceOf(jobs[selected]))}
+          ${button('redo', '새 기준으로 작성', 'ghost', '확인 후 이 건의 기존 문항을 선택한 유형의 새 문항으로 교체합니다.')}</div>
         ${warningOf(active) ? `<p class="gmo-warn">${esc(warningOf(active))}</p>` : ''}
         <div class="gmo-locations" data-location-check>
-          <div class="gmo-line"><span data-check-text aria-live="polite"></span>
-          ${button('verify', '검토 위치 재검증', 'ghost', '이 건의 원문과 현재 문항을 Claude로 대조합니다. 문항을 변경하지 않습니다.')}</div>
+          <div class="gmo-line"><span data-check-text aria-live="polite"><b></b> <span></span></span>
+          ${button('verify', '검증 시작', 'ghost', '이 건의 원문과 질문을 Claude로 대조하고 최종 검증된 위치만 자동 보정합니다.')}</div>
           <p data-check-note hidden></p>
+          <p class="gmo-warn" data-other-issues hidden></p>
+          <details data-check-issues hidden><summary></summary><ul></ul></details>
         </div>
-        ${editing ? editor(active.form, area) : ''}` : ''}
+        ${editing ? editor(active.form, area, jobs[selected].files.length) : ''}` : ''}
       ${ready ? `<div class="gmo-line gmo-export">
         <span class="gmo-export-label">결과물 확인</span>
         ${button('web', '위원 화면 보기', '', '자문위원이 받는 통합 HTML 작성 화면을 새 탭에서 봅니다 — 문항은 여기서 고치지 않습니다(문항 수정 · 탭에서 검토)')}${
@@ -294,6 +396,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
       <p role="status" class="gmc-status${error ? ' bad' : ''}">${esc(message)}</p>
       <button type="button" class="small" data-op="retry"${ready && buildError ? '' : ' hidden'}>첨부 다시 만들기</button>
     </fieldset>`;
+    clock.show(host.querySelector('[data-opinion-time]'), active);
     paintCheck();
   }
 
@@ -307,14 +410,15 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     else if (field === 'area') form.areas[area][0] = t.value;
     else form.areas[area][1][Number(t.dataset.num)][field === 'location' ? 0 : 1] = t.value;
     if (field === 'title') host.querySelector('[data-op="case"]').options[selected].textContent = '[자문' + (selected + 1) + '] ' + t.value;
-    if (field === 'area') host.querySelector('[data-op="area"]').options[area].textContent = '가나다라마'[area] + '. ' + t.value;
+    if (field === 'area') host.querySelector('[data-op="area"]').options[area].textContent = AREA[area] + '. ' + t.value;
     edited(selected, field, area, Number(t.dataset.num));
   });
 
   /** 문항을 고친 뒤 — 모든 건이 갖춰졌으면 첨부를 다시 만들고, 아니면 다 만들 때까지 미룬다. 검토 탭에도 알린다. */
   function edited(index, field, a, num) {
     if (field === 'location' || field === 'question') {
-      checks.start(opinionJobs(owner)[index], { edited: a * 5 + num + 1 });
+      const job = opinionJobs(owner)[index];
+      checks.start(job, { edited: questionNumber(job.opinion.form, a, num) });
       paintCheck();
     }
     if (opinionJobs(owner).every(j => j.opinion)) scheduleBuild();
@@ -325,6 +429,10 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
   panel.addEventListener('change', e => {
     const t = e.target;
     if (t.dataset?.op === 'bodies') bodies = t.checked;
+    else if (t.dataset?.op === 'reportType' && !busy && owner && current()?.consult === owner) {
+      const work = owner.works[Number(t.dataset.index)];
+      if (work && knownType(t.value)) typeChoices.set(work, t.value);
+    }
     else if (t.dataset?.op === 'case') { selected = Number(t.value); area = 0; message = ''; paint(true); }
     else if (t.dataset?.op === 'area') { area = Number(t.value); paint(true); }
   });
@@ -332,7 +440,8 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     const suggest = e.target.closest('button[data-suggest]');
     if (suggest) return applySuggestion(selected, Number(suggest.dataset.suggest), suggest.dataset.value);
     const act = e.target.closest('button[data-op]')?.dataset.op;
-    if (act === 'reuse') return void run(act, Number(e.target.closest('button').dataset.index));
+    if (act === 'reuse' || act === 'one') return void run(act, Number(e.target.closest('button').dataset.index));
+    if (act === 'redo') return void run('one', selected);
     if (act === 'verify') return verify(selected);
     if (act === 'review') return void openReview().catch(err => status(err?.message || '검토 탭을 열지 못했습니다.', true));
     if (act) void run(act);
@@ -351,7 +460,8 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     if (busy || !owner || current()?.consult !== owner) return;
     const job = opinionJobs(owner)[index];
     if (!job || !checks.suggestion(job, n, value)) return notify();
-    edited(index, 'location', Math.floor((n - 1) / 5), (n - 1) % 5);
+    const at = questionIndex(job.opinion.form, n);
+    if (at) edited(index, 'location', at.a, at.i);
     if (index === selected) paint(true);
   }
 
@@ -359,7 +469,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
    * act 'one' 은 자문 파일 탭 건 줄의 아이콘이다(2026-12-15 "특정 파일에 대해서만 의견서 만들기 … 그 해당 자문건에 대해서").
    * 그 건에 든 파일을 모두 Claude 로 읽어 그 건의 문항만 만든다 — 짝 양식을 불러오지 않고, 다른 건은 건드리지 않는다. 파일이 없으면 기본 문항.
    */
-  async function run(act, index = selected, { confirmed = false } = {}) {
+  async function run(act, index = selected, { confirmed = false, reportType } = {}) {
     const w = current();
     if (busy || !w?.consult || w.consult !== owner) return;
     if (act === 'edit') { editing = !editing; paint(true); return; }
@@ -374,10 +484,13 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
       const replace = jobs.filter(j => !j.opinion && j.work.opinion?.form).map(j => j.no);
       if (replace.length && !confirm(`자문 ${replace.join('·')}번의 기존 문항과 직접 편집한 내용을 교체할까요?`)) return;
     }
-    if (act === 'redo' && !confirm('이 건의 본문을 Claude로 읽고 편집한 문항을 교체할까요?')) return;
-    if (!reuse && one?.work.opinion && !confirmed && !confirm(one.files.length
-      ? `[자문${index + 1}]에 든 파일 ${one.files.length}개를 Claude로 다시 읽어 편집한 문항을 교체할까요?`
-      : `[자문${index + 1}]은 파일이 없어 기본 문항으로 바꿉니다. 편집한 문항을 교체할까요?`)) return;
+    const typeFor = job => knownType(reportType) ? reportType : choiceOf(job);
+    if (!reuse && one && !confirmed && (one.work.opinion || one.word || one.html)) {
+      const how = one.files.length ? `Claude로 파일 ${one.files.length}개를 읽어 새 문항을 만듭니다.`
+        : '본문이 없어 기본 문항으로 만듭니다.';
+      const what = one.work.opinion ? '이 건의 기존 문항과 직접 편집한 내용을 기본 구성(5개 그룹, 25문항)으로 교체할까요?' : '기존 양식을 불러오지 않고 새로 작성할까요?';
+      if (!confirm(`[자문${one.no}] ${REPORT_TYPES[typeFor(one)]} · ${questionMix(one.files.length)}\n${how}\n${what}`)) return;
+    }
     const sources = (w.files || []).filter(s => s.consult === 'works');
     // 건 하나만 만들 때는 그 건만 그대로면 된다 — Claude 가 읽는 동안 다른 건을 고쳐도 버리지 않는다.
     const active = () => current() === w && w.consult === owner && (one
@@ -387,13 +500,13 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     const task = busy = {};
     error = false;
     try {
-      if (['auto', 'manual', 'redo', 'one', 'reuse'].includes(act)) {
+      if (['auto', 'manual', 'one', 'reuse'].includes(act)) {
         task.preparing = true;
         task.started = Date.now();
         message = '';
         ticking(task);
-        if (act !== 'redo' && act !== 'one') cancelBuild();
-        const todo = act === 'redo' ? [jobs[selected]] : one ? [one] : jobs.filter(j => !j.opinion);
+        if (!one) cancelBuild();
+        const todo = one ? [one] : jobs.filter(j => !j.opinion);
         const mode = one ? (one.files.length ? 'redo' : 'manual') : act;
         for (const [i, job] of todo.entries()) {
           const head = `[자문${jobs.indexOf(job) + 1}]` + (todo.length > 1 ? ` (${i + 1}/${todo.length})` : '');
@@ -409,19 +522,36 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
           if (!reuse) step();
           else task.work = job.work.id;
           let material;
+          const prior = job.work.opinion;
           const opinion = reuse
-            ? { key: job.key, form: job.work.opinion.form, origin: '기존 문항 유지', warning: '' }
-            : await prepareOpinion(job, sources, { ask, mode, Parser: panel.ownerDocument.defaultView.DOMParser,
+            ? { key: job.key, form: prior.form, origin: '기존 문항 유지', warning: '',
+              createdAt: prior.createdAt, importedAt: prior.importedAt, ...(currentType(prior) && { reportType: prior.reportType }) }
+            : await prepareOpinion(job, sources, { ask, mode, reportType: typeFor(job), Parser: panel.ownerDocument.defaultView.DOMParser,
               progress: step, onSources: data => { material = data; } });
           if (busy !== task) return;
           if (!active()) { message = '자문 건이 바뀌어 생성을 멈췄습니다.'; return; }
-          checks.cancel(job.work.opinion);
-          job.work.opinion = opinion;
-          owner.opinionDirty = true;
           task.step = head + ((reuse || opinion.origin === '본문 검토') && askLocation
-            ? '원문과 25문항의 검토 위치 및 근거를 재검증하고 있습니다' : 'PC에서 원문과 검토 위치를 대조하고 있습니다');
-          const currentJob = opinionJobs(owner).find(j => j.work === job.work);
-          const verifying = checks.start(currentJob, { material, manual: reuse });
+            ? '원문과 각 문항의 검토 위치 및 근거를 재검증하고 있습니다' : 'PC에서 원문과 검토 위치를 대조하고 있습니다');
+          // 이미 작성한 건의 새 문항은 별도로 검증한다. 도중에 저장하거나 카드를 바꿔도 원본은 그대로다.
+          const replacing = prior?.form && !reuse;
+          if (replacing) {
+            if (mode === 'auto' && job.files.length && opinion.origin === '기본 문항') {
+              throw new Error(head + ' 기존 문항을 유지했습니다. 본문이나 기존 양식을 읽지 못했습니다.');
+            }
+            const candidate = { ...job, opinion };
+            const stillHere = () => busy === task && active() && job.work.opinion === prior && owner.works[job.no - 1] === job.work;
+            const trial = createLocationChecks({ ...checkOptions, currentJob: () => stillHere() ? candidate : null, changed: () => {} });
+            paint(true);
+            await trial.start(candidate, { material });
+            if (busy !== task) return;
+            if (!stillHere()) { message = '자문 건이 바뀌어 교체를 멈췄습니다.'; return; }
+            if (opinion.check?.failed) throw new Error(head + ' 검증을 마치지 못해 기존 문항을 유지했습니다. ' + opinion.check.note);
+          }
+          checks.cancel(prior);
+          job.work.opinion = opinion;
+          if (currentType(opinion) && !reuse) typeChoices.delete(job.work);
+          owner.opinionDirty = true;
+          const verifying = replacing ? null : checks.start(opinionJobs(owner).find(j => j.work === job.work), { material });
           save();
           paint(true);
           await verifying;
@@ -434,7 +564,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
         if (one) {
           selected = index = owner.works.indexOf(one.work);
           area = 0;
-        } else if (act !== 'redo') {
+        } else {
           const firstWarning = jobs.findIndex(j => j.work.opinion.warning || j.work.opinion.check?.rows.some(r => r.state === 'error'));
           selected = firstWarning >= 0 ? firstWarning : jobs.indexOf(todo[0]);
           area = 0;
@@ -484,6 +614,43 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
   // ── 검토 탭 ──────────────────────────────────────────────────────────────
 
   const here = w => !!w && current() === w && w.consult === owner && !!owner;
+
+  // 저장소와 목록은 검토 탭에서만 다룬다. 연결된 탭이 요청한 최신 문항만 돌려준다.
+  function reviewQuestion(r, { id, n, version }) {
+    if (!here(r.w)) throw new Error('같은 자문 카드에서 검토 탭을 다시 열어 주세요.');
+    if (busy) throw new Error('의견서 준비가 끝난 뒤 다시 저장해 주세요.');
+    const job = opinionJobs(owner).find(j => j.work.id === id);
+    const opinion = job?.opinion;
+    const at = questionIndex(opinion?.form, n);
+    if (!at || (version && formVersion(opinion.form) !== version)) throw new Error('저장할 문항을 찾지 못했습니다.');
+    const [area, rows] = opinion.form.areas[at.a];
+    const reportType = currentType(opinion);
+    const [location, question] = rows[at.i];
+    return { n, question, area, reportType, kind: questionLabel(job.files.length, n, location, opinion.form).kind };
+  }
+
+  function replaceQuestion(r, { id, version, n, previous, question }) {
+    if (busy) throw new Error('의견서 준비가 끝난 뒤 다시 적용해 주세요.');
+    if (typeof question !== 'string' ||
+        question.length > OPINION_LIMITS.question || !/[^?？\s].*[?？]$/.test(question)) {
+      throw new Error('교체할 문항과 번호를 확인해 주세요.');
+    }
+    const index = here(r.w) ? owner.works.findIndex(w => w.id === id) : -1;
+    const form = index >= 0 && opinionJobs(owner)[index].opinion?.form;
+    const at = questionIndex(form, n);
+    if (!at || formVersion(form) !== version || form.areas[at.a][1][at.i][1] !== previous) {
+      throw new Error('대상 문항이 바뀌었습니다. 다시 선택해 주세요.');
+    }
+    const { a, i: num } = at;
+    if (previous === question) return '이미 같은 문항입니다.';
+    form.areas[a][1][num][1] = question;
+    if (editing && selected === index && area === a) {
+      const field = host?.querySelector(`[data-op-field="question"][data-num="${num}"]`);
+      if (field) field.value = question;
+    }
+    edited(index, 'question', a, num);
+    return `자문${index + 1}의 ${n}번 문항을 교체했습니다.`;
+  }
   const cardName = w => String(w.card?.name || '').trim() || String(w.draft?.subject || '').split(/\r?\n/)[0].trim() || '자문' + (w.card?.no ? ' ' + w.card.no : '');
 
   /** 지금 카드의 검토 탭을 연다 — 이미 열어 둔 탭이 있으면 그 탭으로 간다. 새 탭은 지금 탭 바로 옆. */
@@ -530,8 +697,9 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
       why: !ok ? '사이드 패널에서 이 자문 카드를 열어 두어야 고칠 수 있습니다.' : busy ? (busy.step || '의견서를 준비하고 있습니다.') : '',
       message: note || (ok ? message : ''), bad: !!note || (ok && error), limits: OPINION_LIMITS,
       works: jobs.map((j, i) => ({
-        id: j.work.id, no: i + 1, report: j.work.report || '', form: j.opinion?.form || null,
-        origin: j.opinion?.origin || '', warning: warningOf(j.opinion), check: checks.state(j),
+        id: j.work.id, no: i + 1, report: j.work.report || '', form: j.opinion?.form || null, version: formVersion(j.opinion?.form),
+        createdAt: j.opinion?.createdAt, importedAt: j.opinion?.importedAt,
+        origin: j.opinion?.origin || '', reportType: j.opinion?.reportType || '', warning: warningOf(j.opinion), check: checks.state(j),
         files: j.files.map(f => ({ key: f.key, name: f.name })),
       })),
     };
@@ -551,33 +719,61 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
   }
 
   /** 탭에서 고친 칸 하나를 문항에 넣는다. 값은 패널 편집기와 같은 한도로 자른다. */
-  function setField(form, { field, area: a, num, value }) {
-    const text = typeof value === 'string' ? value.slice(0, OPINION_LIMITS[field] ?? 0) : null;
-    const row = Number.isInteger(a) && a >= 0 && a < 5 ? form.areas[a] : null;
+  function setField(form, { field, area: a, num, value }, documentCount) {
+    const limit = field === 'location' ? locationLimit(documentCount) : OPINION_LIMITS[field];
+    const text = typeof value === 'string' ? value.slice(0, limit ?? 0) : null;
+    const row = Number.isInteger(a) && a >= 0 ? form.areas[a] : null;
     if (field === 'imo') return void (form.imo = value === true);
     if (text === null) return false;
     if (field === 'title' || field === 'scope') form[field] = text;
     else if (field === 'area' && row) row[0] = text;
-    else if ((field === 'location' || field === 'question') && row && Number.isInteger(num) && num >= 0 && num < 5) row[1][num][field === 'location' ? 0 : 1] = text;
+    else if ((field === 'location' || field === 'question') && row && Number.isInteger(num) && num >= 0 && num < row[1].length) row[1][num][field === 'location' ? 0 : 1] = text;
     else return false;
   }
 
   async function reviewMessage(r, port, msg) {
     const reply = note => port.postMessage(reviewState(r, note));
     if (msg?.op === 'hello') return reply();
+    if (msg?.op === 'saveQuestion' || msg?.op === 'replaceQuestion') {
+      if (!r.ports.has(port)) return;
+      const { id, n } = msg;
+      const saving = msg.op === 'saveQuestion';
+      try {
+        if (saving) port.postMessage({ op: 'questionSource', id, n, input: reviewQuestion(r, msg) });
+        else port.postMessage({ op: 'questionReplaced', id, n, ok: true, message: replaceQuestion(r, msg) });
+      } catch (err) {
+        port.postMessage({ op: saving ? 'savedQuestion' : 'questionReplaced', id, n, ok: false, message: err.message });
+      }
+      return;
+    }
     if (!here(r.w)) return reply('사이드 패널에서 이 자문 카드를 열어 두어야 고칠 수 있습니다.');
     const jobs = opinionJobs(owner);
     const index = jobs.findIndex(j => j.work.id === msg?.id);
     if (index < 0) return reply('그 자문 건이 없습니다. 패널에서 다시 열어 주세요.');
     if (msg.op === 'open') return void open(msg.key);
     if (busy) return reply('의견서를 준비하고 있습니다. 끝나면 다시 고쳐 주세요.');
-    if (msg.op === 'redo') return void run('one', index, { confirmed: true });
+    if (msg.op === 'redo') return void run('one', index, { confirmed: true, reportType: msg.reportType });
     const form = jobs[index].opinion?.form;
     if (!form) return reply('이 건은 아직 문항이 없습니다. 자문 파일 탭에서 먼저 만들어 주세요.');
+    if ((msg.op === 'structure' || msg.version) && msg.version !== formVersion(form)) {
+      return reply('평가 구성이 변경됐습니다. 문항을 다시 선택해 주세요.');
+    }
+    if (msg.op === 'structure') {
+      const job = jobs[index];
+      let next;
+      try { next = changeStructure(form, msg); }
+      catch (err) { return reply(err.message); }
+      // 기존 검증 작업과 저장 문항 교체 요청이 변경된 번호에 적용되지 않게 한다.
+      job.opinion.form = next;
+      checks.start(job, { restructured: true });
+      edited(index, 'structure');
+      paint(true);
+      return reply();
+    }
     if (msg.op === 'verify') return verify(index);
     if (msg.op === 'suggest') return applySuggestion(index, msg.n, msg.suggestion);
     if (msg.op === 'word') return void run('word', index);
-    if (msg.op !== 'set' || setField(form, msg) === false) return;
+    if (msg.op !== 'set' || setField(form, msg, jobs[index].files.length) === false) return;
     edited(index, msg.field, msg.area, msg.num);
     if (msg.field === 'title') {
       const option = host?.querySelector('[data-op="case"]')?.options[index];

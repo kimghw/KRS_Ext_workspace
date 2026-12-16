@@ -340,7 +340,7 @@ export function createConsultBox({
         + `<input type="text" data-f="fee" class="gmc-fee" value="${x.fee != null ? esc(x.fee.toLocaleString('ko-KR')) : ''}" placeholder="비용" aria-label="건 ${i + 1} 비용(원)" inputmode="numeric" autocomplete="off" />`
         + '<span class="gmc-won">원</span><button type="button" class="icon gmc-del" data-act="del-work" title="이 건 지우기 — 든 파일은 남습니다" aria-label="건 지우기">×</button></div>'
         + `<div class="gmc-row"><input type="text" data-f="topic" value="${esc(x.topic)}" placeholder="자문 내역 — 무엇을 자문하는지" aria-label="건 ${i + 1} 자문 내역" autocomplete="off" spellcheck="false"${cap('topic')} />`
-        + '<span class="gmc-meta" data-meta></span>'
+        + '<span class="gmc-meta"><span data-meta></span><time data-opinion-time hidden></time></span>'
         + `<button type="button" class="icon gmc-add" data-act="add-file" title="이 건에 파일 더하기 — 파일 · ZIP (이 줄 위에 끌어 놓아도 됩니다)" aria-label="건 ${i + 1}에 파일 더하기"${busy}>${ICON_FILE_ADD}</button>`
         + `<input hidden type="file" multiple data-pick="works" data-into="${esc(x.id)}" aria-label="건 ${i + 1}에 넣을 파일 고르기"${busy} />`
         + `<button type="button" class="icon gmc-add" data-act="opinion" title="이 건 의견서 만들기 — 이 건에 든 파일을 모두 Claude로 읽어 이 건의 문항만 새로 만듭니다" aria-label="건 ${i + 1} 의견서 만들기"${busy}>${ICON_OPINION}</button></div></li>`).join('')}</ol>`

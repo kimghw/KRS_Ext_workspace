@@ -17,6 +17,7 @@ import { tuneOf, DEFAULT_TUNE, limitOf } from '../src/tasktune.js';
 import { gitStatus, gitPull } from './gitsync.mjs';
 import * as helpChat from './helpchat.mjs';
 import { stash as stashFile, unstash as unstashGroup } from './mailstash.mjs';
+import { topdf as wordToPdf, stashRead as readStashed } from './topdf.mjs';
 
 // 2026-10-05 사용자 지정: "모두 opus 5.5로 변경해줘" — 그 전에는 빨리 답하는 claude-haiku-4-5 였다(2026-10-03).
 const MODEL = 'claude-opus-5-5';
@@ -483,7 +484,7 @@ async function extractText(input, files) {
  * @param {{ run?: Function, log?: Function, tail?: Function, text?: Function, git?: {status: Function, pull: Function}, help?: {ask: Function, job: Function, cancel: Function} }} [deps] 테스트가 갈아 끼운다
  */
 export async function handle(msg, { run = runClaude, log = writeLog, tail = tailLogs, text = extractText, git = { status: gitStatus, pull: gitPull }, help = helpChat,
-  stash = stashFile, unstash = unstashGroup } = {}) {
+  stash = stashFile, unstash = unstashGroup, topdf = wordToPdf, readStash = readStashed } = {}) {
   // help: 이 다리가 Help Chat 을 아는가 — 다른 폴더(옛 사본)의 다리가 등록돼 있으면 없다.
   if (msg?.task === 'ping') return { ok: true, pong: true, help: true };
   if (msg?.task === 'helpJob') return help.job(msg);
@@ -505,6 +506,16 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
     return r;
   }
   if (msg?.task === 'unstash') return unstash(msg);
+  // 자문 서류 합본 — stash 로 써 둔 워드 문서를 이 PC 의 Word 로 PDF 로(native/topdf.mjs, 2026-12-16 "최종은 PDF로 출력해서 주도록 해줘,"), 만든 PDF 는 stashRead 로 조각조각 읽어 간다.
+  // 기록에는 파일 수·시간·오류만 남긴다(이름에 위원 성명이 들어 있다).
+  if (msg?.task === 'topdf') {
+    const started = Date.now();
+    const r = await topdf(msg);
+    log({ task: 'topdf', ok: !!r.ok, ms: Date.now() - started, files: Array.isArray(msg.names) ? msg.names.length : 0,
+      ...(r.ok ? {} : { error: clip(String(r.error || (r.errors || []).map((e) => e.error).join(' / ')), 300) }) });
+    return r;
+  }
+  if (msg?.task === 'stashRead') return readStash(msg);
   if (msg?.task === 'gitStatus') return git.status();
   if (msg?.task === 'gitPull') {
     const started = Date.now();

@@ -62,11 +62,34 @@ export function keyOf(mail, item) {
   return null;
 }
 
+/** 항목의 회신 중 메일 보안 알림(via 'block'). */
+const heldIn = (item) => (Array.isArray(item?.replies) ? item.replies : []).filter((r) => r?.via === 'block');
+
+/**
+ * 자문 메일에서 제목이 닿지 않아도 잇는 받을 곳(2026-12-16 사용자 지정: "인증안된 메일도 검색해서 확인해 주고 인증이 필요한건 인증이라고 표기해줘") — 없으면 null.
+ *   · 메일 보안 알림: 위원이 보낸 것이면 그 위원. 위원 쪽 서버(같은 도메인이나 그 아래)의 배달 실패 통지면 그 도메인의 위원 — 여럿이면 누구 것인지 몰라 잇지 않는다.
+ *   · 그렇게 이은 알림의 원 메일([수신] 을 누른 뒤 같은 사람·같은 제목으로 늦게 온 것): 알림과 같은 받을 곳 — 이어져야 알림이 풀린다(block.js heldOpen).
+ * held 는 이 항목의 알림들(아직 장부에 넣지 않은 것까지 — matchAll).
+ */
+export function heldKeyOf(mail, item, held = heldIn(item)) {
+  if (!item?.consult) return null;
+  const from = toAddr(mail?.from).address;
+  if (mail?.via !== 'block') {
+    const subject = normalizeSubject(mail?.subject);
+    return held.find((h) => h.key && toAddr(h.from).address === from && normalizeSubject(h.subject) === subject && !(timeOf(mail?.receivedAt) < timeOf(h.receivedAt)))?.key || null;
+  }
+  const key = keyOf(mail, item);
+  if (key || classify(mail) !== 'ndr') return key;
+  const d = domainOf(from);
+  const at = !d ? [] : (item.expect || []).filter((e) => (e.addresses || []).some((a) => { const x = domainOf(a); return !!x && (d === x || d.endsWith(`.${x}`)); }));
+  return at.length === 1 ? at[0].key : null;
+}
+
 /**
  * 메일이 이 항목의 회신일 확률 — 3/2/1/0(위 머리 주석). 점수 1 의 "나에게 온" 은 opts.me(없으면 항목을 보낸 주소 = 나)가 받는 사람(To∪CC)에 있는가.
  * 제목 견주기는 보낸 제목이 빈 글이면 하지 않는다(빈 제목끼리 모두 같아져서).
  */
-export function scoreOf(mail, item, { me = '' } = {}) {
+export function scoreOf(mail, item, { me = '', held } = {}) {
   const m = mail || {};
   const it = item || {};
   const got = timeOf(m.receivedAt);
@@ -82,14 +105,16 @@ export function scoreOf(mail, item, { me = '' } = {}) {
   if (mid && (String(h.inReplyTo || '').includes(mid) || String(h.references || '').includes(mid))) return 3;
   const key = keyOf(m, it);
   const subjectKey = it.subjectKey || normalizeSubject(it.subject);
-  if (key === null || !subjectKey) return 0;
+  // 제목이 닿지 않는 자문 메일 — 메일 보안에 붙잡힌 것과 그 원 메일만 후보로 잇는다.
+  const loose = () => (heldKeyOf(m, it, held) ? 1 : 0);
+  if (key === null || !subjectKey) return loose();
   const subject = normalizeSubject(m.subject);
   if (subject === subjectKey) return 2;   // 보낸 뒤인 것은 위에서 가렸다
   const mine = meSet(me);
   if (!mine.size) mine.add(toAddr(it.from).address);
   const toMe = [...(m.to || []), ...(m.cc || [])].some((a) => mine.has(toAddr(a).address));
   if (got >= sent && toMe && subject.includes(subjectKey)) return 1;
-  return 0;
+  return loose();
 }
 
 /**
@@ -98,6 +123,7 @@ export function scoreOf(mail, item, { me = '' } = {}) {
  * 이미 어떤 항목의 replies 에 있는 id(와 opts.known — 닫힌 항목의 회신 id 처럼 items 에 없는 것)는 건너뛴다. 갈래:
  *   reply & 점수 ≥ 2 → 'reply', counted(키가 없으면 세지 않음 — "대상 아님") · reply & 점수 1 → 'candidate' · auto/ndr → 그 갈래, 세지 않음 · self → 버림.
  * 새로 이어진 회신은 모두 review 'pending'(확인 필요). opts.autoCount 가 false 면(설정 requireAccept) 사람의 답도 세지 않고 수락을 기다린다.
+ * 메일 보안 알림을 푼 메일(via 'block')은 잇되 세지 않는다 — 원 메일이 받은 편지함에 와야 센다(2026-12-16, block.js heldOpen).
  * unmatched = 내 메일·이미 이은 것을 빼고 어느 항목에도 점수가 없던 메일 수.
  */
 export function matchAll(mails, items, { me = '', known = [], autoCount = true } = {}) {
@@ -105,6 +131,8 @@ export function matchAll(mails, items, { me = '', known = [], autoCount = true }
   const taken = new Set(known instanceof Set ? known : Array.isArray(known) ? known : []);
   for (const it of list) for (const r of it?.replies || []) if (r?.id) taken.add(r.id);
   const linked = [];
+  // 항목마다의 메일 보안 알림 — 알림과 그 원 메일이 한 번에 와도 풀리게 이번에 이은 것을 더해 간다(메일은 받은 차례로 온다).
+  const heldBy = new Map(list.filter(Boolean).map((it) => [it.id, heldIn(it)]));
   let unmatched = 0;
   for (const mail of Array.isArray(mails) ? mails : []) {
     const id = mail?.id;
@@ -116,20 +144,21 @@ export function matchAll(mails, items, { me = '', known = [], autoCount = true }
     let best = null;
     for (const item of list) {
       if (!item) continue;
-      const score = scoreOf(mail, item, { me });
+      const score = scoreOf(mail, item, { me, held: heldBy.get(item.id) });
       if (!score) continue;
       const sent = timeOf(item.sentAt);
       const fits = sent <= got;
       if (!best || score > best.score || (score === best.score && ((fits && !best.fits) || (fits === best.fits && sent > best.sent)))) best = { item, score, fits, sent };
     }
     if (!best) { unmatched++; continue; }
-    const key = keyOf(mail, best.item);
+    const key = keyOf(mail, best.item) || heldKeyOf(mail, best.item, heldBy.get(best.item.id));
     const kind = cls === 'reply' ? (best.score >= 2 ? 'reply' : 'candidate') : cls;
     const reply = normalizeReply({
       id, from: mail.from, key, receivedAt: mail.receivedAt, subject: mail.subject, conversationId: mail.conversationId, hasAttachments: mail.hasAttachments === true,
-      kind, score: best.score, counted: autoCount !== false && kind === 'reply' && key !== null, manual: false, attachments: [], bodyStored: false, webLink: mail.webLink,
+      kind, score: best.score, counted: autoCount !== false && kind === 'reply' && key !== null && mail.via !== 'block', manual: false, attachments: [], bodyStored: false, webLink: mail.webLink,
       review: 'pending', reviewedAt: '', via: mail.via,
     });
+    if (reply.via === 'block') heldBy.get(best.item.id).push(reply);
     linked.push({ itemId: best.item.id, reply });
   }
   return { linked, unmatched };
@@ -189,11 +218,11 @@ export function setExpect(item, key, state, { now = null } = {}) {
 
 const replaceReply = (item, next) => ({ ...item, replies: item.replies.map((r) => (r.id === next.id ? next : r)) });
 
-/** 회신을 기대 키 하나에 잇는다(후보의 "연결") — 키를 정하고 센다(후보는 reply 로), 사람이 이은 것이니 수락으로. 모르는 키·없는 회신이면 그대로. */
+/** 회신을 기대 키 하나에 잇는다(후보의 "연결") — 키를 정하고 센다(후보는 reply 로), 사람이 이은 것이니 수락으로. 모르는 키·없는 회신·메일 보안 알림이면 그대로. */
 export function linkReply(item, replyId, key, { now = null } = {}) {
   const r = (item.replies || []).find((x) => x.id === replyId);
   const k = lower(key);
-  if (!r || !(item.expect || []).some((e) => e.key === k)) return withStatus(item);
+  if (!r || r.via === 'block' || !(item.expect || []).some((e) => e.key === k)) return withStatus(item);
   const next = { ...r, key: k, counted: true, manual: true, kind: r.kind === 'candidate' ? 'reply' : r.kind, review: 'accepted', reviewedAt: now == null ? '' : isoTime(now) };
   return settle(replaceReply(item, next), [next]);
 }
@@ -209,11 +238,11 @@ export function unlinkReply(item, replyId) {
  * 수락/거부 — 사람이 회신을 보고 정한다(manual — 갱신이 되돌리지 않는다).
  *   accepted: 센다. 키가 없는 회신이면 보낸 사람으로 키를 찾아 본다(자동 회신·배달 실패를 받은 것으로 치는 경우), 후보는 reply 로. 그 받을 곳은 완료.
  *   rejected: 세지 않는다 — 키는 남겨 어디서 온 답이었는지 보이게 하고, 그 받을 곳의 유일한 센 회신이었으면 수동 아닌 받을 곳은 다시 기다림(settle).
- * 모르는 상태·없는 회신이면 그대로. reviewedAt 은 opts.now(없으면 '').
+ * 모르는 상태·없는 회신이면 그대로. 메일 보안 알림(via 'block')도 그대로 — 알림일 뿐이라 원 메일이 와야 정한다. reviewedAt 은 opts.now(없으면 '').
  */
 export function setReview(item, replyId, state, { now = null } = {}) {
   const r = (item.replies || []).find((x) => x.id === replyId);
-  if (!r || !REVIEW_STATES.includes(state) || state === 'pending') return withStatus(item);
+  if (!r || r.via === 'block' || !REVIEW_STATES.includes(state) || state === 'pending') return withStatus(item);
   const on = state === 'accepted';
   const next = {
     ...r, key: r.key || (on ? keyOf(r, item) : null), counted: on, manual: true, kind: on && r.kind === 'candidate' ? 'reply' : r.kind,

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { blankConsult, addExpert, addFiles, casesFrom, mailFilesOf, mergeAll, setFileWork } from '../src/consult.js';
 import { consultAuto } from '../src/gongmun.js';
-import { consultAttachments, packConsultAttachments, separateMailWebFiles, toBase64 } from '../src/consultattach.js';
+import { consultAttachments, packConsultAttachments, prepareMailPdfs, separateMailWebFiles, toBase64 } from '../src/consultattach.js';
 import { buildZip, readZip } from '../src/zip.js';
 import { zipList } from '../src/officetext.js';
 
@@ -96,6 +96,63 @@ test('원본이 없거나 ZIP이 손상되거나 항목이 없으면 전체 ZIP�
 });
 
 const mailBytes = (f) => Buffer.from(f.dataUrl.split(',')[1], 'base64');
+const pdfBytes = (content) => new TextEncoder().encode('%PDF-1.7\n' + content + '\n%%EOF');
+const pdfFile = (name, data) => ({ name, size: data.length, arrayBuffer: async () => data.slice().buffer });
+
+test('메일용 PDF만 이름으로 찾아 ZIP의 같은 경로에 넣고 다른 문서·별첨 HTML·원본 ZIP의 바이트를 보존한다', async () => {
+  const model = blankConsult();
+  const docx = buildZip([{ name: 'word/document.xml', data: '<w:document>양식</w:document>' }]);
+  const html = new TextEncoder().encode('\ufeff<!doctype html>\r\n<p>작성용</p>');
+  const untouched = pdfBytes('untouched');
+  const bytes = buildZip([
+    { name: '문건/가.pdf', data: pdfBytes('A'.repeat(1024)) },
+    { name: '추가/나.pdf', data: pdfBytes('B'.repeat(2048)) },
+    { name: '기타/참고.pdf', data: untouched },
+    { name: '양식/자문의견서.docx', data: docx },
+    { name: '웹/[통합본] 의견서.html', data: html },
+  ]);
+  const source = put(model, '자료.zip', bytes, { size: bytes.length });
+  const work = { files: [source] };
+  const a = pdfBytes('small A'), b = pdfBytes('small B');
+  const changes = await prepareMailPdfs(mailFilesOf(work), [pdfFile('나.pdf', b), pdfFile('가.pdf', a)]);
+  assert.deepEqual([...changes.keys()], [source.name]);
+  source.mailPdfs = changes.get(source.name);
+  assert.deepEqual(new Map(source.mailPdfs.map((f) => [f.path, mailBytes(f)])),
+    new Map([['문건/가.pdf', Buffer.from(a)], ['추가/나.pdf', Buffer.from(b)]]));
+  const [zip, web, ...other] = await separateMailWebFiles(mailFilesOf(work), model);
+  assert.deepEqual(other, []);
+  assert.equal(zip.name, source.name);
+  assert.equal(zip.size, mailBytes(zip).length);
+  assert.ok(zip.size < bytes.length);
+  assert.deepEqual(readZip(mailBytes(zip)).map(({ name, data }) => [name, data]), [
+    ['문건/가.pdf', Buffer.from(a)], ['추가/나.pdf', Buffer.from(b)],
+    ['기타/참고.pdf', Buffer.from(untouched)], ['양식/자문의견서.docx', Buffer.from(docx)],
+  ]);
+  assert.equal(web.name, '[통합본] 의견서.html');
+  assert.deepEqual(mailBytes(web), Buffer.from(html));
+  assert.deepEqual(mailBytes(source), Buffer.from(bytes));
+});
+
+test('메일용 PDF의 이름·형식·크기와 동명 파일 충돌을 확인하고 원본이 바뀌면 이전 사본을 사용하지 않는다', async () => {
+  const model = blankConsult();
+  const archive = (mark) => buildZip([{ name: '본문/검토.pdf', data: pdfBytes(mark.repeat(256)) }]);
+  const source = put(model, '보고서.zip', archive('A'));
+  const work = { files: [source] };
+  const prepare = (...files) => prepareMailPdfs(mailFilesOf(work), files);
+  const small = pdfFile('검토.pdf', pdfBytes('small'));
+  await assert.rejects(prepare(pdfFile('다른.pdf', pdfBytes('small'))));
+  await assert.rejects(prepare(pdfFile('검토.pdf', new TextEncoder().encode('not a PDF'))));
+  await assert.rejects(prepare(pdfFile('검토.pdf', pdfBytes('large'.repeat(100)))));
+  await assert.rejects(prepare(small, small));
+  const duplicate = put(blankConsult(), '중복.zip', buildZip(['가', '나'].map((dir) =>
+    ({ name: dir + '/검토.pdf', data: pdfBytes(dir.repeat(256)) }))));
+  await assert.rejects(prepareMailPdfs(mailFilesOf({ files: [duplicate] }), [small]));
+  source.mailPdfs = (await prepare(small)).get(source.name);
+  const [zip] = await separateMailWebFiles(mailFilesOf(work), model);
+  assert.deepEqual(readZip(mailBytes(zip))[0].data, Buffer.from(pdfBytes('small')), 'HTML이 없는 ZIP에도 적용한다');
+  source.dataUrl = put(blankConsult(), source.name, archive('B')).dataUrl;
+  await assert.rejects(async () => separateMailWebFiles(mailFilesOf(work), model), /원본/);
+});
 
 test('메일용 ZIP에 보고서와 의견서의 경로·내용을 보존하고 통합 HTML은 원본 바이트로 따로 붙인다', async () => {
   const m = blankConsult();

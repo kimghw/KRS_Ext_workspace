@@ -15,7 +15,7 @@
 //
 // import 만으로는 아무것도 부르지 않는다. 모형을 고치는 함수는 받은 모형을 그 자리에서 고친다(화면이 고친 뒤 표를 다시 짓는다).
 
-import { casesOf, consultReportTitle, moneyOf } from './gongmun.js';
+import { consultReportTitle, moneyOf, taggedConsultCases } from './gongmun.js';
 import { gradeOf, gradeFee } from './consultfee.js';
 import { docTag } from './opiniondraft.js';
 
@@ -427,11 +427,12 @@ export const mailOn = (f) => (typeof f?.mail === 'boolean' ? f.mail : f?.consult
 /**
  * 자문 요청 메일에 쓸 원본 — 두 탭에서 '메일 첨부'가 켜져 있고 바이트가 남아 있는 것. 메일 탭에서만 ZIP 안의 HTML을 분리한다.
  * @param {{files?: object[]}|null} work 작업 한 벌
- * @returns {{name: string, type: string, size: number, dataUrl: string}[]}
+ * @returns {{name: string, type: string, size: number, dataUrl: string, mailPdfs?: object[]}[]}
  */
 export function mailFilesOf(work) {
   return (work?.files || []).filter((f) => f?.consult && f.dataUrl && mailOn(f))
-    .map((f) => ({ name: f.name, type: f.type || 'application/octet-stream', size: Number.isFinite(f.size) ? f.size : 0, dataUrl: f.dataUrl }));
+    .map((f) => ({ name: f.name, type: f.type || 'application/octet-stream', size: Number.isFinite(f.size) ? f.size : 0,
+      dataUrl: f.dataUrl, ...(f.mailPdfs?.length ? { mailPdfs: f.mailPdfs } : {}) }));
 }
 
 const MAIL_FILE_KINDS = ['검토 대상 문서', '자문의견서 양식', '웹 자문의견서', '자문료 지급 서류', '기타 참고자료'];
@@ -495,27 +496,7 @@ function mailDocumentRows(cases, model, include) {
     });
     return casesFrom({ ...model, works, experts: (model.experts || []).filter(include) });
   }
-  // 건 목록이 없는 예전 초안은 파일명에 남은 번호를 우선하고 같은 문서는 처음 등장한 번호를 공유한다.
-  const rows = casesOf(cases);
-  const tags = new Map(), used = new Set();
-  for (const row of rows) {
-    const prefix = /^\[\s*자문\s*(\d+)\s*(?:-\s*(\d+)\s*)?\]/.exec(row.report);
-    row.report = consultReportTitle(row.report) || row.topic;
-    if (!prefix) continue;
-    used.add(Number(prefix[1]));
-    row.tag = '자문' + prefix[1] + (prefix[2] ? '-' + prefix[2] : '');
-    tags.set(row.report, row.tag);
-  }
-  let next = 1;
-  for (const row of rows) {
-    if (!row.report) continue;
-    if (!tags.has(row.report)) {
-      while (used.has(next)) next++;
-      tags.set(row.report, '자문' + next++);
-    }
-    row.report = label(row.tag || tags.get(row.report), row.report);
-  }
-  return rows.filter(include);
+  return taggedConsultCases(cases).filter(include).map(row => ({ ...row, report: label(row.tag, row.report) }));
 }
 
 /** 메일에 표시할 검토요청 문건을 사람별로 묶는다. 건수·금액·회신 추적에 쓰는 배정 정보는 그대로 둔다. */

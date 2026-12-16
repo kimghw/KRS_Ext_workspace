@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { unzipEntries } from '../src/officetext.js';
+import { prepareOpinion } from '../src/opinion.js';
 import { loadWordBase, opinionWord } from '../src/opinionword.js';
 
 const form = {
@@ -25,10 +26,11 @@ async function generate(input, n, answers) {
   const checked = all(doc, 'sdt').filter(cc => cc.getElementsByTagName('w14:checked')[0].getAttribute('w14:val') === '1');
   const marks = checked.map(cc => all(cc, 'tag')[0].getAttribute('w:val'));
   assert.ok(checked.every(cc => text(cc) === '☑'));
-  assert.equal(tables.length, 9);
-  assert.equal(all(doc, 'pageBreakBefore').length, 2);
+  assert.equal(tables.length, input.areas.length + 4);
+  const standard = input.areas.length === 5 && input.areas.every(([, items]) => items.length === 5);
+  assert.equal(all(doc, 'pageBreakBefore').length, standard ? 2 : 0);
   assert.equal(all(doc, 'pgSz')[0].getAttribute('w:w'), '11906');
-  return { files, xml, doc, cell, marks, tables };
+  return { blob, files, xml, doc, cell, marks, tables };
 }
 
 test('배포용 DOCX는 자문 번호와 25문항을 반영하고 0~4점 선택 칸 및 답변 칸을 비워 둔다', async (t) => {
@@ -99,4 +101,44 @@ test('웹에서 응답한 일반 양식도 총점 100점을 기록하고 서명�
   assert.equal(text(cell(6, 6, 3)), '100점');
   assert.equal(text(cell(8, 0, 3)), '본인 서명');
   assert.equal(files.has('word/media/image1.png'), false);
+});
+
+test('영역과 문항 수를 바꾼 DOCX는 영역별 배점·의견과 환산 총점을 담고 문항과 위치만 다시 불러온다', async () => {
+  const input = {
+    ...form, imo: true, customized: true, title: 'IMO 정보문서',
+    areas: [1, 2, 1, 1, 1, 1].map((n, i) => ['제' + (i + 1) + '장 분석', Array.from({ length: n }, (_, j) =>
+      ['제' + (i + 1) + '장\n표 ' + (j + 1), '표 ' + (j + 1) + '의 A & B가 일치하는가?'])]),
+  };
+  const { blob, doc, marks, cell } = await generate(input, 2, {
+    scores: [4, 0, 2, 2, 1, 3, 4], notes: ['첫째', '둘째', '', '', '', '마지막'], decision: '원안 제출',
+  });
+  assert.equal(text(cell(2, 3, 1)), '둘째');
+  assert.equal(text(cell(6, 2, 1)), '마지막');
+  assert.equal(text(cell(7, 2, 1)), '02~03');
+  assert.equal(text(cell(7, 2, 2)), '8점');
+  assert.equal(text(cell(7, 2, 3)), '2점');
+  assert.equal(text(cell(7, 6, 0)), '바.  제6장 분석');
+  assert.equal(text(cell(7, 7, 3)), '57.1점');
+  assert.match(text(doc), /7 \/ 7문항/);
+  assert.doesNotMatch(text(doc), /영역당 20점|25문항|11~20번/);
+  assert.deepEqual(marks, ['Part2_Q01_4', 'Part2_Q02_0', 'Part2_Q03_2', 'Part2_Q04_2', 'Part2_Q05_1', 'Part2_Q06_3', 'Part2_Q07_4', 'INFDecision_0']);
+  const name = '[자문2] 자문의견서 - IMO 정보문서.docx';
+  const job = { work: { report: input.title }, files: [{}], word: { src: name } };
+  const sources = [{ consult: 'works', name, dataUrl: 'data:' + blob.type + ';base64,' + Buffer.from(await blob.arrayBuffer()).toString('base64') }];
+  const result = await prepareOpinion(job, sources, { Parser: new JSDOM('').window.DOMParser });
+  assert.equal(result.origin, 'Word 양식');
+  assert.deepEqual(result.form, input);
+});
+
+test('한 영역의 100번째 문항까지 선택 칸의 번호와 식별자가 고유하며 미응답은 별표로 표시한다', async () => {
+  const areas = [['기술 검토', Array.from({ length: 100 }, (_, j) => ['본문', (j + 1) + '번 항목이 적절한가?'])]];
+  const scores = Array(100).fill(null);
+  scores[99] = 4;
+  const { doc, cell, marks } = await generate({ ...form, areas }, 1, { scores });
+  assert.equal(new Set(all(doc, 'id').map(node => node.getAttribute('w:val'))).size, 500);
+  assert.deepEqual(marks, ['Part1_Q100_4']);
+  assert.equal(text(cell(1, 100, 0)), '100');
+  assert.equal(text(cell(2, 1, 2)), '400점');
+  assert.equal(text(cell(2, 1, 3)), '4*점');
+  assert.equal(text(cell(2, 2, 3)), '1*점');
 });

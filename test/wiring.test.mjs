@@ -5558,7 +5558,7 @@ console.log('공문 탭 — 자문 갈래의 작성 카드 탭은 자문 내역 
     assert.equal(doc.getElementById('gmMailSubject').value, '[서면 자문 요청] 절연 설계 검토 외 1건');
     assert.match(doc.getElementById('gmMailBody').value, /^수신자 제위\n\n안녕하십니까\. 한국선급 수소전기추진연구팀 김거화입니다\./);
     assert.match(doc.getElementById('gmMailBody').value, /서면 자문을 요청드립니다\./);
-    assert.match(doc.getElementById('gmMailBody').value, /1\. 자문 주제\n {3}1\) 절연 설계 검토\n {3}2\) 냉각 구조 검토\n[\s\S]*3\. 자문 방식: 서면\(1건당 20만원, 2건인 경우 40만원\)\n/);
+    assert.match(doc.getElementById('gmMailBody').value, /1\. 자문 주제\n {3}\[자문1\] 절연 설계 검토\n {3}\[자문2\] 냉각 구조 검토\n[\s\S]*3\. 자문 방식 및 비용: 서면\(1건당 20만원\)\n/);
     assert.match(doc.getElementById('gmMailNeed').textContent, /받는 사람 메일 주소/);
   });
   await ta('자문 메일 템플릿의 제목과 본문을 고쳐 미리 보고 취소하면 작성 중인 메일이 그대로 남는다', async () => {
@@ -5568,7 +5568,7 @@ console.log('공문 탭 — 자문 갈래의 작성 카드 탭은 자문 내역 
     field('gmMailTplOpen').click();
     await settle();
     assert.ok(field('gmMailTplSubject').value.includes('{자문주제요약}'));
-    assert.ok(field('gmMailTplBody').value.includes('{자문주제목록}'));
+    assert.ok(field('gmMailTplBody').value.includes('1. 자문 주제\n{검토요청문건표}'));
     assert.ok(field('gmMailTplSave'));
     const edit = (id, value) => {
       const input = field(id);
@@ -5580,7 +5580,7 @@ console.log('공문 탭 — 자문 갈래의 작성 카드 탭은 자문 내역 
     field('gmMailTplPreview').click();
     await settle();
     assert.equal(field('gmMailTplResultSubject').textContent, '[검토] 절연 설계 검토 외 1건');
-    assert.match(field('gmMailTplResultBody').textContent, /^검토할 문건\n\s*1\) 절연 설계 검토\n\s*2\) 냉각 구조 검토/);
+    assert.match(field('gmMailTplResultBody').textContent, /^검토할 문건\n\s*\[자문1\] 절연 설계 검토\n\s*\[자문2\] 냉각 구조 검토/);
     field('gmMailTplCancel').click();
     await settle();
     assert.equal(field('gmMailSubject').value, subject);
@@ -5628,9 +5628,9 @@ console.log('공문 탭 — 자문 갈래의 작성 카드 탭은 자문 내역 
   });
   const $ = (id) => window.document.getElementById(id);
   await new Promise((r) => setTimeout(r, 100));
-  t('이전에 저장한 공문에서 8명의 이름에 소속·직급을 채우고 공문은 31건, 메일은 위원 한 명당 최대 4건의 금액을 예시로 쓴다', () => {
+  t('이전에 저장한 공문에서 8명의 이름에 소속·직급을 채우고 공문은 31건, 단체 메일은 건당 금액만 쓴다', () => {
     assert.equal($('gmBody').value, saved.replace(names, experts.map((e) => e.name + '(' + e.org + ' ' + e.title + ')').join(' · ')));
-    assert.match($('gmMailBody').value, /3\. 자문 방식: 서면\(1건당 20만원, 4건인 경우 80만원\)/);
+    assert.match($('gmMailBody').value, /3\. 자문 방식 및 비용: 서면\(1건당 20만원\)/);
     assert.doesNotMatch($('gmMailBody').value, /31건|6,200,000|직급/);
   });
 }
@@ -5690,7 +5690,7 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
   });
   t('자문위원을 정하기 전에도 주제와 내역이 비면 보고서 두 건의 제목으로 메일을 채운다', () => {
     assert.equal($('gmMailSubject').value, '[서면 자문 요청] 화재 위험성 평가 보고서 외 1건');
-    assert.match($('gmMailBody').value, /1\. 자문 주제\n {3}1\) 화재 위험성 평가 보고서\n {3}2\) 소화 설비 검토 보고서\n2\. 자문 일자/);
+    assert.match($('gmMailBody').value, /1\. 자문 주제\n {3}\[자문1\] 화재 위험성 평가 보고서\n {3}\[자문2\] 소화 설비 검토 보고서\n2\. 자문 일자/);
     assert.doesNotMatch($('gmMailNeed').textContent, /자문주제/);
   });
   t('메일 본문에 실제로 붙일 ZIP의 용도별 내역과 고정 지급 서류를 한 번씩 표시한다', () => {
@@ -5703,7 +5703,7 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
   type(topic, '화재 위험성 검토');
   t('자문 내역은 마지막 입력까지 메일에 반영하고 내역이 없는 건은 보고서 제목을 유지한다', () => {
     assert.equal($('gmMailSubject').value, '[서면 자문 요청] 화재 위험성 검토 외 1건');
-    assert.match($('gmMailBody').value, /1\) 화재 위험성 검토\n {3}2\) 소화 설비 검토 보고서\n/);
+    assert.match($('gmMailBody').value, /\[자문1\] 화재 위험성 검토\n {3}\[자문2\] 소화 설비 검토 보고서\n/);
   });
   type(doc.querySelector('#gongmun [data-key="subject"]'), '전기차 화재 보고서 검토');
   // 자문위원 탭 — 명단을 붙여 넣는다(탭 단추에 초점이 있다). 참고 문서가 아니라 이 탭이 받는다.
@@ -5753,7 +5753,7 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
     assert.match($('gmBody').value, /소화 설비 검토 보고서/);
     assert.equal($('gmMailTo').value, 'bjs@hd.com, jhj@glovis.net');
     assert.equal($('gmMailSubject').value, '[서면 자문 요청] 전기차 화재 보고서 검토', '자문위원에게 건을 맡겨도 직접 입력한 주제가 우선이다');
-    assert.match($('gmMailBody').value, /1\. 자문 주제\n {3}전기차 화재 보고서 검토\n2\. 자문 일자/);
+    assert.match($('gmMailBody').value, /1\. 자문 주제\n\{검토요청문건표\}\n2\. 자문 일자/);
     // 자문 파일 탭에 올린 ZIP 은 메일의 첨부 목록에도 선다(같은 날 "보고서에 메일 붙여야지." — 고정 첨부 뒤, 꼬리표 '자문 파일')
     assert.deepEqual([...$('gmMailFiles').querySelectorAll('.gm-mail-file')].map((n) => n.textContent), ['자문비_지급서류_및_전문가_이력서.docx', '전기차화재 자문보고서 및 작성양식.zip']);
     assert.match($('gmMailFiles').querySelector('.gm-mail-total').textContent, /^모두 2개 · /);
@@ -5770,6 +5770,22 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
     assert.equal(rows[1].cells[1].textContent, '[자문2] 소화 설비 검토 보고서');
     assert.doesNotMatch(rows[1].cells[1].textContent, /화재 위험성 평가 보고서/);
     assert.doesNotMatch(panel.innerHTML, /@|자문료|[246]00,?000/);
+  });
+  t('위원별 메일은 자문위원 탭에서 가져온 성명과 직위로 인사하고 선택한 위원의 문건만 표시한다', () => {
+    $('gmViewMail').click();
+    $('gmMailModeEach').click();
+    assert.equal($('gmMailGreeting').textContent, '백준식 팀장님');
+    assert.match($('gmMailBody').value, /3\. 자문 방식 및 비용: 서면\(1건당 20만원, 2건 : 40만원\)/);
+    $('gmMailPeople').querySelectorAll('[data-pick]')[1].click();
+    assert.equal($('gmMailGreeting').textContent, '전현진 책임님');
+    assert.match($('gmMailBody').value, /3\. 자문 방식 및 비용: 서면\(1건 : 20만원\)/);
+    $('gmMailPreview').click();
+    assert.match($('gmMailRendered').textContent, /^전현진 책임님안녕하십니까/);
+    assert.match($('gmMailRendered').innerHTML, /1\. 자문 주제.*<table .*\[자문2\] 소화 설비 검토 보고서.*<\/table>.*2\. 자문 일자.*3\. 자문 방식 및 비용/);
+    assert.doesNotMatch($('gmMailRendered').textContent, /수신자 제위|백준식|40만원|건인 경우|\{검토요청문건표\}|\[자문1\]/);
+    $('gmMailPreview').click();
+    $('gmMailModeOne').click();
+    assert.match($('gmMailBody').value, /^수신자 제위\n/);
   });
   // 자문 파일 탭 — 건 1 의 비용을 300,000원으로, 그리고 ZIP 을 공문에 올리지 않게
   $('gmViewWorks').click();
@@ -5817,7 +5833,7 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
   await settle();
   t('자문 방식을 대면으로 바꾸면(읽은 내용 탭의 칸) 등급의 시간당 금액이 그 사람의 줄에 들어간다 — 건에 적은 비용(300,000)이 먼저, 등급 없는 사람은 건당 자문료', () => {
     assert.equal($('gmMailSubject').value, '[자문 요청] 전기차 화재 보고서 검토');
-    assert.match($('gmMailBody').value, /3\. 자문 방식: 대면\n/);
+    assert.match($('gmMailBody').value, /3\. 자문 방식 및 비용: 면담\n/);
     assert.doesNotMatch($('gmMailBody').value, /서면/);
     // 백준식(AAA): 건 1 = 적은 비용 300,000 · 건 2 = 400,000 / 전현진(등급 없음): 건 2 = 건당 200,000
     assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '900,000');

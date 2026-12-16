@@ -6,6 +6,7 @@ import { createMailPanel } from '../index.js';
 import { consultPeople, checkConsult, consultStates, consultSummary } from '../consult.js';
 import { createVault, memoryBackend } from '../store/vault.js';
 import { createMcpFake } from './fixtures/mcpfake.mjs';
+import { opinionDocx } from './fixtures/opinion.mjs';
 import { normalizeBook } from '../model.js';
 
 const address = 'lee@example.org';
@@ -32,7 +33,7 @@ const sample = () => normalizeBook({ settings: { autoRefreshMin: 0 }, items: [{
   ],
 }] });
 const files = [
-  { messageId: 'one', name: '회신.zip', bytes: buildZip(topics.map((_, i) => ({ name: '자문' + (i + 1) + '.pdf', data: opinion(i + 1) }))) },
+  { messageId: 'one', name: '회신.zip', bytes: buildZip(topics.map((title, i) => ({ name: '자문' + (i + 1) + '.docx', data: opinionDocx(i + 1, { title }) }))) },
   { messageId: 'two', name: '공통.zip', bytes: buildZip([
     { name: '신분증_가상인.jpg', data: '주민등록증 가상인 010101-1234567' },
     { name: '통장.jpg', data: '은행 예금주 가상인 계좌번호 111-123-456789' },
@@ -66,10 +67,69 @@ test('위원별 여러 회신을 한 번에 읽는다. 발송 양식·거부·�
   assert.equal(consultSummary(item).done, false);
 });
 
+test('다른 문항 수의 자문의견서는 각자 모든 문항에 답한 경우에만 수신 처리한다', async () => {
+  const [p] = consultPeople(sample().items[0]);
+  const sizes = [[1, 1], [3, 3], [100, 100], [26, 25]];
+  const zip = buildZip(sizes.map(([total, answers], i) => ({
+    name: '자문' + (i + 1) + '.docx', data: opinionDocx(i + 1, { title: topics[i], total, answers }),
+  })));
+  const result = await checkConsult(p, [{ ...files[0], bytes: zip }, files[1]], { readText, now, ask: async input => {
+    assert.match(input, /100문항 평가 완료 · 작성일 기재/);
+    return received(8);
+  } });
+  assert.deepEqual(result.checks.slice(0, 4).map(c => c.state), ['received', 'received', 'received', 'review']);
+  assert.equal(result.checks[3].note, '미응답 1문항');
+});
+
+test('자문의견서는 서명·작성일·평가 점수만 이 PC에서 본다 — Claude 의 판정과 상관없이, 빠진 것은 note 로. PDF는 서명을 알 수 없다', async () => {
+  const [p] = consultPeople(sample().items[0]);
+  const pdf = '[자문3] 자문의견서\n' + topics[2] + ' 검토 범위 본문\n작성일 2026. 12. 15.\n25문항 평가 완료';
+  const zip = buildZip([
+    { name: '자문1.docx', data: opinionDocx(1, { title: topics[0], sign: '' }) },
+    { name: '자문2.docx', data: opinionDocx(2, { title: topics[1], date: '', answers: 0 }) },
+    { name: '자문3.pdf', data: pdf },
+    { name: '자문4.pdf', data: pdf.replace('[자문3]', '[자문4]').replace(topics[2], topics[3]) },
+    { name: '자문4.docx', data: opinionDocx(4, { title: topics[3], sign: 'ink' }) },
+  ]);
+  const result = await checkConsult(p, [{ ...files[0], bytes: zip }, files[1]], { readText, now, ask: async () => ({
+    checks: Array.from({ length: 8 }, (_, i) => ({ slot: i + 1, state: i < 4 ? 'review' : 'received', source: i < 4 ? 0 : i + 2 })),
+  }) });
+  assert.deepEqual(result.checks.slice(0, 4), [
+    { state: 'review', name: '자문1.docx', note: '서명 없음' },
+    { state: 'review', name: '자문2.docx', note: '평가 점수 없음 · 작성일 없음' },
+    { state: 'review', name: '자문3.pdf', note: '서명 확인 불가' },
+    { state: 'received', name: '자문4.docx' },
+  ], '같은 건이 PDF·DOCX로 오면 세 가지가 다 확인되는 것');
+  assert.ok(result.checks.slice(4).every(c => c.state === 'received'));
+});
+
+test('파일 이름이 신분증 사본이면 읽지 못해도 수신, 읽지 못한 첨부는 판독 불가 — 글을 하나도 읽지 못하면 Claude 를 부르지 않는다', async () => {
+  const [p] = consultPeople(sample().items[0]);
+  const blurry = encode('흐릿한 사진');
+  const only = [{ ...files[1], bytes: buildZip([{ name: '주민등록증 사본.pdf', data: blurry }, { name: '통장 사본.jpg', data: blurry }]) }];
+  const alone = await checkConsult(p, only, { readText, now, ask: assert.fail });
+  assert.deepEqual(alone.checks.slice(4, 6), [{ state: 'received', name: '주민등록증 사본.pdf' }, { state: 'unreadable', name: '통장 사본.jpg' }]);
+  assert.ok(alone.checks.slice(0, 4).every(c => c.state === 'review'), '읽지 못한 것이 있으면 미수신도 확인 필요');
+  // 신분증이라도 '사본'이 없거나 문서 양식이면 이름만으로 세지 않는다. Claude 가 짚은 파일을 읽지 못했으면 판독 불가.
+  const mixed = [files[0], { ...files[1], bytes: buildZip([
+    { name: '신분증.pdf', data: blurry }, { name: '신분증 사본 첨부 양식.docx', data: blurry },
+    { name: '통장.jpg', data: '은행 예금주 가상인 계좌번호 111-123-456789' },
+  ]) }];
+  const result = await checkConsult(p, mixed, { readText, now, ask: async () => ({
+    checks: Array.from({ length: 8 }, (_, i) => ({ slot: i + 1, state: i < 6 ? 'received' : 'missing', source: [1, 2, 3, 4, 5, 7, 0, 0][i] })),
+  }) });
+  assert.deepEqual(result.checks.slice(4), [
+    { state: 'unreadable', name: '신분증.pdf' }, { state: 'received', name: '통장.jpg' }, { state: 'review' }, { state: 'review' },
+  ]);
+  const item = sample().items[0];
+  item.consult.review = { people: [result] };
+  assert.deepEqual(consultPeople(item)[0].rows[4], { label: '신분증 사본', state: 'unreadable', name: '신분증.pdf', note: '' });
+});
+
 test('과대 판정 차단 — 같은 의견서 두 부·미작성·미수신·지원하지 않는 첨부·근거 없는 답', async () => {
   const [p] = consultPeople(sample().items[0]);
   const data = [{ ...files[0], bytes: buildZip([
-    { name: '1.pdf', data: opinion(1) }, { name: '중복.pdf', data: opinion(1) },
+    { name: '1.docx', data: opinionDocx(1, { title: topics[0] }) }, { name: '중복.pdf', data: opinion(1) },
     { name: '기타.pdf', data: opinion(3).replace('25문항 평가 완료', '영역별 점수와 총점 미응답 25문항') },
   ]) }, { ...files[1], bytes: null }];
   const ask = async () => ({ checks: [1, 2, 3, 0, 4, 0, 0, 0].map((source, i) => ({
@@ -128,6 +188,30 @@ test('수신처 행에 서류를 접어 두고 수동 완료·제외·포함 뒤
   assert.equal(docs(address).open, false);
   assert.ok(docs(second).open);
   assert.equal(row(address).querySelector('.mt-expect-state').textContent, '기다림');
+});
+
+test('서류 목록 — 판독 불가 칩과 확인 필요의 까닭(서명 없음 …)을 파일 이름 뒤에 보이고, 위원은 확인 필요', async t => {
+  const { window } = new JSDOM('<section id="mail"></section>');
+  const $ = id => window.document.getElementById(id);
+  const store = { mailtrackBook: sample() };
+  const item = store.mailtrackBook.items[0];
+  const [p] = consultPeople(item);
+  item.consult.review = { people: [{ address, stamp: p.stamp, checkedAt: now(), warnings: [], checks: p.rows.map((_, i) =>
+    i === 0 ? { state: 'review', name: '자문1.docx', note: '서명 없음' } : i === 4 ? { state: 'unreadable', name: '주민등록증.pdf' } : { state: 'received', name: '서류.docx' }) }] };
+  const storage = { get: async () => structuredClone(store), set: async o => Object.assign(store, structuredClone(o)) };
+  const mail = createMailPanel({ root: $('mail'), now, storage, vaultBackend: memoryBackend(), fetch: createMcpFake().fetch });
+  mail.wire();
+  t.after(() => { mail.hide(); window.close(); });
+  await mail.show();
+  await mail.state().bg;
+  $('mtList').querySelector('button').click();
+  const row = $('mtExpect').querySelector(`tr[data-key="addr:${address}"]`);
+  const docs = [...row.querySelectorAll('.mt-docs li')];
+  assert.equal(docs[0].querySelector('small').textContent, '자문1.docx · 서명 없음');
+  assert.equal(docs[4].querySelector('.mt-chip').textContent, '판독 불가');
+  assert.ok(docs[4].querySelector('.mt-chip').classList.contains('unreadable'));
+  assert.equal(docs[5].querySelector('small').textContent, '서류.docx');
+  assert.equal(row.querySelector('.mt-expect-state').textContent, '확인 필요');
 });
 
 test('회신 첨부가 오면 바로 검사 → 서류가 모두 수신이어야 완료 → 거부하면 다시 검사. 실패는 되풀이하지 않고 결과·연결 유지', async t => {
@@ -209,6 +293,8 @@ test('consultStates — 회신만 오면 검사 전, 검사해 모두 수신이�
     address: p.address, stamp: p.stamp, checkedAt: now(), checks: p.rows.map((_, i) => ({ state: p.address === address ? 'received' : i ? 'missing' : 'review' })),
   })) };
   assert.deepEqual([...consultStates(item)], [[key, 'done'], [other, 'review']]);
+  item.consult.review.people[1].checks = item.consult.review.people[1].checks.map((_, i) => ({ state: i ? 'received' : 'unreadable' }));
+  assert.equal(consultStates(item).get(other), 'review', '판독 불가가 남으면 확인 필요');
   item.expect[1] = { ...item.expect[1], manual: true };
   assert.equal(consultStates(item).get(other), 'done');
   item.expect[1] = { ...item.expect[1], state: 'excluded' };

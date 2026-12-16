@@ -34,7 +34,7 @@ import { createAttendPanel } from './attendpanel.js';
 import { createGongmunPanel } from './gongmunpanel.js';
 import { createRndPanel } from './rndpanel.js';
 import { createMailPanel } from './mailtrack/index.js';
-import { askConsultReceipt, readConsultText } from './src/consultreceipt.js';
+import { askConsultReceipt, readConsultText, consultBundleDeps } from './src/consultreceipt.js';
 import { createRndGen } from './rndgen/index.js';
 import { createGitSync } from './gitsync.js';
 import { createDwrBox } from './dwrbox.js';
@@ -2101,7 +2101,7 @@ const rndgen = createRndGen({
 const mail = createMailPanel({
   root: $('mail'), $, escapeHtml, logEvent, connRoot: $('connOutlook'),
   flash: (btn, text, ms) => flash(btn, text, ms), copyText: (text) => copyText(text),
-  askConsultReceipt, readConsultText,
+  askConsultReceipt, readConsultText, consultBundle: consultBundleDeps,
 });
 
 /** 내가 넣은 예약을 며칠간 기억한다. 지난 날짜는 버린다. */

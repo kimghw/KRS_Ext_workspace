@@ -262,6 +262,17 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    */
   const mailBox = createMailBox({
     actions, registerConsultMail, preset: (id) => presetFor(id),
+    // 경량본은 카드의 파일 보관함에만 둔다. 원본 dataUrl은 공문·자문 파일 탭에서 계속 쓴다.
+    saveMailPdfs: st.compareTab ? null : (changes) => {
+      const w = cur();
+      w.files = w.files.map((file) => {
+        if (!file.consult || !changes.has(file.name)) return file;
+        const { mailPdfs, ...original } = file;
+        const copies = changes.get(file.name);
+        return copies?.length ? { ...original, mailPdfs: copies } : original;
+      });
+      saveWork();
+    },
     // extras 는 자문 파일 탭(·자문위원 탭)에 올린 파일 가운데 '메일 첨부' 가 켜진 것 — 고정 첨부와 함께 붙는다(2026-12-14 "보고서에 메일 붙여야지.").
     current: () => {
       const w = cur();
@@ -269,6 +280,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       if (w?.consult?.edited) {
         ctx.works = w.consult.works;
         ctx.consult = w.consult;
+        ctx.consultSources = w.files;
       }
       return { kind: st.kind, cardId: cardId(), draft: w?.draft || {}, ctx, extras: mailFilesOf(w),
         attachmentIssue: st.kind === 'consult' ? consultBox.attachmentIssue() : '' };

@@ -44,8 +44,8 @@ function fixture(t) {
     const { window } = new JSDOM(html);
     t.after(() => window.close());
     const { document, Element, HTMLElement } = window;
-    let storageChanged;
-    const onChanged = { addListener(fn) { storageChanged = fn; } };
+    const listeners = [];
+    const onChanged = { addListener(fn) { listeners.push(fn); } };
     Object.assign(globalThis, { window, document, Element, HTMLElement, chrome: { storage: { local, onChanged } } });
     const $ = selector => document.querySelector(selector);
     const panel = createGongmunPanel({
@@ -61,7 +61,7 @@ function fixture(t) {
     };
     const click = async sel => { $(sel).click(); await settle(); };
     const selected = () => $('.gm-card-pick[aria-pressed="true"]').dataset.card;
-    const remote = draft => storageChanged({ gongmunDraft: { newValue: structuredClone(draft) } }, 'local');
+    const remote = draft => listeners.forEach(fn => fn({ gongmunDraft: { newValue: structuredClone(draft) } }, 'local'));
     return { $, input, click, selected, remote, state: panel.state };
   }
   return { open, save, files, store };

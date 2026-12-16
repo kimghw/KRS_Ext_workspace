@@ -2,154 +2,39 @@
 // 제목과 배점은 화면이 정한다. Claude는 문서 종류·범위와 검토 위치·질문만 돌려준다(references/input.yaml).
 import { officeText, officeKind, unzipEntries } from './officetext.js';
 import { tuneOf } from './tasktune.js';
+import { areasOf, kindOf, REPORT_TYPES, commonQuestion, generalQuestion, wholeReportQuestion,
+  isReportPair, pairedReportAreas, chargeTest, questionKind } from './opinioncriteria.js';
+import { verifiedFooters, pairReferences } from './opinionpair.js';
+import { checkImoAnchor } from './opinionimo.js';
+import { checkAnchor, printedPages, printedLocation, printedSpans } from './opinionanchors.js';
+import { questionRow, standardLayout } from './opinionstructure.js';
 
 export const OPINION_LIMITS = Object.freeze({ title: 72, scope: 34, area: 22, location: 16, question: 61 });
+export const locationLimit = count => count >= 2 ? 36 : OPINION_LIMITS.location;
 const INPUT_MAX = tuneOf('consultOpinion').inputMax;
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const short = (s, n) => s.length <= n ? s : s.slice(0, n - 1).trimEnd() + '…';
-
-// 기본 문항의 앞 칸은 원문에서 찾을 주제다. 위치를 모르면 임의의 쪽수나 조항을 쓰지 않는다.
-const composition = ['문장 구성과 내용 전개', [
-  ['목적·범위', '문서의 목적과 적용 범위를 처음 읽는 사람도 파악할 수 있는가?'],
-  ['배경·필요성', '배경 설명을 읽고 검토가 필요한 이유를 이해할 수 있는가?'],
-  ['절차·방법', '단계별로 무엇을 어떻게 확인하는지 순서대로 설명했는가?'],
-  ['기준·조건', '판단에 필요한 조건과 예외를 구분해 설명했는가?'],
-  ['요약·결론', '앞에서 제시한 근거가 마지막에 내린 판단으로 자연스럽게 이어지는가?'],
-]];
-const terms = ['전문용어와 약어의 적절성', [
-  ['용어·정의', '주요 용어의 뜻과 적용 범위를 분명히 밝혔는가?'],
-  ['약어·약칭', '약어를 처음 사용할 때 원래 명칭을 함께 적었는가?'],
-  ['명칭·분류', '이름이 비슷한 개념의 차이를 실제 사례로 구분할 수 있는가?'],
-  ['단위·기호', '수치에 사용한 단위와 기호의 뜻을 설명했는가?'],
-  ['본문·부록', '같은 대상을 가리키는 용어와 표기를 일관되게 사용했는가?'],
-]];
-const visuals = ['표·그림 설명의 적절성과 가독성', [
-  ['표·제목', '표의 제목과 행·열 이름을 보고 비교 대상을 알 수 있는가?'],
-  ['표·단위', '단위와 주석만으로 수치의 의미와 적용 조건을 이해할 수 있는가?'],
-  ['그림·설명', '그림의 설명을 읽고 본문과의 관계를 파악할 수 있는가?'],
-  ['그림·범례', '축 이름·눈금·범례가 선명해 조건별 차이를 비교하기 쉬운가?'],
-  ['본문·참조', '본문에서 언급한 표와 그림을 번호로 찾고 내용을 대조할 수 있는가?'],
-]];
-const readability = ['자료의 설명과 가독성', [
-  ['제목·목차', '제목과 소제목만으로 각 부분의 주제를 파악할 수 있는가?'],
-  ['단락·구성', '한 단락 안에서 중심 내용과 보충 설명을 구분할 수 있는가?'],
-  ['자료·설명', '제시한 자료와 본문의 설명을 서로 대조할 수 있는가?'],
-  ['조건·비교', '비교 대상마다 같은 기준으로 차이를 설명했는가?'],
-  ['참조·출처', '참조 표시를 따라가면 인용한 원자료를 찾을 수 있는가?'],
-]];
-const evidence = ['국제표준과의 적합성', [
-  ['표준·협약', '인용한 국제표준이나 협약이 검토 대상에 적용되는 근거를 밝혔는가?'],
-  ['인용·근거', '인용한 문구와 수치가 출처의 원문과 일치하는가?'],
-  ['개정·시행', '적용한 기준의 판본과 시행 시점을 확인할 수 있는가?'],
-  ['요건·예외', '요건을 적용하는 조건과 적용하지 않는 경우를 구분했는가?'],
-  ['권고·의무', '의무로 지켜야 할 요건과 권고 사항을 명확히 구분했는가?'],
-]];
-const practice = ['가이드라인의 현장 활용도', [
-  ['대상·담당', '현장 담당자가 자신의 역할과 책임 범위를 확인할 수 있는가?'],
-  ['점검·절차', '단계마다 언제 무엇을 확인하고 기록해야 하는지 제시했는가?'],
-  ['적용·사례', '작업 여건이 달라질 때 어떤 기준을 적용할지 판단할 수 있는가?'],
-  ['조치·대응', '판단이 어려울 때 보고할 대상과 후속 조치를 제시했는가?'],
-  ['부록·점검표', '현장 점검이나 교육에 바로 활용할 수 있도록 내용을 정리했는가?'],
-]];
-const results = ['시험 결과의 해석과 활용도', [
-  ['시험·조건', '시험 대상과 조건을 밝혀 결과를 해석할 범위를 정했는가?'],
-  ['결과·비교', '조건별 결과를 같은 척도로 비교하고 차이를 설명했는가?'],
-  ['계산·측정', '계산한 값과 직접 측정한 값을 구분해 제시했는가?'],
-  ['오차·한계', '측정 오차와 시험 조건의 한계가 해석에 미치는 영향을 설명했는가?'],
-  ['결론·활용', '결과를 현장에 적용할 수 있는 범위와 추가로 확인할 점을 밝혔는가?'],
-]];
-const imoAreas = [
-  ['제출 목적·대상과 정보 공유의 필요성', [
-    ['표지·요약문', '이번 회기에 어느 위원회에 어떤 정보를 전달하는지 분명한가?'],
-    ['요약문·본문', '이 정보를 지금 공유할 필요가 있는 이유를 설명했는가?'],
-    ['제목·요약문', '제목과 요약문이 제출 목적을 같은 의미로 전달하는가?'],
-    ['배경·본문', '기존 자료와 비교해 이번에 새로 제공하는 정보가 분명한가?'],
-    ['본문·의제', '회원국이 논의에 활용할 수 있는 정보를 구체적으로 제시했는가?'],
-  ]],
-  ['관련 협약과 IMO 논의 경과 및 현황', [
-    ['배경·협약', '관련 협약과 검토 중인 사항을 구분해 설명했는가?'],
-    ['배경·경과', '앞선 회기의 결정과 논의 경과를 순서대로 제시했는가?'],
-    ['관련 문서', '인용한 문서 번호와 해당 회기의 논의 내용이 일치하는가?'],
-    ['의제·본문', '현재 의제와 제출 자료의 관련성을 구체적으로 설명했는가?'],
-    ['본문·논의', '합의한 내용과 추가 논의가 필요한 사항을 구분했는가?'],
-  ]],
-  ['IMO 정보문서의 구성·문체·용어', [
-    ['표지', '회기와 의제 번호, 문서 구분, 제출국을 형식에 맞게 표시했는가?'],
-    ['요약표', '요약표에서 핵심 내용과 관련 문서를 쉽게 찾을 수 있는가?'],
-    ['본문·부속서', '본문에는 요지를 담고 세부 근거는 부속서에서 찾기 쉽게 배치했는가?'],
-    ['용어·약어', '영문 용어와 약어를 선행 문서와 일관되게 사용했는가?'],
-    ['요약문·본문', '관찰 사실과 작성자의 해석을 간결하고 중립적인 문체로 구분했는가?'],
-  ]],
-  ['핵심 메시지와 결론·조치 요청', [
-    ['제목·요약문', '제목과 요약문만으로 핵심 메시지를 한 문장으로 설명할 수 있는가?'],
-    ['논의·본문', '진행 중인 논의에 이 자료가 어떤 의미가 있는지 밝혔는가?'],
-    ['결론', '회원국이 주목해야 할 사실을 결론에서 구체적으로 제시했는가?'],
-    ['요약문·결론', '결론이 제출 목적에 부합하며 본문의 근거로 뒷받침되는가?'],
-    ['요약표·요청', '위원회에 요청하는 조치가 요약표와 본문에서 일치하는가?'],
-  ]],
-  ['국내 산업계 의견과 기술 근거의 반영', [
-    ['배경·본문', '국내 산업계가 중요하게 보는 쟁점을 설명했는가?'],
-    ['본문·결론', '서로 다른 이해관계자의 의견을 균형 있게 반영했는가?'],
-    ['본문·부속서', '본문에서 인용한 수치와 시험 조건이 부속서의 근거와 일치하는가?'],
-    ['표·그림', '표와 그림의 제목·범례·주석으로 핵심 결과를 확인할 수 있는가?'],
-    ['부속서·한계', '제시한 근거를 일반화할 때 주의해야 할 한계를 밝혔는가?'],
-  ]],
-];
-
-function areasOf(kind) {
-  if (kind === 'imo') return imoAreas;
-  if (kind === 'guide') return [composition, terms, visuals, evidence, practice];
-  if (kind === 'report') return [composition, terms, visuals, ['국제표준과의 적합성 및 인용 근거', evidence[1]], results];
-  return [composition, terms, readability, ['판단 기준과 근거', [
-    ['기준·근거', '어떤 기준을 선택했고 왜 그 기준을 썼는지 설명했는가?'],
-    ['출처·인용', '인용한 문구와 수치가 출처의 원문과 일치하는가?'],
-    ['자료·시점', '자료의 수집 시점과 대상 범위를 확인할 수 있는가?'],
-    ['조건·예외', '판단에 영향을 미치는 예외와 한계를 설명했는가?'],
-    ['사실·의견', '확인된 사실과 작성자의 의견을 구분해 제시했는가?'],
-  ]], ['실무 활용도', [
-    ['대상·적용', '어떤 업무에 적용할 수 있는지 구체적으로 밝혔는가?'],
-    ['사례·예시', '제시한 사례로 실제 업무에서의 판단 과정을 이해할 수 있는가?'],
-    ['검토·결정', '각 선택지의 장단점을 같은 기준으로 비교할 수 있는가?'],
-    ['추진·계획', '후속 작업을 맡을 사람과 실행 시점을 확인할 수 있는가?'],
-    ['보완·과제', '실행 전에 더 확인할 사항과 그 이유를 제시했는가?'],
-  ]]];
-}
-
-function kindOf(text) {
-  if (/IMO\s*(?:제출용\s*)?정보\s*문서|\b(?:MSC|MEPC|SSE|CCC|NCSR|SDC|PPR|III|FAL|LEG|HTW|ISWG)\s*\d+\s*\/\s*INF\b|IMO\s+information\s+paper/i.test(text)) return 'imo';
-  if (/가이드라인|지침|안내서|매뉴얼|\bguidelines?\b/i.test(text)) return 'guide';
-  return /결과\s*보고|기술\s*보고|시험|실험|실증|연구\s*보고|test\s+report/i.test(text) ? 'report' : 'other';
-}
 
 function titleOf(work) {
   const name = clean(work?.report).replace(/^(?:\[\s*자문\s*\d+\s*(?:-\s*\d+\s*)?\]\s*)?(?:본문\s*(?:\d+\s*)?[-–—_:：]\s*)?/, '')
     .replace(/\.(?:pdf|docx|hwpx|pptx|xlsx|txt|md)$/i, '').trim();
   return short(name || clean(work?.topic) || '자문 대상 문서', OPINION_LIMITS.title);
 }
-const hasTable = (body) => /(?:표|table)\s*\d/i.test(body);
-const hasFigure = (body) => /(?:그림|fig(?:ure|\.))\s*\d/i.test(body);
 
-function basic(work, body = '', kind) {
-  const topic = clean(work?.topic), title = titleOf(work);
-  if (!kind) {
-    const named = kindOf(title + ' ' + topic), opening = kindOf(body.slice(0, 1500));
-    kind = named === 'other' || opening === 'imo' ? opening : named;
-  }
-  const areas = structuredClone(areasOf(kind));
-  if (body && (kind === 'guide' || kind === 'report')) {
-    const table = hasTable(body), figure = hasFigure(body);
-    if (!table && !figure) areas[2] = structuredClone(readability);
-    else if (!figure) {
-      areas[2][1][2] = ['표·설명', '표의 설명을 읽고 본문과의 관계를 파악할 수 있는가?'];
-      areas[2][1][3] = ['표·수치', '항목별 수치를 쉽게 비교할 수 있게 행과 열을 배치했는가?'];
-      areas[2][1][4] = ['본문·표', '본문에서 언급한 표를 번호로 찾고 내용을 대조할 수 있는가?'];
-    } else if (!table) {
-      areas[2][1][0] = ['그림·제목', '그림의 제목과 표시를 보고 비교 대상을 알 수 있는가?'];
-      areas[2][1][1] = ['그림·주석', '주석과 기호만으로 자료의 의미와 적용 조건을 이해할 수 있는가?'];
-      areas[2][1][4] = ['본문·그림', '본문에서 언급한 그림을 번호로 찾고 내용을 대조할 수 있는가?'];
-    }
-  }
-  return { title, scope: short(topic || scopeOf(body), OPINION_LIMITS.scope), areas, imo: kind === 'imo' };
+// 유형을 선택한 경우 제목이나 본문의 인용 문구가 그 선택을 바꾸지 않는다.
+const explicit = kind => Object.hasOwn(REPORT_TYPES, kind) && kind !== 'auto';
+export function reportTypeOf(work, selected, body = '', responsePart = false) {
+  if (explicit(selected)) return selected;
+  if (responsePart) return 'guide';
+  const named = kindOf(titleOf(work) + ' ' + clean(work?.topic));
+  return named === 'other' ? kindOf(body.slice(0, 1500)) : named;
+}
+
+function basic(work, body, kind, responsePart) {
+  return {
+    title: titleOf(work), scope: short(clean(work?.topic) || scopeOf(body), OPINION_LIMITS.scope),
+    areas: areasOf(kind, responsePart), imo: kind === 'imo',
+  };
 }
 
 function scopeOf(body) {
@@ -161,8 +46,18 @@ function scopeOf(body) {
 }
 
 /** 새 양식은 매번 독립적인 배열을 갖는다. */
-export function blankOpinion(work) {
-  return basic(work);
+export function blankOpinion(work, reportType = 'auto', job = {}) {
+  if ((!explicit(reportType) || reportType === 'report') && isReportPair(job.files)) {
+    return pairedOpinion(work, job.files, job.no);
+  }
+  const form = basic(work, '', reportTypeOf(work, reportType, '', job.responsePart), job.responsePart);
+  for (const [, rows] of form.areas) {
+    for (const [i, row] of rows.entries()) {
+      if (generalQuestion(row[1])) row[0] = '보고서 전체';
+      else if (job.files?.length === 2) row[0] = short(docTag(job.no, i - 2, 2) + ' ' + row[0], OPINION_LIMITS.location);
+    }
+  }
+  return setReportScopes(form, job.files?.length, job.no);
 }
 
 /** 원본 또는 ZIP 내부의 정확한 경로에 대응하는 파일만 꺼낸다. */
@@ -196,9 +91,15 @@ async function material(file, sources, pdf, views) {
   if (isPdf) {
     const { usable } = await import('../doctext/core.js');
     const read = pdf || (await import('../doctext/browser.js')).pdfAllText;
+    const footers = await verifiedFooters(bytes);
     const { pages, total } = await read(bytes);
     if (usable(pages.join(''))) {
-      return { text: pages.map((p, i) => '[PDF ' + (i + 1) + '쪽]\n' + p).join('\n'), total, cut: total > pages.length };
+      const text = pages.map((p, i) => {
+        const n = footers?.length === total && footers[i];
+        const footer = n && !/^[ \t]*-\s*\d+\s*-[ \t]*$/m.test(p) ? '\n- ' + n + ' -' : '';
+        return '[PDF ' + (i + 1) + '쪽]\n' + p + footer;
+      }).join('\n');
+      return { text, total, cut: total > pages.length };
     }
   }
   if (views.length >= 5 || bytes.length > 10 * 1024 * 1024 || views.reduce((n, v) => n + v.size, 0) + bytes.length > 20 * 1024 * 1024) {
@@ -223,6 +124,25 @@ function excerpt(text, limit) {
  * (2026-12-15 "첫번째 문서는 자문4-1, 두번째는 자문4-2 이렇게 표기해줘.. 검토의견서내 참조 도 이렇게 하도록 해줘")
  */
 export const docTag = (no, n, total) => (no ? '자문' + no + (total > 1 ? '-' + n : '') : '자료' + n);
+
+// 두 보고서의 공통 문항 3개 뒤에 각 문서에 대한 질문을 하나씩 둔다.
+function pairScope(no, i) {
+  const first = docTag(no, 1, 2), last = docTag(no, 2, 2);
+  if (i >= 3) return (i === 3 ? first : last) + ' 보고서 전체';
+  const full = first + '·' + last.replace(/^(자문|자료)/, '') + ' 보고서 전체';
+  return full.length <= OPINION_LIMITS.location ? full : first + '·2 보고서 전체';
+}
+
+function pairedOpinion(work, files, no) {
+  const areas = pairedReportAreas(files);
+  const locate = pairReferences(files, no, chargeTest(files[0]), locationLimit(files.length));
+  areas.forEach(([, rows], a) => rows.forEach((row, i) => {
+    row[0] = locate(a, i, wholeReportQuestion(row[1]) ? pairScope(no, i) : '');
+  }));
+  const title = titleOf(work);
+  return { title: title.endsWith('외 1건') ? title : short(title, OPINION_LIMITS.title - 5) + ' 외 1건',
+    scope: '실증시험 결과와 충전 상태별 안전성 분석', areas, imo: false };
+}
 
 export function opinionInput(work, docs, max = INPUT_MAX) {
   const header = '검토 대상 ' + titleOf(work) + '\n자문 내역 ' + clean(work.topic).slice(0, 600)
@@ -252,12 +172,18 @@ const aliases = {
 function markLocations(form, docs) {
   const points = [];
   for (const doc of docs) {
+    const pages = doc.cut ? new Map() : printedPages(doc.text);
     let page = '', section = '', annex = false;
     for (const line of doc.text.split('\n')) {
       const s = clean(line);
       if (!s || /\.{4}/.test(s)) continue;
-      if (/^\[PDF \d+쪽\]$/.test(s)) { page = s.slice(1, -1); section = ''; continue; }
-      if (/^-\s*\d+\s*-$/.test(s)) { page = s.match(/\d+/)[0] + '쪽'; continue; }
+      if (/^\[PDF \d+쪽\]$/.test(s)) {
+        const printed = pages.get(Number(s.match(/\d+/)[0]));
+        page = printed ? printed + '쪽' : '';
+        section = '';
+        continue;
+      }
+      if (/^-\s*\d+\s*-$/.test(s)) continue;
       const match = s.match(anchor);
       const para = form.imo && line.match(/^(\d+)\t/)?.[1];
       if (/^annex\b/i.test(s)) annex = true;
@@ -272,7 +198,6 @@ function markLocations(form, docs) {
       }
     }
   }
-  if (!points.length) return;
   const used = new Set();
   for (const [, rows] of form.areas) {
     for (const row of rows) {
@@ -285,13 +210,12 @@ function markLocations(form, docs) {
         return cues.some((cue) => line.includes(cue) || aliases[cue]?.test(line));
       });
       const point = relevant.find((p) => p.heading && !used.has(p.key)) || relevant.find((p) => !used.has(p.key)) || relevant[0];
-      if (!point) continue;
+      if (!point) {
+        if (docs.length <= 1 && generalQuestion(row[1])) row[0] = '보고서 전체';
+        continue;
+      }
       row[0] = point.key;
       used.add(point.key);
-      const h = point.heading?.replace(/^[】)\]>]\s*/, '');
-      if (h && /^[가-힣][가-힣A-Za-z\d ·\-/]{0,14}[가-힣A-Za-z]$/.test(h) && h.length + row[1].length + 5 <= OPINION_LIMITS.question) {
-        row[1] = '‘' + h + '’에서 ' + row[1];
-      }
     }
   }
 }
@@ -313,53 +237,154 @@ export function sourcesOf(location) {
   return [...out];
 }
 
+// 기존 두 문서 양식은 현재의 배분과 다를 수 있으므로 실제 검토 위치의 문서 번호를 우선한다.
+export function questionLabel(count, n, location, form) {
+  if (count === 2) {
+    const refs = sourcesOf(location).filter(i => i === 1 || i === 2);
+    if (refs.length) return refs.length === 2 ? { kind: '공통' } : { kind: '맞춤', part: refs[0] };
+  }
+  if (form && !standardLayout(form)) {
+    return { kind: commonQuestion(questionRow(form, n)?.[1]) ? '공통' : '맞춤' };
+  }
+  if (count === 2) return { kind: questionKind(count, n), part: [0, 0, 0, 1, 2][(n - 1) % 5] };
+  return { kind: questionKind(count, n) };
+}
+
+// 새 양식의 구성·일관성·가독성·편집(21~24번)은 표나 절 한 곳만으로 평가하지 않는다.
+// 생성 후 직접 입력한 위치나 불러온 양식에는 이 함수를 호출하지 않는다.
+function setReportScopes(form, count = 0, no = 0) {
+  if (count === 2) {
+    for (const [, rows] of form.areas) rows.forEach((row, i) => {
+      if (wholeReportQuestion(row[1]) || row[0] === '보고서 전체') row[0] = pairScope(no, i);
+    });
+    return form;
+  }
+  for (const [i, row] of form.areas[4][1].entries()) {
+    if (!wholeReportQuestion(row[1])) continue;
+    let scope = '보고서 전체';
+    if (count > 1) {
+      const assigned = sourcesOf(row[0]).filter(n => n >= 1 && n <= count);
+      // 세 문서 이상이면 첫 문항은 공통, 나머지는 해당 문서의 전체 범위.
+      const refs = i === 0 ? Array.from({ length: count }, (_, j) => j + 1)
+        : assigned.length ? assigned : [(i - 1) % count + 1];
+      const tags = refs.map(n => docTag(no, n, count));
+      const full = tags[0] + tags.slice(1).map(s => '·' + s.replace(/^(자문|자료)/, '')).join('');
+      const compact = [tags[0], ...refs.slice(1)].join('·');
+      const prefix = full.length + scope.length + 1 <= OPINION_LIMITS.location ? full : compact;
+      if (prefix.length + scope.length + 1 <= OPINION_LIMITS.location) scope = prefix + ' ' + scope;
+    }
+    row[0] = scope;
+  }
+  return form;
+}
+
 /**
- * 자료가 둘 이상인 건의 문항 배분 — 공통 5문항(영역마다 첫 문항), 남은 20문항은 자료마다 고르게(둘이면 10 · 10, 남는 몫은 분량이 많은 자료).
- * (2026-12-15 "자문에 2건의 문서가 있을때 … 공통 5개 정도 하고 각기10개씩 각 문서 별로" — 지침은 references/input.yaml consultOpinion.)
+ * 두 문서는 공통 15문항, 각 5문항. 세 문서 이상이면 공통 5문항, 나머지 20문항을 고르게 나눈다.
  * 자료 하나만 가리키면 그 자료의 문항, 둘 이상을 가리키거나 자료 표시가 없으면 공통으로 센다. 어긋나면 담당자가 보도록 까닭을, 맞으면 ''.
  */
 export function spreadNote(rows, docs) {
   const nums = docs.map((d) => d.number);
-  if (nums.length < 2 || rows.some((r) => !r)) return '';
+  if (nums.length < 2 || rows.length !== 25 || rows.some((r) => !r)) return '';
   const count = new Map([[0, 0], ...nums.map((n) => [n, 0])]);
   for (const [location] of rows) {
     const refs = sourcesOf(location).filter((n) => nums.includes(n));
     const key = refs.length === 1 ? refs[0] : 0;
     count.set(key, count.get(key) + 1);
   }
-  const low = Math.floor(20 / nums.length), high = Math.ceil(20 / nums.length);
-  if (count.get(0) === 5 && nums.every((n) => count.get(n) >= low && count.get(n) <= high)) return '';
+  const shared = nums.length === 2 ? 15 : 5;
+  const low = Math.floor((25 - shared) / nums.length), high = Math.ceil((25 - shared) / nums.length);
+  if (count.get(0) === shared && nums.every((n) => count.get(n) >= low && count.get(n) <= high)) return '';
   const per = low === high ? '문서마다 ' + low : '문서마다 ' + low + '~' + high;
   const tagOf = (n) => docs.find((d) => d.number === n).tag || '자료' + n;
   return '문서별 문항이 공통 ' + count.get(0) + ' · ' + nums.map((n) => tagOf(n) + ' ' + count.get(n)).join(' · ')
-    + '입니다 — 지침(공통 5 · ' + per + ')과 다릅니다. 검토 위치와 문항을 확인해 주세요.';
+    + '입니다 — 지침(공통 ' + shared + ' · ' + per + ')과 다릅니다. 검토 위치와 문항을 확인해 주세요.';
 }
 
-// 문항 수가 틀리면 영역을 가릴 수 없다. 차례가 맞으면 중복되거나 길어서 잘린 문항만 기본 질문으로 보완한다.
-function fromAnswer(work, { kind, scope, questions }, body, docs, notes) {
-  if (!['guide', 'report', 'imo', 'other'].includes(kind) || !clean(scope) || questions?.length !== 25) {
+// 공통 기준도 원문에서 위치를 찾아야 하므로 번호순으로 25개를 모두 넘긴다.
+function questionInput(work, docs, reportType, kind, responsePart) {
+  const criteria = areasOf(kind, responsePart).flatMap(([title, rows]) => rows.map(([cue, q], i) =>
+    questionKind(docs.length, i + 1) === '맞춤' ? '[맞춤] ' + title + ' · ' + cue + ' (예시) ' + q : q));
+  const header = JSON.stringify({ reportType: explicit(reportType) ? reportType : 'auto', criteria }) + '\n\n';
+  return header + opinionInput(work, docs, INPUT_MAX - header.length);
+}
+
+// 세부 근거를 나열한 응답은 해당 유형의 평가 문장으로 바꾸고, 원래 위치와 함께 검증한다.
+function tooSpecific(question) {
+  return /(?<![가-힣])(?:표|그림|부록|도표)\s*(?:[A-Z가-힣]-)?\d|제\s*\d+\s*(?:장|절|조|항|호|규칙)/i.test(question)
+    || /\b(?:table|fig(?:ure)?\.?|SP|ISO|IEC|KS|ASTM)\s*[-A-Z]*\s*\d/i.test(question)
+    || /\d\s*(?:%|℃|°C|㎜|㎝|㎏|(?:mm|cm|kg|kW|kWh|MPa)\b)/iu.test(question);
+}
+
+// 영문 정보문서의 축약된 위치는 실제 본문과 부속서에서 번호를 구별할 수 있을 때만 풀어 쓴다.
+function imoLocation(location, doc) {
+  const label = location.replace(/^SUMMARY(?=·|$)/i, '요약표')
+    .replace(/(^|·)부속서\s*(\d+(?:~\d+)?)(?=·|$)/, '$1부속서$2절')
+    .replace(/(^|^요약표·)(\d+(?:[~·]\d+)?)(?=·부속서|$)/, '$1본문$2항');
+  return label !== location && label.length <= OPINION_LIMITS.location &&
+    checkImoAnchor(label, doc.text)?.state === 'matched' ? label : location;
+}
+
+// 단일 문서의 절·표 제목이 인쇄 쪽수가 있는 한 면에서만 확인되면 쪽수도 함께 적는다.
+function addPrintedPages(form, docs, count) {
+  const doc = docs[0];
+  if (count !== 1 || !doc || doc.cut || doc.image || !doc.total) return;
+  const spans = printedSpans(doc.text);
+  if (!spans.size) return;
+  const byHeading = new Map();
+  for (const [n, span] of spans) {
+    for (const line of doc.text.slice(span.start, span.stop).split('\n')) {
+      const key = anchor.exec(line.trim())?.[1].replace(/\s+/g, '');
+      if (!key) continue;
+      if (!byHeading.has(key)) byHeading.set(key, new Set());
+      byHeading.get(key).add(n);
+    }
+  }
+  for (const [, rows] of form.areas) for (const row of rows) {
+    const pages = byHeading.get(row[0].replace(/\s+/g, ''));
+    if (pages?.size !== 1) continue;
+    const candidate = [...pages][0] + '쪽 ' + row[0];
+    if (candidate.length <= OPINION_LIMITS.location && checkAnchor(candidate, { docs }).state === 'matched') {
+      row[0] = candidate;
+    }
+  }
+}
+
+// 영역마다 처음 네 문항은 지정한 기준을 유지하고 위치만 받는다.
+// 마지막 문항만 보고서에 따라 달라지며 잘리거나 중복된 질문은 같은 유형의 기본 질문으로 보완한다.
+function fromAnswer(work, { scope, questions }, kind, body, docs, notes, count, no, responsePart) {
+  if (!explicit(kind) || !clean(scope) || questions?.length !== 25) {
     throw new Error('응답에 검토 위치와 서로 다른 질문 25개가 필요합니다');
   }
-  const form = basic(work, body, kind);
+  const form = basic(work, body, kind, responsePart);
   form.scope = short(clean(scope), OPINION_LIMITS.scope);
+  const template = form.areas.flatMap(([, rows]) => rows);
+  const fixed = new Set(template.map(r => r[1]));
   const seen = new Set(), missing = [];
   const rows = questions.map((row, i) => {
-    const loc = clean(row?.location), q = clean(row?.question);
-    if (!loc || loc.length > OPINION_LIMITS.location || !/.[?？]$/.test(q) || q.length > OPINION_LIMITS.question || seen.has(q)) {
+    const raw = clean(row?.location), q = clean(row?.question);
+    const loc = /PDF/i.test(raw) ? printedLocation(raw, { docs, no })
+      : kind === 'imo' && docs.length === 1 ? imoLocation(raw, docs[0]) : raw;
+    const custom = questionKind(count, i + 1) === '맞춤';
+    if (!loc || loc.length > locationLimit(count) || !/.[?？]$/.test(q) || q.length > OPINION_LIMITS.question ||
+        seen.has(q) || (custom && q !== template[i][1] && fixed.has(q))) {
       missing.push(i + 1);
       return null;
     }
+    const fixedQuestion = !custom || (responsePart && kind === 'guide') || (count === 2 && i === 23);
+    const question = fixedQuestion || tooSpecific(q) ? template[i][1] : q;
     seen.add(q);
-    return [loc, q];
+    return [loc, question];
   });
   if (!seen.size) throw new Error('평가 질문을 읽지 못했습니다');
   if (missing.length) {
     markLocations(form, docs);
     notes.push(missing.join('·') + '번은 기본 문항으로 보완했습니다. 검토 위치와 질문을 확인해 주세요.');
   }
-  const spread = spreadNote(rows, docs);
-  if (spread) notes.push(spread);
   rows.forEach((row, i) => { if (row) form.areas[Math.floor(i / 5)][1][i % 5] = row; });
+  setReportScopes(form, count, no);
+  addPrintedPages(form, docs, count);
+  const spread = spreadNote(form.areas.flatMap(([, pairs]) => pairs), docs);
+  if (spread) notes.push(spread);
   return form;
 }
 
@@ -383,28 +408,38 @@ export async function opinionSources({ work = {}, no = 0, files = [], sources = 
 }
 
 /** 생성 직후의 위치 대조까지 같은 원문을 재사용한다. 원문과 첨부 바이트는 문항에 저장하지 않는다. */
-export async function draftOpinion({ work = {}, ask, progress = () => {}, onSources, ...args }) {
+export async function draftOpinion({ work = {}, ask, reportType = 'auto', responsePart = false, progress = () => {}, onSources, ...args }) {
   const material = await opinionSources({ ...args, work, progress });
   onSources?.(material);
   const { views, notes } = material;
-  const docs = material.docs.filter(d => !d.unavailable).map(d => ({ ...d }));
-  const input = docs.length ? opinionInput(work, docs) : '';
-  const body = docs.map((d) => d.text).join('\n').trim();
-  if (docs.some((doc) => doc.cut)) notes.push('분량이 길어 일부를 발췌했습니다');
+  const docs = material.docs.filter(d => !d.unavailable);
+  if ((!explicit(reportType) || reportType === 'report') && isReportPair(material.docs) && docs.length === 2) {
+    // 이 두 시험보고서는 합의한 공통·개별 기준을 쓴다. 다른 건과 같이 실제 원문 검증을 거친 후 반영한다.
+    return { form: pairedOpinion(work, docs, args.no), reportType: 'report', generated: true, warning: notes.join(' · ') };
+  }
+  const excerpts = docs.map(d => ({ ...d }));
+  const inferred = reportTypeOf(work, reportType, docs[0]?.text, responsePart);
+  const selected = responsePart && !explicit(reportType) ? inferred : reportType;
+  const input = docs.length ? questionInput(work, excerpts, selected, inferred, responsePart) : '';
+  const body = excerpts.map((d) => d.text).join('\n').trim();
+  if (excerpts.some((doc) => doc.cut)) notes.push('분량이 길어 일부를 발췌했습니다');
   if (input && ask) {
     progress({ step: 'ask', total: docs.length });
     try {
       const got = await ask(input, views);
       if (!got?.data) throw new Error(got?.fails?.[0] || 'Claude 연결이 없습니다');
-      const form = fromAnswer(work, got.data, body, docs, notes);
-      return { form, generated: true, warning: notes.join(' · ') };
+      const kind = explicit(selected) ? selected : got.data.kind;
+      const form = fromAnswer(work, got.data, kind, body, docs, notes, material.docs.length, args.no, responsePart);
+      return { form, reportType: kind, generated: true, warning: notes.join(' · ') };
     } catch (e) {
       notes.push(short(clean(e.message), 140));
     }
   }
-  const form = basic(work, body);
+  const form = basic(work, body, inferred, responsePart);
   markLocations(form, docs);
+  setReportScopes(form, material.docs.length, args.no);
+  addPrintedPages(form, docs, material.docs.length);
   const reason = notes.join(' · ');
   const warning = ['기본 문항입니다. 검토 위치와 질문을 원문에 맞게 확인해 주세요.', reason].filter(Boolean).join(' · ');
-  return { form, generated: false, warning, reason };
+  return { form, reportType: inferred, generated: false, warning, reason };
 }

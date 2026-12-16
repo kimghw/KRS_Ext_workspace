@@ -44,7 +44,7 @@ const READ_TYPES = new Set([...FIELD_TYPES, 'list']);
 const FROMS = new Set(['document', 'write', 'me', 'user', 'auto', 'setup']);
 /** 틀 자리의 꼴 — purchase/body_spec.yaml 머리말. 두 칸을 쓰는 꼴(period·qty·clock·duration·rate)은 from 이 [앞, 뒤] 다. */
 const PAIR_SHOWS = new Set(['period', 'qty', 'clock', 'duration', 'rate', 'consultType', 'consultPlace', 'consultRoster']);
-const SHOWS = new Set(['text', 'won', 'date', 'count', 'join', 'first', 'numbered', ...PAIR_SHOWS]);
+const SHOWS = new Set(['text', 'won', 'date', 'count', 'join', 'first', 'numbered', 'consultTopics', ...PAIR_SHOWS]);
 /** 틀의 공통 자리 — src/gongmun.js 의 varsFor 가 채우는 이름. registries/vars.yaml 의 common 이 이것과 같아야 한다. */
 export const COMMON_VARS = ['부서', '기안자', '과제명', '과제별명', '과제번호', '연구기간', '과제책임자', '과제개요', '계정', '오늘', '첨부'];
 const TPL_MARKS = new Set(['차례', '세부차례']);
@@ -150,7 +150,7 @@ function checkMail(at, mw, mail, files, outer, lists) {
   }
   for (const part of ['subject', 'body']) {
     // 메일 본문에서만 사용한다. 공문 첨부와 실제로 메일에 붙일 파일은 서로 다를 수 있다.
-    const keys = part === 'body' ? new Set([...outer, '첨부파일목록', ...(mail.submission ? ['제출안내', '서면자문료'] : [])]) : outer;
+    const keys = part === 'body' ? new Set([...outer, '첨부파일목록', ...(mail.submission ? ['제출안내', '서면자문료', '검토요청문건표'] : [])]) : outer;
     for (const bad of templateProblems(mail[part] || '', keys, lists)) at(`${mw} ${part}`, bad);
   }
   if ('body_type' in mail && !MAIL_BODY_TYPES.has(mail.body_type)) at(mw, `body_type 은 ${[...MAIL_BODY_TYPES].join('·')} 가운데 하나여야 합니다`);
@@ -513,7 +513,10 @@ export function checkRecipe({ delegation, settings, reading, writing, setup, var
       if (!keys.includes(a.who)) at(`${pw}/attach_rules.yaml`, `who(${a.who})는 첨부 이름에 붙일 초안 칸 — purpose.yaml 의 fields key 여야 합니다`);
       if (!Array.isArray(a.need) || a.need.some((d) => !isStr(d?.label) || !isStr(d?.more))) at(`${pw}/attach_rules.yaml`, 'need 는 {label, more} 의 목록이어야 합니다');
       if (!a.parts || typeof a.parts !== 'object' || Object.values(a.parts).some((v) => !isStr(v))) at(`${pw}/attach_rules.yaml`, 'parts 는 종류: 이름 꼴이어야 합니다');
-      if (p.mail) checkMail(at, `${pw}/${MAIL_FILE}`, p.mail, p.mailFiles || {}, outer, lists);
+      if (p.mail) {
+        const mailVars = p.id === 'consult' ? new Set([...outer, '자문위원명', '자문위원직급']) : outer;
+        checkMail(at, `${pw}/${MAIL_FILE}`, p.mail, p.mailFiles || {}, mailVars, lists);
+      }
     }
   }
   if (!purposeIds.size) errors.push('목적(purposes)이 하나도 없습니다');

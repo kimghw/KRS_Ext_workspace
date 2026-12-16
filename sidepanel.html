@@ -355,7 +355,7 @@
           <div id="gmMail" class="gm-mail" role="tabpanel" aria-labelledby="gmViewMail" tabindex="0" hidden>
             <section id="gmMailTpl" aria-labelledby="gmMailTplHeading" hidden>
               <div class="gm-mail-body-head">
-                <strong id="gmMailTplHeading">메일 템플릿</strong>
+                <strong id="gmMailTplHeading">공통 메일 템플릿</strong>
                 <button type="button" id="gmMailTplPreview" class="ghost small" aria-controls="gmMailTplResult" aria-pressed="false">미리보기</button>
               </div>
               <div id="gmMailTplFields">
@@ -365,7 +365,7 @@
                 <textarea id="gmMailTplBody" rows="14" spellcheck="false"></textarea>
                 <p class="gm-label">자동 입력 항목 <small>누르면 커서 위치에 들어갑니다.</small></p>
                 <div id="gmMailTplVars" class="gm-var-group"></div>
-                <p class="gm-edited">검토요청 문건 표는 배정 내역에 따라 자동으로 들어갑니다. {첨부파일목록}을 옮겨 목록 위치를 바꿀 수 있습니다.</p>
+                <p class="gm-edited">{검토요청문건표} 자리에 위원별로 배정된 문건이 들어갑니다. 표와 {첨부파일목록}은 원하는 줄로 옮길 수 있습니다.</p>
               </div>
               <div id="gmMailTplResult" class="gm-tpl-preview" hidden>
                 <p id="gmMailTplResultNote" class="gm-tpl-preview-note"></p>
@@ -373,11 +373,16 @@
                 <div id="gmMailTplResultBody" class="gm-mail-rendered"></div>
               </div>
               <p id="gmMailTplHelp" class="gm-edited"></p>
+              <details id="gmMailTplPrevious" hidden>
+                <summary>이전에 따로 저장한 문구 보기</summary>
+                <p class="gm-edited">현재 공통 템플릿에 필요한 문구만 복사해 넣으세요.</p>
+                <textarea id="gmMailTplPreviousText" rows="6" readonly aria-label="이전에 저장한 문구"></textarea>
+              </details>
               <p id="gmMailTplStatus" class="gm-write-state" role="status" hidden></p>
               <div class="gm-mail-row">
                 <button type="button" id="gmMailTplReset" class="ghost">기본값 불러오기</button>
                 <button type="button" id="gmMailTplCancel" class="ghost">취소</button>
-                <button type="button" id="gmMailTplSave" class="primary">템플릿 저장</button>
+                <button type="button" id="gmMailTplSave" class="primary">저장하고 적용</button>
               </div>
             </section>
             <div id="gmMailCompose">
@@ -388,7 +393,7 @@
                 <span id="gmMailModeLabel" class="gm-label">발송</span>
                 <div id="gmMailMode" class="gm-tpl-mode gm-mail-mode" role="group" aria-labelledby="gmMailModeLabel">
                   <button type="button" id="gmMailModeOne" aria-pressed="true" title="받는 사람 모두에게 한 통 — 검토요청 문건 표에 모든 위원이 들어갑니다">한 통으로</button>
-                  <button type="button" id="gmMailModeEach" aria-pressed="false" title="자문위원마다 한 통 — 받는 사람은 그 위원뿐, 표에는 그 위원의 문건만">위원별로</button>
+                  <button type="button" id="gmMailModeEach" aria-pressed="false" title="각 위원의 이름과 직위로 인사하고 그 위원의 검토요청 문건만 표에 넣습니다">위원별로</button>
                 </div>
                 <label for="gmMailTo" class="gm-label">받는 사람</label>
                 <input type="text" id="gmMailTo" placeholder="메일 주소 — 메일 목록을 붙여 넣으면 주소만 들어갑니다" autocomplete="off" spellcheck="false" />
@@ -400,11 +405,13 @@
                 <label for="gmMailSubject" class="gm-label">제목 <small id="gmMailTplState" role="status"></small></label>
                 <button type="button" id="gmMailTplOpen" class="ghost small" aria-controls="gmMailTpl" disabled>템플릿 보기·수정</button>
               </div>
+              <p id="gmMailScope" class="gm-edited" hidden>공통 템플릿을 사용합니다. 이름을 선택하면 해당 위원의 주제 요약·호칭·자문료·검토요청 문건을 확인할 수 있습니다.</p>
               <input type="text" id="gmMailSubject" autocomplete="off" spellcheck="false" />
               <div class="gm-mail-body-head">
                 <label for="gmMailBody" class="gm-label">본문</label>
                 <button type="button" id="gmMailPreview" class="ghost small" aria-controls="gmMailRendered" aria-pressed="false" hidden>발송 미리보기</button>
               </div>
+              <div id="gmMailGreeting" aria-live="polite" title="자문위원 탭의 성명과 직위에 따라 각 메일에 자동으로 들어갑니다" hidden></div>
               <textarea id="gmMailBody" rows="12" spellcheck="false"></textarea>
               <p id="gmMailEdited" class="gm-edited hidden">직접 고친 글은 유지하고 빈 자리와 기존 제출 안내를 갱신합니다. <button type="button" id="gmMailRegen" class="ghost small">틀로 다시 채우기</button></p>
               <div id="gmMailAssignments" class="gm-mail-assignments" hidden>
@@ -413,21 +420,29 @@
               </div>
               <p class="gm-label">첨부 <small>아래 파일 목록이 본문에 자동으로 들어갑니다.</small></p>
               <ul id="gmMailFiles" class="gm-mail-files"></ul>
+              <div id="gmMailPdfs" class="gm-edited" hidden>
+                <span id="gmMailPdfNote" role="status"></span>
+                <button type="button" id="gmMailPdfPick" class="ghost small">경량 PDF 선택</button>
+                <input type="file" id="gmMailPdfInput" accept=".pdf" multiple hidden />
+                <button type="button" id="gmMailPdfReset" class="ghost small" hidden>원본 사용</button>
+              </div>
               <div id="gmMailWeb" hidden>
                 <label for="gmMailWebUrl" class="gm-label">웹 자문의견서 주소 <small>선택 · 이번 메일에만 사용</small></label>
                 <input type="text" inputmode="url" id="gmMailWebUrl" placeholder="https://…" autocomplete="off" spellcheck="false" aria-describedby="gmMailWebHint" />
                 <p id="gmMailWebHint" class="gm-mail-web-hint">첨부 파일만 이용할 때는 비워 두세요. 위원이 접속할 수 있는 웹 주소를 넣으면 본문에 ‘웹 자문의견서 열기’ 버튼이 생깁니다.</p>
               </div>
               <p id="gmMailNeed" class="gm-need" role="status"></p>
+              <p id="gmMailCadence" class="gm-mail-web-hint" hidden></p>
               <div class="gm-mail-row">
                 <button type="button" id="gmMailDraft" class="ghost" title="발송하지 않고 Outlook 임시보관함에 새 초안을 저장합니다. 받는 사람은 비워도 됩니다.">임시저장</button>
-                <button type="button" id="gmMailSend" class="primary">메일 보내기</button>
+                <button type="button" id="gmMailSend" class="primary" aria-describedby="gmMailCadence">메일 보내기</button>
               </div>
               <div class="gm-mail-complete">
                 <span id="gmMailCompleteHint">Outlook에서 직접 보낸 메일을 회신 추적에 등록합니다.</span>
                 <button type="button" id="gmMailComplete" aria-describedby="gmMailCompleteHint" title="현재 제목과 받는 사람으로 보낸 편지함을 찾습니다. 메일을 다시 보내지 않습니다." disabled>메일 보내기 완료</button>
               </div>
               <p id="gmMailStatus" class="gm-write-state hidden" role="status" aria-live="polite"></p>
+              <button type="button" id="gmMailStop" class="ghost small" hidden>남은 발송 중지</button>
               <ul id="gmMailSent" class="gm-mail-sent" aria-label="보낸 메일"></ul>
             </div>
           </div>

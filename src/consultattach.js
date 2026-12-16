@@ -2,7 +2,7 @@
 import { archiveAliases, baseName, isWebFile, junkEntry, looksLikeForm, MAX_FILES, opinionDisplayName, opinionFileKind, stem } from './consult.js';
 import { cleanName, mimeOf, uniqueName } from './mailgrab.js';
 import { INFLATE_MAX, unzipEntries, zipList } from './officetext.js';
-import { buildZip } from './zip.js';
+import { buildZip, crc32 } from './zip.js';
 import { fromDataUrl } from '../doctext/core.js';
 
 const enabled = (f) => f.consult === 'works' && !f.hold;
@@ -102,7 +102,71 @@ export async function packConsultAttachments(groups, sources = []) {
 
 const mailFile = (name, type, data) => ({ name, type, size: data.length, dataUrl: 'data:' + type + ';base64,' + toBase64(data) });
 
-/** 메일 첨부로 선택한 원본만 본다. 웹 파일이 없으면 기존처럼 동기 반환하고, 분리할 때만 ZIP을 푼다. */
+const pdfKey = name => baseName(name).normalize('NFC').toLowerCase();
+const pdfHeader = data => String.fromCharCode(...data.subarray(0, 5)) === '%PDF-';
+const PDF_TOTAL_MAX = 25 * 1024 * 1024;
+
+/** 원본을 보존하고 메일 전용 PDF만 준비한다. 같은 이름이 여러 폴더나 ZIP에 있으면 임의로 고르지 않는다. */
+export async function prepareMailPdfs(extras, files) {
+  const selected = new Map();
+  let total = 0;
+  for (const file of files) {
+    const key = pdfKey(file.name);
+    if (!key.endsWith('.pdf') || !file.size) throw new Error('비어 있지 않은 PDF 파일을 선택해 주세요. ' + file.name);
+    if (selected.has(key)) throw new Error('같은 이름의 경량 PDF를 두 번 선택했습니다. ' + file.name);
+    total += file.size;
+    if (total > PDF_TOTAL_MAX || selected.size >= MAX_FILES) throw new Error('경량 PDF는 합계 25MB, ' + MAX_FILES + '개까지 선택해 주세요.');
+    selected.set(key, file);
+  }
+  if (!selected.size) throw new Error('경량 PDF를 선택해 주세요.');
+
+  // ZIP 전체가 아닌 해당 PDF의 크기와 CRC를 기록한다. 나중에 의견서만 수정해도 그대로 쓸 수 있다.
+  const matches = new Map();
+  let remaining = INFLATE_MAX;
+  for (const source of extras) {
+    const zip = isZip(source);
+    if (!zip && !selected.has(pdfKey(source.name))) continue;
+    const bytes = fromDataUrl(source.dataUrl);
+    const entries = zip ? await unzipEntries(bytes, {
+      want: path => !junkEntry(path) && selected.has(pdfKey(path)), maxBytes: remaining,
+    }) : [['', bytes]];
+    for (const [path, data] of entries) {
+      const key = pdfKey(path || source.name);
+      if (matches.has(key)) throw new Error('메일 첨부에 같은 이름의 원본 PDF가 여러 개 있습니다. ' + selected.get(key).name);
+      remaining -= data.length;
+      if (remaining < 0) throw new Error('선택한 원본 PDF의 크기가 너무 큽니다.');
+      if (!pdfHeader(data)) throw new Error('원본 PDF 형식을 확인해 주세요. ' + key);
+      matches.set(key, { source: source.name, path, originalSize: data.length, originalCrc: crc32(data) });
+    }
+  }
+  const result = new Map();
+  for (const [key, file] of selected) {
+    const match = matches.get(key);
+    if (!match) throw new Error('메일 첨부에 이름이 일치하는 원본 PDF가 없습니다. ' + file.name);
+    const data = new Uint8Array(await file.arrayBuffer());
+    if (!pdfHeader(data) || data.length !== file.size) throw new Error('PDF 형식을 확인해 주세요. ' + file.name);
+    const { source, ...original } = match;
+    if (data.length >= original.originalSize) throw new Error('원본보다 작은 PDF를 선택해 주세요. ' + file.name);
+    if (!result.has(source)) result.set(source, []);
+    result.get(source).push({ ...original, size: data.length, dataUrl: 'data:application/pdf;base64,' + toBase64(data) });
+  }
+  return result;
+}
+
+// entries는 발송을 위해 방금 푼 사본이다. 경로나 원본이 바뀌면 이전 경량본으로 발송하지 않는다.
+function applyMailPdfs(file, entries) {
+  for (const pdf of file.mailPdfs || []) {
+    const original = entries.get(pdf.path);
+    const error = new Error('경량 PDF와 원본을 확인해 주세요. 원본을 사용하거나 경량 PDF를 다시 선택해 주세요. ' + (pdf.path || file.name));
+    if (!original || !/\.pdf$/i.test(pdf.path || file.name) || original.length !== pdf.originalSize || crc32(original) !== pdf.originalCrc) throw error;
+    let data;
+    try { data = fromDataUrl(pdf.dataUrl); } catch { throw error; }
+    if (!pdfHeader(data) || data.length !== pdf.size || data.length >= original.length) throw error;
+    entries.set(pdf.path, data);
+  }
+}
+
+/** 메일 첨부로 선택한 원본만 본다. 웹 파일 분리와 경량 PDF 적용이 필요할 때만 ZIP을 푼다. */
 export function separateMailWebFiles(extras = [], model) {
   // 기존 카드의 원본 경로는 유지하고, 실제 메일에는 새 이름으로 첨부한다.
   if (extras.some((f) => opinionDisplayName(f.name) !== f.name)) {
@@ -123,9 +187,9 @@ export function separateMailWebFiles(extras = [], model) {
         // 목록을 읽을 수 없고 HTML이 있는지 알 수 없는 원본은 기존처럼 그대로 둔다.
       }
     }
-    if (web.length) archives.set(file, web);
+    if (web.length || file.mailPdfs?.length) archives.set(file, web);
   }
-  return archives.size ? splitMailArchives(extras, archives) : extras;
+  return archives.size || extras.some(f => f.mailPdfs?.length) ? splitMailArchives(extras, archives) : extras;
 }
 
 async function splitMailArchives(extras, archives) {
@@ -145,17 +209,22 @@ async function splitMailArchives(extras, archives) {
   let remaining = INFLATE_MAX;
   for (const file of files) {
     if (!archives.has(file)) {
-      result.push(file);
+      if (file.mailPdfs?.length) {
+        const entries = new Map([['', fromDataUrl(file.dataUrl)]]);
+        applyMailPdfs(file, entries);
+        result.push(mailFile(file.name, 'application/pdf', entries.get('')));
+      } else result.push(file);
       continue;
     }
     const entries = await unzipEntries(fromDataUrl(file.dataUrl), { want: (p) => !junkEntry(p), maxBytes: remaining });
+    for (const data of entries.values()) remaining -= data.length;
+    if (remaining < 0) throw new Error('메일에 첨부할 ZIP을 푼 크기가 너무 큽니다.');
+    applyMailPdfs(file, entries);
     for (const path of archives.get(file)) {
       if (!entries.get(path)?.length) throw new Error('메일에 첨부할 웹 파일이 없거나 비어 있습니다. ' + path);
     }
     const rest = [], web = [];
     for (const [name, data] of entries) {
-      remaining -= data.length;
-      if (remaining < 0) throw new Error('메일에 첨부할 ZIP을 푼 크기가 너무 큽니다.');
       if (isWebFile(name)) {
         const form = mailFile(opinionDisplayName(fileName(name)), 'text/html', data);
         if (!duplicate(form)) web.push({ ...form, name: uniqueName(form.name, taken) });

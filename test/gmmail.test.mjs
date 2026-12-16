@@ -48,7 +48,7 @@ t('composeMail — 수신자 제위·유선 요청 말·자문 주제·일자·�
   assert.match(c.body, /^수신자 제위\n/);
   assert.ok(!c.body.includes('홍길동'), '받는 사람 이름은 넣지 않는다');
   assert.match(c.body, /한국선급 수소전기추진연구팀 김거화입니다\.\n유선으로 말씀드린 바와 같이 자문을 요청드립니다\./);
-  assert.match(c.body, /1\. 자문 주제\n {3}MVDC 반도체 차단기 절연 설계 검토\n2\. 자문 일자: 2026\. 11\. 12\. \(1일\)\n3\. 자문 방식: 부산 KR 본사 회의실\n/);
+  assert.match(c.body, /1\. 자문 주제\n {3}\[자문1\] MVDC 반도체 차단기 절연 설계 검토\n2\. 자문 일자: 2026\. 11\. 12\. \(1일\)\n3\. 자문 방식 및 비용: 면담 \(부산 KR 본사 회의실\)\n/);
   assert.match(c.body, /\[작성 및 회신 방법\]\n- 담당하신 문건별 자문의견서와 자문비 지급에 필요한 서류\(전문가 이력서, 신분증 사본, 통장 사본, 개인정보 동의서\)를 함께 제출/);
   assert.doesNotMatch(c.body, /통합본 사용|서면자문료|1건당/);
   assert.match(c.body, /김거화 드림$/);
@@ -67,7 +67,7 @@ t('이전 메일에서 복사한 ZIP·양식 목록은 실제 첨부로 바꾸�
   assert.equal(mailBody('', '', 'text', c.attachmentList).body, '');
 });
 t('저장한 자문 메일은 예전 제출 안내만 갱신하고 직접 고친 번호·일자·자문료·안내는 유지한다', () => {
-  const before = '2. 자문 일자: 12월 14일~18일\n3. 자문 방식: 서면(건당 20만원)\n\n';
+  const before = '2. 자문 일자: 12월 14일~18일\n3. 자문 방식 및 비용: 서면(건당 20만원)\n\n';
   const after = '\n① 전문가 이력서\n② 개인정보동의서\n\n추가 질문은 회신 부탁드립니다.';
   const saved = before + '아울러 아래 자료를 함께 제출하여 주시기 바랍니다.' + after;
   const expected = before + '아울러 자문의견서와 함께 아래 자료를 제출하여 주시기 바랍니다.' + after;
@@ -81,10 +81,10 @@ t('자문 주제 여러 건 — 메일 본문은 줄마다 번호, 제목은 첫
   const many = { ...DRAFT, subject: '절연 설계 검토\n냉각 구조 검토\n\n 시험 절차 검토 ' };
   const c = composeMail('consult', many, CTX);
   assert.equal(c.subject, '[자문 요청] 절연 설계 검토 외 2건');
-  assert.match(c.body, /1\. 자문 주제\n {3}1\) 절연 설계 검토\n {3}2\) 냉각 구조 검토\n {3}3\) 시험 절차 검토\n2\. 자문 일자/);
+  assert.match(c.body, /1\. 자문 주제\n {3}\[자문1\] 절연 설계 검토\n {3}\[자문2\] 냉각 구조 검토\n {3}\[자문3\] 시험 절차 검토\n2\. 자문 일자/);
   assert.match(compose('consult', many, CTX).body, /자문주제 : 절연 설계 검토 · 냉각 구조 검토 · 시험 절차 검토/);
 });
-t('주제를 따로 적지 않은 서면 자문은 건별 내역과 보고서 제목을 쓰고, 같은 제목은 한 번만 표시한다', () => {
+t('주제를 따로 적지 않은 서면 자문은 건별 내역과 보고서로 제목을 짓고 본문에서는 배정표로 주제 목록을 대체한다', () => {
   const cases = [
     { name: '김가', report: '[자문1] 본문 - 화재 위험성 평가.pdf' },
     { name: '김나', report: '[자문1] 본문 - 화재 위험성 평가.pdf' },
@@ -94,20 +94,29 @@ t('주제를 따로 적지 않은 서면 자문은 건별 내역과 보고서 �
   const c = composeMail('consult', draft, CTX);
   assert.equal(c.subject, '[서면 자문 요청] 화재 위험성 평가 외 1건');
   assert.match(c.body, /유선으로 말씀드린 바와 같이 서면 자문을 요청드립니다\./);
-  assert.match(c.body, /1\. 자문 주제\n   1\) 화재 위험성 평가\n   2\) 소화 설비 검토\n2\. 자문 일자: 2026\. 12\. 14\. ~ 2026\. 12\. 18\. \(5일\)\n3\. 자문 방식: 서면\(1건당 20만원, 2건인 경우 40만원\)\n/);
-  assert.doesNotMatch(c.body, /보고서 B|회의실|\[자문주제/);
+  assert.match(c.body, /1\. 자문 주제\n\{검토요청문건표\}\n2\. 자문 일자: 2026\. 12\. 14\. ~ 2026\. 12\. 18\. \(5일\)\n3\. 자문 방식 및 비용: 서면\(1건당 20만원\)\n/);
+  assert.doesNotMatch(c.body, /화재 위험성 평가|소화 설비 검토|보고서 B|회의실|\[자문주제/);
   assert.deepEqual(c.missing, []);
   assert.equal(draft.subject, '  ');
   assert.equal(composeMail('consult', { ...draft, subject: '직접 입력' }, CTX).subject, '[서면 자문 요청] 직접 입력');
 });
-t('자문 방식 줄 — 서면은 이전 장소보다 우선하고 대면·온라인으로 되돌리면 서면 표시를 뺀다. 둘 다 비면 빈 자리', () => {
-  assert.match(composeMail('consult', { ...DRAFT, method: '서면', place: '서면' }, CTX).body, /3\. 자문 방식: 서면\(1건당 20만원\)\n/);
-  assert.match(composeMail('consult', { ...DRAFT, method: '서면', place: '' }, CTX).body, /3\. 자문 방식: 서면\(1건당 20만원\)\n/);
+t('예전 자문 건의 문서 번호와 직접 적은 주제 번호를 유지한다', () => {
+  const cases = [{ name: '가위원', report: '[자문4] 본문 - 시험보고서.pdf' }, { name: '가위원', report: '일반보고서.pdf' }];
+  const mail = composeMail('consult', { ...DRAFT, cases, subject: '' }, CTX);
+  assert.match(mail.body, /1\. 자문 주제\n\{검토요청문건표\}\n2\. 자문 일자/);
+  assert.match(mail.table, /\[자문4\] 시험보고서<br>\[자문1\] 일반보고서/);
+  const manual = composeMail('consult', { ...DRAFT, subject: '[자문3] 주제 A\n주제 B' }, CTX);
+  assert.match(manual.body, /자문 주제\n   \[자문3\] 주제 A\n   \[자문1\] 주제 B/);
+});
+t('자문 방식 줄 — 대면은 면담, 서면·온라인은 그대로 표시한다. 둘 다 비면 빈 자리', () => {
+  assert.match(composeMail('consult', { ...DRAFT, place: '' }, CTX).body, /3\. 자문 방식 및 비용: 면담\n/);
+  assert.match(composeMail('consult', { ...DRAFT, method: '서면', place: '서면' }, CTX).body, /3\. 자문 방식 및 비용: 서면\(1건당 20만원\)\n/);
+  assert.match(composeMail('consult', { ...DRAFT, method: '서면', place: '' }, CTX).body, /3\. 자문 방식 및 비용: 서면\(1건당 20만원\)\n/);
   assert.match(composeMail('consult', { ...DRAFT, method: '', place: '서면' }, CTX).subject, /^\[서면 자문 요청\]/);
   const online = composeMail('consult', { ...DRAFT, method: '온라인', place: '서면' }, CTX);
   assert.doesNotMatch(online.subject + online.body, /서면/);
-  assert.match(online.body, /3\. 자문 방식: 온라인\n/);
-  assert.match(composeMail('consult', { ...DRAFT, method: '온라인', place: '' }, CTX).body, /3\. 자문 방식: 온라인\n/);
+  assert.match(online.body, /3\. 자문 방식 및 비용: 온라인\n/);
+  assert.match(composeMail('consult', { ...DRAFT, method: '온라인', place: '' }, CTX).body, /3\. 자문 방식 및 비용: 온라인\n/);
   const none = composeMail('consult', { ...DRAFT, method: '', place: '' }, CTX);
   assert.deepEqual(none.missing, ['자문방식장소']);
 });
@@ -297,10 +306,11 @@ await ta('자문 갈래의 틀을 자문 내역으로 채운다 — 고정 첨�
 t('템플릿은 제목·본문만 사용한다. 잘못된 이름, 괄호, 제목의 여러 줄, 첨부파일 목록 중복을 검사한다', () => {
   const base = mailOf('consult');
   assert.equal(mailTemplateProblem('consult', base), null);
-  for (const body of ['', ' ', '{이름오타}', '{{#자문건}}{메일}{{/자문건}}', '{기안자', '{첨부파일목록}\n{첨부파일목록}', '{첨부파일목록?}', '{제출안내}\n{제출안내}', '{제출안내?}']) {
+  for (const body of ['', ' ', '{이름오타}', '{{#자문건}}{메일}{{/자문건}}', '{기안자', '{첨부파일목록}\n{첨부파일목록}', '{첨부파일목록?}', '{제출안내}\n{제출안내}', '{제출안내?}',
+    '{검토요청문건표}\n{검토요청문건표}', '문건 {검토요청문건표}', '{검토요청문건표?}']) {
     assert.equal(mailTemplateProblem('consult', { ...base, body })?.field, 'body', body);
   }
-  for (const subject of [' ', '{자문주제목록}', '여러\n줄', '{첨부파일목록}', '{제출안내}', 'a'.repeat(301)]) {
+  for (const subject of [' ', '{자문주제목록}', '{검토요청문건표}', '여러\n줄', '{첨부파일목록}', '{제출안내}', 'a'.repeat(301)]) {
     assert.equal(mailTemplateProblem('consult', { ...base, subject })?.field, 'subject', subject);
   }
   assert.equal(mailTemplateProblem('consult', { subject: '{과제명}', body: '{자문종류:을} 요청합니다.\n{자문장소?}\n{건당자문료~}' }), null);
@@ -371,9 +381,11 @@ await ta('메일 템플릿의 원문을 저장·재사용하고, 자동 입력�
   await settle();
   assert.equal(saved[MAIL_TEMPLATES_KEY].consult, undefined);
   assert.equal($('gmMailSubject').value, '[서면 자문 요청] 새 자문');
-  assert.match($('gmMailBody').value, /^직접 쓴 글/);
-  $('gmMailRegen').click();
   assert.match($('gmMailBody').value, /^수신자 제위/);
+  $('gmMailTplOpen').click();
+  assert.ok(!$('gmMailTplPrevious').hidden);
+  assert.match($('gmMailTplPreviousText').value, /직접 쓴 글/);
+  $('gmMailTplCancel').click();
 });
 
 await ta('저장된 잘못된 틀은 무시하고 입력 오류·저장소 오류에는 편집 내용을 유지한다', async () => {
@@ -414,21 +426,22 @@ await ta('편집해 저장한 메일은 남은 자리에만 새 제목과 방식
     current: () => ({ kind: 'consult', draft, ctx: { ...CTX, works } }) });
   await settle();
   assert.equal($('gmMailSubject').value, '[검토 의뢰] 보고서 A');
-  assert.equal($('gmMailBody').value, '[안내]\n   보고서 A\n방식 서면\n회신 부탁드립니다.');
+  assert.equal($('gmMailBody').value, '[안내]\n   [자문1] 보고서 A\n방식 서면\n회신 부탁드립니다.');
   assert.equal($('gmMailNeed').textContent, '');
   works[0].topic = '절연 검토';
   box.update();
-  assert.match($('gmMailBody').value, /   절연 검토\n방식 서면/);
+  assert.match($('gmMailBody').value, /   \[자문1\] 절연 검토\n방식 서면/);
   $('gmMailRegen').click();
   assert.equal($('gmMailSubject').value, '[서면 자문 요청] 절연 검토');
   assert.match($('gmMailBody').value, /^수신자 제위\n/);
 });
 
-await ta('직접 고친 메일에서도 자문 방식 뒤에 최신 배정표를 한 번만 넣고 미리보기 그대로 HTML로 보낸다', async () => {
+await ta('직접 고친 메일의 자유 문구를 유지하고 주제에 최신 배정표를 한 번만 넣어 미리보기 그대로 HTML로 보낸다', async () => {
   doc.body.innerHTML = '<section id="gongmun" class="gongmun">' + block + '</section>';
   const edited = '수신자 제위\n\n1. 자문 주제\n   선적 전 점검 & 예방\n2. 자문 일자: 12월\n3. 자문 방식: 서면(1건당 20만원, 4건인 경우 80만원)\n\n별도 안내 <본문>\n김기안 드림';
   const saved = { to: 'test@example.org', subject: '[서면 자문 요청] 점검', body: edited };
-  const draft = { ...DRAFT, cases: [{ name: '김<위원>', report: '검토 A & B', fee: 200000, email: 'kim@example.org' }] };
+  const updated = edited.replace('자문 방식:', '자문 방식 및 비용:').replace(', 4건인 경우 80만원', '');
+  const draft = { ...DRAFT, method: '서면', cases: [{ name: '김<위원>', report: '검토 A & B', fee: 200000, email: 'kim@example.org' }] };
   const { calls, fetchFn } = fakeMcp();
   const actions = createDispatcher({ spec: ACTIONS, log: () => {}, now: () => 1 });
   registerGongmun(actions, { bridgeRoot: async () => 'E:\\ws', outlookSettings: async () => ({ fetchFn }) });
@@ -436,7 +449,8 @@ await ta('직접 고친 메일에서도 자문 방식 뒤에 최신 배정표를
     preset: async () => ({ me: null, setup: null, today: '2026-12-14' }), current: () => ({ kind: 'consult', draft, ctx: CTX }) });
   await settle();
   const panel = $('gmMailRendered');
-  assert.equal($('gmMailBody').value, edited);
+  const withTable = $('gmMailBody').value;
+  assert.equal(withTable.replace(/\{검토요청문건표\}\n/, ''), updated);
   assert.match(panel.textContent, /김<위원>\[자문1\] 검토 A & B/);
   $('gmMailSend').click();
   draft.cases[0].report = '새 문건 <img src=x> | 결과';
@@ -446,11 +460,12 @@ await ta('직접 고친 메일에서도 자문 방식 뒤에 최신 배정표를
   assert.ok($('gmMailBody').hidden);
   assert.equal(panel.querySelectorAll('table').length, 1);
   assert.equal(panel.querySelector('img'), null);
-  assert.match(panel.textContent, /서면\(1건당 20만원, 4건인 경우 80만원\)자문위원별 검토요청 문건.*\[자문1\] 새 문건 <img src=x> \| 결과.*별도 안내 <본문>/);
+  assert.match(panel.textContent, /선적 전 점검 & 예방/);
+  assert.match(panel.textContent, /1\. 자문 주제.*검토요청 문건.*\[자문1\] 새 문건 <img src=x> \| 결과.*2\. 자문 일자.*서면\(1건당 20만원\).*별도 안내 <본문>/);
   assert.doesNotMatch(panel.textContent, /검토 A|200000|kim@example/);
   const preview = panel.innerHTML;
   $('gmMailPreview').click();
-  assert.equal($('gmMailBody').value, edited);
+  assert.equal($('gmMailBody').value, withTable);
   assert.equal(box.state.all.consult.body, edited);
   $('gmMailSend').click();
   $('gmMailSend').click();
@@ -464,7 +479,7 @@ await ta('직접 고친 메일에서도 자문 방식 뒤에 최신 배정표를
   box.update();
   assert.ok($('gmMailAssignments').hidden && !$('gmMailPreview').hidden);
   assert.equal(panel.innerHTML, '');
-  assert.equal($('gmMailBody').value, edited);
+  assert.equal($('gmMailBody').value, updated);
   $('gmMailPreview').click();
   assert.match(panel.textContent, /\[첨부파일 목록\][\s\S]*자문료 지급 서류/);
   assert.equal(panel.children.length, 0, '일반 글 미리보기는 HTML로 해석하지 않는다');
@@ -812,7 +827,9 @@ await ta('메일 탭 — 올린 파일이 첨부 목록에 고정 첨부 뒤로 
   assert.deepEqual(sent[0].attachments.map((f) => f.name), ['자문비_지급서류_및_전문가_이력서.docx', '전기차화재 자문보고서 및 작성양식(4건).zip']);
   assert.equal(sent[0].subject, '[서면 자문 요청] 화재 위험성 평가');
   assert.equal(sent[0].bodyType, 'html');
-  assert.match(sent[0].body, /1\. 자문 주제<br>(?:&nbsp;){3}화재 위험성 평가<br>.*3\. 자문 방식: 서면.*<table .*홍길동.*화재 위험성 평가.*<\/table>.*작성 및 회신 방법/);
+  assert.match(sent[0].body, /1\. 자문 주제.*<table .*홍길동.*\[자문1\] 화재 위험성 평가.*<\/table>.*2\. 자문 일자.*3\. 자문 방식 및 비용: 서면.*작성 및 회신 방법/);
+  assert.equal(sent[0].body.match(/화재 위험성 평가/g).length, 1);
+  assert.doesNotMatch(sent[0].body, /<strong>[^<]*검토요청 문건|\{검토요청문건표\}/);
   assert.match(sent[0].body, /\[첨부파일 목록\].*전기차화재 자문보고서 및 작성양식.*\.zip.*바쁘신 중에/);
   assert.doesNotMatch($('gmMailBody').value, /<table/);
   assert.deepEqual(stashed[0].map((f) => [f.name, f.dataUrl]), [[extras[0].name, extras[0].dataUrl]]);
@@ -842,7 +859,7 @@ await ta('메일 탭 — 올린 파일이 첨부 목록에 고정 첨부 뒤로 
 });
 
 const webName = '[통합본] 자문의견서 1건.html';
-t('서면 메일은 8명에게 배정된 31건 대신 위원 한 명의 문건 4건을 예시로 쓰고 실제 통합본을 선택 사항으로 안내한다', () => {
+t('서면 메일에 공통 단가와 위원별 실제 배정 건수 및 비용을 각각 안내한다', () => {
   const topics = ['선적 전 점검과 화재 예방', '화재 탐지와 비상 대응', 'IMO 정보문서 - SSE 13 배터리 충전상태별 화재시험 영문안', '2차 폭발 실증시험 결과보고서'];
   const works = topics.map((topic) => ({ topic }));
   const cases = Array.from({ length: 31 }, (_, i) => ({ name: '위원' + Math.floor(i / 4), topic: topics[i % 4] }));
@@ -854,8 +871,8 @@ t('서면 메일은 8명에게 배정된 31건 대신 위원 한 명의 문건 4
   assert.ok(c.body.startsWith([
     '수신자 제위', '', '안녕하십니까. 한국선급 수소전기추진연구팀 김거화입니다.',
     '유선으로 말씀드린 바와 같이 서면 자문을 요청드립니다.', '',
-    '1. 자문 주제', ...topics.map((s, i) => '   ' + (i + 1) + ') ' + s),
-    '2. 자문 일자: 2026. 12. 14. ~ 2026. 12. 18. (5일)', '3. 자문 방식: 서면(1건당 20만원, 4건인 경우 80만원)',
+    '1. 자문 주제', '{검토요청문건표}',
+    '2. 자문 일자: 2026. 12. 14. ~ 2026. 12. 18. (5일)', '3. 자문 방식 및 비용: 서면(1건당 20만원)',
     '', '[작성 및 회신 방법]',
   ].join('\n')), c.body);
   assert.doesNotMatch(c.body, /31건|620만원|6,200,000|ZIP 저장|\{서면자문료\}/);
@@ -865,8 +882,10 @@ t('서면 메일은 8명에게 배정된 31건 대신 위원 한 명의 문건 4
   const again = composeMail('consult', draft, { ...CTX, edits: { body: c.body }, extras: [{ name: webName }] });
   assert.ok(again.body.includes('‘' + webName + '’을 내려받아'));
   assert.ok(!again.body.includes(file));
-  assert.match(composeMail('consult', draft, CTX).body, /4건인 경우 80만원/);
-  assert.match(composeMail('consult', { ...draft, unit: 250000 }, { ...ctx, works: works.slice(0, 2) }).body, /1건당 25만원, 2건인 경우 50만원/);
+  assert.doesNotMatch(composeMail('consult', draft, CTX).body, /건인 경우|80만원|60만원/);
+  assert.equal(c.people[0].rate, '(1건당 20만원, 4건 : 80만원)');
+  assert.equal(c.people[7].rate, '(1건당 20만원, 3건 : 60만원)');
+  assert.match(composeMail('consult', { ...draft, unit: 250000 }, { ...ctx, works: works.slice(0, 2) }).body, /1건당 25만원\)/);
   assert.doesNotMatch(composeMail('consult', draft, { ...ctx, works: [{ fee: 100000 }, { fee: 200000 }] }).body, /1건당/);
 });
 
@@ -895,6 +914,36 @@ const mailEntries = [
 const mailZip = buildZip(mailEntries);
 const sourceZip = { name: '자문자료.zip', type: 'application/zip', size: mailZip.length, dataUrl: 'data:application/zip;base64,' + Buffer.from(mailZip).toString('base64') };
 const mailCtx = { ...CTX, consult: { files: mailEntries.map(({ name }) => ({ src: sourceZip.name, path: name, name: name.split('/').pop() })) } };
+
+await ta('경량 PDF는 메일에만 적용하며 잔여 용량과 원본 복원이 새 첨부에 맞게 갱신된다', async () => {
+  doc.body.innerHTML = block;
+  const pdf = name => new TextEncoder().encode('%PDF-1.7\n' + name + '\n%%EOF');
+  const name = '보고서.pdf';
+  const original = pdf('원본 보고서');
+  const smaller = pdf('사본');
+  const file = { name, type: 'application/pdf', size: MAIL_TOTAL_MAX + 1, dataUrl: 'data:application/pdf;base64,' + Buffer.from(original).toString('base64') };
+  let extras = [file];
+  const box = createMailBox({ doc, actions: {}, storage: { get: async () => ({}) },
+    current: () => ({ kind: 'consult', draft: DRAFT, ctx: CTX, extras }),
+    saveMailPdfs: changes => { extras = [{ ...file, mailPdfs: changes.get(name) }]; } });
+  await settle();
+  assert.equal($('gmMailPdfs').hidden, false);
+  assert.ok($('gmMailFiles').querySelector('.over'));
+  const input = $('gmMailPdfInput');
+  Object.defineProperty(input, 'files', { value: [{ name, size: smaller.length, arrayBuffer: async () => smaller.buffer }] });
+  input.dispatchEvent(new window.Event('change'));
+  assert.ok($('gmMailSend').disabled && $('gmMailDraft').disabled);
+  await settle();
+  assert.equal($('gmMailFiles').querySelector('.over'), null);
+  assert.match($('gmMailPdfNote').textContent, /경량 PDF 1개/);
+  assert.equal(box.state.extras[0].size, smaller.length);
+  assert.equal($('gmMailPdfReset').hidden, false);
+  $('gmMailPdfReset').click();
+  await settle();
+  assert.ok($('gmMailFiles').querySelector('.over'));
+  assert.equal(box.state.extras[0].dataUrl, file.dataUrl);
+  assert.equal($('gmMailPdfReset').hidden, true);
+});
 
 await ta('자문 카드별로 수신자·직접 쓴 글·보낸 기록을 복원하고, 전환하면 두 번째 발송 확인과 미리보기를 해제한다', async () => {
   const saved = {
@@ -1050,7 +1099,7 @@ await ta('통합 HTML은 별첨으로 한 번만 표시하고 미리보기, 임�
   for (const [i, { arguments: msg }] of sent.entries()) {
     assert.equal(msg.body_type, 'html');
     assert.deepEqual(msg.attachments.map((a) => a.split('\\').pop()), names);
-    assert.match(msg.body, /자문위원별 검토요청 문건.*href="https:\/\/review\.example\.org\/fire\?case=1&amp;lang=ko".*웹 자문의견서 열기/);
+    assert.match(msg.body, /1\. 자문 주제.*<th scope="col">검토요청 문건<\/th>.*href="https:\/\/review\.example\.org\/fire\?case=1&amp;lang=ko".*웹 자문의견서 열기/);
     assert.equal(msg.body.split(htmlName).length, 3, '작성 안내와 실제 첨부 목록에 각 한 번');
     assert.ok(!msg.body.includes(webName));
     assert.equal(msg.body.split('[작성 및 회신 방법]').length, 2);
@@ -1123,18 +1172,126 @@ t('4번 자문에 추가한 문서는 한 통·위원별 메일에서 4-1·4-2�
   const pair = ['[자문4-1] 2차 폭발 실증시험 결과보고서', '[자문4-2] SOC별 안전성 시험분석 보고서(추가)'];
   assert.deepEqual(c.people[0].documents, ['[자문1] 선적 전 점검과 화재 예방', '[자문2] 화재 탐지와 비상 대응', '[자문3] IMO 정보문서', ...pair]);
   assert.deepEqual(c.people[1].documents, pair);
+  assert.deepEqual(c.people.map(p => [p.count, p.rate]), [[4, '(1건당 20만원, 4건 : 80만원)'], [1, '(1건 : 20만원)']]);
   assert.equal(c.table.split(pair.join('<br>')).length - 1, 2);
   assert.ok(c.people[1].table.includes(pair.join('<br>')));
   assert.doesNotMatch(c.table, /담당 문건|자문5|본문 -|\[자문4-1\] \[자문/);
   assert.deepEqual(consultMailAssignments(['b@test.org'], undefined, consult)[0].topics, ['2차 폭발 실증시험 결과보고서']);
 });
 
+await ta('이전 자문 주제 목록을 위원별 표로 바꾼다. 변경사항은 유지하고 자문4의 두 문서는 한 건으로 계산한다', async () => {
+  doc.body.innerHTML = block;
+  const works = ['화재 예방', '비상 대응', '다른 위원 문건', '시험 결과'].map((report, i) => ({ id: 'w' + (i + 1), report }));
+  const files = ['시험 결과', '추가 분석'].map((title, i) => ({ work: 'w4', tab: 'works', name: '[자문4-' + (i + 1) + '] 본문 - ' + title + '.pdf' }));
+  const experts = [
+    { name: '최정환', title: '교수', email: 'choi@test.org', works: ['w1', 'w2', 'w4'] },
+    { name: '다른위원', email: 'other@test.org', works: ['w3'] },
+  ];
+  const ctx = { ...CTX, consult: { edited: true, works, files, experts } };
+  const draft = { ...DRAFT, method: '서면', unit: 200000, subject: '' };
+  const notice = '어제 자문 요청 메일을 보내 드렸는데, 보고서 1건 누락으로 다시 보내 드립니다.\n변경사항\n- 자문4-1, 자문4-2 로 추가 배정했습니다.';
+  const body = '수신자 제위\n\n' + notice + '\n\n1. 자문 주제\n{자문주제목록}\n2. 자문 일자: {자문기간}\n3. 자문 방식 및 비용: {자문방식장소}{서면자문료}';
+  const saved = { [MAIL_KEY]: { consult: { split: true, off: ['other@test.org'] } },
+    [MAIL_TEMPLATES_KEY]: { consult: { subject: '추가 검토 요청 · {자문주제요약}', body } } };
+  const drafts = [];
+  const box = createMailBox({ doc, current: () => ({ kind: 'consult', draft, ctx }),
+    storage: { get: async () => saved, set: async () => {} },
+    actions: { build: (action, { input }) => ({ record: { action, input, hash: 'h' } }),
+      run: async ({ input }) => { drafts.push(input); return { ok: true, draftId: 'd' }; } } });
+  await settle();
+  const position = '1. 자문 주제\n{검토요청문건표}\n2. 자문 일자';
+  assert.equal($('gmMailSubject').value, '추가 검토 요청 · 화재 예방 외 2건');
+  assert.ok($('gmMailBody').value.includes(position));
+  assert.ok($('gmMailBody').value.includes(notice));
+  $('gmMailTplOpen').click();
+  assert.ok($('gmMailTplBody').value.includes(position));
+  $('gmMailTplPreview').click();
+  const preview = $('gmMailTplResultBody').innerHTML;
+  assert.equal($('gmMailTplResultSubject').textContent, '추가 검토 요청 · 화재 예방 외 2건');
+  $('gmMailTplCancel').click();
+  $('gmMailPreview').click();
+  assert.equal($('gmMailRendered').innerHTML, preview);
+  assert.equal($('gmMailRendered').querySelectorAll('table').length, 1);
+  assert.match(preview, /최정환 교수님.*보고서 1건 누락.*변경사항.*자문4-1, 자문4-2 로 추가.*1\. 자문 주제.*<table .*<\/table>.*2\. 자문 일자.*3\. 자문 방식 및 비용: 서면\(1건당 20만원, 3건 : 60만원\)/);
+  assert.doesNotMatch(preview, /자문3|다른 위원 문건|다른위원|<strong>검토요청 문건|\{검토요청문건표\}|\{자문주제목록\}/);
+  assert.deepEqual(preview.match(/\[자문[\d-]+\]/g), ['[자문1]', '[자문2]', '[자문4-1]', '[자문4-2]']);
+  assert.equal($('gmMailRendered').querySelector('tbody td:last-child').innerHTML,
+    '[자문1] 화재 예방<br>[자문2] 비상 대응<br>[자문4-1] 시험 결과<br>[자문4-2] 추가 분석');
+  $('gmMailDraft').click();
+  await settle();
+  assert.deepEqual(drafts.map((m) => [m.to, m.body]), [[['choi@test.org'], preview]]);
+  assert.equal(drafts[0].subject, '추가 검토 요청 · 화재 예방 외 2건');
+  const title = $('gmMailSubject');
+  title.focus();
+  assert.equal(title.value, '추가 검토 요청 · {자문주제요약}');
+  type(title, title.value + ' (수정)');
+  title.blur();
+  $('gmMailPeople').querySelector('[data-pick="other@test.org"]').click();
+  assert.equal(title.value, '추가 검토 요청 · 다른 위원 문건 (수정)');
+  $('gmMailModeOne').click();
+  assert.equal(title.value, '추가 검토 요청 · 화재 예방 외 3건 (수정)');
+  const items = works.map((w, i) => '   [자문' + (i + 1) + '] ' + w.report).join('\n');
+  const edited = composeMail('consult', draft, { ...ctx, edits: { body: body.replace('{자문주제목록}', items) } });
+  assert.ok(edited.body.includes(position));
+  assert.ok(edited.body.includes(notice));
+  await box.flush();
+});
+
+await ta('위원별 서면 자문은 기존 초안의 번호 목록을 배정표로 바꾸고, 공통 수정 후에도 각 위원의 최신 합계를 쓴다', async () => {
+  doc.body.innerHTML = '<section id="gongmun" class="gongmun">' + block + '</section>';
+  const works = ['첫째', '둘째', '셋째', '넷째'].map((topic, i) => ({ id: 'w' + i, topic }));
+  const experts = [
+    { name: '김가', email: 'a@test.org', works: ['w0', 'w2', 'w3'], grade: 'AAA' },
+    { name: '김나', email: 'b@test.org', works: ['w1', 'w3'] },
+    { name: '김다', email: 'c@test.org', works: [] },
+  ];
+  const consult = { edited: true, works, files: [], experts, hours: 4 };
+  const draft = { ...DRAFT, method: '서면', unit: 200000, subject: '' };
+  const body = '수신자 제위\n\n1. 자문 주제\n   1) 첫째\n   2) 둘째\n   3) 셋째\n   4) 넷째\n2. 자문 일자: 직접 입력\n'
+    + '3. 자문 방식: 서면(1건당 20만원, 4건인 경우 80만원)\n\n1) 별도 안내';
+  const runs = [];
+  const box = createMailBox({ doc, storage: { get: async () => ({ [MAIL_KEY]: { consult: { split: true, body } } }) },
+    current: () => ({ kind: 'consult', draft, ctx: { ...CTX, consult } }),
+    actions: { build: (action, { input }) => ({ record: { action, input, hash: 'h' } }),
+      run: async ({ input }) => { runs.push(input); return { ok: true, draftId: 'draft' }; } } });
+  await settle();
+  const editor = $('gmMailBody');
+  const pick = i => $('gmMailPeople').querySelectorAll('[data-pick]')[i].click();
+  assert.match(editor.value, /1\. 자문 주제\n\{검토요청문건표\}\n2\. 자문 일자: 직접 입력/);
+  assert.match(editor.value, /3\. 자문 방식 및 비용: 서면\(1건당 20만원, 3건 : 60만원\)/);
+  type(editor, editor.value.replace('별도 안내', '수정 공지'));
+  assert.match(box.state.all.consult.body, /서면\{서면자문료\}/);
+  assert.doesNotMatch(box.state.all.consult.body, /60만원|80만원/);
+  pick(1);
+  assert.match(editor.value, /2건 : 40만원/);
+  $('gmMailSend').click();
+  assert.ok(box.state.armed);
+  works[1].fee = 155000;
+  box.update();
+  assert.equal(box.state.armed, 0);
+  assert.match(editor.value, /서면\(2건 : 355,000원\)/);
+  $('gmMailPreview').click();
+  const preview = $('gmMailRendered').innerHTML;
+  assert.match(preview, /1\. 자문 주제.*<table .*\[자문2\] 둘째<br>\[자문4\] 넷째.*<\/table>.*2\. 자문 일자.*2건 : 355,000원/);
+  assert.doesNotMatch(preview, /첫째|셋째|1건당|건인 경우|60만원/);
+  $('gmMailDraft').click();
+  await settle();
+  assert.match(runs[0].body, /김가 위원님.*3건 : 60만원/);
+  assert.equal(runs[1].body, preview);
+  assert.doesNotMatch(runs[2].body, /건당|만원|355,000원|\{서면자문료\}/);
+  assert.doesNotMatch(runs[2].body, /첫째|둘째|셋째|넷째|\{검토요청문건표\}/);
+  assert.deepEqual(runs.map(m => m.subject), ['[서면 자문 요청] 첫째 외 2건', '[서면 자문 요청] 둘째 외 1건', '[서면 자문 요청] 공통 안내']);
+  assert.ok(runs.every(m => m.body.includes('1) 수정 공지') && m.body.includes('일자: 직접 입력')));
+  await box.flush();
+});
+
 const EACH_CASES = [
-  { name: '김위원', email: 'kim@a.org', report: '문서 A.pdf' }, { name: '김위원', email: 'kim@a.org', report: '문서 B.pdf' },
-  { name: '이위원', email: 'lee@b.org', report: '문서 B.pdf' }, { name: '박위원', email: '', report: '문서 A.pdf' },
+  { name: '김위원', title: '교수', email: 'kim@a.org', report: '문서 A.pdf' }, { name: '김위원', title: '교수', email: 'kim@a.org', report: '문서 B.pdf' },
+  { name: '이위원', title: '책임연구원님', email: 'lee@b.org', report: '문서 B.pdf' }, { name: '박위원', email: '', report: '문서 A.pdf' },
 ];
 t('consultMailPeople — 위원마다 한 통(같은 사람의 여러 줄은 하나), 받는 주소는 그 위원 것뿐, 표에는 그 위원의 행만. 주소 없는 위원도 선다(보낼 수 없다)', () => {
   const people = consultMailPeople(EACH_CASES, EACH_CASES, null);
+  assert.deepEqual(people.map((p) => p.greeting), ['김위원 교수님', '이위원 책임연구원님', '박위원 위원님']);
   assert.deepEqual(people.map((p) => [p.key, p.name, p.to, p.documents]), [
     ['kim@a.org', '김위원', ['kim@a.org'], ['[자문1] 문서 A', '[자문2] 문서 B']], ['lee@b.org', '이위원', ['lee@b.org'], ['[자문2] 문서 B']], ['name:박위원', '박위원', [], ['[자문1] 문서 A']],
   ]);
@@ -1147,10 +1304,11 @@ t('consultMailPeople — 위원마다 한 통(같은 사람의 여러 줄은 하
     experts: [{ id: 'e1', name: '김위원', org: '가대학', email: 'KIM@a.org', works: ['w1', 'w2'] }, { id: 'e2', name: '이위원', email: 'lee@b.org', works: [] }] };
   const c = composeMail('consult', { ...DRAFT, cases: [] }, { ...CTX, consult: model, works: model.works });
   assert.deepEqual(c.people.map((p) => [p.key, p.to, p.documents, !!p.table]), [['kim@a.org', ['KIM@a.org'], ['[자문1] 문서 A', '[자문2] 문서 B'], true], ['lee@b.org', ['lee@b.org'], [], false]]);
+  assert.equal(consultMailPeople(model.experts, EACH_CASES, model)[0].greeting, '김위원 교수님', '예전 위원 명단에 빠진 직위는 같은 이름과 주소의 자문 건에서 보완한다');
   assert.match(c.table, /김위원/, '한 통으로 보낼 때의 표는 그대로');
-  // 한 위원의 표는 머리가 '검토요청 문건'
+  // 1. 자문 주제가 없는 자유 형식에서는 자문 방식 뒤에 표를 넣는다.
   const one = mailBody('본문\n3. 자문 방식: 서면\n끝', people[1].table, 'text', '', null, ONE_TABLE_HEADING);
-  assert.match(one.body, /<strong>검토요청 문건<\/strong><\/div><table/);
+  assert.match(one.body, /3\. 자문 방식: 서면.*<table .*<\/table>.*끝/);
   assert.match(one.body, /<th scope="col">검토요청 문건<\/th>/);
   assert.doesNotMatch(one.body, /자문위원별|김위원/);
 });
@@ -1173,6 +1331,7 @@ await ta('위원별로 — 받는 사람 칸 대신 위원 줄, 표·미리보�
   let clock = 1765700000000;
   const draft = { ...DRAFT, method: '서면', cases: EACH_CASES };
   const box = createMailBox({ doc, storage: { get: async () => ({}), set: async (v) => Object.assign(saved, structuredClone(v)) }, actions: d,
+    waitForNext: async () => {},
     current: () => ({ kind: 'consult', draft, ctx: CTX }), now: () => (clock += 1000),
     registerConsultMail: async (mail) => { tracked.push(mail); return { ok: true }; },
     preset: async () => ({ me: '김거화', setup: null, today: '2026-12-14' }) });
@@ -1182,6 +1341,9 @@ await ta('위원별로 — 받는 사람 칸 대신 위원 줄, 표·미리보�
   type($('gmMailCc'), 'admin@krs.co.kr');
   $('gmMailModeEach').click();
   assert.equal($('gmMailModeEach').getAttribute('aria-pressed'), 'true');
+  assert.equal($('gmMailGreeting').hidden, false);
+  assert.equal($('gmMailGreeting').textContent, '김위원 교수님');
+  assert.match($('gmMailBody').value, /^안녕하십니까/);
   assert.ok($('gmMailTo').hidden && !$('gmMailPeople').hidden);
   const rows = () => [...$('gmMailPeople').querySelectorAll('.gm-mail-person')];
   assert.deepEqual(rows().map((li) => [li.querySelector('.gm-mail-name').textContent, li.querySelector('input').checked, li.querySelector('input').disabled]),
@@ -1194,14 +1356,21 @@ await ta('위원별로 — 받는 사람 칸 대신 위원 줄, 표·미리보�
   assert.match($('gmMailRendered').innerHTML, /김위원/);
   assert.doesNotMatch($('gmMailRendered').innerHTML, /이위원/);
   rows()[1].querySelector('[data-pick]').click();
+  assert.equal($('gmMailGreeting').textContent, '이위원 책임연구원님');
   assert.match($('gmMailAssignLabel').textContent, /^이위원 위원 검토요청 문건/);
   assert.match($('gmMailRendered').innerHTML, /이위원.*문서 B/);
   assert.doesNotMatch($('gmMailRendered').innerHTML, /김위원|문서 A/);
   assert.ok(rows()[1].classList.contains('picked'));
   $('gmMailPreview').click();
   assert.match($('gmMailAssignLabel').textContent, /^이위원 위원에게 가는 메일 lee@b\.org/);
-  assert.match($('gmMailRendered').innerHTML, /수신자 제위.*<strong>검토요청 문건<\/strong><\/div><table.*이위원.*\[자문2\] 문서 B/);
+  assert.ok($('gmMailGreeting').hidden);
+  assert.match($('gmMailRendered').innerHTML, /이위원 책임연구원님<br><br>안녕하십니까.*1\. 자문 주제.*<table.*이위원.*\[자문2\] 문서 B.*<\/table>.*2\. 자문 일자/);
+  const preview = $('gmMailRendered').innerHTML;
   $('gmMailPreview').click();
+  $('gmMailTplOpen').click();
+  $('gmMailTplPreview').click();
+  assert.equal($('gmMailTplResultBody').innerHTML, preview);
+  $('gmMailTplCancel').click();
   // 두 번 눌러 보낸다 — 위원마다 한 통, 받는 사람은 그 위원뿐, 참조·제목·첨부는 같고 표는 그 위원의 행만.
   $('gmMailSend').click();
   assert.equal($('gmMailSend').textContent, '한 번 더 눌러 보내기 · 위원별 2통');
@@ -1211,8 +1380,14 @@ await ta('위원별로 — 받는 사람 칸 대신 위원 줄, 표·미리보�
   assert.deepEqual(sent.map((m) => [m.to, m.cc, m.subject, m.bodyType]), [
     [['kim@a.org'], ['admin@krs.co.kr'], '[서면 자문 요청] MVDC 반도체 차단기 절연 설계 검토', 'html'], [['lee@b.org'], ['admin@krs.co.kr'], '[서면 자문 요청] MVDC 반도체 차단기 절연 설계 검토', 'html'],
   ]);
-  assert.match(sent[0].body, /<strong>검토요청 문건<\/strong><\/div><table.*김위원.*\[자문1\] 문서 A<br>\[자문2\] 문서 B/);
-  assert.doesNotMatch(sent[0].body, /이위원|박위원|자문위원별/);
+  assert.match(sent[0].body, /1\. 자문 주제.*<table.*김위원.*\[자문1\] 문서 A<br>\[자문2\] 문서 B.*<\/table>.*2\. 자문 일자/);
+  assert.doesNotMatch(sent[0].body, /<strong>검토요청 문건<\/strong>|\{검토요청문건표\}/);
+  assert.match(sent[0].body, /김위원 교수님<br><br>안녕하십니까/);
+  assert.match(sent[0].body, /3\. 자문 방식 및 비용: 서면\(1건당 20만원, 2건 : 40만원\)/);
+  assert.match(sent[1].body, /3\. 자문 방식 및 비용: 서면\(1건 : 20만원\)/);
+  assert.doesNotMatch(sent[1].body, /40만원|건인 경우|\{서면자문료\}/);
+  assert.doesNotMatch(sent[0].body, /수신자 제위|이위원|박위원|자문위원별/);
+  assert.equal(sent[1].body, preview);
   assert.match(sent[1].body, /이위원.*\[자문2\] 문서 B/);
   assert.doesNotMatch(sent[1].body, /김위원/);
   assert.deepEqual(sent.map((m) => m.attachments.length), [1, 1]);
@@ -1250,10 +1425,179 @@ await ta('위원별로 — 받는 사람 칸 대신 위원 줄, 표·미리보�
   assert.deepEqual(saved[MAIL_KEY].consult.off, ['kim@a.org']);
   // 한 통으로 돌아가면 받는 사람 칸과 모든 위원의 표
   $('gmMailModeOne').click();
+  assert.ok($('gmMailGreeting').hidden);
+  assert.match($('gmMailBody').value, /^수신자 제위\n\n안녕하십니까/);
   assert.ok(!$('gmMailTo').hidden && $('gmMailPeople').hidden);
   assert.match($('gmMailAssignLabel').textContent, /^자문위원별 검토요청 문건/);
   assert.match($('gmMailRendered').innerHTML, /김위원.*이위원.*박위원/);
   assert.equal($('gmMailSend').textContent, '메일 보내기');
+});
+
+await ta('위원별 발송은 첫 통부터 바로 보내고 다음 통마다 5분 대기한다. 중지 후 남은 한 명만 다시 보내며 임시저장·한 통 발송은 기다리지 않는다', async () => {
+  doc.body.innerHTML = block;
+  const cases = ['가', '나', '다'].map((name, i) => ({ name, email: 'person' + i + '@example.org' }));
+  const addresses = cases.map((p) => p.email);
+  const sent = [], drafts = [], tracked = [], waits = [];
+  const saved = {};
+  const box = createMailBox({ doc, current: () => ({ kind: 'consult', draft: { ...DRAFT, cases }, ctx: CTX }),
+    storage: { get: async () => ({}), set: async (v) => Object.assign(saved, structuredClone(v)) },
+    actions: { build: (action, { input }) => ({ record: { action, input, hash: 'h' } }),
+      run: async ({ action, input }) => {
+        (action === 'gongmun.maildraft' ? drafts : sent).push(input.to);
+        return { ok: true, draftId: 'd' };
+      } },
+    registerConsultMail: async (m) => { tracked.push(m.to); return { ok: true }; },
+    waitForNext: (ms, signal) => new Promise((resolve) => {
+      waits.push({ ms, signal, finish: resolve });
+      signal.addEventListener('abort', () => resolve(), { once: true });
+    }) });
+  await settle();
+  const send = async () => { $('gmMailSend').click(); $('gmMailSend').click(); await settle(); };
+  const checked = () => [...$('gmMailPeople').querySelectorAll('[data-key]:checked')].map((el) => el.dataset.key);
+  $('gmMailModeEach').click();
+  assert.match($('gmMailCadence').textContent, /5분 간격/);
+  $('gmMailDraft').click();
+  await settle();
+  assert.deepEqual(drafts, addresses.map((a) => [a]));
+  assert.equal(waits.length, 0);
+  assert.deepEqual(checked(), addresses);
+  await send();
+  for (const count of [1, 2]) {
+    const done = addresses.slice(0, count);
+    assert.deepEqual(sent, done.map((a) => [a]));
+    assert.deepEqual(tracked, sent);
+    assert.deepEqual(checked(), addresses.slice(count));
+    assert.deepEqual(saved[MAIL_KEY].consult.off, done);
+    assert.deepEqual(saved[MAIL_KEY].consult.sent.map((m) => m.to).reverse(), sent);
+    assert.equal(waits.length, count);
+    assert.equal(waits[count - 1].ms, 300000);
+    assert.equal(waits[count - 1].signal.aborted, false);
+    assert.match($('gmMailStatus').textContent, /다음 발송 예정 \d{2}:\d{2}:\d{2}/);
+    assert.ok(!$('gmMailStop').hidden && !$('gmMailStop').disabled);
+    if (count === 1) waits[0].finish();
+    else $('gmMailStop').click();
+    await settle();
+  }
+  assert.ok(waits[1].signal.aborted);
+  assert.ok($('gmMailStop').hidden && !$('gmMailSend').disabled);
+  assert.deepEqual(checked(), [addresses[2]]);
+  assert.match($('gmMailCadence').textContent, /1명 · 다 위원/);
+  assert.equal(sent.length, 2);
+  await send();
+  assert.deepEqual(sent, addresses.map((a) => [a]));
+  assert.deepEqual(tracked, sent);
+  assert.deepEqual(checked(), []);
+  assert.equal(waits.length, 2);
+  $('gmMailModeOne').click();
+  await send();
+  assert.deepEqual(sent[3], addresses);
+  assert.equal(waits.length, 2);
+  await box.flush();
+});
+
+await ta('패널을 닫거나 카드를 바꾸면 실제 대기 타이머를 취소하고 다음 위원에게 보내지 않는다', async () => {
+  for (const close of [true, false]) {
+    doc.body.innerHTML = block;
+    const cases = [{ name: '가', email: 'a@example.org' }, { name: '나', email: 'b@example.org' }];
+    const sent = [];
+    let cardId = 'consult:1';
+    const box = createMailBox({ doc, current: () => ({ kind: 'consult', cardId, draft: { ...DRAFT, cases }, ctx: CTX }),
+      storage: { get: async () => ({}), set: async () => {} },
+      actions: { build: (action, { input }) => ({ record: { input, hash: 'h' } }),
+        run: async ({ input }) => { sent.push(input.to); return { ok: true }; } } });
+    await settle();
+    $('gmMailModeEach').click();
+    $('gmMailSend').click();
+    $('gmMailSend').click();
+    await settle();
+    assert.equal(box.state.sending, true);
+    if (close) window.dispatchEvent(new window.Event('pagehide'));
+    else { cardId = 'consult:2'; box.update(); }
+    await settle();
+    assert.equal(box.state.sending, false);
+    assert.deepEqual(sent, [[cases[0].email]]);
+    assert.deepEqual(box.state.all['consult:1'].off, [cases[0].email]);
+    assert.ok($('gmMailStop').hidden);
+  }
+});
+
+await ta('중간 위원 발송이 실패하면 다음 대기와 발송을 중단하고 실패한 위원부터 체크를 남긴다', async () => {
+  doc.body.innerHTML = block;
+  const cases = ['가', '나', '다'].map((name, i) => ({ name, email: 'person' + i + '@example.org' }));
+  const events = [];
+  const box = createMailBox({ doc, current: () => ({ kind: 'consult', draft: { ...DRAFT, cases }, ctx: CTX }),
+    storage: { get: async () => ({}), set: async () => {} },
+    actions: { build: (action, { input }) => ({ record: { action, input, hash: 'h' } }),
+      run: async ({ input }) => {
+        events.push(input.to[0]);
+        if (input.to[0] === cases[1].email) throw new Error('모의 발송 실패');
+        return { ok: true };
+      } },
+    waitForNext: async (ms) => { events.push(ms); } });
+  await settle();
+  $('gmMailModeEach').click();
+  $('gmMailSend').click();
+  $('gmMailSend').click();
+  await settle();
+  assert.deepEqual(events, [cases[0].email, 300000, cases[1].email]);
+  assert.match($('gmMailStatus').textContent, /모의 발송 실패/);
+  assert.deepEqual([...$('gmMailPeople').querySelectorAll('[data-key]:checked')].map((el) => el.dataset.key), [cases[1].email, cases[2].email]);
+  assert.ok($('gmMailStop').hidden && !$('gmMailSend').disabled);
+  await box.flush();
+});
+
+await ta('저장해 둔 단체 인사만 위원별로 바꾸고 공통 편집 내용과 개인별 호칭을 분리한다', async () => {
+  doc.body.innerHTML = '<section id="gongmun" class="gongmun">' + block + '</section>';
+  const saved = { [MAIL_KEY]: { consult: { split: true, subject: '자문 요청(수정)', body: '수신자 제위\n\n직접 쓴 문장' } } };
+  const experts = [
+    { name: '한지우', email: 'one@test.org', title: ' 팀장 ', works: [] },
+    { name: '한지우', email: 'two@test.org', title: '', works: [] },
+  ];
+  const draft = { ...DRAFT, cases: [{ name: '한지우', email: 'one@test.org', title: '과장' }] };
+  const consult = { edited: true, files: [], works: [], experts };
+  const runs = [];
+  const actions = {
+    build: (action, { input }) => ({ record: { action, input, hash: 'h' } }),
+    run: async ({ input }) => { runs.push(input); return { ok: true, draftId: 'draft' }; },
+  };
+  const box = createMailBox({ doc, actions, storage: { get: async () => saved, set: async (v) => Object.assign(saved, structuredClone(v)) },
+    current: () => ({ kind: 'consult', draft, ctx: { ...CTX, consult } }) });
+  await settle();
+  const greeting = $('gmMailGreeting');
+  const body = $('gmMailBody');
+  assert.equal(greeting.textContent, '한지우 팀장님');
+  assert.equal(body.value, '직접 쓴 문장');
+  type(body, '수신자 제위\n\n직접 쓴 문장');
+  assert.equal(body.value, '직접 쓴 문장', '메일을 통째로 붙여 넣어도 단체 인사는 중복되지 않는다');
+  type(body, body.value + '\n추가 안내');
+  const toggleFirst = () => $('gmMailPeople').querySelector('[data-key="one@test.org"]').click();
+  toggleFirst();
+  assert.equal(greeting.textContent, '한지우 위원님', '동명이인의 직위는 쓰지 않는다');
+  $('gmMailSend').click();
+  assert.ok(box.state.armed);
+  experts[1].title = '교수님';
+  box.update();
+  assert.equal(box.state.armed, 0, '표가 없어도 직위가 바뀌면 보내기 확인을 해제한다');
+  assert.equal(greeting.textContent, '한지우 교수님');
+  toggleFirst();
+  $('gmMailDraft').click();
+  await settle();
+  assert.deepEqual(runs.map((m) => [m.to[0], m.bodyType, m.body.split('\n')[0]]),
+    [['one@test.org', 'text', '한지우 팀장님'], ['two@test.org', 'text', '한지우 교수님']]);
+  for (const m of runs) {
+    assert.match(m.body, /님\n\n직접 쓴 문장\n추가 안내/);
+    assert.doesNotMatch(m.body, /수신자 제위|님님/);
+  }
+  await box.flush();
+  assert.equal(saved[MAIL_KEY].consult.body, '수신자 제위\n\n직접 쓴 문장\n추가 안내');
+  $('gmMailModeOne').click();
+  assert.equal(body.value, saved[MAIL_KEY].consult.body);
+  type(body, '직접 쓴 인사\n본문에서 언급한 수신자 제위');
+  $('gmMailModeEach').click();
+  assert.ok(greeting.hidden);
+  $('gmMailPreview').click();
+  assert.match($('gmMailRendered').textContent, /^직접 쓴 인사\n본문에서 언급한 수신자 제위/);
+  await box.flush();
 });
 
 await ta('위원별 임시저장은 체크한 위원마다 초안 한 통(보낸 기록·체크는 그대로), 메일 보내기 완료는 위원마다 보낸 편지함을 찾아 같은 묶음으로 등록한다', async () => {
@@ -1277,7 +1621,9 @@ await ta('위원별 임시저장은 체크한 위원마다 초안 한 통(보낸
   $('gmMailDraft').click();
   await settle();
   assert.deepEqual(runs.map((r) => [r.action, r.input.to]), [['gongmun.maildraft', ['kim@a.org']], ['gongmun.maildraft', ['lee@b.org']]]);
-  assert.match(runs[0].input.body, /<strong>검토요청 문건<\/strong>.*\[자문1\] 문서 A<br>\[자문2\] 문서 B/);
+  assert.match(runs[0].input.body, /김위원 교수님<br><br>안녕하십니까/);
+  assert.match(runs[1].input.body, /이위원 책임연구원님<br><br>안녕하십니까/);
+  assert.match(runs[0].input.body, /1\. 자문 주제.*<th scope="col">검토요청 문건<\/th>.*\[자문1\] 문서 A<br>\[자문2\] 문서 B.*<\/table>.*2\. 자문 일자/);
   assert.match(runs[1].input.body, /<td>\[자문2\] 문서 B<\/td>/);
   assert.match($('gmMailStatus').textContent, /^Outlook 임시보관함에 위원별 2통 저장했습니다$/);
   assert.equal(box.state.all.consult.sent.length, 0);
@@ -1287,6 +1633,232 @@ await ta('위원별 임시저장은 체크한 위원마다 초안 한 통(보낸
   assert.deepEqual(tracked.map((x) => [x.fromSent, x.to]), [[true, ['kim@a.org']], [true, ['lee@b.org']]]);
   assert.ok(tracked[0].batch && tracked[0].batch === tracked[1].batch);
   assert.match($('gmMailStatus').textContent, /^회신 추적 1\/2건 등록 — 이위원: Outlook 보낸 편지함에 일치하는 메일이 없습니다/);
+  await box.flush();
+});
+
+const pickMailPerson = (address) => $('gmMailPeople').querySelector('[data-pick="' + address + '"]').click();
+const saveMailTemplate = async () => {
+  $('gmMailTplSave').click();
+  await settle();
+  assert.ok($('gmMailTpl').hidden, $('gmMailTplStatus').textContent);
+};
+
+await ta('예전 위원별 발송 공통 틀을 모든 위원에게 적용하고 다시 저장한 원문을 재시작 후에도 사용한다', async () => {
+  const notice = '어제 자문 요청 메일을 보내 드렸는데, 보고서 1건 누락으로 다시 보내 드립니다.\n변경사항\n- 자문4-1, 자문4-2 로 추가 배정했습니다.';
+  const saved = {
+    [MAIL_TEMPLATES_KEY]: {
+      consult: { subject: '이전 전체 요청', body: '수신자 제위\n\n이전 전체 안내' },
+      'consult:each': { subject: '보고서 추가 안내', body: '수신자 제위\n\n' + notice },
+      'consult:to:kim@a.org': { subject: '이전 개인 제목', body: '이전 개인 안내' },
+    },
+    [MAIL_KEY]: { consult: { split: true, subject: '직접 고친 제목', body: '직접 고친 본문',
+      scoped: { 'consult:to:kim@a.org': { body: '개인 초안' } } } },
+  };
+  const drafts = [];
+  const boot = async () => {
+    doc.body.innerHTML = block;
+    const box = createMailBox({ doc, current: () => ({ kind: 'consult', draft: { ...DRAFT, cases: EACH_CASES }, ctx: CTX }),
+      storage: { get: async () => structuredClone(saved), set: async (v) => Object.assign(saved, structuredClone(v)) },
+      actions: { build: (action, { input }) => ({ record: { action, input, hash: 'h' } }),
+        run: async ({ input }) => { drafts.push(input); return { ok: true, draftId: 'd' }; } } });
+    await settle();
+    return box;
+  };
+  let box = await boot();
+  assert.equal($('gmMailSubject').value, '보고서 추가 안내');
+  assert.ok($('gmMailBody').value.includes(notice));
+  $('gmMailTplOpen').click();
+  assert.equal($('gmMailTplSubject').value, '보고서 추가 안내');
+  assert.equal($('gmMailTplBody').value, '{자문위원명} {자문위원직급}님\n\n' + notice);
+  $('gmMailTplCancel').click();
+  $('gmMailDraft').click();
+  await settle();
+  assert.deepEqual(drafts.map((m) => m.to), [['kim@a.org'], ['lee@b.org']]);
+  for (const [i, m] of drafts.entries()) {
+    assert.equal(m.subject, '보고서 추가 안내');
+    assert.ok(m.body.includes(i ? '이위원 책임연구원님' : '김위원 교수님'));
+    assert.match(m.body, /보고서 1건 누락.*변경사항.*자문4-1, 자문4-2 로 추가/);
+    assert.doesNotMatch(m.body, /이전 전체|이전 개인|직접 고친|개인 초안/);
+  }
+  $('gmMailTplOpen').click();
+  type($('gmMailTplBody'), $('gmMailTplBody').value + '\n최종 안내');
+  await saveMailTemplate();
+  await box.flush();
+  box = await boot();
+  for (const address of ['kim@a.org', 'lee@b.org']) {
+    pickMailPerson(address);
+    assert.ok($('gmMailBody').value.includes(notice + '\n최종 안내'));
+  }
+  await box.flush();
+});
+
+await ta('공통 틀을 저장하면 현재 카드에 바로 적용하고 직접 고쳤던 글과 다른 카드의 초안을 보존한다', async () => {
+  const saved = { [MAIL_KEY]: {
+    consult: { split: true, subject: '현재 카드 제목', body: '현재 카드 본문' },
+    'consult:2': { split: true, subject: '다른 카드 제목', body: '다른 카드 본문' },
+  } };
+  const cur = { kind: 'consult', cardId: 'consult', draft: { ...DRAFT, cases: EACH_CASES }, ctx: CTX };
+  const boot = async () => {
+    doc.body.innerHTML = block;
+    const box = createMailBox({ doc, current: () => cur,
+      storage: { get: async () => structuredClone(saved), set: async (v) => Object.assign(saved, structuredClone(v)) } });
+    await settle();
+    return box;
+  };
+  let box = await boot();
+  assert.equal($('gmMailSubject').value, '현재 카드 제목');
+  assert.equal($('gmMailBody').value, '현재 카드 본문');
+  $('gmMailTplOpen').click();
+  type($('gmMailTplSubject'), '새 공통 제목');
+  type($('gmMailTplBody'), '{자문위원명} {자문위원직급}님\n\n새 공통 안내');
+  await saveMailTemplate();
+  assert.equal($('gmMailSubject').value, '새 공통 제목');
+  assert.match($('gmMailBody').value, /^새 공통 안내/);
+  await box.flush();
+  box = await boot();
+  pickMailPerson('lee@b.org');
+  assert.equal($('gmMailSubject').value, '새 공통 제목');
+  assert.match($('gmMailBody').value, /^새 공통 안내/);
+  $('gmMailTplOpen').click();
+  assert.ok(!$('gmMailTplPrevious').hidden);
+  assert.match($('gmMailTplPreviousText').value, /현재 카드 제목[\s\S]*현재 카드 본문/);
+  $('gmMailTplCancel').click();
+  cur.cardId = 'consult:2';
+  box.update();
+  assert.equal($('gmMailSubject').value, '다른 카드 제목');
+  assert.equal($('gmMailBody').value, '다른 카드 본문');
+  await box.flush();
+});
+
+await ta('위원별로는 한 템플릿의 첫 인사와 반복한 이름·직급만 각자 채운다. 예전 개인 틀은 적용하지 않고 한 통 발송에는 단체 인사를 쓴다', async () => {
+  const cases = [
+    { name: '한지우', email: 'a@test.org', title: '교수님' },
+    { name: '김가람', email: 'b@test.org', title: '' },
+  ];
+  const rest = '\n\n수신자 제위께 드린 안내입니다.\n{기안자} 드림';
+  const saved = { [MAIL_TEMPLATES_KEY]: {
+    consult: { subject: '전체 요청', body: '수신자 제위' + rest },
+    'consult:to:a@test.org': { subject: '예전 개인 제목', body: '예전 개인 본문' },
+  } };
+  const runs = [];
+  const boot = async () => {
+    doc.body.innerHTML = block;
+    const box = createMailBox({ doc, current: () => ({ kind: 'consult', draft: { ...DRAFT, cases }, ctx: CTX }),
+      storage: { get: async () => structuredClone(saved), set: async (v) => Object.assign(saved, structuredClone(v)) },
+      actions: { build: (action, { input }) => ({ record: { action, input, hash: 'h' } }),
+        run: async ({ input }) => { runs.push(input); return { ok: true, draftId: 'd' }; } } });
+    await settle();
+    return box;
+  };
+  let box = await boot();
+  $('gmMailModeEach').click();
+  assert.doesNotMatch($('gmMailSubject').value + $('gmMailBody').value, /예전 개인/);
+  $('gmMailTplOpen').click();
+  const greeting = '{자문위원명} {자문위원직급}님';
+  assert.equal($('gmMailTplBody').value, greeting + rest);
+  assert.equal($('gmMailTplHeading').textContent, '공통 메일 템플릿');
+  assert.ok(!$('gmMailTplPrevious').hidden && $('gmMailTplPreviousText').readOnly);
+  assert.match($('gmMailTplPreviousText').value, /예전 개인 본문/);
+  const subject = $('gmMailTplSubject');
+  type(subject, '요청 ');
+  subject.focus();
+  for (const token of ['{자문위원명}', '{자문위원직급}']) {
+    [...$('gmMailTplVars').children].find((b) => b.textContent === token).click();
+  }
+  assert.equal(subject.value, '요청 {자문위원명}{자문위원직급}');
+  const title = '요청 ' + greeting + ' / ' + greeting;
+  const body = greeting + '\n\n' + greeting + '께 요청드립니다.' + rest;
+  type(subject, title);
+  type($('gmMailTplBody'), body);
+  await saveMailTemplate();
+  await box.flush();
+  assert.equal(saved[MAIL_TEMPLATES_KEY].consult.body, body);
+  assert.equal(saved[MAIL_TEMPLATES_KEY]['consult:to:a@test.org'].body, '예전 개인 본문');
+  box = await boot();
+  pickMailPerson('b@test.org');
+  $('gmMailTplOpen').click();
+  assert.ok($('gmMailTplPrevious').hidden);
+  assert.equal($('gmMailTplSubject').value, title);
+  assert.equal($('gmMailTplBody').value, body);
+  $('gmMailTplCancel').click();
+  $('gmMailDraft').click();
+  await settle();
+  assert.equal(runs.length, 2);
+  for (const [i, who] of ['한지우 교수님', '김가람 위원님'].entries()) {
+    assert.deepEqual(runs[i].to, [cases[i].email]);
+    assert.equal(runs[i].subject, '요청 ' + who + ' / ' + who);
+    assert.ok(runs[i].body.startsWith(who + '\n\n' + who + '께 요청드립니다.'));
+  }
+  $('gmMailModeOne').click();
+  $('gmMailDraft').click();
+  await settle();
+  assert.equal(runs.length, 3);
+  assert.match(runs[2].body, /^수신자 제위\n/);
+  assert.doesNotMatch(runs[2].subject + runs[2].body, /한지우|김가람|자문위원명|자문위원직급/);
+  $('gmMailTplOpen').click();
+  assert.equal($('gmMailTplBody').value, body, '한 통으로 보낼 때도 같은 원문을 편집한다');
+  $('gmMailTplCancel').click();
+  $('gmMailModeEach').click();
+  // 선택한 위원의 표시 이름·직급이 공통 초안에 고정되지 않도록 한다.
+  for (const field of [$('gmMailSubject'), $('gmMailBody')]) {
+    field.focus();
+    assert.ok(field.value.includes(greeting));
+    type(field, field.value + ' 추가');
+    field.blur();
+  }
+  cases[0].title = '팀장';
+  box.update();
+  pickMailPerson('a@test.org');
+  assert.equal($('gmMailSubject').value, '요청 한지우 팀장님 / 한지우 팀장님 추가');
+  $('gmMailPreview').click();
+  assert.match($('gmMailRendered').textContent, /^한지우 팀장님\n\n한지우 팀장님께 요청드립니다\./);
+  assert.doesNotMatch($('gmMailRendered').textContent, /김가람|교수님/);
+  await box.flush();
+});
+
+await ta('위원별로 같은 원문에서 호칭·자문료·문건 표를 채워 미리보기와 같은 메일을 임시저장·발송하고 각 제목으로 회신을 추적한다', async () => {
+  doc.body.innerHTML = block;
+  const runs = [], tracked = [];
+  const draft = { ...DRAFT, method: '서면', cases: EACH_CASES.slice(0, 3) };
+  const box = createMailBox({ doc, current: () => ({ kind: 'consult', draft, ctx: CTX }),
+    waitForNext: async () => {},
+    storage: { get: async () => ({}), set: async () => {} },
+    actions: { build: (action, { input }) => ({ record: { action, input, hash: 'h' } }),
+      run: async (record) => { runs.push(record); return { ok: true, draftId: 'd' }; } },
+    registerConsultMail: async (mail) => { tracked.push(mail); return { ok: true }; } });
+  await settle();
+  $('gmMailModeEach').click();
+  pickMailPerson('lee@b.org');
+  $('gmMailTplOpen').click();
+  type($('gmMailTplSubject'), '검토 요청 · {자문위원명} {자문위원직급}님');
+  type($('gmMailTplBody'), '{자문위원명} {자문위원직급}님\n\n비용 안내 {서면자문료}');
+  $('gmMailTplPreview').click();
+  assert.equal($('gmMailTplResultSubject').textContent, '검토 요청 · 이위원 책임연구원님');
+  const lee = $('gmMailTplResultBody').innerHTML;
+  assert.match(lee, /이위원 책임연구원님.*비용 안내 \(1건 : 20만원\).*문서 B/);
+  assert.doesNotMatch(lee, /김위원|문서 A/);
+  await saveMailTemplate();
+  $('gmMailPreview').click();
+  assert.equal($('gmMailRendered').innerHTML, lee);
+  pickMailPerson('kim@a.org');
+  assert.equal($('gmMailSubject').value, '검토 요청 · 김위원 교수님');
+  const kim = $('gmMailRendered').innerHTML;
+  assert.match(kim, /김위원 교수님.*비용 안내 \(1건당 20만원, 2건 : 40만원\).*문서 A.*문서 B/);
+  assert.doesNotMatch(kim, /이위원/);
+  $('gmMailDraft').click();
+  await settle();
+  $('gmMailComplete').click();
+  await settle();
+  $('gmMailSend').click();
+  $('gmMailSend').click();
+  await settle();
+  const subjects = [['kim@a.org', '검토 요청 · 김위원 교수님'], ['lee@b.org', '검토 요청 · 이위원 책임연구원님']];
+  const addressTitle = (m) => [m.to[0], m.subject];
+  assert.deepEqual(runs.map((r) => r.action), ['gongmun.maildraft', 'gongmun.maildraft', 'gongmun.mail', 'gongmun.mail']);
+  assert.deepEqual(runs.map((r) => addressTitle(r.input)), [...subjects, ...subjects]);
+  assert.deepEqual(runs.map((r) => r.input.body), [kim, lee, kim, lee]);
+  assert.deepEqual(tracked.map(addressTitle), [...subjects, ...subjects]);
+  assert.deepEqual(box.state.all.consult.sent.map(addressTitle).reverse(), subjects);
   await box.flush();
 });
 

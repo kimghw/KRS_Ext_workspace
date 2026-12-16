@@ -477,7 +477,8 @@ test('카드 전환 뒤 늦게 읽은 파일과 명단은 새 카드의 저장·
 
 test('자문 파일 탭 — ZIP 을 놓으면 안의 파일이 줄로 보이고(군더더기는 빼고) 자문 대상마다 건이 선다. 바이트는 작업 한 벌의 files 에 원본 첨부 꼴로', async () => {
   const env = boot();
-  const e = env.drop('gmWorks', [fileOf('자문자료.zip', REPORTS_ZIP(), 'application/x-zip-compressed')]);
+  const zip = REPORTS_ZIP();
+  const e = env.drop('gmWorks', [fileOf('자문자료.zip', zip, 'application/x-zip-compressed')]);
   assert.ok(e.defaultPrevented);
   await settle();
   const w = env.work;
@@ -492,8 +493,8 @@ test('자문 파일 탭 — ZIP 을 놓으면 안의 파일이 줄로 보이고(
   assert.match(env.$('#gmWorks [data-status="works"]').textContent, /파일 3개를 넣었습니다 — 자문 건 2건을 지었습니다\(양식·의뢰서로 보이는 1개는 자문 대상 아님/);
   assert.equal(env.$('#gmWorks [data-count="works"]').textContent, '자문 건 2건');
   assert.equal(env.$('#gmViewWorks').title, '자문 건 2건 · 올린 파일 3개');
-  // 같은 파일을 다시 놓으면 넣지 않는다
-  env.drop('gmWorks', [fileOf('자문자료.zip', REPORTS_ZIP())]);
+  // 같은 파일을 다시 놓으면 넣지 않는다. ZIP을 새로 만들면 기록 시각이 달라질 수 있다.
+  env.drop('gmWorks', [fileOf('자문자료.zip', zip)]);
   await settle();
   assert.equal(w.files.length, 1);
   assert.match(env.$('#gmWorks [data-status="works"]').textContent, /이미 넣었습니다/);

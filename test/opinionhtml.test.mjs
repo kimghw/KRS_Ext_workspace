@@ -6,6 +6,21 @@ import { opinionHtml } from '../src/opinionhtml.js';
 import { loadWordBase, opinionWord } from '../src/opinionword.js';
 import { unzipEntries } from '../src/officetext.js';
 import { buildZip } from '../src/zip.js';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+
+async function pdfText(bytes) {
+  const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0 });
+  try {
+    const doc = await task.promise, pages = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const { items } = await (await doc.getPage(i)).getTextContent();
+      pages.push(items.map(item => item.str).join('').replace(/\s/g, ''));
+    }
+    return pages;
+  } finally {
+    await task.destroy();
+  }
+}
 
 function form(n) {
   return {
@@ -14,6 +29,13 @@ function form(n) {
       '영역 ' + (i + 1), Array.from({ length: 5 }, (_, j) => [i + 1 + '.' + (j + 1), '문항 ' + (5 * i + j + 1) + '의 근거가 분명한가?']),
     ]),
   };
+}
+
+function custom(n, lengths) {
+  let index = 0;
+  const areas = lengths.map((length, k) => ['평가 그룹 ' + (k + 1),
+    Array.from({ length }, () => ['본문 ' + (++index), '질문 ' + index + '의 근거가 분명한가?'])]);
+  return { ...form(n), areas, customized: true };
 }
 
 // 배포 파일은 확장 API나 외부 요청 없이 자체 스크립트만으로 동작해야 한다.
@@ -101,6 +123,102 @@ test('자문 번호에 따라 평가와 서명을 분리하고, 공통 정보와
   el('tab1').click();
   assert.equal(el('note0').value, '검토 의견');
   assert.equal(el('grand').textContent, '100점');
+});
+
+test('영역별 문항 수가 다른 의견서의 소계·환산점수·응답률을 탭, Word, PDF와 ZIP에 반영한다', async t => {
+  const forms = [custom(1, [1]), custom(2, [1, 2])];
+  const { el, doc, files, edit } = await open(t, forms);
+  assert.deepEqual(JSON.parse(el('opinionForms').textContent), forms);
+  assert.equal(doc.querySelectorAll('.sheet').length, 1);
+  el('q1v0').click();
+  assert.equal(el('stat1').textContent, '1/1 · 0점');
+  assert.equal(el('grand').textContent, '0점');
+  el('tab2').click();
+  assert.equal(doc.querySelectorAll('.choice input').length, 15);
+  assert.equal(doc.querySelectorAll('.comments textarea').length, 2);
+  el('q2v4').click();
+  assert.equal(el('grand').textContent, '33.3*점');
+  assert.match(el('notice').textContent, /총 3문항 중 미응답 2문항/);
+  el('q1v4').click();
+  el('q3v0').click();
+  el('infPick2').click();
+  edit('note1', '마지막 영역 의견');
+  edit('overall', '종합 의견');
+  assert.equal(el('quick0').textContent, '4 / 4');
+  assert.equal(el('quick1').textContent, '4 / 8');
+  assert.equal(el('line').style.width, '100%');
+  assert.equal(el('notice').textContent, '3문항 평가 완료');
+  assert.equal(el('grand').textContent, '66.7점');
+  assert.equal(el('stat2').textContent, '3/3 · 66.7점');
+  assert.match(el('mobileStat').textContent, /3문항.*66\.7/);
+  assert.deepEqual([...doc.querySelectorAll('.result tbody td:nth-child(2)')].map(td => td.textContent), ['01', '02~03']);
+  await el('save').onclick();
+  assert.equal(files.length, 1, el('status').textContent);
+  el('reset').click();
+  assert.equal(el('note1').value, '');
+  el('tab1').click();
+  Object.defineProperty(el('file'), 'files', { value: files });
+  await el('file').onchange();
+  assert.equal(el('grand').textContent, '66.7점', el('status').textContent);
+  assert.equal(el('infPick2').checked, true);
+  assert.equal(el('q3v0').checked, true);
+  assert.equal(el('note1').value, '마지막 영역 의견');
+  assert.equal(el('overall').value, '종합 의견');
+  el('openZip').click();
+  assert.match(el('incInfo1').textContent, /1\/1문항 · 0점/);
+  assert.match(el('incInfo2').textContent, /3\/3문항 · 66\.7점/);
+  el('zipFormat').value = 'pdf';
+  await el('downloadZip').onclick();
+  assert.equal(files.length, 2, el('zipMessage').textContent);
+  const packed = await unzipEntries(await files[1].arrayBuffer());
+  const pdf = await pdfText([...packed].find(([key]) => key.startsWith('[자문2]'))[1]);
+  assert.equal(pdf.length, doc.querySelectorAll('.sheet').length);
+  assert.match(pdf[0], /3문항평가완료/);
+  const text = pdf.join('');
+  assert.match(text, /3문항평가완료/);
+  assert.match(text, /마지막영역의견/);
+  assert.match(text, /02~038점4점/);
+  assert.match(text, /100점66\.7점/);
+});
+
+test('100문항과 14개 영역에서는 긴 영역의 표만 나누고 마지막 답과 의견을 유지한다', async t => {
+  const { el, doc, files, edit } = await open(t, [custom(1, [87, ...Array(13).fill(1)])]);
+  assert.equal(doc.querySelectorAll('.choice input').length, 500);
+  assert.equal(doc.querySelectorAll('.comments textarea').length, 14);
+  assert.equal(doc.querySelectorAll('#sections button').length, 14);
+  assert.match(el('group13').textContent, /하\. 평가 그룹 14/);
+  const ids = [...doc.querySelectorAll('#pages [id]')].map(node => node.id);
+  assert.equal(new Set(ids).size, ids.length);
+  el('q1v4').click();
+  el('q100v1').click();
+  edit('note13', '마지막 의견');
+  edit('name', '평가자');
+  assert.equal(el('quick0').textContent, '4 / 348');
+  assert.equal(el('quick13').textContent, '1 / 4');
+  assert.equal(el('line').style.width, '2%');
+  assert.equal(el('grand').textContent, '1.3*점');
+  const sheets = doc.querySelectorAll('.sheet');
+  assert.ok(sheets.length > 3);
+  assert.equal(el('authorLine' + (sheets.length - 1)).textContent, '평가자');
+  await el('savePDF').onclick();
+  assert.equal(files.length, 1, el('status').textContent);
+  const pdf = await pdfText(await files[0].arrayBuffer());
+  assert.equal(pdf.length, sheets.length);
+  assert.match(el('firstProgress').textContent, /총 100문항 중 미응답 98문항/);
+  assert.match(pdf[0], /총100문항중미응답98문항/);
+  const text = pdf.join('');
+  assert.match(text, /질문100의근거가분명한가/);
+  assert.match(text, /마지막의견/);
+  assert.match(pdf.at(-1), /총100문항중미응답98문항/);
+  assert.match(text, /100점1\.3\*점/);
+  await el('save').onclick();
+  assert.equal(files.length, 2, el('status').textContent);
+  el('reset').click();
+  Object.defineProperty(el('file'), 'files', { value: [files[1]] });
+  await el('file').onchange();
+  assert.equal(el('grand').textContent, '1.3*점', el('status').textContent);
+  assert.equal(el('q100v1').checked, true);
+  assert.equal(el('note13').value, '마지막 의견');
 });
 
 test('메일 안내에 따라 담당 의견서 한 건과 웹에서 작성한 이력서·동의서, 사본 두 개를 ZIP 하나로 저장한다', async t => {

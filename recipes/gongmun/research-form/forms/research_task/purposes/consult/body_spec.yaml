@@ -36,7 +36,7 @@ body: |-
 vars:
   자문주제: { from: subject, show: join, desc: '자문 주제 — 여러 건이면 A · B' }
   자문주제요약: { from: subject, show: first, desc: '자문 주제 — 여러 건이면 첫 주제 외 n건(메일 제목)' }
-  자문주제목록: { from: subject, show: numbered, desc: '자문 주제 — 여러 건이면 줄마다 1) 2) …(혼자 한 줄을 차지하는 자리, 메일 본문)' }
+  자문주제목록: { from: subject, show: consultTopics, desc: '메일 본문에 자문 건별로 [자문1], [자문2] 등 번호와 주제를 한 줄씩 표시합니다.' }
   자문위원: { from: expert, desc: 자문위원 성명 }
   자문위원명단: { from: [expert, affiliation], show: consultRoster, desc: 자문위원별 성명(소속 직책) }
   소속직위: { from: affiliation, desc: 자문위원의 소속·직위 }
@@ -44,7 +44,7 @@ vars:
   자문방식: { from: method, desc: 자문 방식 — 대면·서면·온라인 }
   자문장소: { from: place, desc: 자문 장소 }
   자문종류: { from: [method, place], show: consultType, desc: '메일 제목과 요청 문구에 쓸 자문 또는 서면 자문' }
-  자문방식장소: { from: [method, place], show: consultPlace, desc: '서면 자문이면 서면, 그 외에는 자문 장소나 방식(메일의 자문 방식 줄)' }
+  자문방식장소: { from: [method, place], show: consultPlace, desc: '서면, 면담 또는 온라인으로 표시하고 면담이나 온라인은 장소가 있으면 함께 표시합니다.' }
   자문료: { from: fee, show: won, desc: '전체 예산 — 건별 자문료의 합, 4,000,000원' }
   건당자문료: { from: unit, show: won, desc: 건당 자문료 — 500,000원 }
   자문료산식: { from: [unit, cases], show: rate, desc: "건당 금액 × 건수 — (건당 500,000원 × 8건), 건마다 금액이 다르면 빈다({자문료} {자문료산식~} 처럼 ~ 를 붙여 쓴다)" }

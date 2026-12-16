@@ -89,6 +89,7 @@
 .mail .mt-keys { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .mail .mt-key { display: inline-block; max-width: 100%; padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); color: var(--muted); font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .mail .mt-key.done { background: color-mix(in srgb, var(--free) 48%, var(--surface)); border-color: color-mix(in srgb, var(--free-line) 65%, var(--line)); color: var(--fg); }
+.mail .mt-key.held { border-style: dashed; border-color: color-mix(in srgb, var(--unknown) 60%, var(--line)); background: color-mix(in srgb, var(--unknown) 12%, var(--surface)); color: var(--fg); }
 .mail .mt-key.excluded { border-style: dashed; color: var(--muted); text-decoration: line-through; }
 /* 위원별로 따로 보낸 자문 메일 묶음(panel.js batchCard) — 카드는 누르지 않고 위원 칩이 단추다(그 위원의 메일 상세). */
 .mail .mt-item.mt-batch { cursor: default; }
@@ -121,6 +122,14 @@
 .mail .mt-chip.held { background: color-mix(in srgb, var(--unknown) 12%, var(--surface)); border-style: dashed; border-color: color-mix(in srgb, var(--unknown) 60%, var(--line)); color: var(--fg); }
 .mail .mt-chip.rejected { border-style: dashed; border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); color: var(--danger); }
 .mail .mt-summary-pending, .mail .mt-pending { color: color-mix(in srgb, var(--unknown) 65%, var(--fg)); }
+/* 보안 인증 필요 — 메일 보안이 붙잡은 회신은 카드가 아니라 받은 회신 맨 위의 알림 한 줄(2026-12-16 사용자 지정). 머리·목록의 "보안 인증 필요 n" 도 같은 색. */
+.mail .mt-summary-held, .mail .mt-held-count { color: color-mix(in srgb, var(--unknown) 65%, var(--fg)); }
+.mail .mt-held { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 9px 12px; border: 1px dashed color-mix(in srgb, var(--unknown) 60%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--unknown) 12%, var(--surface)); }
+.mail .mt-held-text { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; font-size: 13px; }
+.mail .mt-held-text strong { font-weight: 650; }
+.mail .mt-held-who { color: var(--fg); overflow-wrap: anywhere; }
+.mail .mt-held-hint { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+.mail .mt-held > button { flex: none; }
 
 /* 상세: 보낸 메일(머리 줄 · 제목 · 수신 정보 · 첨부 · 본문)과 진행률이 한 카드 — 첨부는 회신 현황 위(2026-10-17 사용자 지정). */
 .mail .mt-detail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -193,6 +202,7 @@
 .mail .mt-expect .excluded .mt-state-cell { border-color: var(--line); background: var(--surface); color: var(--muted); }
 /* 자문 위원은 회신이 와도 서류 검사가 끝나야 완료 — 검사 중·검사 전은 기다림과 같은 파랑, 확인 필요는 노랑, 서류 부족·검사 실패는 빨강(consult.js consultStates). */
 .mail .mt-expect .mt-state-cell[data-docs="checking"], .mail .mt-expect .mt-state-cell[data-docs="ready"] { border-color: color-mix(in srgb, var(--pick) 20%, var(--line)); background: var(--pick-soft); color: var(--pick); }
+.mail .mt-expect .mt-state-cell[data-docs="held"] { border-style: dashed; border-color: var(--unknown); background: color-mix(in srgb, var(--unknown) 14%, var(--surface)); color: var(--fg); }
 .mail .mt-expect .mt-state-cell[data-docs="review"] { border-color: var(--unknown); background: color-mix(in srgb, var(--unknown) 14%, var(--surface)); color: var(--fg); }
 .mail .mt-expect .mt-state-cell[data-docs="missing"], .mail .mt-expect .mt-state-cell[data-docs="failed"] { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); background: var(--surface); color: var(--danger); }
 .mail .mt-expect .mt-exp-extra { grid-column: 1 / -1; line-height: 26px; }
@@ -322,6 +332,16 @@
 .mail .mt-expect details[open] summary::before { transform: rotate(45deg); }
 .mail .mt-expect summary:hover, .mail .mt-expect details[open] summary { color: var(--pick); }
 .mail .mt-expect summary .mt-badge { padding: 0 5px; border-radius: 5px; line-height: 18px; }
+/* 합본 보기 — 자문의견서·개인 서류를 각각 PDF 한 파일로(consultview.js). 요약 줄 오른쪽 끝. */
+.mail .mt-expect summary .mt-bundle { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; min-height: 24px; padding: 1px 7px; font-size: 12px; font-weight: 600; }
+.mail .mt-expect summary .mt-bundle svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* 만든 합본 — 접힌 서류 목록 밖, 위원 줄에 파일마다 보기·받기. */
+.mail .mt-bundle-files { clear: both; list-style: none; margin: 6px 0 0; padding: 2px 9px; border: 1px solid var(--free-line); border-radius: 9px; background: color-mix(in srgb, var(--free) 30%, var(--surface)); }
+.mail .mt-bundle-files li { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; padding: 4px 0; font-size: 12px; overflow-wrap: anywhere; }
+.mail .mt-bundle-files li + li { border-top: 1px solid var(--line); }
+.mail .mt-bundle-files small { display: block; margin-top: 1px; color: var(--muted); font-size: 11px; }
+.mail .mt-bundle-acts { display: flex; flex: none; gap: 4px; }
+.mail .mt-bundle-acts button { min-height: 26px; padding: 3px 8px; }
 .mail .mt-stale { color: var(--danger); }
 .mail .mt-expect .mt-check-meta { clear: both; }
 .mail .mt-check-meta, .mail .mt-docs li { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; overflow-wrap: anywhere; }
@@ -333,7 +353,7 @@
 .mail .mt-docs small, .mail .mt-check-meta small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
 .mail .mt-docs .mt-chip { flex: none; background: var(--surface); }
 .mail .mt-docs .received { border-color: var(--free-line); background: color-mix(in srgb, var(--free) 55%, var(--surface)); color: var(--fg); }
-.mail .mt-docs .review { border-color: var(--unknown); color: var(--fg); }
+.mail .mt-docs .review, .mail .mt-docs .unreadable { border-color: var(--unknown); color: var(--fg); }
 .mail .mt-docs .missing { color: var(--danger); }
 .mail .mt-check-warnings { margin: 6px 0 0; padding-left: 16px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 

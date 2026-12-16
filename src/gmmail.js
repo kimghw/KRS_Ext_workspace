@@ -16,7 +16,7 @@
 // import 만으로는 아무것도 부르지 않는다(chrome·fetch 는 함수 안에서만) — 행위 실행기(actions/runners/gongmun.js)와 칸(gmmailbox.js)이 쓴다.
 
 import { RECIPE } from './gmrecipe.js';
-import { casesOf, compose, consultReportTitle, consultSubject, moneyOf, varsFor, won } from './gongmun.js';
+import { caseFee, casesOf, compose, consultReportTitle, consultSubject, fillTemplate, firstTopicSummary, moneyOf, varsFor, won } from './gongmun.js';
 import { casesFrom, isOpinionWebFile, mailAssignments, mailAttachmentList } from './consult.js';
 import { WRITTEN, WRITTEN_FEE } from './consultfee.js';
 import { connect } from './teams.js';
@@ -27,8 +27,13 @@ export const OUTLOOK_MCP_URL = 'http://localhost:5001/mcp';
 export const SEND_TOOL = 'mail_send';
 export const DRAFT_TOOL = 'mail_draft';
 export const MAIL_FILES_TOKEN = '{첨부파일목록}';
+export const MAIL_TABLE_TOKEN = '{검토요청문건표}';
+const MAIL_SUMMARY_TOKEN = '{자문주제요약}';
 export const MAIL_SUBMISSION_TOKEN = '{제출안내}';
 export const MAIL_RATE_TOKEN = '{서면자문료}';
+export const MAIL_NAME_TOKEN = '{자문위원명}';
+export const MAIL_TITLE_TOKEN = '{자문위원직급}';
+export const MAIL_GREETING = MAIL_NAME_TOKEN + ' ' + MAIL_TITLE_TOKEN + '님';
 /** 메일 탭의 장부 — 설정(mcpUrl·userEmail)을 읽기만 한다. */
 export const MAILTRACK_KEY = 'mailtrackBook';
 /** 로컬 다리(src/llm.js NATIVE_HOST 와 같은 이름 — 그 모듈은 import 하지 않는다). */
@@ -65,7 +70,8 @@ function mailKeys(m) {
 // 외부로 보낼 메일에 쓸 수 있는 이름만 제공한다. 공문에 쓰는 계정·내부 예산·위원별 연락처 등은 포함하지 않는다.
 export function mailTemplateKeys(kind, m = mailOf(kind)) {
   if (!m) return [];
-  const more = kind === 'consult' ? ['자문주제', '자문방식', '자문장소', '건당자문료', '과제명', '오늘'] : [];
+  // 자문주제목록은 이전에 저장한 공통 템플릿에서도 계속 읽는다.
+  const more = kind === 'consult' ? ['자문주제', '자문주제목록', '자문방식', '자문장소', '건당자문료', '과제명', '오늘'] : [];
   return [...new Set([...mailKeys(m), ...more])];
 }
 const MAIL_MARKS = MAIL_KINDS.flatMap((kind) => mailTemplateKeys(kind));
@@ -80,12 +86,17 @@ export function mailTemplateProblem(kind, template) {
     if (value.length > max) return problem(label + '은 ' + max + '자까지 입력할 수 있습니다.');
     if (field === 'subject' && /[\r\n]/.test(value)) return problem('제목은 한 줄로 입력해 주세요.');
     if (value.split(MAIL_FILES_TOKEN).length > 2) return problem('첨부파일 목록은 본문에 한 번만 넣어 주세요.');
+    if (value.split(MAIL_TABLE_TOKEN).length > 2) return problem('검토요청 문건 표는 본문에 한 번만 넣어 주세요.');
     if (value.split(MAIL_SUBMISSION_TOKEN).length > 2) return problem('제출 안내는 본문에 한 번만 넣어 주세요.');
     if (value.split(MAIL_RATE_TOKEN).length > 2) return problem('서면 자문료는 본문에 한 번만 넣어 주세요.');
     for (const token of value.match(/\{[^{}]*\}|[{}]/g) || []) {
       const match = /^\{([^{}:?~\s]+)(?::(?:은|는|이|가|을|를|과|와|으로|로)|[?~])?\}$/.exec(token);
       if (!match || !keys.includes(match[1])) return problem('자동 입력 항목을 확인해 주세요. ' + token);
+      if (['자문위원명', '자문위원직급'].includes(match[1]) && token !== '{' + match[1] + '}') return problem('자동 입력 항목을 확인해 주세요. ' + token);
       if (match[1] === '첨부파일목록' && (field !== 'body' || token !== MAIL_FILES_TOKEN)) return problem('본문에 {첨부파일목록}을 넣어 주세요.');
+      if (match[1] === '검토요청문건표' && (field !== 'body' || token !== MAIL_TABLE_TOKEN || !value.split(/\r?\n/).some((line) => line.trim() === token))) {
+        return problem('본문에 {검토요청문건표}를 한 줄로 따로 넣어 주세요.');
+      }
       if (match[1] === '제출안내' && (field !== 'body' || token !== MAIL_SUBMISSION_TOKEN)) return problem('본문에 {제출안내}를 넣어 주세요.');
       if (match[1] === '서면자문료' && (field !== 'body' || token !== MAIL_RATE_TOKEN)) return problem('본문에 {서면자문료}를 넣어 주세요.');
       if (field === 'subject' && match[1] === '자문주제목록') return problem('제목에는 {자문주제요약}을 써 주세요. {자문주제목록}은 본문에만 넣을 수 있습니다.');
@@ -156,15 +167,44 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 /** 위원별로 따로 보낸 메일 본문의 표 머리 — 그 위원의 행만 든다. */
 export const ONE_TABLE_HEADING = '검토요청 문건';
 
+// 기존 공통 틀의 인사와 주제 목록 자리만 바꾼다. 직접 쓴 인사와 변경 안내는 유지한다.
+export function consultMailTemplateBody(text) {
+  return text.replace(/^(\s*)수신자[ \t]+제위(?=[ \t]*[,.]?[ \t]*(?:\r?\n|$))/, '$1' + MAIL_GREETING)
+    .replace(/^[ \t]*\{자문주제목록\}[ \t]*$/gm, MAIL_TABLE_TOKEN);
+}
+
+// 제목·본문의 공통 원문은 유지하고 수신자가 정해진 뒤에만 이름과 직급을 채운다.
+export function consultMailValue(text, person) {
+  if (!person) text = text.replace(/\{자문위원명\}[ \t]*\{자문위원직급\}님?/g, '수신자 제위');
+  return text.replace(/\{자문위원명\}|\{자문위원직급\}/g, (token) =>
+    token === MAIL_NAME_TOKEN ? person?.name || '자문위원' : person?.title || '위원');
+}
+
+// 전체 주제에서 만든 제목만 위원별로 요약한다. 직접 입력한 제목은 공통으로 쓴다.
+export function consultMailSubject(composed, person) {
+  const summary = person && composed.byAssignment ? person.summary || '공통 안내' : composed.summary;
+  const source = composed.subjectSource ?? composed.subject;
+  return consultMailValue(source.replaceAll(MAIL_SUMMARY_TOKEN, () => summary || '[자문주제요약]'), person);
+}
+
+export function consultMailOpening(text) {
+  const prefix = text.match(/^\s*(?:수신자[ \t]+제위[ \t]*[,.]?|\{자문위원명\} \{자문위원직급\}님)[ \t]*(?:\r?\n(?:[ \t]*\r?\n)?|$)/)?.[0] || '';
+  return { prefix, body: text.slice(prefix.length) };
+}
+
+const mailTitle = (value) => String(value || '').trim().replace(/\s*님$/, '').replace(/^[-–—]$/, '');
+
 /**
  * 위원별로 따로 보낼 메일(2026-12-15 사용자 지정: "이거 자문위원별로 따로따로 메일 보낼 수 있게 해줘, 본문 표도 따로따로.") — 자문위원마다 한 통.
  * people 은 자문위원 명단(자문위원 탭의 experts — 그 탭을 고치기 전이면 초안의 자문 건 표, 같은 사람의 여러 줄은 하나로). to 는 그 사람의 메일 칸에서 뽑은 주소들이고
  * (없으면 빈 목록 — 보내지 못한다) table 에는 그 사람이 맡은 문건의 행 하나만 든다(mailAssignments 를 그 사람의 줄로만 — 병합 건을 파일별로 펼치는 것도 한 통으로 보낼 때와 같다).
  * key 는 주소(소문자, 여럿이면 쉼표로 이은 것), 주소가 없으면 'name:성명' — 같은 key 의 사람은 한 번.
- * @returns {{key: string, name: string, org: string, to: string[], documents: string[], table: string}[]}
+ * @returns {{key: string, name: string, org: string, title: string, greeting: string, to: string[], count:number, rate:string, summary:string, documents: string[], table: string}[]}
  */
-export function consultMailPeople(people, cases, model) {
+export function consultMailPeople(people, cases, model, draft = {}, sources) {
   const keyOf = (list) => list.map((a) => a.toLowerCase()).join(',');
+  // 표는 파일별로 펼치지만 비용과 건수는 공문과 같은 배정 행으로 계산한다. 서면은 위원 등급을 쓰지 않는다.
+  const rows = model?.edited ? casesFrom(model, {}, { written: true, sources }) : casesOf(cases);
   const out = [];
   const seen = new Set();
   for (const p of Array.isArray(people) ? people : []) {
@@ -175,8 +215,21 @@ export function consultMailPeople(people, cases, model) {
     if (seen.has(key)) continue;
     seen.add(key);
     const same = (r) => String(r?.name || '').trim() === name && keyOf(addrsOf(r?.email).list) === keyOf(to);
+    const org = String(p.org || '').trim();
+    let title = mailTitle(p.title);
+    if (!title && Array.isArray(cases)) {
+      // 옛 카드에서 직위가 배정된 건에만 남아 있으면 같은 위원의 일치하는 직위 하나만 쓴다.
+      const matches = cases.filter((r) => same(r) && (!org || !r.org || String(r.org).trim() === org));
+      const titles = new Set(matches.map((r) => mailTitle(r.title)).filter(Boolean));
+      if (titles.size === 1) [title] = titles;
+    }
+    const greeting = `${name} ${title || '위원'}님`;
+    const assigned = rows.filter(same);
+    const count = assigned.length;
+    const rate = writtenRate(draft, assigned, true);
+    const summary = firstTopicSummary(consultSubject(assigned));
     const own = mailAssignments(cases, model, same);
-    out.push({ key, name, org: String(p.org || '').trim(), to, documents: own.flatMap((r) => r.documents), table: assignmentTable(own.map((r) => ({ ...r, name }))) });
+    out.push({ key, name, org, title, greeting, to, count, rate, summary, documents: own.flatMap((r) => r.documents), table: assignmentTable(own.map((r) => ({ ...r, name }))) });
   }
   return out;
 }
@@ -211,19 +264,57 @@ function withAttachments(text, list) {
   return [text.slice(0, close).trimEnd(), list, text.slice(close)].filter(Boolean).join('\n\n');
 }
 
-// 자문료 예시는 위원 한 명이 모든 문건을 맡을 때의 금액이다. 위원별 배정 행의 총수나 공문 예산은 쓰지 않는다.
-function writtenRate(draft, works) {
+// 한 통으로 보낼 때는 공통 단가만, 위원별로 보낼 때는 실제 배정 건의 합계까지 안내한다.
+function writtenRate(draft, rows, individual = false) {
   if ((String(draft.method || '').trim() || String(draft.place || '').trim()) !== WRITTEN) return '';
   const unit = moneyOf(draft.unit) ?? WRITTEN_FEE;
-  const rows = casesOf(works?.length ? works : draft.cases);
-  const rates = new Set(rows.map((r) => r.fee ?? unit));
-  if (rates.size > 1) return ''; // 건별 금액이 다르면 하나의 단가로 안내하지 않는다.
-  const rate = rates.size ? [...rates][0] : unit;
-  if (rate <= 0) return '';
-  const count = works?.length || new Set(rows.map((r) => r.report || r.topic).filter(Boolean)).size
-    || String(draft.subject || '').split(/\r?\n/).filter((s) => s.trim()).length;
-  const price = (n) => n % 10000 ? won(n) : (n / 10000).toLocaleString('ko-KR') + '만원';
-  return `(1건당 ${price(rate)}${count > 1 ? `, ${count}건인 경우 ${price(rate * count)}` : ''})`;
+  const fees = rows.map((r) => caseFee(r, unit));
+  const price = (n) => !n || n % 10000 ? won(n) : (n / 10000).toLocaleString('ko-KR') + '만원';
+  const uniform = new Set(fees).size <= 1;
+  const each = uniform ? `1건당 ${price(fees[0] ?? unit)}` : '';
+  if (!individual) return each ? `(${each})` : '';
+  if (!fees.length) return '';
+  const total = fees.reduce((sum, fee) => sum + fee, 0);
+  return `(${each && fees.length > 1 ? each + ', ' : ''}${fees.length}건 : ${price(total)})`;
+}
+
+// 편집해 둔 메일의 자동 생성 부분만 갱신한다. 제출 안내·첨부 목록의 번호나 직접 적은 금액은 건드리지 않는다.
+const RATE_LINE = /^(3[.)][ \t]*자문 방식 및 비용[ \t]*[:：][ \t]*서면)(.*)$/m;
+const AUTO_RATE = /^\((?:1건당 [\d,]+만?원(?:, \d+건인 경우 [\d,]+만?원)?|(?:1건당 [\d,]+만?원, )?\d+건 : [\d,]+만?원)\)$/;
+function consultBodySource(text, table) {
+  text = text.replace(/^(3[.)][ \t]*자문 방식)(?=[ \t]*[:：])/m, '$1 및 비용');
+  text = text.replace(/^(3[.)][ \t]*자문 방식 및 비용[ \t]*[:：][ \t]*)대면(?=[ \t(]|$)/m, '$1면담');
+  if (!text.includes(MAIL_RATE_TOKEN)) {
+    text = text.replace(RATE_LINE, (line, method, fee) => AUTO_RATE.test(fee.trim()) ? method + MAIL_RATE_TOKEN : line);
+  }
+  // 옛 초안의 전체 주제 목록은 배정표로 대체한다. 다른 단락의 번호나 직접 작성한 설명은 그대로 둔다.
+  return text.replace(/(^1[.)][ \t]*자문 주제[ \t]*\r?\n)([\s\S]*?)(?=^2[.)][ \t]*자문 일자)/m, (_, header, topics) => {
+    if (!table) return header + topics.replace(/^([ \t]*)(\d+)\)[ \t]+(?:\[자문\d+\][ \t]*)?/gm, '$1[자문$2] ');
+    if (text.includes(MAIL_TABLE_TOKEN)) return header + topics;
+    const keep = topics.replace(/^[ \t]*(?:\d+\)|\[자문\d+(?:-\d+)?\])[ \t]+[^\r\n]*\r?\n/gm, '');
+    return header + MAIL_TABLE_TOKEN + '\n' + keep;
+  });
+}
+
+/** 편집할 때 호칭은 공통 원문을 유지하고, 자문료는 현재 배정 금액을 표시한다. */
+export function consultMailDraftText(composed, person = null) {
+  return composed.bodySource.replace(MAIL_RATE_TOKEN, person ? person.rate : composed.rate);
+}
+
+/** 한 통 발송과 위원별 발송 모두 같은 원문을 사용한다. */
+export function consultMailText(composed, person = null) {
+  const text = consultMailDraftText(composed, person);
+  return consultMailValue(person ? consultMailTemplateBody(text) : text, person);
+}
+
+// 다른 문장을 편집할 때 현재 위원의 금액이 다음 위원의 초안으로 복사되지 않도록 한다.
+export function consultMailEditSource(text, composed, person) {
+  const rate = person ? person.rate : composed.rate;
+  if (composed.bodySource.includes(MAIL_RATE_TOKEN)) {
+    if (rate) text = text.replace(rate, MAIL_RATE_TOKEN);
+    else text = text.replace(RATE_LINE, (line, method, fee) => !fee.trim() ? method + MAIL_RATE_TOKEN : line);
+  }
+  return consultBodySource(text, composed.table);
 }
 
 export function opinionMailFiles(files) {
@@ -271,19 +362,27 @@ export function opinionWebUrl(value) {
 export function mailBody(text, table, bodyType = 'text', attachmentList, web = null, heading = '자문위원별 ' + ONE_TABLE_HEADING) {
   if (attachmentList != null) text = withAttachments(text, attachmentList);
   if (web) text = withSubmission(text, mailOf('consult'), web);
+  // 다른 위원에게만 배정된 문건이 있을 때는 전체 목록을 대신 표시하지 않는다.
+  if (!table) text = text.replaceAll(MAIL_TABLE_TOKEN, '배정된 검토요청 문건이 없습니다.');
   const url = opinionWebUrl(web?.url);
   if (!table && !url) return { body: text, bodyType };
   const lines = text.split(/\r?\n/);
-  const method = lines.findIndex((line) => /^\s*(?:[-•·]|\d+[.)])?\s*자문\s*방식\s*[:：]/.test(line));
-  // 자문 방식 다음, 해당 줄을 지웠으면 제출 자료나 끝인사 앞, 자유 형식이면 맨 뒤.
+  const method = lines.findIndex((line) => /^\s*(?:[-•·]|\d+[.)])?\s*자문\s*방식(?:\s*및\s*비용)?\s*[:：]/.test(line));
+  // 웹 링크와 표 자리가 없는 자유 형식의 표는 자문 방식 뒤나 끝인사 앞에 둔다.
   const next = lines.findIndex((line) => /^\s*(?:아울러|\[작성 및 회신 방법\]|\[첨부파일 목록\]|바쁘신 중에|.*\s드림\s*$)/.test(line));
   const index = method >= 0 ? method + 1 : next >= 0 ? next : lines.length;
-  const html = (part) => part.map((line) => esc(line).replace(/^ +/, (s) => '&nbsp;'.repeat(s.length))).join('<br>');
+  let remainingTable = table;
+  const html = (part) => part.map((line) => esc(line).replace(/^ +/, (s) => '&nbsp;'.repeat(s.length))).join('<br>')
+    .replace(/(?:<br>)?\{검토요청문건표\}(?:<br>)?/g, () => {
+      if (!remainingTable) return '';
+      remainingTable = '';
+      return '<div style="margin:6px 0 10px">' + table + '</div>';
+    });
   const before = html(lines.slice(0, index));
   const after = html(lines.slice(index));
   const body = '<div style="font-family:맑은 고딕,Malgun Gothic,sans-serif;font-size:14px;line-height:1.6">'
     + (before ? `<div>${before}</div>` : '')
-    + (table ? `<div style="margin:14px 0 6px"><strong>${esc(heading)}</strong></div>` + table : '')
+    + (remainingTable ? `<div style="margin:14px 0 6px"><strong>${esc(heading)}</strong></div>` + remainingTable : '')
     + (url ? `<div style="margin:16px 0"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:10px 16px;border-radius:6px;background:#154f86;color:#fff;text-decoration:underline;font-weight:bold">웹 자문의견서 열기</a></div>`
       : '')
     + (after ? `<div>${after}</div>` : '') + '</div>';
@@ -293,28 +392,40 @@ export function mailBody(text, table, bodyType = 'text', attachmentList, web = n
 /**
  * 메일 틀을 초안 값으로 채운다 — 공문 틀과 같은 자리·같은 값(compose). ctx.works 는 위원 배정 전에도 쓸 수 있는 자문 파일 탭의 건이다.
  * ctx.template 은 이 브라우저에서 저장한 제목·본문 틀이다. ctx.edits 에 직접 고친 제목·본문이 있으면 그쪽을 우선한다.
- * @returns {{subject: string, body: string, table: string, people: object[], attachmentList: string, missing: string[]} | null}
+ * @returns {{subject: string, body: string, bodySource:string, rate:string, table: string, people: object[], attachmentList: string, missing: string[]} | null}
  *   people 은 위원별로 따로 보낼 때의 한 통씩(consultMailPeople)
  */
 export function composeMail(kind, draft, ctx = {}, recipe = RECIPE) {
   const m = mailOf(kind, recipe);
   if (!m) return null;
   // 주제 칸을 직접 비웠거나 예전 초안을 열어도 메일에는 건별 제목을 쓴다. 초안 자체는 고치지 않는다.
+  const works = ctx.works ?? ctx.consult?.works;
+  const topics = kind === 'consult' ? consultSubject(works?.length ? works : draft?.cases) : '';
   const d = kind === 'consult' && !String(draft?.subject ?? '').trim()
-    ? { ...draft, subject: consultSubject(ctx.works ?? draft?.cases) } : draft || {};
+    ? { ...draft, subject: topics } : draft || {};
+  const rate = writtenRate(d, casesOf(works?.length ? works : d.cases));
+  const table = kind === 'consult' ? assignmentTable(mailAssignments(d.cases, ctx.consult)) : '';
+  // 위원별로 따로 보낼 때의 받는 사람·표 — 명단은 자문위원 탭(고친 뒤)이나 초안의 자문 건 표. 미배정 위원도 선다(표 없이 공통 안내만 받는다).
+  const people = kind === 'consult' ? consultMailPeople(ctx.consult?.experts || d.cases, d.cases, ctx.consult, d, ctx.consultSources) : [];
+  const files = [...(m.files || []).map((f) => ({ name: f.name, fixed: true })), ...(ctx.extras || [])];
+  const attachmentList = mailAttachmentList(files, ctx.consult);
+  const web = opinionMailFiles(files);
   const tpl = ctx.template && !mailTemplateProblem(kind, ctx.template) ? ctx.template : m;
   // 한국선급을 이미 적은 부서명이나 상위 본부가 함께 저장된 경우에도 인사말에 팀 이름만 한 번 넣는다.
   const dept = String(ctx.preset?.dept || '').trim().replace(/^한국선급\s*/, '').replace(/^연구본부\s+(?=.+팀$)/, '');
   const mailCtx = kind === 'consult' && tpl.body.includes('한국선급 {부서}') ? { ...ctx, preset: { ...ctx.preset, dept } } : ctx;
-  const bodyTemplate = tpl.body.replace(MAIL_RATE_TOKEN, () => writtenRate(d, ctx.works ?? ctx.consult?.works));
-  const c = compose(kind, d, mailCtx, { title: tpl.subject, body: bodyTemplate, form: '' });
-  const table = kind === 'consult' ? assignmentTable(mailAssignments(d.cases, ctx.consult)) : '';
-  // 위원별로 따로 보낼 때의 받는 사람·표 — 명단은 자문위원 탭(고친 뒤)이나 초안의 자문 건 표. 미배정 위원도 선다(표 없이 공통 안내만 받는다).
-  const people = kind === 'consult' ? consultMailPeople(ctx.consult?.experts || d.cases, d.cases, ctx.consult) : [];
-  const files = [...(m.files || []).map((f) => ({ name: f.name, fixed: true })), ...(ctx.extras || [])];
-  const attachmentList = mailAttachmentList(files, ctx.consult);
-  const web = opinionMailFiles(files);
-  const out = { subject: c.title, body: withAttachments(withSubmission(c.body.trimEnd(), m, web), attachmentList), table, people, attachmentList, missing: c.missing };
+  // 배정 전에는 기존 주제 목록을 쓰고, 배정 후에는 수신자가 정해질 때까지 표 자리를 남겨 둔다.
+  const source = kind === 'consult' ? consultMailTemplateBody(tpl.body) : tpl.body;
+  const body = table ? source : source.replaceAll(MAIL_TABLE_TOKEN, '{자문주제목록}');
+  const c = compose(kind, d, mailCtx, { title: tpl.subject, body, form: '' });
+  const out = { subject: c.title, bodySource: consultBodySource(withAttachments(withSubmission(c.body.trimEnd(), m, web), attachmentList), table), rate, table, people, attachmentList, missing: c.missing };
+  out.summary = firstTopicSummary(d.subject);
+  out.byAssignment = !!table && !!topics && String(d.subject).trim() === topics;
+  if (out.byAssignment && ctx.edits?.subject == null && tpl.subject.includes(MAIL_SUMMARY_TOKEN)) {
+    // 제목을 편집할 때에도 첫 위원의 건수가 공통 제목으로 굳지 않게 원문을 구분한다.
+    out.subjectSource = fillTemplate(tpl.subject, { ...varsFor(kind, d, mailCtx), 자문주제요약: MAIL_SUMMARY_TOKEN }).text;
+  }
+  out.body = consultMailText(out);
   const edits = ctx.edits;
   if (edits?.subject == null && edits?.body == null) return out;
   const keys = mailTemplateKeys(kind, m);
@@ -326,10 +437,12 @@ export function composeMail(kind, draft, ctx = {}, recipe = RECIPE) {
   });
   if (edits.subject != null) out.subject = fill(edits.subject);
   if (edits.body != null) {
-    // 예전 틀의 제출 안내가 그대로 남은 줄만 바꾼다. 직접 적은 번호·일자·자문료는 유지한다.
+    // 예전 틀의 제출 안내와 주제 번호·서면 비용 예시를 갱신한다.
     const body = kind === 'consult' ? edits.body.replace(/^아울러 아래 자료를 함께 제출하여 주시기 바랍니다\.$/m,
       '아울러 자문의견서와 함께 아래 자료를 제출하여 주시기 바랍니다.') : edits.body;
-    out.body = withSubmission(fill(mailBodySource(body, attachmentList)), m, web).replace(MAIL_FILES_TOKEN, () => attachmentList);
+    const edited = table ? body.replaceAll('[자문주제목록]', MAIL_TABLE_TOKEN) : body.replaceAll(MAIL_TABLE_TOKEN, '[자문주제목록]');
+    out.bodySource = consultBodySource(withSubmission(fill(mailBodySource(edited, attachmentList)), m, web).replace(MAIL_FILES_TOKEN, () => attachmentList), table);
+    out.body = consultMailText(out);
   }
   out.missing = leftMarks(keys, out.subject, out.body);
   return out;

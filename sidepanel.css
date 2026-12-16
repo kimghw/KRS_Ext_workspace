@@ -2042,9 +2042,13 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gm-mail-assignments.preview.each .gm-label { display: block; margin-bottom: 6px; }
 /* 메일 본문 — 메일이 따로 선 칸(.gm-box)에서 작성 카드의 탭(.gm-mail)으로 옮겨 온 뒤로 칸의 폭·꼴 규칙이 닿지 않아 제목·본문이 좁게 섰다(2026-12-14 실화면 캡처로 확인) — 탭 안에서도 한 줄을 다 쓴다. */
 .gongmun :is(#gmMailBody, #gmMailTplBody) { white-space: pre-wrap; font-family: inherit; font-size: 13.5px; }
+.gongmun #gmMailGreeting:not([hidden]) { padding: 9px 11px 0; border-radius: 10px 10px 0 0; background: var(--surface-soft); font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.gongmun #gmMailGreeting:not([hidden]) + #gmMailBody { border-top-left-radius: 0; border-top-right-radius: 0; }
 .gongmun .gm-mail-body-head { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 5px; }
 .gongmun .gm-mail-body-head .gm-label { margin: 0; }
 .gongmun #gmMailTpl .gm-mail-body-head { margin-top: 0; }
+.gongmun #gmMailScope { margin: 0 0 6px; }
+.gongmun #gmMailTplPrevious { margin: 8px 0; color: var(--muted); font-size: 12px; }
 .gongmun :is(#gmMailTplOpen, #gmMailTplPreview) { color: var(--pick); font-size: 13px; }
 .gongmun #gmMailTpl .gm-mail-row { flex-wrap: wrap; }
 .gongmun #gmMailTpl .gm-mail-row button { flex: 1 0 auto; padding: 6px 9px; font-size: 13px; }
@@ -2123,6 +2127,9 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmc-pick.gmc-all { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gongmun .gmc-pick.gmc-all.active { background: var(--pick-soft); color: var(--pick); }
 .gongmun .gmc-meta { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.gongmun [data-opinion-time]:not([hidden]) { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.gongmun .gmc-meta [data-opinion-time][datetime] { color: var(--pick); }
+.gongmun .gmc-meta [data-opinion-time]:not([hidden])::before { content: "의견서 "; }
 /* 건 줄의 '이 건에 파일 더하기'(2026-12-15 "자문3이면 현재 파일에 파일을 추가 하고 싶은데") — 지우기(×) 아래 자리. 줄 위에 파일을 끌어 오면 그 줄이 밝아진다. */
 .gongmun .gmc-add { flex: none; width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 7px; background: transparent; color: var(--muted); }
 .gongmun .gmc-add svg { width: 16px; height: 16px; }
@@ -2132,6 +2139,9 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmc-note:empty { display: none; }
 .gongmun .gmo-box { display: grid; gap: 9px; min-width: 0; margin: 12px 0; padding: 11px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; container-type: inline-size; }
 .gongmun .gmo-box p { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.gongmun .gmo-guidance { font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.gongmun .gmo-guidance summary { cursor: pointer; color: var(--pick); }
+.gongmun .gmo-guidance p { margin-top: 4px; }
 .gongmun .gmo-box .gmo-warn { color: color-mix(in srgb, var(--mine) 62%, var(--fg)); }
 .gongmun .gmo-line, .gongmun .gmo-pick { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .gongmun .gmo-line { flex-wrap: wrap; color: var(--muted); font-size: 12px; }
@@ -2142,6 +2152,14 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmo-box button.ghost { color: var(--pick); }
 .gongmun .gmo-pick select { flex: 1 1 0; }
 .gongmun .gmo-box select, .gongmun .gmo-box input[type="text"], .gongmun .gmo-box textarea { width: 100%; min-height: 31px; min-width: 0; margin: 0; padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; }
+.gongmun .gmo-types { display: grid; gap: 5px; max-height: 15em; overflow: auto; }
+.gongmun .gmo-type { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; min-width: 0; }
+.gongmun .gmo-type span { flex: 1 1 118px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.gongmun .gmo-type [data-current-type] { flex-basis: 150px; white-space: normal; }
+.gongmun .gmo-type select { flex: 1 1 135px; }
+@container (max-width: 414px) {
+  .gongmun .gmo-type:has(button) span { flex-basis: 100%; }
+}
 .gongmun .gmo-export { padding-top: 9px; border-top: 1px solid var(--line); }
 .gongmun .gmo-export-label { flex: none; margin-right: 2px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .gongmun .gmo-progress { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--pick-soft); color: var(--fg); font-size: 12.5px; line-height: 1.45; }
@@ -2165,7 +2183,13 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmo-grid [data-suggest] { display: block; white-space: normal; }
 .gongmun .gmo-locations { padding: 7px 9px; border-radius: 8px; background: var(--surface-soft); }
 .gongmun .gmo-locations .gmo-line { justify-content: space-between; }
+.gongmun .gmo-locations [data-check-text] { flex: 1 1 155px; min-width: 0; line-height: 1.55; }
+.gongmun .gmo-locations [data-check-text] b { display: block; color: var(--fg); }
 .gongmun .gmo-locations [data-check-note] { margin-top: 4px; line-height: 1.5; }
+.gongmun .gmo-locations details { margin-top: 5px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.gongmun .gmo-locations summary { min-height: 28px; cursor: pointer; color: var(--pick); font-size: 12px; }
+.gongmun .gmo-locations ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 18em; overflow: auto; }
+.gongmun .gmo-locations li { padding: 5px 0; border-top: 1px solid var(--line); }
 @container (max-width: 340px) {
   .gongmun .gmo-pick { flex-wrap: wrap; }
   .gongmun .gmo-pick select { flex-basis: 100%; }

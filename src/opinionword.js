@@ -27,33 +27,41 @@ export async function opinionWord(base, form, number, info = {}) {
   // 고정 폭 머리말과 제목이 긴 경우에도 정식 명칭과 검토 범위가 한 번은 온전히 보이게 한다.
   const width = (s) => Array.from(s).reduce((sum, c) => sum + (c === ' ' ? 0.3 : c.charCodeAt(0) < 128 ? 0.62 : 1), 0);
   const { title, scope, areas, imo } = form;
+  const lengths = areas.map(([, questions]) => questions.length);
+  const size = lengths.reduce((a, b) => a + b, 0);
+  const standard = lengths.length === 5 && lengths.every(n => n === 5);
+  const letters = '가나다라마바사아자차카타파하';
+  if (!size || size > 100 || lengths.length > letters.length || lengths.includes(0)) throw new Error('평가 영역과 문항 수를 확인해 주세요.');
   const long = width(title) > 33;
   const short = imo && width(scope) < 26 ? 'IMO 정보문서 자문' : '자문의견서';
   const heading = width(title) * 19.5 + width(scope) * 10.5 < 400 ? title : short;
   const mast = long ? Array.from(title).slice(0, 28).join('') + '…' : heading === title ? '전문가 서면 자문' : title;
   const profile = [info.affiliation, info.name, info.date].filter(Boolean).join('  ·  ');
   const caption = [long ? mast : title, profile].filter(Boolean).join('    |    ');
-  const scores = Array.from({ length: 25 }, (_, j) => {
+  const scores = Array.from({ length: size }, (_, j) => {
     const s = info.scores?.[j];
     return Number.isInteger(s) && s >= 0 && s <= 4 ? s : null;
   });
   const count = scores.filter((s) => s !== null).length;
-  function value(list) {
+  function value(list, normalize = false) {
     const given = list.filter((s) => s !== null);
-    return given.length ? given.reduce((a, b) => a + b, 0) + (given.length < list.length ? '*' : '') : '';
+    if (!given.length) return '';
+    const sum = given.reduce((a, b) => a + b, 0);
+    const score = normalize ? Math.round(1000 * sum / (4 * size)) / 10 : sum;
+    return score + (given.length < list.length ? '*' : '');
   }
   const slots = {
     number, title: clean(title), scope: clean(scope), heading: clean(heading),
     scopeLine: clean((width(scope) < 29 ? '검토 범위    ' : '') + scope),
     mast: clean(mast), caption: clean(width(caption) < 43 ? caption : long ? mast : title),
     methodLabel: long ? '검토 대상    ' : '평가 방법    ',
-    method: long ? clean(title) : '문항마다 0~4점 중 한 칸만 표시하고, 5문항마다 개인 평가 의견을 적어 주십시오.',
+    method: long ? clean(title) : '문항마다 0~4점 중 한 칸만 표시하고, ' + (standard ? '5문항마다' : '영역마다') + ' 개인 평가 의견을 적어 주십시오.',
     statusLabel: count ? '응답 현황    ' : '점수 합산    ',
     status: count
-      ? count + ' / 25문항    ' + (count < 25 ? '별표(*)는 응답한 문항만 합산한 점수입니다.' : '모두 응답했습니다.')
+      ? count + ' / ' + size + '문항    ' + (count < size ? '별표(*)는 응답한 문항만 합산한 점수입니다.' : '모두 응답했습니다.')
       : '통합 HTML에서 ‘Word 불러오기’로 이 문서를 열면 소계와 총점이 표시됩니다.',
     name: answer(info.name), affiliation: answer(info.affiliation), date: answer(info.date || '         년       월       일'),
-    total: value(scores), overall: answer(info.overall),
+    total: value(scores, true), overall: answer(info.overall),
     signature: info.ink ? '' : answer(info.signature), drawing: info.ink ? await xml(base.drawing) : '',
   };
   function check(key, on) {
@@ -77,24 +85,63 @@ export async function opinionWord(base, form, number, info = {}) {
   // 의견란의 여백만 조금 줄인다. Word의 atLeast 행이므로 긴 답변은 그대로 늘어난다.
   // 문항 칸은 검토 위치 열만큼 넓어 두 줄에 56자 남짓 든다(예전 46).
   const noteHeights = imo ? [1100, 1100, 1361, 1361, 1100] : [1191, 1191, 1361, 1361, 1176];
-  for (let k = 0; k < 5; k++) {
-    const [name, questions] = areas[k];
+  let questionIndex = 0;
+  for (const [k, [name, questions]] of areas.entries()) {
     const extra = questions.filter(([, q]) => width(q) > 56).length;
-    slots['noteHeight' + k] = Math.max(760, noteHeights[k] - (long && k < 2 ? 170 : 0) - 235 * extra);
+    slots['noteHeight' + k] = standard ? Math.max(760, noteHeights[k] - (long && k < 2 ? 170 : 0) - 235 * extra) : 1191;
     slots['area' + k] = clean(name);
-    const sub = value(scores.slice(5 * k, 5 * k + 5));
+    const sub = value(scores.slice(questionIndex, questionIndex + questions.length));
     slots['value' + k] = sub;
     slots['sub' + k] = sub ? '(   ' + sub + '   )' : '(             )';
     slots['note' + k] = answer(info.notes?.[k]);
-    for (let j = 0; j < 5; j++) {
-      const i = 5 * k + j;
-      memo(i, questions[j][0]);
-      slots['q' + i] = answer(questions[j][1]);
+    for (const [where, question] of questions) {
+      const i = questionIndex++;
+      memo(i, where);
+      slots['q' + i] = answer(question);
       const key = 'Q' + String(i + 1).padStart(2, '0') + '_';
       for (let s = 0; s <= 4; s++) check(key + s, scores[i] === s);
     }
   }
   if (imo) ['원안 제출', '수정 후 제출', '재검토 필요'].forEach((s, j) => check('INFDecision_' + j, info.decision === s));
+
+  // 기본 5×5 양식의 세 쪽 배치는 유지한다. 구성 변경 시에는 고정 쪽 나눔 대신
+  // 원본의 첫 영역·문항·소계 행을 반복한다. Word가 표 머리를 쪽마다 다시 표시한다.
+  // 사용자 텍스트를 넣기 전, 배포된 빈 양식에만 적용한다.
+  function customLayout(source) {
+    const blocks = source.match(/<w:(p|tbl)>[\s\S]*?<\/w:\1>/g);
+    const find = slot => blocks.findIndex(block => block.includes('{{' + slot + '}}'));
+    const first = find('area0'), summary = find('value0');
+    const table = blocks[first + 1], totals = blocks[summary];
+    const rows = t => t.match(/<w:tr>[\s\S]*?<\/w:tr>/g);
+    const items = rows(table), sums = rows(totals);
+    const prefix = t => t.slice(0, t.indexOf('<w:tr>'));
+    const num = n => String(n).padStart(2, '0');
+    const range = (start, end) => start === end ? num(start) : num(start) + '~' + num(end);
+    const keep = row => row.replaceAll('<w:keepNext w:val="0"/>', '<w:keepNext/>');
+    const groups = [], lines = [];
+    let index = 0;
+    for (const [k, length] of lengths.entries()) {
+      const group = block => block.replace('가.  ', letters[k] + '.  ').replace('20점', (length * 4) + '점')
+        .replace(/\{\{(area|sub|note|noteHeight|value)0\}\}/g, (_, slot) => '{{' + slot + k + '}}');
+      groups.push(group(blocks[first]), prefix(table), items[0]);
+      lines.push(group(sums[1]).replace('01~05', range(index + 1, index + length)));
+      for (let j = 0; j < length; j++) {
+        const n = index + 1;
+        const row = items[1].replace('>01</w:t>', '>' + num(n) + '</w:t>')
+          .replace(/\{\{(memoFrom|q|memoTo)0\}\}/g, (_, slot) => '{{' + slot + index + '}}')
+          .replaceAll('Q01_', 'Q' + num(n) + '_').replaceAll('] 1번 ', '] ' + n + '번 ')
+          .replace(/<w:id w:val="\d+(\d)"\/>/g, (_, score) => '<w:id w:val="' + (10000 + n * 10 + Number(score)) + '"/>');
+        groups.push(j === length - 1 ? keep(row) : row);
+        index++;
+      }
+      groups.push(group(items.at(-1)), '</w:tbl>');
+    }
+    const title = blocks[summary - 1].replace('문항당 4점    영역당 20점', size + '문항 × 4점    100점 환산');
+    const total = sums.at(-1).replace('01~25', range(1, size)).replace('>총점<', '>환산 총점<');
+    return source.slice(0, source.indexOf(blocks[first])) + groups.join('') + blocks[find('status')]
+      + title + prefix(totals) + sums[0] + lines.map(keep).join('') + total + '</w:tbl>'
+      + source.slice(source.indexOf(totals) + totals.length);
+  }
 
   // 원본의 서식·글꼴 등은 압축한 그대로 복사하고 바뀌는 부품만 다시 압축한다.
   const files = { ...base.common };
@@ -113,7 +160,16 @@ export async function opinionWord(base, form, number, info = {}) {
   }
   const templates = { ...base.slots, 'word/document.xml': imo ? base.imo : base.regular };
   for (const [path, source] of Object.entries(templates)) {
-    const data = (await xml(source)).replace(/\{\{(\w+)\}\}/g, (_, key) => {
+    let template = await xml(source);
+    if (path === 'word/document.xml') {
+      if (!standard) template = customLayout(template);
+      // 문항을 재배열한 5×5 양식도 다시 열 때 순서를 유지할 수 있도록 숨은 책갈피를 단다.
+      if (form.customized === true) template = template.replace('</w:pPr>',
+        '</w:pPr><w:bookmarkStart w:id="0" w:name="_KROpinionCustom"/><w:bookmarkEnd w:id="0"/>');
+    } else if (!standard && path === 'word/footer1.xml') {
+      template = template.replaceAll('w:fldCharType="begin"', 'w:fldCharType="begin" w:dirty="true"');
+    }
+    const data = template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
       if (!Object.hasOwn(slots, key)) throw new Error('자문의견서 Word 양식의 칸을 확인해 주세요.');
       return slots[key];
     });
@@ -125,7 +181,7 @@ export async function opinionWord(base, form, number, info = {}) {
   // DOCX ZIP의 파일 머리, 중앙 목록, 끝 기록(UTF-8, DEFLATE).
   const le = (n, length = 4) => Array.from({ length }, (_, i) => (n >>> (i * 8)) & 255);
   const parts = [], directory = [];
-  let offset = 0, size = 0;
+  let offset = 0, directorySize = 0;
   for (const [path, [crc, length, data]] of Object.entries(files)) {
     const name = encoder.encode(path);
     const bytes = typeof data === 'string' ? unpack(data) : data;
@@ -135,9 +191,9 @@ export async function opinionWord(base, form, number, info = {}) {
     parts.push(head, bytes);
     directory.push(central);
     offset += head.length + bytes.length;
-    size += central.length;
+    directorySize += central.length;
   }
   const total = le(directory.length, 2);
-  const end = Uint8Array.of(80, 75, 5, 6, 0, 0, 0, 0, ...total, ...total, ...le(size), ...le(offset), 0, 0);
+  const end = Uint8Array.of(80, 75, 5, 6, 0, 0, 0, 0, ...total, ...total, ...le(directorySize), ...le(offset), 0, 0);
   return new Blob([...parts, ...directory, end], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
