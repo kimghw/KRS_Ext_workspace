@@ -22,7 +22,7 @@ import { SET_KEY, normalizeSet, includeNames, isHidden, nameKey, projectRecs, pi
 import ERP from './rerp/erp.js';
 import PLAN from './rerp/plan.js';
 import { budgetTable } from './rerp/planui.js';
-import { createShareSync, SHARE_DEFAULTS } from './rerp/sharesync.js';
+import { createShareSync, SHARE_DEFAULTS, sharesProject } from './rerp/sharesync.js';
 import KRX_PLAN_SYNC from './rerp/plansync.js';
 // rERP 에 이은 뒤 공유 열쇠가 바뀐 과제의 폴더를 이어 쓰기(shareRekey — 옛 폴더의 파일 project.prjNo 를 새 열쇠로): 저장소(KRX_SP — 검사에서는 가짜 store)와 문서 모양(KRX_PRJDOC).
 import KRX_SP from './rerp/spstore.js';
@@ -33,9 +33,12 @@ import RS from './rerp/research.js';
 import {
   SHARE_KEY, normalizeShare, shareKeyOf, projectOf as shareProjectOf, localProjectOf, localPlanOf, yearOf as shareYearOf, researchOf as shareResearchOf, planOfResearch, budgetHash as shareBudgetHashOf,
   applyProject as shareApplyProject, applyYear as shareApplyYear, matchProject as shareMatchProject, PEOPLE_KEY, normalizePeople, permRows,
-  normalizePlus, plusOf, plusSet, plusWant,   // 공유 (Plus) 설정 — rERP 확장을 따르고 여기서 바꾼 칸만 이긴다(2026-10-25)
+  normalizePlus, plusOf, plusSet, plusWant, WS_ONLY,   // 공유 (Plus) 설정 — rERP 확장을 따르고 여기서 바꾼 칸만 이긴다(2026-10-25)
 } from './src/rndshare.js';
 import { PROJECTS_KEY as GM_PROJECTS_KEY } from './src/gongmun.js';
+// 자문·메일 내역 공유(2026-12-16) — 공문 탭의 자문 카드와 메일 탭의 장부를 읽어 과제 폴더에 자문마다 파일 하나.
+import { CONSULT_SHARE_KEY, STATE_TEXT as CONSULT_STATE, normalizeMemo, planConsult, pendingWork, runConsult, consultsOf } from './src/consultshare.js';
+import { savedConsults } from './gmconsultcards.js';
 import { JOB_LIST_PATH, JOB_QUERY, parseJobRows, rankJobs, jobLine } from './src/jobid.js';
 import { fetchIoList, fetchAcct, rankIo, ioLine, acctFresh, fiscalYearOf, EA_HOME } from './src/eacct.js';
 import { siteFetch } from './src/net.js';
@@ -106,7 +109,8 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     shareGo: $('rdShareGo'), shareGoState: $('rdShareGoState'),
     plusFollow: $('plusFollow'), plusFollowReset: $('plusFollowReset'), plusFolderNow: $('plusFolderNow'), plusProbe: $('plusProbe'), plusProbeState: $('plusProbeState'), plusCopy: $('plusCopy'),
     plusDiscover: $('plusDiscover'), plusProjectSync: $('plusProjectSync'), plusSummary: $('plusSummary'), plusScopeAll: $('plusScopeAll'), plusScopePick: $('plusScopePick'), plusPick: $('plusPrjPick'), plusPages: $('plusPages'),
-    plusItems: { planSync: $('plusPlanSync'), researchSync: $('plusResearchSync'), staffSync: $('plusStaffSync'), changesSync: $('plusChangesSync') },
+    plusItems: { planSync: $('plusPlanSync'), researchSync: $('plusResearchSync'), staffSync: $('plusStaffSync'), changesSync: $('plusChangesSync'), consultSync: $('plusConsultSync') },
+    plusConsultMsg: $('plusConsultMsg'),
     // rERP 집행내역(예산 칸 아래, 접힌 한 줄 — erpState 가 그 줄의 형편) — 2026-10-11. 예상 비용은 공유가 켜져 있으면 과제 폴더의 예상비용.json 에서 받아 표에 보인다(보기만).
     erp: $('rdErp'), erpState: $('rdErpState'), erpInfo: $('rdErpInfo'), erpRefresh: $('rdErpRefresh'), erpLink: $('rdErpLink'), erpUnlink: $('rdErpUnlink'),
     erpPick: $('rdErpPick'), erpSelect: $('rdErpSelect'), erpPickOk: $('rdErpPickOk'), erpMsg: $('rdErpMsg'), erpTable: $('rdErpTable'),
@@ -134,6 +138,8 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     staffTried: new Set(), staffRun: null, staffBusy: false, staffMsgFor: '',
     // 공유 권한(2026-10-19): open 은 펴 둔 과제:차년도(staffKey — 다른 데로 가면 접힘), busy 는 권한 읽기·사람 찾기 중, cfg·folder·owner 는 그 과제 폴더(shareIndex 의 항목 — owner 면 남의 폴더), perms 는 읽은 권한(rerp/spstore.js permissions),
     // lookup 은 이 세션의 사람 찾기 결과(이름 → { ambiguous } | { notFound } | { error }), row 는 반영 중인 사람 이름, run 은 도는 중인 반영. permPeople 은 이름 → 이메일 캐시(rndSharePeople — src/rndshare.js normalizePeople).
+    // 자문·메일 내역 공유(src/consultshare.js — 2026-12-16): memo 는 올리고 받은 것의 기억, note 는 공유하지 못한 자문의 까닭
+    consult: { memo: normalizeMemo(null), note: '', busy: false },
     perm: { open: '', busy: false, cfg: null, folder: '', owner: '', perms: null, lookup: {}, row: '', run: null }, permPeople: normalizePeople(null),
     // 예산 정보가 없는 차년도를 보는 중이면 그 과제:차년도(emptyKey) — 들어올 때 R&D 설정을 저절로 폈으면(setAuto) 나갈 때 도로 접는다(2026-10-11 사용자 지정).
     emptyKey: '', setAuto: false,
@@ -2853,7 +2859,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     logEvent('rnd', true, `R&D 공유 (SharePoint) ${st.share.on ? '켬' : '끔'}${why ? ` — ${why}` : ''}`);
   }
   /** 칸 이름 — 활동 로그 글(참여연구원 자동 공유는 2026-10-19 카드의 글 그대로). */
-  const PLUS_LABEL = Object.freeze({ shareWith: '참여연구원 자동 공유', discover: '공유받은 과제 자동 찾기', projectSync: '과제별 공유', scope: '공유할 과제', projects: '고른 과제', planSync: '예상 비용', researchSync: '연구내용', staffSync: '사업비', changesSync: '변경이력' });
+  const PLUS_LABEL = Object.freeze({ shareWith: '참여연구원 자동 공유', discover: '공유받은 과제 자동 찾기', projectSync: '과제별 공유', scope: '공유할 과제', projects: '고른 과제', planSync: '예상 비용', researchSync: '연구내용', staffSync: '사업비', changesSync: '변경이력', consultSync: '자문·메일 내역' });
   /**
    * 설정 › Plus 의 칸 하나를 여기서 바꾼다(plusSet — rERP 확장의 값과 같아지면 다시 따른다). 켜짐이 바뀌면 켜고 끄고,
    * 그 밖의 칸은 켜져 있으면 잠깐 뒤 맞춘다(체크를 여럿 누르면 모아서 한 번 — 자동 공유는 새 폴더에만 쓰여 맞추지 않는다).
@@ -2870,11 +2876,12 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     paintErp();
     const text = typeof value === 'boolean' ? (value ? '켬' : '끔') : key === 'scope' ? (value === 'pick' ? '고른 과제만' : '참여 과제 전체') : Array.isArray(value) ? `${value.length}개` : String(value);
     logEvent('rnd', true, key === 'shareWith' ? `R&D 공유 — ${PLUS_LABEL.shareWith} ${value === 'none' ? '끔' : '켬'}` : `R&D 공유 — ${PLUS_LABEL[key] || key}: ${text}`);
+    if (key === 'consultSync') { syncConsult({ pull: true }); return; }
     if (st.share.on && key !== 'shareWith') { clearTimeout(shareTimer); shareTimer = setTimeout(() => runShare('설정'), NOTE_WAIT_MS); }
   }
   /** [rERP 설정 따르기] — 여기서 바꾼 칸과 공유 폴더 칸을 비워 rERP 확장의 설정을 다시 따른다. */
   async function onPlusFollow() {
-    st.share.own = {};
+    st.share.own = Object.fromEntries(Object.entries(normalizePlus(st.share.own)).filter(([k]) => WS_ONLY.includes(k)));
     el.shareFolder.value = '';
     await saveShareFolder();
     if (applyPlus()) shareOnChanged('rERP 확장의 설정을 따름');
@@ -2918,7 +2925,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
   /** 설정 › Plus 의 나머지 — 따르기 줄 · 공유 방식 · 과제별 공유(켜기 · 공유할 과제 · 항목) · 지금 밑폴더 · 과제 줄. 설정 칸은 꺼져 있어도 고른다(rerp 옵션처럼). */
   function paintPlus(P) {
     const peer = shareObj(st.share.peer), peerPlus = shareObj(peer.plus);
-    const own = Object.keys(normalizePlus(st.share.own)).length + (st.share.folder ? 1 : 0);
+    const own = Object.keys(normalizePlus(st.share.own)).filter((k) => !WS_ONLY.includes(k)).length + (st.share.folder ? 1 : 0);
     const partial = Number(peer.at) > 0 && Object.keys(peerPlus).every((k) => k === 'enabled');   // 켜기·폴더만 답하는 rERP 확장(공유할 과제·항목을 아직 안 실어 줌)
     el.plusFollow.textContent = !(Number(peer.at) > 0) ? 'rERP 확장 없음 — 이 확장의 설정' : `rERP 확장의 설정을 따름${partial ? '(켜기·폴더)' : ''}${own ? ` · 여기서 바꾼 칸 ${own}개` : ''}`;
     el.plusFollow.classList.toggle('on', Number(peer.at) > 0 && !own);
@@ -2946,6 +2953,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     const name = (pg) => { const p = shareProjectByKey(pg.key); return p ? (p.alias || p.name) : String(pg.title || pg.key); };
     pages.sort((a, b) => name(a).localeCompare(name(b), 'ko'));
     el.plusPages.innerHTML = plusPagesHtml(pages, name);
+    paintConsultMsg(P);
   }
   /** 동기화 현황의 과제 줄 — 이름(과제 폴더 링크) · 연차 · 결과 · 주인(남의 폴더). */
   function plusPagesHtml(pages, name) {
@@ -2955,8 +2963,88 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
       const years = Array.isArray(pg.years) && pg.years.length ? `${pg.years.join('·')}차년도` : '';
       const meta = [pg.folder && pg.folder !== name(pg) ? `폴더 ${pg.folder}` : '', years, result, pg.owner ? `주인 ${pg.owner}` : ''].filter(Boolean).join(' · ');
       const head = pg.folderUrl ? `<a href="${escapeHtml(pg.folderUrl)}" target="_blank" rel="noopener">${escapeHtml(name(pg))}</a>` : `<strong>${escapeHtml(name(pg))}</strong>`;
-      return `<li class="plus-page${pg.error ? ' bad' : ''}">${head}<span>${escapeHtml(meta)}</span></li>`;
+      return `<li class="plus-page${pg.error ? ' bad' : ''}">${head}<span>${escapeHtml(meta)}</span>${consultsHtml(pg.key)}</li>`;
     }).join('');
+  }
+  /** 과제 줄 아래의 자문들 — 이 PC 의 것과 폴더에서 받은 것(보기만). 위원마다 상태와 받은 서류 수. */
+  function consultsHtml(key) {
+    const list = plusNow().consultSync ? consultsOf(st.consult.memo, key) : [];
+    if (!list.length) return '';
+    const day = (s) => String(s || '').slice(0, 10).replaceAll('-', '.');
+    return `<ul class="plus-consults">${list.map(({ doc, mine, shared }) => {
+      const sent = doc.mails.map((m) => day(m.sentAt)).filter(Boolean).sort();
+      const meta = [doc.method, [...new Set([day(doc.from), day(doc.to)])].filter(Boolean).join(' – '), doc.works.length ? `문건 ${doc.works.length}개` : '',
+        sent.length ? `메일 ${sent.length}통 · ${sent.at(-1)} 보냄` : '메일 보내기 전', mine ? (shared ? '' : '아직 올리지 않음') : [doc.updatedBy, doc.updatedAt && when(doc.updatedAt)].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+      const people = doc.experts.map((e) => `<span class="${e.state}" title="${escapeHtml(e.org)}">${escapeHtml(e.name)} ${CONSULT_STATE[e.state]}${e.total ? ` ${e.received}/${e.total}` : ''}</span>`).join('');
+      return `<li><strong title="${escapeHtml(doc.works.join('\n'))}">${escapeHtml(doc.title || '자문')}</strong><small>${escapeHtml(meta)}</small>${people ? `<div class="plus-experts">${people}</div>` : ''}</li>`;
+    }).join('')}</ul>`;
+  }
+  /** 자문·메일 내역의 형편 한 줄(동기화 현황 아래). */
+  function paintConsultMsg(P) {
+    const { memo, note, busy } = st.consult;
+    const on = !!st.share.on && P.consultSync;
+    const error = st.share.on && memo?.error ? `자문·메일 내역을 맞추지 못했습니다 — ${memo.error}` : '';
+    el.plusConsultMsg.textContent = error || (busy && (on || memo?.trash.length) ? '자문·메일 내역을 맞추는 중…' : on ? note : '');
+    el.plusConsultMsg.classList.toggle('error', !!error);
+  }
+
+  /**
+   * 자문·메일 내역을 과제 폴더와 맞춘다(src/consultshare.js — 2026-12-16 사용자 지정). 공유 맞춤이 끝난 뒤(pull), 그리고 자문 카드·메일 장부가 바뀌면(올리고 지울 것이 있을 때만) 돈다.
+   * 공유가 꺼져 있으면 아무것도 하지 않고, 이 항목만 껐으면 올려 둔 파일을 거둔다. 창이 여럿이어도 한 번에 하나(Web Locks). 던지지 않는다.
+   */
+  let consultTimer = null, consultTail = Promise.resolve(), consultRuns = 0;
+  function syncConsult({ pull = false } = {}) {
+    clearTimeout(consultTimer);
+    if (!st.share.on) return consultTail;
+    consultRuns++;
+    const body = () => consultOnce(pull);
+    const locks = globalThis.navigator?.locks;
+    consultTail = consultTail.then(() => (locks?.request ? locks.request(CONSULT_SHARE_KEY, body) : body()))
+      .catch((err) => { logEvent('rnd', false, `자문·메일 내역 공유: ${err?.message || err}`); })
+      .then(() => { st.consult.busy = --consultRuns > 0; paintPlus(plusNow()); });
+    return consultTail;
+  }
+  async function consultOnce(pull) {
+    if (!st.share.on) return;
+    const P = plusNow(), on = P.consultSync && P.projectSync;
+    const kept = await chrome.storage.local.get([CONSULT_SHARE_KEY, 'gongmunDraft', 'mailtrackBook', 'shareIndex']);
+    const before = normalizeMemo(kept?.[CONSULT_SHARE_KEY]);
+    st.consult.memo = before;
+    if (!P.consultSync && !Object.keys(before.mine).length && !before.trash.length && !Object.keys(before.got).length) return;
+    if (P.consultSync && !P.projectSync) return;   // 과제별 공유를 끈 동안은 다른 항목처럼 멈춘다
+    const works = savedConsults(shareObj(kept?.gongmunDraft));
+    const { memo, noProject } = planConsult({
+      on, works, items: Array.isArray(kept?.mailtrackBook?.items) ? kept.mailtrackBook.items : [], memo: before, now: Date.now(), by: myName(),
+      projectKey: (name) => { const p = st.book.projects.find((x) => x.name === name); return p ? keyOfProject(p) : ''; },
+      shared: (key) => sharesProject({ ...P, enabled: true }, key), known: (key) => !!shareProjectByKey(key),
+    });
+    st.consult.memo = memo;
+    const save = (m) => chrome.storage.local.set({ [CONSULT_SHARE_KEY]: m });
+    if (!pull && !pendingWork(memo)) { await save(memo); return; }
+    st.consult.busy = true;
+    paintPlus(P);
+    const r = await runConsult({
+      memo, works, pull: pull && on, now: Date.now(), save, index: shareObj(kept?.shareIndex),
+      projects: st.book.projects.map(keyOfProject).filter((key) => sharesProject({ ...P, enabled: true }, key)),
+      cfgOf: (key, entry) => share.shareProjectCfg(key, { ...P, ...shareCfgNow() }, { [key]: entry }),
+      store: { listFiles: (cfg) => SPX.listFiles(cfg, spIo()), readFile: (cfg, name) => SPX.readFile(cfg, name, spIo()), openWriter: (cfg) => SPX.openWriter(cfg, spIo()) },
+      describe: (e) => SPX.describe(e),
+    });
+    st.consult.memo = r.memo;
+    st.consult.note = [r.waiting ? `과제 폴더가 아직 없는 자문 ${r.waiting}건은 폴더가 생기면 올립니다` : '', noProject ? `과제를 고르지 않은 자문 ${noProject}건은 공유하지 않습니다 — 공문 탭의 자문 카드에서 과제를 골라 주세요` : ''].filter(Boolean).join(' · ');
+    if (r.written || r.removed || r.errors.length) {
+      logEvent('rnd', !r.errors.length, `자문·메일 내역 공유: ${[r.written && `씀 ${r.written}`, r.removed && `지움 ${r.removed}`, ...r.errors].filter(Boolean).join(' · ')}`);
+    }
+  }
+  /** 자문 카드나 메일 장부가 바뀌었다 — 켜 두었거나 거둘 파일이 남았을 때만 잠깐 뒤 맞춘다. R&D 탭을 열지 않았어도 돈다(메일 탭의 완료). */
+  function consultSoon() {
+    clearTimeout(consultTimer);
+    consultTimer = setTimeout(async () => {
+      const kept = await chrome.storage.local.get([SHARE_KEY, CONSULT_SHARE_KEY]);
+      if (!kept?.[SHARE_KEY]?.own?.consultSync && !kept?.[CONSULT_SHARE_KEY]?.trash?.length) return;
+      await load();
+      await syncConsult();
+    }, NOTE_WAIT_MS);
   }
 
   /** 공유 카드(설정 › Plus) — 켜짐 · 공유 폴더 칸 · 상태("꺼짐" / "맞춤 MM.DD HH:MM · 과제 n개" / 오류 — 로그인 필요면 "OneDrive 에 로그인하세요" + 폴더 열기) · 알림 줄 · 단추 · 설정 칸(paintPlus),
@@ -3119,6 +3207,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     st.shareAdopted = 0;
     paintShare();
     drawErp();
+    if (r.ok) syncConsult({ pull: r.skipped !== 'recent' });   // 과제 폴더를 안 뒤에 — 자문·메일 내역(2026-12-16)
     // 처음 받는 과제에서 빈 값으로 덮지 않고 둔 칸이 있으면 — 이번 쓰기는 병합 결과(빈 값)로 나갔으니 잠깐 뒤 한 번 더 돌아 장부 값을 올린다(memo 의 시각이 파일보다 늦어 이긴다). 공유 폴더에서 더한 과제도(wsId 등 이 장부의 몫을 파일로)
     if (st.shareRepush) { st.shareRepush = false; if (r.ok) { st.shareDirty = true; shareSoon(); } }
     // 이번 맞춤이 밑폴더를 훑어 **장부에 없는 내 참여 과제**를 새로 알아냈으면(캐시 shareIndex 가 이제야 그 폴더를 안다 — 처음 켤 때·rerp 가 새 폴더를 만든 뒤) 바로 한 번 더 돌아 더한다. 이번에 이미 대상이었던 열쇠는 다시 돌지 않는다(한도에 걸려 못 만든 것 등).
@@ -3228,6 +3317,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
   function wire() {
     // 연구내용 기록이 바뀌면(YAML 넣기 · 공유 폴더에서 받음) 연구개발 계획 칸이 그것을 보므로 다시 그린다(2026-10-27).
     chrome.storage.onChanged?.addListener?.((ch, area) => {
+      if (area === 'local' && (ch.gongmunDraft || ch.mailtrackBook)) consultSoon();
       if (area !== 'local' || !ch[RS.KEY]) return;
       st.research = shareObj(ch[RS.KEY].newValue);
       if (st.loaded && cur()) paintFiles();
@@ -3408,9 +3498,10 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
   }
   async function loadOnce() {
     if (!st.loaded) {
-      const saved = await chrome.storage.local.get([BOOK_KEY, GM_PROJECTS_KEY, SHARE_KEY, SET_KEY, PLAN.SKEY, PEOPLE_KEY]);
+      const saved = await chrome.storage.local.get([BOOK_KEY, GM_PROJECTS_KEY, SHARE_KEY, SET_KEY, PLAN.SKEY, PEOPLE_KEY, CONSULT_SHARE_KEY]);
       st.book = normalizeBook(saved?.[BOOK_KEY]);
       st.share = normalizeShare(saved?.[SHARE_KEY]);
+      st.consult.memo = normalizeMemo(saved?.[CONSULT_SHARE_KEY]);
       st.permPeople = normalizePeople(saved?.[PEOPLE_KEY]);   // 공유 권한의 이름 → 이메일 캐시(2026-10-19)
       // 밑폴더 열쇠(effective)가 생기기 전의 저장값 — 그때 쓰던 자리(칸의 값·기본 호스트)로 채워 처음 맞춤에 캐시를 괜히 버리지 않게(2026-10-19)
       if (saved?.[SHARE_KEY] && typeof saved[SHARE_KEY] === 'object' && !('effective' in saved[SHARE_KEY])) st.share.effective = shareEffKey(st.share.folder, SHARE_DRIVE_HOST);
@@ -3450,6 +3541,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
 
   return {
     wire, show, hide, showPlus, book: () => st.book, skills: loadManifest, share: () => st.share, shareSync: (reason) => runShare(reason || '지금 동기화'), erp: () => (cur() ? curBook(cur()).erp || null : null), plans: () => st.pl.plans, refreshErp, settings: () => st.set,
+    consultDone: () => consultTail,   // 자문·메일 내역 공유(2026-12-16) — 검사가 끝나기를 기다린다
     shareTick, shareAuto: () => !!shareEvery,   // 주기 맞춤(2026-10-19) — 검사가 한 번 돌리고(shareTick) 타이머가 도는지(shareAuto) 본다
     staff: () => (cur() ? curBook(cur()).erp?.staff || null : null), refreshStaff, fillStaff, staffRun: () => st.staffRun,
     // 공유 권한(2026-10-19) — 검사가 형편·반영 약속을 본다.

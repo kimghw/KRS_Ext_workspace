@@ -21,6 +21,7 @@ import { buildZip } from '../src/zip.js';
 import { heldOpen } from './block.js';
 import { consultCounts, consultStates, consultSummary, consultText } from './consult.js';
 import { createConsultView } from './consultview.js';
+import { heldNotices, shownStates as statesOf } from './status.js';
 
 /** 지우기 버튼은 두 번 누른다 — 처음 누르면 이만큼 동안 "한 번 더 누르면 지웁니다" 로 바뀌고, 그 안에 다시 누르면 지운다(rndpanel.js 와 같은 방식). */
 const CONFIRM_MS = 3000;
@@ -470,28 +471,9 @@ export function createMailPanel({
       + '</li>';
   }
 
-  /**
-   * 받을 곳 키 → 아직 풀리지 않은 메일 보안 알림(늦은 것, 배달 실패 통지보다 위원이 보낸 것이 먼저). 같은 위원에게 자문 메일을 또 보냈으면 알림은 나중 메일에 이어지므로
-   * 이 메일을 보낸 뒤에 온 것은 다른 자문 메일에 이어졌어도 여기에도 보인다.
-   */
-  function heldByKey(it) {
-    const others = it.consult && !it.closed ? items().filter((o) => o.consult && !o.closed && o.id !== it.id)
-      .flatMap((o) => heldOpen(o).filter((r) => !(Date.parse(r.receivedAt) < Date.parse(it.sentAt)))) : [];
-    const out = new Map();
-    for (const r of [...heldOpen(it), ...others].sort((a, b) => String(a.receivedAt || '').localeCompare(String(b.receivedAt || '')))) {
-      if (r.key && (r.kind !== 'ndr' || !out.has(r.key) || out.get(r.key).kind === 'ndr')) out.set(r.key, r);
-    }
-    return out;
-  }
-
-  /** 받을 곳 키 → 보이는 상태 — 회신 상태에 자문의 서류 검사 단계(consultStates)와 인증(붙잡힌 메일이 있는데 회신이나 서류가 덜 온 곳)을 얹은 것. */
-  function shownStates(it, held = heldByKey(it)) {
-    const docs = it.consult ? consult.states(it) : null;
-    return new Map((it.expect || []).map((e) => {
-      const state = docs?.get(e.key) || stateOf(e);
-      return [e.key, held.has(e.key) && (state === 'open' || state === 'missing') ? 'held' : state];
-    }));
-  }
+  /** 받을 곳 키 → 아직 풀리지 않은 메일 보안 알림 · 보이는 상태(status.js — 자문·메일 내역 공유와 같은 판정). */
+  const heldByKey = (it) => heldNotices(it, items());
+  const shownStates = (it, held = heldByKey(it)) => statesOf(it, held, it.consult ? consult.states(it) : null);
 
   /** 받을 곳 칩 — shown 은 자문 위원의 서류 검사 상태(없으면 회신 상태), open 에 메일 id 를 주면(묶음 카드) 그 메일의 상세를 여는 단추. */
   function keyChip(e, shown = '', open = '') {

@@ -25,7 +25,8 @@ globalThis.window = window;
 
 // 공문 탭의 공문 설정에 과제 하나가 있다. 저장은 복사해 둔다 — 정말 저장이 됐는지 보려고.
 const store = { gongmunProjects: [{ name: 'MVDC 차단기 개발', alias: '차단기 과제', code: 'RND-20-2026', lead: '박기도', period: '2026.04.01 ~ 2029.12.31', about: '', content: '', account: '' }] };
-globalThis.chrome = { storage: { local: { get: async () => store, set: async (obj) => { Object.assign(store, JSON.parse(JSON.stringify(obj))); }, remove: async (keys) => { for (const k of [].concat(keys)) delete store[k]; } } } };
+const storageListeners = [];
+globalThis.chrome = { storage: { onChanged: { addListener: (fn) => storageListeners.push(fn) }, local: { get: async () => store, set: async (obj) => { Object.assign(store, JSON.parse(JSON.stringify(obj))); }, remove: async (keys) => { for (const k of [].concat(keys)) delete store[k]; } } } };
 
 // rerp/plan.js 의 내보내기(⬆)는 navigator.clipboard 로 바로 복사한다 — 패널의 copyText 와 같은 바구니(copied)에 담는다.
 const copied = [];
@@ -61,6 +62,7 @@ const spWriter = (p) => ({
     if (r && r.changed) { sp.tree[p][name] = r.text; sp.puts.push(`${p}/${name}`); return { changed: true, created: cur == null, updated: cur != null, checkedIn: cur != null, version: '2.0' }; }
     return { changed: false, checkedIn: false };
   },
+  remove: async (name) => { sp.calls.push(`remove:${p}/${name}`); const removed = name in (sp.tree[p] || {}); if (removed) delete sp.tree[p][name]; return { removed }; },
   // 사람 공유 — 이름이면 <이름>@krs.co.kr, 이메일이면 그 사람(표시 이름은 sp.titles — 영문). 폴더의 권한(sp.perms[path])에도 남겨 permissions 가 보게(같은 사람이면 역할을 바꿈). sp.permFail 이 'share' 면 아무도 공유되지 않는다.
   sharePeople: async (path, names, { role } = {}) => {
     sp.calls.push(`share:${path}:${names.join(',')}:${role || 'edit'}`);
@@ -2365,6 +2367,50 @@ await ta('rERP 확장이 답하면 그 설정(켬 · 고른 과제만 · 예상 
     change($('rdShareOn'));
     await until(() => $('rdShareState').textContent === '꺼짐');
   }
+});
+
+console.log('자문·메일 내역 공유(2026-12-16 "별도 파일에 관리하고 삭제")');
+await ta('켜면 자문마다 파일 하나가 과제 폴더로 가고 과제 줄에 보인다. 메일이 완료되면 파일이 지워지고, rERP 설정 따르기에는 남는다', async () => {
+  sp.reset();
+  const files = () => Object.keys(sp.tree[`${BASE}/TEST`] || {}).filter((n) => n.startsWith('자문_'));
+  Object.assign(panel.share(), { peer: {}, own: {} });   // 앞 검사의 rERP 확장 흉내를 잊는다
+  $('rdShareOn').checked = true;
+  change($('rdShareOn'));
+  await untilLong(() => /^맞춤 /.test($('rdShareState').textContent));
+  await panel.consultDone();
+  assert.ok(!$('plusConsultSync').checked, '기본은 꺼짐');
+  const email = 'kim@example.org';
+  store.gongmunDraft = { consult: { project: bookProject('TEST').name, card: { id: 'consult', no: 1 }, draft: { subject: '화재 예방 자문', cases: [{ name: '김위원', org: '가상대학교', email, report: '검토서.pdf', fee: 100000 }] } } };
+  const item = { id: 'm1', subject: '자문 요청', sentAt: '2026-12-14T01:00:00Z', to: [{ address: email }], consult: { assignments: [{ address: email, topics: ['검토서'] }] }, expect: [{ key: `addr:${email}`, addresses: [email], state: 'open' }], replies: [] };
+  store.mailtrackBook = { items: [item] };
+  $('plusConsultSync').checked = true;
+  change($('plusConsultSync'));
+  await untilLong(() => files().length === 1);
+  await panel.consultDone();
+  assert.equal(files().length, 1);
+  assert.doesNotMatch(sp.tree[`${BASE}/TEST`][files()[0]], /@|100000/);
+  assert.match($('plusPages').textContent, /화재 예방 자문.*메일 1통.*김위원 기다림 0\/5/);
+  assert.equal($('plusConsultMsg').textContent, '');
+  // 메일 탭의 완료 — 장부가 바뀌면 저절로 지운다
+  store.mailtrackBook = { items: [{ ...item, closed: true, cleanedAt: 1 }] };
+  for (const fn of storageListeners) fn({ mailtrackBook: {} }, 'local');
+  await untilLong(() => !files().length);
+  await panel.consultDone();
+  assert.deepEqual(files(), []);
+  assert.ok(Object.keys(sp.tree[`${BASE}/TEST`]).some((n) => /차년도\.json$/.test(n)), '연차 파일은 그대로');
+  assert.doesNotMatch($('plusPages').textContent, /화재 예방 자문/);
+  assert.ok(logs.some((l) => l.text === '자문·메일 내역 공유: 지움 1'));
+  $('plusFollowReset').click();
+  await wait(20);
+  assert.equal(store.rndShare.own.consultSync, true);
+  // 검사 뒤치다꺼리
+  delete store.gongmunDraft; delete store.mailtrackBook; delete store.rndConsultShare;
+  $('plusConsultSync').checked = false;
+  change($('plusConsultSync'));
+  await untilLong(() => !/맞추는 중/.test($('rdShareState').textContent));
+  await panel.consultDone();
+  if ($('rdShareOn').checked) { $('rdShareOn').checked = false; change($('rdShareOn')); }
+  await until(() => $('rdShareState').textContent === '꺼짐');
 });
 
 console.log('다시 열기');

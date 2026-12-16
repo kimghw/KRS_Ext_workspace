@@ -429,6 +429,13 @@ button.pk-del:hover { color: var(--danger); }
 .plus-page > a:hover { color: var(--pick); text-decoration: underline; }
 .plus-page > span { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .plus-page.bad > span { color: var(--danger); }
+.plus-consults { display: grid; gap: 8px; margin: 6px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); list-style: none; }
+.plus-consults strong { font-weight: 600; overflow-wrap: anywhere; }
+.plus-consults small { display: block; margin-top: 1px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.plus-experts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.plus-experts > span { padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--fg); font-size: 11px; }
+.plus-experts > .done { border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); color: var(--pick); }
+.plus-experts > :is(.held, .bounced, .failed, .missing) { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); color: var(--danger); }
 .plus-guide { display: grid; gap: 10px; margin: 0; font-size: 11.5px; line-height: 1.65; }
 .plus-guide dt { margin-bottom: 2px; color: var(--fg); font-weight: 600; }
 .plus-guide dd { margin: 0; color: var(--muted); word-break: keep-all; overflow-wrap: anywhere; }

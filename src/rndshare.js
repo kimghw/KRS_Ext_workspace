@@ -70,7 +70,7 @@ export function normalizeShare(raw) {
 // 바꾼 값이 rERP 확장의 값과 같아지면 own 에서 빼서 다시 따른다. 공유 폴더(folder·driveHost)는 따로 — 칸이 비면 따른다(rndpanel.js shareCfgNow).
 
 /** 칸과 기본값 — kr_ext_rerp lib/settings.js DEFAULTS.plus 가운데 WORKSPACE 가 쓰는 것(가맹점 sitesSync·sitesScope 는 없음). */
-export const PLUS_DEFAULTS = Object.freeze({ enabled: false, discover: true, shareWith: 'participants', projectSync: true, scope: 'all', projects: Object.freeze([]), planSync: true, researchSync: true, staffSync: true, changesSync: true });
+export const PLUS_DEFAULTS = Object.freeze({ enabled: false, discover: true, shareWith: 'participants', projectSync: true, scope: 'all', projects: Object.freeze([]), planSync: true, researchSync: true, staffSync: true, changesSync: true, consultSync: false });
 /** 아는 칸만, 모양이 맞는 것만(빠진 칸은 빠진 채로 — 따르기의 바탕). */
 export function normalizePlus(raw) {
   const o = obj(raw) || {}, out = {};
@@ -83,6 +83,8 @@ export function normalizePlus(raw) {
   }
   return out;
 }
+/** rERP 확장에 없는 이 확장만의 칸 — 따르는 값이 없고, 따르기로 되돌려도 남는다. consultSync(자문·메일 내역 — src/consultshare.js)는 위원 정보가 과제 폴더로 나가 기본이 꺼짐이다(2026-12-16). */
+export const WS_ONLY = Object.freeze(['consultSync']);
 /** 지금 쓰는 설정 — own > peer > 기본. */
 export const plusOf = (own, peer) => ({ ...PLUS_DEFAULTS, projects: [], ...normalizePlus(peer), ...normalizePlus(own) });
 /** 칸 하나를 이 확장에서 바꾼다 → 새 own. rERP 확장의 값과 같으면 own 에서 빼서 다시 따른다. */

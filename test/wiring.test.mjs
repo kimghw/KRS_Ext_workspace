@@ -126,7 +126,7 @@ console.log('회의실 모드로 시작');
     assert.deepEqual(tabs.map((b) => [b.dataset.pane, b.textContent]), [['general', '일반'], ['llm', 'LLM'], ['conn', '연결'], ['plus', 'Plus']]);
     assert.deepEqual([...doc.querySelectorAll('#settingsBox .set-pane')].map((p) => p.dataset.pane), ['general', 'llm', 'conn', 'plus']);
     const plus = doc.getElementById('setPlus');
-    for (const id of ['rdShareOn', 'rdShareFolder', 'plusProbe', 'rdShareOpen', 'plusCopy', 'rdShareLink', 'rdShareWith', 'plusDiscover', 'plusProjectSync', 'plusScopeAll', 'plusScopePick', 'plusPrjPick', 'plusPlanSync', 'plusResearchSync', 'plusStaffSync', 'plusChangesSync', 'rdShareState', 'plusPages', 'rdShareSync']) assert.ok(plus.querySelector(`#${id}`), id);
+    for (const id of ['rdShareOn', 'rdShareFolder', 'plusProbe', 'rdShareOpen', 'plusCopy', 'rdShareLink', 'rdShareWith', 'plusDiscover', 'plusProjectSync', 'plusScopeAll', 'plusScopePick', 'plusPrjPick', 'plusPlanSync', 'plusResearchSync', 'plusStaffSync', 'plusChangesSync', 'plusConsultSync', 'rdShareState', 'plusPages', 'plusConsultMsg', 'rdShareSync']) assert.ok(plus.querySelector(`#${id}`), id);
     assert.equal(doc.getElementById('rdShareBox'), null, 'R&D 설정 안의 옛 카드는 없다');
     assert.ok(doc.getElementById('rdSetBox').querySelector('#rdShareGo'), 'R&D 설정에는 그리로 가는 한 줄');
   });

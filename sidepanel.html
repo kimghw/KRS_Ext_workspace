@@ -1294,12 +1294,14 @@
             <label class="check-row"><span><strong>연구내용</strong> — 연구개발계획서 기록</span><input type="checkbox" id="plusResearchSync" role="switch" /></label>
             <label class="check-row"><span><strong>사업비</strong> — 예산 계획(참여연구원 계획은 rERP 확장 몫)</span><input type="checkbox" id="plusStaffSync" role="switch" /></label>
             <label class="check-row"><span><strong>변경이력</strong> — 누가 무엇을 바꿨는지</span><input type="checkbox" id="plusChangesSync" role="switch" /></label>
+            <label class="check-row" title="자문마다 파일 하나(자문_번호_….json)를 과제 폴더에 두고, 그 자문의 메일이 모두 완료되거나 여기서 끄면 지웁니다. 자문료·메일 주소·본문·첨부는 올리지 않습니다"><span><strong>자문·메일 내역</strong> — 위원 성명·소속과 회신·서류 현황(메일이 모두 완료되면 파일 삭제)</span><input type="checkbox" id="plusConsultSync" role="switch" /></label>
           </div>
         </div>
         <div class="set-block">
           <div class="set-block-head"><strong>동기화 현황</strong><span id="rdShareState" class="summary-detail">꺼짐</span></div>
           <p id="rdShareMsg" class="hint plus-state" role="status"></p>
           <ul id="plusPages" class="plus-pages" aria-label="과제별 공유 결과"></ul>
+          <p id="plusConsultMsg" class="hint plus-state" role="status"></p>
           <div class="set-actions"><button type="button" id="rdShareSync" class="primary small">지금 동기화</button></div>
         </div>
       </div>
