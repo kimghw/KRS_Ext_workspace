@@ -165,7 +165,9 @@ test('메일 상세 — 요약 줄의 합본 보기는 접지 않고 PDF 두 개
   assert.ok(opened.every((u) => u.startsWith('blob:')));
   assert.equal(downloads.length, 0, '저장 창을 띄우지 않는다');
   assert.equal(details().open, false, '단추를 눌러도 서류 목록을 펼치지 않는다');
-  assert.deepEqual(asked, [address]);
+  // 목록·받을 곳 표도 위원의 성명·소속을 같은 길로 찾는다(2026-12-17) — 묻는 것은 늘 주소.
+  assert.deepEqual([...new Set(asked)], [address]);
+  assert.equal(row().querySelector('.mt-key').textContent, '김거화(한양대학교)', '받을 곳 표도 성명(소속)');
   for (let i = 0; i < 100 && !row().querySelector('.mt-bundle-files'); i++) await new Promise((r) => setTimeout(r, 10));
   // 만든 합본은 접힌 칸 밖 위원 줄에 — 파일마다 보기·받기.
   const files = row().querySelector('.mt-bundle-files');

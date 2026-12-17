@@ -19,7 +19,7 @@
 
 import { buildZip } from '../src/zip.js';
 import { heldOpen } from './block.js';
-import { consultCounts, consultStates, consultSummary, consultText, liveAssignments } from './consult.js';
+import { consultCounts, consultPeople, consultStates, consultSummary, consultText, liveAssignments } from './consult.js';
 import { mergeOpinions } from './consultbundle.js';
 import { opinionPeople } from './consultopinions.js';
 import { createConsultView } from './consultview.js';
@@ -41,7 +41,13 @@ const STATE_TEXT = { open: '기다림', done: '완료', excluded: '제외' };
 const DOC_TEXT = { checking: '검사 중', ready: '검사 전', failed: '검사 실패', review: '확인 필요', missing: '서류 부족' };
 /** 메일 보안이 붙잡은 메일이 있는 받을 곳의 상태(2026-12-16 사용자 지정: "인증이 필요한건 인증이라고 표기해줘"). */
 const HELD_TEXT = '인증';
+/** 붙잡힌 것이 위원 쪽 서버의 배달 실패 통지인 받을 곳 — 인증 대신 이 글자(과제 공유 파일 ../src/consultshare.js 의 bounced 와 같은 말). */
+const BOUNCE_TEXT = '배달 실패';
 const shownText = (state) => (state === 'held' ? HELD_TEXT : STATE_TEXT[state] || DOC_TEXT[state] || STATE_TEXT.open);
+/** 받을 곳의 상태 글자 — 목록 칩과 상세의 상태 칸이 같은 말을 하도록 둘 다 이것을 쓴다(2026-12-17). notice 는 그 곳을 붙잡은 알림. */
+const stateWord = (state, notice = null) => (state === 'held' && notice?.kind === 'ndr' ? BOUNCE_TEXT : shownText(state));
+/** 회신한 받을 곳의 수 — 자문은 위원 수라고 붙인다(2026-12-17 사용자 지정: "회신 4/8 이라고 되어 있고" — 무엇의 수인지). 목록 배지와 상세 머리가 같이 쓴다. */
+const ratioText = (consult, responded, expected) => (consult ? `위원 ${responded}/${expected} 회신` : `${responded}/${expected}`);
 /** 회신의 확인 상태(model.js REVIEW_STATES 와 같은 값 — import 하지 않는다) — 칩 글과 풀이. */
 const REVIEW_STATES = ['pending', 'accepted', 'rejected'];
 const REVIEW_TEXT = { pending: '확인 필요', accepted: '수락', rejected: '거부' };
@@ -155,6 +161,30 @@ export function createMailPanel({
     download: (file, itemId) => keepDownload(itemId, file), openTab: (url) => openTab(url), bundle: consultBundle, icon,
     items, current: () => itemOf(st.itemId), changed: () => { absorb(null); paint(); },
   });
+
+  /**
+   * 자문 위원의 성명·소속 — 자문 카드에서 받는 주소로 찾는다(consultBundle.expert, 합본 이름과 같은 길). 목록 칩과 받을 곳 표가 주소 대신 이름(소속)을 먼저 보인다
+   * (2026-12-17). 그릴 때 아직 찾지 않은 주소만 찾고(비동기 — import·wire() 때는 부르지 않는다) 하나라도 찾으면 다시 그린다. 못 찾은 주소도 기억해 되풀이하지 않는다.
+   */
+  const experts = new Map();
+  function lookupExperts() {
+    const find = consultBundle?.expert;
+    if (typeof find !== 'function') return;
+    const want = [...new Set(items().filter((it) => it.consult).flatMap((it) => (it.expect || []).map((e) => lowerAddr(e.addresses?.[0]))))]
+      .filter((a) => a && !experts.has(a));
+    if (!want.length) return;
+    for (const a of want) experts.set(a, null);
+    Promise.all(want.map((a) => Promise.resolve().then(() => find(a)).then((x) => {
+      const name = String(x?.name || '').trim();
+      if (name) experts.set(a, { name, org: String(x?.org || '').trim() });
+      return !!name;
+    }).catch(() => false))).then((found) => { if (found.some(Boolean) && st.shown) paint(); });
+  }
+  /** 받을 곳의 보이는 이름 — 자문 위원은 성명(소속), 모르면 장부의 이름(받는 사람 이름·주소·도메인). */
+  function nameOf(it, e) {
+    const x = it?.consult ? experts.get(lowerAddr(e.addresses?.[0])) : null;
+    return x ? (x.org ? `${x.name}(${x.org})` : x.name) : e.label || e.key;
+  }
 
   /**
    * sync 의 조작 뒤 장부를 다시 잡는다 — sync.book() 이 마지막 장부다(계약). 돌려받은 것이 장부 꼴이면 그것을,
@@ -387,6 +417,7 @@ export function createMailPanel({
     el.detail.classList.toggle('hidden', !detail);
     if (detail) paintDetail(itemOf(st.itemId));
     else paintList();
+    lookupExperts();
     // 회신 첨부가 들어온 위원은 바로 서류를 검사한다(2026-12-16 사용자 지정: "검사는 수신하면 바로 진행하도록 해줘") — 검사할 것이 없으면 아무것도 하지 않는다.
     consult.auto();
   }
@@ -416,8 +447,9 @@ export function createMailPanel({
   }
 
   /**
-   * 위원별로 따로 보낸 자문 메일 묶음의 카드 — 제목·보낸 날은 묶음의 것, 회신·자문 서류·확인 필요는 메일마다의 합. 위원(받을 곳) 칩이 단추라 누르면 그 위원의 메일 상세가 열린다.
-   * 지우기는 묶음의 등록을 모두 지운다(두 번 눌러 확인 — removeBatch).
+   * 위원별로 따로 보낸 자문 메일 묶음의 카드 — 제목·보낸 날은 묶음의 것, 회신·자문 서류·확인 필요는 메일마다의 합. 위원 줄(personRow — 이름 | 상태 | 서류 n/m)이 단추라
+   * 누르면 그 위원의 메일 상세가 열린다. 배지는 회신한 위원 수(위원 n/m 회신), 둘째 줄의 회신 n통은 받은 회신 메일 수(2026-12-17 사용자 지정: "회신 4/8 이라고 되어 있고" —
+   * 무엇의 수인지 붙인다). 지우기는 묶음의 등록을 모두 지운다(두 번 눌러 확인 — removeBatch).
    */
   function batchCard(unit) {
     const first = unit[0];
@@ -434,17 +466,17 @@ export function createMailPanel({
     const closed = !finished && unit.every((it) => it.closed);
     const last = unit.reduce((a, it) => (String(it.sentAt || '') > String(a.sentAt || '') ? it : a), first);
     const atts = (first.attachments || []).filter((a) => !a.isInline).length;
-    const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">회신 ${sum.responded}/${sum.expected}</span>`;
-    const keys = unit.flatMap((it) => {
-      const shown = shownStates(it);
-      return (it.expect || []).map((e) => keyChip(e, shown.get(e.key), it.id));
+    const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">${ratioText(true, sum.responded, sum.expected)}</span>`;
+    const people = unit.flatMap((it) => {
+      const views = keyViews(it);
+      return (it.expect || []).map((e) => personRow(e, views.get(e.key), it.id));
     }).join('');
     const subject = first.subject || '(제목 없음)';
     return `<li class="mt-row"><div class="mt-item mt-batch${done ? ' done' : ''}${closed ? ' closed' : ''}" title="${esc(first.subject || '')}">`
       + `<span class="mt-item-top"><span class="mt-subj">${esc(subject)}</span>${badge}</span>`
-      + `<span class="mt-item-meta">${closed ? '닫음 · ' : ''}위원별 ${unit.length}통 · ${esc(fmtDay(last.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${sum.replies}${sum.pending ? ` · <span class="mt-pending">확인 필요 ${sum.pending}</span>` : ''}${heldText(sum.held)}</span>`
+      + `<span class="mt-item-meta">${closed ? '닫음 · ' : ''}위원별 ${unit.length}통 · ${esc(fmtDay(last.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${sum.replies}통${sum.pending ? ` · <span class="mt-pending">확인 필요 ${sum.pending}</span>` : ''}${heldText(sum.held)}</span>`
       + `<span class="mt-item-meta mt-consult-count">${consultText(sum)}</span>`
-      + (keys ? `<span class="mt-keys">${keys}</span>` : '')
+      + (people ? `<span class="mt-people">${people}</span>` : '')
       + '</div>'
       + '<span class="mt-item-tools">'
       + (finished || typeof sync.complete !== 'function' ? '' : `<button type="button" class="small ghost mt-item-done" data-batch="${esc(first.consult.batch)}" title="${COMPLETE_TIP}">완료</button>`)
@@ -456,18 +488,19 @@ export function createMailPanel({
     const s = statusOf(it);
     const docs = it.consult && consultSummary(it);
     const done = isComplete(it);
-    const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">${docs ? '회신 ' : ''}${s.responded}/${s.expected}</span>`;
-    const shown = shownStates(it);
-    const keys = (it.expect || []).map((e) => keyChip(e, shown.get(e.key))).join('');
+    const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">${ratioText(!!it.consult, s.responded, s.expected)}</span>`;
+    // 자문은 위원 줄(이름 | 상태 | 서류 n/m — 카드 자체가 단추라 줄은 글자), 일반 메일은 받을 곳 칩(이름 · 상태).
+    const views = keyViews(it);
+    const keys = (it.expect || []).map((e) => (it.consult ? personRow(e, views.get(e.key)) : keyChip(e, views.get(e.key)))).join('');
     const atts = (it.attachments || []).filter((a) => !a.isInline).length;
     const replies = repliesOf(it).length;
     const pending = pendingOf(it);
     // 지우기 단추는 줄 단추의 형제(단추 안에 단추는 못 둔다) — 줄 오른쪽 아래에 겹쳐 놓고, 두 번 눌러 확인한다(removeItem).
     return `<li class="mt-row"><button type="button" class="mt-item${done ? ' done' : ''}${it.closed ? ' closed' : ''}" data-id="${esc(it.id)}" title="${esc(it.subject || '')}">`
       + `<span class="mt-item-top"><span class="mt-subj">${esc(it.subject || '(제목 없음)')}</span>${badge}</span>`
-      + `<span class="mt-item-meta">${it.closed && !isFinished(it) ? '닫음 · ' : ''}${esc(fmtDay(it.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${replies}${pending ? ` · <span class="mt-pending">확인 필요 ${pending}</span>` : ''}${heldText(heldOf(it))}</span>`
+      + `<span class="mt-item-meta">${it.closed && !isFinished(it) ? '닫음 · ' : ''}${esc(fmtDay(it.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${replies}통${pending ? ` · <span class="mt-pending">확인 필요 ${pending}</span>` : ''}${heldText(heldOf(it))}</span>`
       + (docs ? `<span class="mt-item-meta mt-consult-count">${docs.text}</span>` : '')
-      + (keys ? `<span class="mt-keys">${keys}</span>` : '')
+      + (keys ? `<span class="${it.consult ? 'mt-people' : 'mt-keys'}">${keys}</span>` : '')
       + '</button>'
       + `<button type="button" class="small ghost mt-item-remove" data-id="${esc(it.id)}" aria-label="등록 지우기: ${esc(it.subject || '(제목 없음)')}" title="이 메일의 등록과 받아 둔 본문·첨부를 지웁니다(메일함은 그대로)">지우기</button>`
       + '</li>';
@@ -477,12 +510,46 @@ export function createMailPanel({
   const heldByKey = (it) => heldNotices(it, items());
   const shownStates = (it, held = heldByKey(it)) => statesOf(it, held, it.consult ? consult.states(it) : null);
 
-  /** 받을 곳 칩 — shown 은 자문 위원의 서류 검사 상태(없으면 회신 상태), open 에 메일 id 를 주면(묶음 카드) 그 메일의 상세를 여는 단추. */
-  function keyChip(e, shown = '', open = '') {
-    const state = shown || stateOf(e);
-    const tip = [e.label || e.key, shownText(state), (e.addresses || []).join(', ')].filter(Boolean).join(' · ');
-    if (open) return `<button type="button" class="mt-key ${state}" data-open="${esc(open)}" title="${esc(tip)} — 누르면 이 위원의 메일">${esc(e.label || e.key)}</button>`;
-    return `<span class="mt-key ${state}" title="${esc(tip)}">${esc(e.label || e.key)}</span>`;
+  /**
+   * 받을 곳마다 보이는 것 — 목록(칩·위원 줄)과 상세(받을 곳 표)가 이것 하나로 그려 같은 말·같은 수를 한다(2026-12-17 사용자 지정: "전체 수신현황을 볼 수 있으면 좋겠는대 …
+   * 최정환은 인증 필요 인데 다른거 왔는지는 알 수가 없네"). state 는 보이는 상태(status.js — 판정은 그대로), word 는 그 글자(배달 실패 통지면 배달 실패),
+   * under 는 인증·배달 실패 밑의 회신·서류 상태 — 인증은 회신이 없거나(기다림) 서류가 모자란(서류 부족) 곳에만 서므로 그것을 함께 보여 알림 한 통이 다른 회신을 가리지 않게 한다.
+   * docs 는 자문 위원이 받은 서류 수/받을 서류 수(consult.js consultPeople — 상세의 자문 서류 n/m 과 같은 수), name 은 성명(소속) 또는 장부의 이름.
+   */
+  function keyViews(it, held = heldByKey(it)) {
+    const docStates = it.consult ? consult.states(it) : null;
+    const shown = statesOf(it, held, docStates);
+    const people = new Map(consultPeople(it).map((p) => [p.address, p]));
+    return new Map((it.expect || []).map((e) => {
+      const state = shown.get(e.key) || stateOf(e);
+      const notice = state === 'held' ? held.get(e.key) || null : null;
+      const under = state === 'held' ? docStates?.get(e.key) || stateOf(e) : '';
+      const word = stateWord(state, notice);
+      const p = people.get(lowerAddr(e.addresses?.[0]));
+      return [e.key, {
+        state, notice, bounced: notice?.kind === 'ndr', word, under, text: under ? `${word} · ${shownText(under)}` : word,
+        docs: p ? { received: p.received, total: p.rows.length } : null, name: nameOf(it, e),
+      }];
+    }));
+  }
+
+  /** 받을 곳 칩(일반 메일) — 이름 · 상태 글자. 색만으로 가르지 않는다. 이름이 길면 이름만 줄이고 상태는 늘 보인다. */
+  function keyChip(e, v) {
+    const tip = [v.name, v.text, (e.addresses || []).join(', ')].filter(Boolean).join(' · ');
+    return `<span class="mt-key ${v.state}${v.bounced ? ' bounced' : ''}" title="${esc(tip)}"><span class="mt-key-name">${esc(v.name)}</span><span class="mt-key-state"> · ${esc(v.text)}</span></span>`;
+  }
+
+  /**
+   * 자문 위원 한 줄 — 이름(소속) | 상태 | 서류 n/m, 열을 맞춘다(2026-12-17 — fable·astra 와 정함: 칩에 셋을 다 넣으면 사이드 패널 폭에서 한 줄에 하나씩 들쭉날쭉해진다).
+   * open 에 메일 id 를 주면(묶음 카드) 누르면 그 위원의 메일 상세를 여는 단추, 아니면(카드 자체가 단추) 글자 줄.
+   */
+  function personRow(e, v, open = '') {
+    const docs = v.docs ? `서류 ${v.docs.received}/${v.docs.total}` : '';
+    const tip = [v.name, v.text, docs, (e.addresses || []).join(', ')].filter(Boolean).join(' · ');
+    const cells = `<span class="mt-person-name">${esc(v.name)}</span><span class="mt-person-state">${esc(v.text)}</span><span class="mt-person-docs">${docs}</span>`;
+    const cls = `mt-person ${v.state}${v.bounced ? ' bounced' : ''}`;
+    if (open) return `<button type="button" class="${cls}" data-open="${esc(open)}" data-key="${esc(e.key)}" title="${esc(tip)} — 누르면 이 위원의 메일">${cells}</button>`;
+    return `<span class="${cls}" data-key="${esc(e.key)}" title="${esc(tip)}">${cells}</span>`;
   }
 
   /* ---------------------------------------------------------- 상세 */
@@ -533,7 +600,7 @@ export function createMailPanel({
       + '</dl>'
       + (web ? `<button type="button" class="small ghost mt-web" data-act="web" data-url="${esc(web)}">Outlook에서 열기${icon('external')}</button>` : '')
       + '</details>';
-    el.status.textContent = `${s.responded}/${s.expected} · ${complete ? '완료' : '진행 중'}${s.excluded ? ` · 제외 ${s.excluded}` : ''}${it.closed && !isFinished(it) ? ' · 닫음' : ''}`;
+    el.status.textContent = `${ratioText(!!it.consult, s.responded, s.expected)} · ${complete ? '완료' : '진행 중'}${s.excluded ? ` · 제외 ${s.excluded}` : ''}${it.closed && !isFinished(it) ? ' · 닫음' : ''}`;
     el.status.classList.toggle('done', complete);
     el.progress.max = Math.max(1, s.expected);
     el.progress.value = s.responded;
@@ -557,21 +624,20 @@ export function createMailPanel({
     q('mtExpectRule').classList.toggle('hidden', !!it.consult);
     el.expectAdd.classList.toggle('hidden', !!it.closed);
     const docs = consult.paint(it);
-    const held = heldByKey(it);
-    const shownBy = shownStates(it, held);
+    const views = keyViews(it);
     const btn = (state, text, tip) => `<button type="button" class="small ghost" data-act="expect" data-state="${state}" title="${tip}">${text}</button>`;
     const undo = btn('auto', '되돌리기', '손으로 정한 상태를 풀고 회신대로 셉니다');
     const rows = (it.expect || []).map((e) => {
       const state = stateOf(e);
-      // 자문 위원은 회신이 와도 서류 검사의 단계(검사 중·확인 필요 …)로 보인다 — 단추는 회신 상태(state)를 따른다.
-      const docState = shownBy.get(e.key) || state;
-      const notice = docState === 'held' ? held.get(e.key) : null;
-      const bounced = notice?.kind === 'ndr';
+      // 자문 위원은 회신이 와도 서류 검사의 단계(검사 중·확인 필요 …)로 보인다 — 단추는 회신 상태(state)를 따른다. 상태 글자·이름은 목록과 같은 것(keyViews).
+      const v = views.get(e.key);
+      const docState = v.state;
+      const { notice, bounced } = v;
       const noticeUrl = safeUrl(notice?.webLink);
-      const label = e.label || e.key;
+      const label = v.name;
       const addresses = e.addresses || [];
       const documents = docs.get(addresses[0]?.trim().toLowerCase());
-      // 이름 대신 주소가 온 경우와 받는 사람이 직접 회신한 경우 모두 주소는 한 번만 쓴다.
+      // 이름 대신 주소가 온 경우와 받는 사람이 직접 회신한 경우 모두 주소는 한 번만 쓴다(자문 위원의 성명을 찾았으면 주소는 이름 옆에).
       const shown = label.trim().toLowerCase();
       const sender = state === 'done' && e.by?.toLowerCase() !== shown ? e.by : '';
       const who = state === 'done' ? [sender, e.doneAt ? fmtDay(e.doneAt) : ''].filter(Boolean).join(' · ') : '';
@@ -585,11 +651,12 @@ export function createMailPanel({
           : [btn('auto', '포함', '다시 셉니다 — 회신이 와 있으면 완료로')];
       if (noticeUrl) btns.unshift(`<button type="button" class="small ghost" data-act="web" data-url="${esc(noticeUrl)}" title="Outlook에서 메일 보안 알림을 엽니다 — 거기서 [수신]을 누르세요">알림 열기</button>`);
       return `<tr class="mt-exp ${state}${extra ? '' : ' compact'}" data-key="${esc(e.key)}">`
-        + `<th scope="row" class="mt-expect-org"><span class="mt-key ${state}" title="${esc(label)}">${esc(label)}</span>${documents ? info : ''}`
+        + `<th scope="row" class="mt-expect-org"><span class="mt-key ${state}" title="${esc([...new Set([label, ...addresses])].join(' · '))}">${esc(label)}</span>${documents ? info : ''}`
         + (e.addedAt ? '<span class="mt-manual" title="이 메일을 보낸 뒤에 더한 받을 곳">추가</span>' : '')
-        + (e.manual ? '<span class="mt-manual" title="손으로 정한 상태 — 저절로 갱신해도 되돌리지 않습니다">수동</span>' : '')
-        + (bounced ? `<span class="mt-chip ndr" title="${BOUNCE_TIP}">배달 실패</span>` : '') + '</th>'
-        + `<td class="mt-state-cell"${docState !== state ? ` data-docs="${docState}"` : ''}${notice ? ` title="${esc(`${fmtTime(notice.receivedAt)} · ${notice.subject || '(제목 없음)'} — ${bounced ? `${BOUNCE_TIP}. ` : ''}${HELD_TIP}`)}"` : ''}><span class="mt-expect-state">${shownText(docState)}</span></td>`
+        + (e.manual ? '<span class="mt-manual" title="손으로 정한 상태 — 저절로 갱신해도 되돌리지 않습니다">수동</span>' : '') + '</th>'
+        // 상태 칸 — 목록과 같은 글자(인증·배달 실패면 그 밑의 회신·서류 상태도: "인증 · 기다림"). 배달 실패 통지는 따로 칩을 두지 않고 이 칸이 말한다.
+        + `<td class="mt-state-cell"${docState !== state ? ` data-docs="${docState}"` : ''}${bounced ? ' data-notice="ndr"' : ''}${notice ? ` title="${esc(`${fmtTime(notice.receivedAt)} · ${notice.subject || '(제목 없음)'} — ${bounced ? `${BOUNCE_TIP}. ` : ''}${HELD_TIP}`)}"` : ''}>`
+        + `<span class="mt-expect-state">${esc(v.word)}</span>${v.under ? `<span class="mt-expect-under"> · ${esc(shownText(v.under))}</span>` : ''}</td>`
         + `<td class="mt-exp-extra"><div class="mt-btns">${btns.join('')}</div>${extra}</td></tr>`;
     });
     el.expectRows.innerHTML = rows.join('') || '<tr><td colspan="3" class="hint">받을 곳이 없습니다 — 받는 사람이 나뿐인 메일입니다(참조는 세지 않습니다)</td></tr>';
@@ -1834,7 +1901,8 @@ const pendingOf = (it) => (it?.closed ? 0 : repliesOf(it).filter((r) => reviewOf
 const heldOf = (it) => (it?.closed ? 0 : heldOpen(it).length);
 const heldText = (n) => (n ? ` · <span class="mt-held-count" title="${HELD_TIP}">보안 인증 필요 ${n}</span>` : '');
 const arr = (x) => (Array.isArray(x) ? x : []);
-const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
+const lowerAddr = (a) => String(a || '').trim().toLowerCase();
+const num =(x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
 const clip = (s, n) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;

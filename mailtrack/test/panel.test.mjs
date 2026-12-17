@@ -480,10 +480,12 @@ t('메일마다 N/M 배지 — 다 받으면 초록 "완료", 진행 중인 것�
   assert.ok(card('B').classList.contains('done'));
   assert.ok(hidden('mtEmpty'));
 });
-t('받을 곳 칩은 상태 색(done·open·excluded) · 첨부 수(본문 그림은 빼고) · 회신 수', () => {
+t('받을 곳 칩은 이름 · 상태 글자(색만으로 가르지 않는다 — 인증이면 그 밑의 상태도, 2026-12-17) · 첨부 수(본문 그림은 빼고) · 회신 n통', () => {
   const chips = [...card('A').querySelectorAll('.mt-key')].map((k) => [k.textContent, [...k.classList].filter((c) => c !== 'mt-key').join()]);
-  assert.deepEqual(chips, [['foo.com', 'done'], ['bar.com', 'held'], ['baz.com', 'done'], ['kim@krs.co.kr', 'done'], ['qux.com', 'open'], ['zed.com', 'excluded']]);
-  assert.match(card('A').querySelector('.mt-item-meta').textContent, /^2026-10-1\d 보냄 · 첨부 4 · 회신 6 · 확인 필요 5 · 보안 인증 필요 1$/, '메일 보안 알림은 회신 수에 넣지 않는다');
+  assert.deepEqual(chips, [['foo.com · 완료', 'done'], ['bar.com · 인증 · 기다림', 'held'], ['baz.com · 완료', 'done'], ['kim@krs.co.kr · 완료', 'done'], ['qux.com · 기다림', 'open'], ['zed.com · 제외', 'excluded']]);
+  assert.equal(card('A').querySelector('.mt-key.held .mt-key-name').textContent, 'bar.com', '이름만 줄이고 상태는 따로');
+  assert.equal(card('A').querySelector('.mt-people'), null, '일반 메일은 칩 — 위원 줄은 자문만');
+  assert.match(card('A').querySelector('.mt-item-meta').textContent, /^2026-10-1\d 보냄 · 첨부 4 · 회신 6통 · 확인 필요 5 · 보안 인증 필요 1$/, '메일 보안 알림은 회신 수에 넣지 않는다');
   assert.doesNotMatch(card('B').querySelector('.mt-item-meta').textContent, /확인 필요/, '확인할 회신이 없으면 적지 않는다');
 });
 t('메일에서 온 제목은 글자로만 — <img onerror> 가 요소가 되지 않는다', () => {
@@ -725,8 +727,9 @@ t('메일 보안이 붙잡은 회신 — 카드가 아니라 받은 회신 맨 �
   assert.deepEqual([...n.querySelectorAll('button')].map((b) => [b.dataset.act, b.dataset.url]), [['web', 'https://outlook.office365.com/owa/?ItemID=n7']], '수락·거부·본문 없이 Outlook에서 열기만');
   assert.match(n.title, /block@krs\.co\.kr.*\[수신\]/);
   // 2026-12-16 사용자 지정: "인증이 필요한건 인증이라고 표기해줘" — 기다림 대신 인증, 줄에서 바로 알림을 연다.
+  // 2026-12-17 — 인증 밑의 회신 상태도 함께(목록 칩과 같은 글자): 인증 알림이 그 곳의 다른 회신 상태를 가리지 않게.
   const cell = expRow('bar.com').querySelector('.mt-state-cell');
-  assert.deepEqual([cell.textContent, cell.dataset.docs], ['인증', 'held']);
+  assert.deepEqual([cell.textContent, cell.querySelector('.mt-expect-state').textContent, cell.dataset.docs], ['인증 · 기다림', '인증', 'held']);
   assert.match(cell.title, /block@krs\.co\.kr.*\[수신\]/);
   assert.ok(expRow('bar.com').classList.contains('open'), '세지는 않는다 — 회신 상태는 기다림');
   assert.deepEqual([...expRow('bar.com').querySelectorAll('button')].map((b) => b.textContent), ['알림 열기', '완료로 표시', '제외']);
@@ -1226,10 +1229,13 @@ await ta('위원별로 따로 보낸 자문 메일(같은 consult.batch)은 카�
   assert.ok(group, '묶음 카드');
   assert.equal(g('mtList').querySelectorAll('.mt-row').length, 3, '묶음 하나 + A + B');
   assert.equal(g('mtList').querySelector('.mt-item[data-id="P1"]'), null, '묶음의 메일은 따로 서지 않는다');
-  assert.equal(group.querySelector('.mt-badge').textContent, '회신 0/2');
-  assert.match(group.textContent, /위원별 2통 · .* 보냄 · 첨부 1 · 회신 1 · 확인 필요 1/);
+  assert.equal(group.querySelector('.mt-badge').textContent, '위원 0/2 회신', '회신한 위원 수라고 붙인다(2026-12-17)');
+  assert.match(group.textContent, /위원별 2통 · .* 보냄 · 첨부 1 · 회신 1통 · 확인 필요 1/);
   assert.match(group.querySelector('.mt-consult-count').textContent, /^자문 서류 0\/11$/);
-  assert.deepEqual([...group.querySelectorAll('button.mt-key')].map((x) => [x.textContent, x.dataset.open]), [['kim@a.org', 'P1'], ['lee@b.org', 'P2']]);
+  // 위원마다 한 줄 — 이름 | 상태 | 서류 n/m(합이 머리의 자문 서류 0/11), 줄이 단추라 누르면 그 위원의 메일
+  const cells = (x) => ['name', 'state', 'docs'].map((c) => x.querySelector(`.mt-person-${c}`).textContent);
+  assert.deepEqual([...group.querySelectorAll('button.mt-person')].map((x) => [...cells(x), x.dataset.open]), [['kim@a.org', '기다림', '서류 0/6', 'P1'], ['lee@b.org', '기다림', '서류 0/5', 'P2']]);
+  assert.equal(group.querySelector('.mt-key'), null, '자문 묶음은 칩 대신 위원 줄');
   assert.match(g('mtSummary').textContent, /진행 중 2 · 완료 1/, '묶음은 하나로 센다');
   // 위원 칩 → 그 위원의 메일 상세, 돌아오면 그 칩에 초점
   group.querySelector('[data-open="P2"]').click();
@@ -1280,15 +1286,77 @@ await ta('자문 — 붙잡힌 메일이 같은 위원의 다른 자문 메일�
   await p.show();
   const show = (id) => {
     g('mtList').querySelector(`.mt-item[data-id="${id}"]`).click();
-    const rows = [...g('mtConsultList').querySelectorAll('tr.mt-exp')].map((r) => [r.dataset.key, r.querySelector('.mt-expect-state').textContent, !!r.querySelector('.mt-chip.ndr'), r.querySelector('[data-act="web"]')?.dataset.url.slice(-2) || '']);
+    const rows = [...g('mtConsultList').querySelectorAll('tr.mt-exp')].map((r) => [r.dataset.key, r.querySelector('.mt-state-cell').textContent, r.querySelector('.mt-state-cell').dataset.notice === 'ndr', r.querySelector('[data-act="web"]')?.dataset.url.slice(-2) || '']);
     const notes = [...g('mtReplies').querySelectorAll('.mt-held')].map((n) => n.textContent);
     g('mtBack').click();
     return { rows, notes };
   };
-  assert.deepEqual(show('OLD').rows, [['addr:kim@a.org', '인증', false, 'h1'], ['addr:lee@b.org', '인증', true, 'h2'], ['addr:han@c.org', '기다림', false, '']]);
+  // 배달 실패 통지로 선 곳은 인증 대신 배달 실패(과제 공유 파일과 같은 말 — 2026-12-17, 따로 있던 배달 실패 칩은 겹쳐서 뺐다), 그 밑의 회신·서류 상태도 함께.
+  assert.deepEqual(show('OLD').rows, [['addr:kim@a.org', '인증 · 기다림', false, 'h1'], ['addr:lee@b.org', '배달 실패 · 기다림', true, 'h2'], ['addr:han@c.org', '기다림', false, '']]);
+  assert.equal(g('mtConsultList').querySelector('.mt-chip.ndr'), null);
+  // 목록 카드의 위원 줄도 같은 글자(카드 자체가 단추라 줄은 글자)
+  const listRows = [...g('mtList').querySelector('.mt-item[data-id="OLD"]').querySelectorAll('.mt-person')]
+    .map((x) => [x.querySelector('.mt-person-name').textContent, x.querySelector('.mt-person-state').textContent, x.querySelector('.mt-person-docs').textContent, x.tagName, x.classList.contains('bounced')]);
+  assert.deepEqual(listRows, [['kim@a.org', '인증 · 기다림', '서류 0/5', 'SPAN', false], ['lee@b.org', '배달 실패 · 기다림', '서류 0/5', 'SPAN', true], ['han@c.org', '기다림', '서류 0/5', 'SPAN', false]]);
   assert.deepEqual(show('LATE').rows, [['addr:lee@b.org', '기다림', false, '']], '이 메일을 보내기 전의 알림은 이 메일의 것이 아니다');
   assert.match(show('NEW').notes[0], /의견서 송부/, '제목이 다르면 제목을 보인다');
   assert.match(show('NDR').notes[0], /배달 실패.*Delivery failure — .*전달되지 않았을 수/);
+  p.hide();
+});
+
+await ta('자문 묶음 카드 — 열지 않고 위원마다 이름(소속) | 상태 | 서류 n/m, 인증인 위원도 그 밑의 회신·서류 상태가 보이고 상세와 같은 글자·같은 수(2026-12-17)', async () => {
+  // 2026-12-17 사용자 지정: "전체 수신현황을 볼 수 있으면 좋겠는대 현제는 자문 서로 6/63 이라고만 있고, 회신 4/8 이라고 되어 있고, 최정환은 인증 필요 인데 다른거 왔는지는 알 수가 없네"
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const d = window.document;
+  const g = (id) => d.getElementById(id);
+  const consultItem = (id, address, state, replies = []) => restat(baseItem(id, '[서면 자문 요청] 선적 전 점검과 화재 예방 외 3건', at('2026-12-16'), {
+    to: [{ name: '', address }], expect: [exp(`addr:${address}`, state, [address], state === 'done' ? { by: address, doneAt: at('2026-12-17') } : {})],
+    consult: { requestedAt: 1, assignments: [{ address, topics: ['선적 전 점검', '화재 탐지'] }], batch: 'cap' }, replies,
+  }));
+  const held = (id, address) => reply(id, { name: '', address }, { key: `addr:${address}`, via: 'block', receivedAt: at('2026-12-17'), subject: '자문의견서 송부', webLink: `https://outlook.office365.com/owa/?ItemID=${id}` });
+  const answered = (id, address) => reply(id, { name: '', address }, { key: `addr:${address}`, counted: true, review: 'accepted', receivedAt: at('2026-12-17') });
+  const b = makeBook();
+  b.items = [
+    consultItem('C1', 'choi@a.org', 'open', [held('h1', 'choi@a.org')]),                              // 인증 — 다른 것은 아무것도 오지 않음
+    consultItem('C2', 'park@b.org', 'done', [answered('r2', 'park@b.org'), held('h2', 'park@b.org')]), // 인증 — 첨부 없는 회신은 왔음
+    consultItem('C3', 'han@c.org', 'done', [answered('r3', 'han@c.org')]),
+    consultItem('C4', 'oh@d.org', 'excluded'),
+  ];
+  const asked = [];
+  const consultBundle = { expert: async (address) => { asked.push(address); return address === 'choi@a.org' ? { name: '최정환', org: '해양대' } : null; } };
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fakeSync(b), logEvent: () => {}, flash: () => {}, now: () => clock, consultBundle });
+  p.wire();
+  await p.show();
+  const group = () => g('mtList').querySelector('.mt-batch');
+  await until(() => group().querySelector('.mt-person-name').textContent === '최정환(해양대)', '자문 카드의 성명·소속');
+  assert.deepEqual(asked.sort(), ['choi@a.org', 'han@c.org', 'oh@d.org', 'park@b.org'], '주소마다 한 번');
+  assert.equal(group().querySelector('.mt-badge').textContent, '위원 2/3 회신', '회신한 위원 수 — 제외한 위원은 세지 않는다');
+  assert.match(group().querySelector('.mt-item-meta').textContent, / · 회신 2통 · /, '받은 회신 메일 수(알림은 빼고)');
+  assert.equal(group().querySelector('.mt-consult-count').textContent, '자문 서류 0/18');
+  const row = (x) => [x.querySelector('.mt-person-name').textContent, x.querySelector('.mt-person-state').textContent, x.querySelector('.mt-person-docs').textContent];
+  const rows = [...group().querySelectorAll('button.mt-person')];
+  assert.deepEqual(rows.map(row), [
+    ['최정환(해양대)', '인증 · 기다림', '서류 0/6'],
+    ['park@b.org', '인증 · 서류 부족', '서류 0/6'],
+    ['han@c.org', '서류 부족', '서류 0/6'],
+    ['oh@d.org', '제외', ''],
+  ]);
+  assert.deepEqual(rows.map((x) => [...x.classList].filter((c) => c !== 'mt-person').join()), ['held', 'held', 'missing', 'excluded']);
+  assert.match(rows[0].title, /choi@a\.org/, '주소는 title 에');
+  // 줄을 누르면 그 위원의 메일 — 상세도 같은 이름·글자·수
+  rows[0].click();
+  assert.equal(g('mtStatus').textContent, '위원 0/1 회신 · 진행 중');
+  const tr = g('mtConsultList').querySelector('tr.mt-exp');
+  assert.equal(tr.querySelector('.mt-key').textContent, '최정환(해양대)');
+  assert.equal(tr.querySelector('.mt-addrs').textContent, 'choi@a.org', '성명을 찾았으면 주소는 이름 옆에');
+  assert.equal(tr.querySelector('.mt-state-cell').textContent, '인증 · 기다림');
+  assert.equal(tr.querySelector('summary .mt-badge').textContent, '0/6');
+  g('mtBack').click();
+  assert.equal(d.activeElement?.dataset.open, 'C1');
+  group().querySelectorAll('button.mt-person')[1].click();
+  assert.equal(g('mtConsultList').querySelector('tr.mt-exp .mt-state-cell').textContent, '인증 · 서류 부족');
+  g('mtBack').click();
   p.hide();
 });
 

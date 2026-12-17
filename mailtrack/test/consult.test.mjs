@@ -247,7 +247,7 @@ test('회신 첨부가 오면 바로 검사 → 서류가 모두 수신이어야
   await until(() => attempts === 1);
   assert.equal(shown(address), '검사 중');
   assert.equal(shown(second), '검사 중');
-  assert.match($('mtStatus').textContent, /2\/2 · 진행 중/);
+  assert.match($('mtStatus').textContent, /^위원 2\/2 회신 · 진행 중/, '회신한 위원 수 — 목록 배지와 같은 글자(2026-12-17)');
   release();
   await until(() => idle() && store.mailtrackBook.items[0].consult.review?.people.length === 2);
   assert.equal(attempts, 2);
@@ -280,7 +280,10 @@ test('회신 첨부가 오면 바로 검사 → 서류가 모두 수신이어야
   assert.doesNotMatch(JSON.stringify(logs), /가상인|example\.org|신분증/);
   $('mtBack').click();
   assert.match($('mtList').textContent, /자문 서류 0\/12/);
-  assert.equal($('mtList').querySelector('.mt-key.done'), null, '목록의 위원 칩도 회신만으로는 완료가 아니다');
+  assert.equal($('mtList').querySelector('.mt-person.done'), null, '목록의 위원 줄도 회신만으로는 완료가 아니다');
+  // 위원마다 상세와 같은 상태 글자와 서류 수(합이 자문 서류 0/12) — 2026-12-17
+  assert.deepEqual([...$('mtList').querySelectorAll('.mt-person')].map(x => [...x.children].map(c => c.textContent)),
+    [[address, '검사 실패', '서류 0/8'], [second, '서류 부족', '서류 0/4']]);
 });
 
 test('consultStates — 회신만 오면 검사 전, 검사해 모두 수신이어야 완료. 기다림·제외·손으로 정한 완료는 회신 상태 그대로', () => {
