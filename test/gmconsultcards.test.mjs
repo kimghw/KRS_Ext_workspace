@@ -4,9 +4,11 @@ import { readFileSync } from 'node:fs';
 import { setImmediate as settle } from 'node:timers/promises';
 import { JSDOM } from 'jsdom';
 import { createGongmunPanel } from '../gongmunpanel.js';
+import { createDispatcher } from '../actions/dispatch.js';
+import { addedName } from '../gmconsultcards.js';
 import { blankDraft } from '../src/gongmun.js';
-import { consultMailAssignments } from '../src/gmmail.js';
-import { addExpert, addFiles, blankConsult, casesFrom } from '../src/consult.js';
+import { consultMailAssignments, expertOf } from '../src/gmmail.js';
+import { addExpert, addExpertsWork, addFiles, blankConsult, casesFrom } from '../src/consult.js';
 
 const html = readFileSync(new URL('../sidepanel.html', import.meta.url), 'utf8');
 const name = '보고서.pdf';
@@ -41,7 +43,7 @@ function fixture(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const save = async () => { t.mock.timers.tick(500); await settle(); };
 
-  async function open(compareTab = '', show = true) {
+  async function open(compareTab = '', show = true, deps = {}) {
     const { window } = new JSDOM(html);
     t.after(() => window.close());
     const { document, Element, HTMLElement } = window;
@@ -50,7 +52,7 @@ function fixture(t) {
     Object.assign(globalThis, { window, document, Element, HTMLElement, chrome: { storage: { local, onChanged } } });
     const $ = selector => document.querySelector(selector);
     const panel = createGongmunPanel({
-      $: id => document.getElementById(id), filesBackend, compareTab, ai: () => ({}), logEvent() {},
+      $: id => document.getElementById(id), filesBackend, compareTab, ai: () => ({}), logEvent() {}, ...deps,
       escapeHtml: s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
     });
     panel.wire();
@@ -277,4 +279,127 @@ test('비교작성에서 공문을 편집하는 도중 패널이 다른 카드�
   await save();
   assert.equal(store.gongmunDraft.consult.body, '다음 공문');
   assert.equal(store.gongmunDraft.consultOthers[0].body, '비교작성에서 수정');
+});
+
+test('위원 추가 카드 — 같은 내용에 위원만 비운 카드를 만들고 앞 카드의 위원 · 메일 · 공문은 그대로 둔다', async t => {
+  const { open, save, files, store } = fixture(t);
+  const { $, click, input, selected, state } = await open();
+  await click('#gmCardAdd');
+  const id = selected();
+  assert.match(id, /^consult:/);
+  assert.equal($('#gmCardCount').textContent, '2');
+  assert.match($('.gm-card-pick[aria-pressed="true"]').textContent, /기존 주제 \(위원 추가\)/);
+  assert.equal($('#gmViewExperts').getAttribute('aria-selected'), 'true', '바로 위원을 넣게');
+  const made = state.work.consult;
+  assert.equal(made.draft.subject, '기존 주제');
+  assert.deepEqual(made.consult.works.map(w => w.report), ['보고서']);
+  assert.equal(made.files[0].dataUrl, data('A'));
+  assert.deepEqual([made.consult.experts, made.draft.cases, made.draft.expert, made.body], [[], [], '', null]);
+  assert.match($('#gmStatus').textContent, /직접 고친 공문 본문은/);
+  assert.equal($('#gmMailTo').value, '');
+  await click('#gmExperts [data-act="add-expert"]');
+  input('#gmExperts [data-f="name"]', '박위원');
+  assert.match($('#gmBody').value, /박위원/);
+  assert.doesNotMatch($('#gmBody').value, /김위원/);
+  await save();
+  assert.equal(files.get(id).files[0].dataUrl, data('A'));
+  const old = store.gongmunDraft.consultOthers[0];
+  assert.deepEqual([old.card.id, old.consult.experts[0].name, old.body], ['consult', '김위원', '기존 공문']);
+  assert.equal(addedName('주제 (위원 추가)', ['주제 (위원 추가)']), '주제 (위원 추가 2)');
+});
+
+test('위원 추가 카드는 앞 카드의 위원이 되살아날 것을 잇지 않는다 — 읽은 문서 · 위원 이력 · 위원에서 센 금액', () => {
+  const consult = { ...blankConsult(), edited: true };
+  addFiles(consult, 'works', [{ src: name }]);
+  addFiles(consult, 'experts', [{ src: '이력.pdf' }]);
+  addExpert(consult, { name: '김위원' });
+  const from = {
+    card: { id: 'consult' }, consult, text: '김위원 명단', touched: ['fee', 'place'], stage: 'after', title: '후 제목', otherDoc: { title: '전 제목', body: '본문' },
+    draft: { ...blankDraft('consult'), fee: 100, unit: 50, cases: casesFrom(consult) },
+    files: [{ name, consult: 'works' }, { name: '이력.pdf', consult: 'experts' }, { name: '의뢰서.pdf' }],
+  };
+  const before = structuredClone(from);
+  const w = addExpertsWork(from, { id: 'consult:x' });
+  assert.deepEqual([w.files.map(f => f.name), w.consult.files.map(f => f.src), w.text], [[name], [name], '']);
+  assert.deepEqual([w.draft.fee, w.draft.unit, w.touched], [null, 50, ['place', 'cases']]);
+  assert.deepEqual([w.title, w.stage, w.otherDoc], ['전 제목', undefined, undefined], '새 카드는 자문 전부터');
+  assert.deepEqual(from, before);
+});
+
+test('메일의 위원을 이 카드의 위원과 잇는다 — 문건 이름을 일부 고쳐도 잇고, 문건이 꼭 같은 다른 카드가 있으면 잇지 않는다', () => {
+  const card = reports => {
+    const consult = { ...blankConsult(), edited: true };
+    addFiles(consult, 'works', reports.map(src => ({ src })));
+    addExpert(consult, { name: '이위원', email: 'lee@example.org' });
+    addExpert(consult, { name: '김위원', email: 'kim@example.org' });
+    for (const e of consult.experts) e.works = consult.works.map(w => w.id);
+    return { consult, draft: { cases: casesFrom(consult) } };
+  };
+  const work = card(['가.pdf', '나.pdf']);
+  assert.equal(expertOf('KIM@example.org', ['나', '가'], work), 1);
+  assert.equal(expertOf('kim@example.org', ['가', '옛 이름'], work), 1);
+  assert.equal(expertOf('kim@example.org', ['가', '옛 이름'], work, [card(['가.pdf', '옛 이름.pdf'])]), -1);
+  assert.equal(expertOf('kim@example.org', ['다른 자문'], work), -1);
+  assert.equal(expertOf('none@example.org', ['가', '나'], work), -1);
+});
+
+test('자문 후 공문 — 제목 · 본문 · 양식을 따로 두고, 쓸 때 메일로 받은 의견서를 한 파일로 첨부한다. 한 부도 없으면 쓰지 않는다', async t => {
+  const { open, save, store } = fixture(t);
+  store.gongmunPreset = { dept: '친환경연구팀', head: '부서장' };
+  addExpert(store.gongmunDraft.consult.consult, { name: '이위원', email: 'lee@example.org' });
+  store.gongmunDraft.consult.draft.cases = casesFrom(store.gongmunDraft.consult.consult);
+  const runs = [], asked = [];
+  const actions = createDispatcher({ log() {} });
+  actions.run = async (record, ctx) => { runs.push({ record, files: ctx.files }); return { tabId: 7, docId: 'D1', steps: [] }; };
+  let bytes = null;
+  const consultOpinions = async (order, opts = {}) => {
+    asked.push(opts);
+    const at = order('kim@example.org', ['보고서']);
+    assert.equal(at, 0);
+    const people = [{ address: 'kim@example.org', order: at, state: 'ready', count: bytes ? 1 : 0, total: 1 }, { address: 'lee@example.org', order: 1, state: 'waiting', count: 0, total: 1 }];
+    return opts.merge ? { bytes, people, skipped: [] } : { people };
+  };
+  const { $, click, input } = await open('', true, { actions, consultOpinions, me: () => '김거화' });
+  await click('#gmViewDoc');
+  assert.equal($('#gmStageBefore').getAttribute('aria-pressed'), 'true');
+  assert.ok($('#gmOpinions').hidden);
+  assert.equal($('#gmBody').value, '기존 공문');
+  await click('#gmStageAfter');
+  await settle();
+  assert.match($('#gmBody').value, /완료되어 자문의견서를 첨부/);
+  assert.match($('#gmBody').value, /1\. 전문가 자문의견서\(통합본\) 1부\. {2}끝\./);
+  assert.match($('#gmTitle').value, /자문 완료 및 자문료 지급 품의$/);
+  assert.match($('#gmOpinionsText').textContent, /1\/2명.*이위원 — 회신 없음/);
+  input('#gmTitle', '고친 후 제목');
+  // 양식을 고쳐도 자문 전의 양식은 그대로다.
+  input('#gmTplTitle', '후 양식');
+  await click('#gmStageBefore');
+  assert.deepEqual([$('#gmBody').value, $('#gmTplPick').value], ['기존 공문', '']);
+  await click('#gmStageAfter');
+  assert.deepEqual([$('#gmTitle').value, $('#gmTplTitle').value], ['고친 후 제목', '후 양식']);
+
+  await click('#gmWrite');
+  await settle();
+  assert.equal(runs.length, 0);
+  assert.match($('#gmWriteState').textContent, /공문을 쓰지 않았습니다.*김위원\(첨부에서 의견서를 찾지 못함\), 이위원\(회신 없음\)/);
+  bytes = new TextEncoder().encode('%PDF');
+  await click('#gmWrite');
+  await settle();
+  assert.equal(runs.length, 1);
+  const { record, files } = runs[0];
+  assert.equal(record.input.stage, 'after');
+  assert.deepEqual(files.map(f => [f.name, f.type, atob(f.base64)]), [['전문가자문의견서_통합본_1명.pdf', 'application/pdf', '%PDF']]);
+  assert.deepEqual(record.input.attach.map(a => a.name), ['전문가자문의견서_통합본_1명.pdf']);
+  assert.deepEqual(record.input.draft.attach.map(a => a.files), [['전문가자문의견서_통합본_1명.pdf']]);
+  assert.match($('#gmStatus').textContent, /의견서가 빠진 위원: 이위원\(회신 없음\)/);
+  assert.match($('#gmWriteState').textContent, /작성 완료/);
+  await click('#gmStageBefore');
+  assert.ok($('#gmWriteState').classList.contains('hidden'), '자문 전 공문을 쓴 것은 아니다');
+  await click('#gmWrite');
+  await settle();
+  assert.equal(runs[1].record.input.stage, 'before');
+  assert.deepEqual(runs[1].files.map(f => f.name), [name]);
+  await save();
+  assert.equal(store.gongmunTemplates['consult.after'].list[0].title, '후 양식');
+  assert.equal(store.gongmunTemplates.consult, undefined);
 });

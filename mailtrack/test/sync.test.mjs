@@ -533,6 +533,9 @@ await ta('expect·link·unlink·counted — 장부를 고치고 고친 항목을
   assert.deepEqual(it.status, { expected: 2, responded: 2, excluded: 1, done: true });
   assert.deepEqual(ctx.book.state.items[0].status, it.status, '장부에 썼다');
   assert.equal(await ctx.sync.expect('nope', 'foo.com', 'done'), null);
+  it = await ctx.sync.addExpect('s1', 'late@new.org');
+  assert.deepEqual([it.expect.at(-1).key, !!it.expect.at(-1).addedAt, it.to.at(-1).address, it.synced], ['addr:late@new.org', true, 'late@new.org', false], '더한 받을 곳이 장부에 남는다');
+  assert.equal(await ctx.sync.addExpect('nope', 'late@new.org'), null);
 });
 await ta('review — 수락은 세고(reviewedAt 은 now) 거부는 세지 않아 받을 곳이 다시 기다림; 새 회신은 확인 필요', async () => {
   const ctx = await registered({ outlook: { inbox: INBOX, metas: R_METAS, files: R_FILES } });

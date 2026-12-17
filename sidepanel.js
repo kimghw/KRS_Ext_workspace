@@ -2039,6 +2039,7 @@ const COMPARE_KIND = new URLSearchParams(window.location.search).get('compare') 
 const gongmun = createGongmunPanel({
   $, escapeHtml, logEvent, actions, openSetting: jumpToSetting,
   registerConsultMail: payload => mail.registerConsult(payload),
+  consultOpinions: (order, opts) => mail.consultOpinions(order, opts),
   ai: () => ({ apiKey: state.apiKey, cli: state.cli }),
   me: () => state.myName,
   flash: (btn, text, ms) => flash(btn, text, ms),

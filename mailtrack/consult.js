@@ -41,6 +41,14 @@ export function consultPeople(item) {
   return people;
 }
 
+/** 제외하지 않은 위원의 배정 — 자문 카드와 이을 때 본다. 틀린 주소를 제외하고 카드의 주소를 고친 뒤에도 이어지게(2026-12-16). 모두 제외했으면 전부. */
+export function liveAssignments(item) {
+  const off = new Set((item?.expect || []).filter(e => e.state === 'excluded').flatMap(e => e.addresses || []).map(lower));
+  const all = item?.consult?.assignments || [];
+  const live = all.filter(a => !off.has(lower(a.address)));
+  return live.length ? live : all;
+}
+
 /** 받은 서류 수·받을 서류 수·다시 확인할 것이 있는가 — 위원별로 따로 보낸 메일 묶음은 이것을 더해 한 줄로 보인다(panel.js batchCard). */
 export function consultCounts(item) {
   const people = consultPeople(item);

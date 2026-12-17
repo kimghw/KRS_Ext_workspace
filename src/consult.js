@@ -415,6 +415,31 @@ export function consultFromCases(cases) {
   return m;
 }
 
+/* ------------------------------------------------------------ 위원을 추가하는 카드 */
+
+/**
+ * 같은 내용으로 자문위원만 비운 작업 한 벌(2026-12-17 사용자 지정: "같은 내용으로 자문위원을 추가 공문을 추가 작성하는 기능을 넣어줘. 자문카드를 추가로 생성하면 될거 같은데").
+ * 잇는 것: 과제, 자문 주제·일자·방식·장소·단가·목적·사유, 자문 파일과 건, 의견서 문항, 문서설정·전결권자, 고친 공문 제목.
+ * 잇지 않는 것: 위원과 배정, 위원에서 센 칸(자문위원·소속직위·전체 예산), 위원 이력 파일, 읽은 문서(다시 읽으면 앞 카드의 위원이 되살아난다), 고친 공문 본문(앞 카드의 위원 명단과 표가 들어 있다).
+ * 앞 카드는 건드리지 않는다.
+ */
+export function addExpertsWork(work, card) {
+  const model = structuredClone(work.consult?.edited ? normalizeConsult(work.consult) : consultFromCases(work.draft?.cases));
+  model.edited = true;
+  model.experts = [];
+  model.files = model.files.filter((f) => f.tab === 'works');
+  const draft = { ...structuredClone(work.draft), cases: [], expert: '', affiliation: '', fee: null };
+  const counted = ['expert', 'affiliation', 'fee', 'cases'];
+  return {
+    card, draft, consult: model, project: work.project, title: (work.stage === 'after' ? work.otherDoc?.title : work.title) ?? null, body: null, notes: [], text: '',
+    touched: [...(work.touched || []).filter((k) => !counted.includes(k)), 'cases'],
+    files: (work.files || []).filter((f) => f.consult === 'works').map((f) => ({ ...f })),
+    source: { label: '직접 입력', from: '', via: '', summary: '' },
+    ...(work.autoSubject ? { autoSubject: true } : {}),
+    ...(work.setting ? { setting: { ...work.setting } } : {}), ...(work.rank ? { rank: work.rank } : {}),
+  };
+}
+
 /* ------------------------------------------------------------ 메일에 붙일 파일 */
 
 /**

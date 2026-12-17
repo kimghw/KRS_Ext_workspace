@@ -175,6 +175,28 @@ export function sameAssignments(assignments, cases, model) {
   return assignments.every((a, i) => titles(a.topics) === titles(now[i].topics));
 }
 
+/**
+ * 보낸 메일의 배정 한 줄(위원 주소 · 맡은 문건)이 이 카드의 위원인가 — 자문 후 공문에 붙일 의견서를 찾을 때(2026-12-17). 같은 주소에 맡은 문건도 같으면 그렇다.
+ * 보낸 뒤 카드에서 문건 이름을 고쳤을 수 있어 하나라도 같으면 받되, 문건이 꼭 같은 다른 카드가 있으면 그 카드의 것이다.
+ * @param {object} work 이 카드 @param {object[]} others 다른 카드들
+ * @returns {number} 카드의 위원 차례(0부터), 아니면 -1
+ */
+export function expertOf(address, topics, work, others = []) {
+  const key = String(address).toLowerCase();
+  const clean = (list) => list.map((s) => String(s).normalize('NFC').trim()).sort();
+  const want = clean(topics);
+  const look = (w) => {
+    const people = w.consult?.edited ? w.consult.experts : casesOf(w.draft.cases);
+    const index = people.findIndex((p) => addrsOf(p.email).list.some((a) => a.toLowerCase() === key));
+    if (index < 0) return { index };
+    const have = clean(consultMailAssignments([address], w.draft.cases, w.consult)[0].topics);
+    return { index, same: JSON.stringify(have) === JSON.stringify(want), some: want.some((t) => have.includes(t)) };
+  };
+  const mine = look(work);
+  if (mine.index < 0 || (!mine.same && (!mine.some || others.some((w) => look(w).same)))) return -1;
+  return mine.index;
+}
+
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /** 위원별로 따로 보낸 메일 본문의 표 머리 — 그 위원의 행만 든다. */

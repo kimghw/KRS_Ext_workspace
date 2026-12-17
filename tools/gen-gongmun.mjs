@@ -498,6 +498,11 @@ export function checkRecipe({ delegation, settings, reading, writing, setup, var
       const outer = new Set([...COMMON_VARS, ...Object.keys(isObj(b.vars) ? b.vars : {})]);
       const lists = Object.fromEntries(Object.entries(isObj(b.lists) ? b.lists : {}).map(([n, l]) => [n, { vars: isObj(l?.vars) ? l.vars : {} }]));
       for (const part of ['title', 'body']) for (const bad of templateProblems(b[part] || '', outer, lists)) at(`${bw} ${part}`, bad);
+      // after — 일이 끝난 뒤에 쓰는 공문의 틀(자문 후, 2026-12-17). 자리는 위와 같고 attach 는 그때의 첨부 한 줄이다.
+      if ('after' in b) {
+        if (!isObj(b.after) || !['title', 'body', 'attach'].every((k) => isStr(b.after[k]))) at(`${bw} after`, 'title·body·attach 가 있어야 합니다');
+        else for (const part of ['title', 'body']) for (const bad of templateProblems(b.after[part], outer, lists)) at(`${bw} after.${part}`, bad);
+      }
       // 사유 쓰기 — write 가 있는 칸이 있으면 '품의할 것' 줄(writing.context — 틀과 같은 꼴, 자리 이름도 같다)이 있어야 하고, 사유 칸(from: write)은 하나다.
       const writes = fields.filter((x) => x && 'write' in x);
       const wr = pu.writing;
@@ -656,7 +661,9 @@ export function buildRecipe(raw) {
       out.order.push(id);
       out.purposes[id] = {
         id, form: m.form_id, ...rest, fields, reads, reading, quote_crop: crop, writing,
-        template: { title: p.body.title, body: p.body.body }, vars: p.body.vars, lists: p.body.lists || {},
+        template: { title: p.body.title, body: p.body.body },
+        ...(p.body.after ? { after: { title: p.body.after.title, body: p.body.after.body, attach: p.body.after.attach } } : {}),
+        vars: p.body.vars, lists: p.body.lists || {},
         attach: { doc: p.attach.doc, ask: p.attach.ask, more: p.attach.more, need: p.attach.need, parts: p.attach.parts, who: p.attach.who },
         // 메일 틀(mail.yaml)이 있는 목적만 — 고정 첨부는 저장소 안의 경로(path — 이 PC 의 저장소 위치를 앞에 붙여 Outlook MCP 에 넘긴다)와 크기.
         ...(p.mail ? { mail: {

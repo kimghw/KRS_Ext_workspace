@@ -81,8 +81,11 @@ export function heldKeyOf(mail, item, held = heldIn(item)) {
   const key = keyOf(mail, item);
   if (key || classify(mail) !== 'ndr') return key;
   const d = domainOf(from);
-  const at = !d ? [] : (item.expect || []).filter((e) => (e.addresses || []).some((a) => { const x = domainOf(a); return !!x && (d === x || d.endsWith(`.${x}`)); }));
-  return at.length === 1 ? at[0].key : null;
+  const at = !d ? [] : (item.expect || []).filter((e) => !(e.addedAt && timeOf(mail?.receivedAt) < timeOf(e.addedAt)) && (e.addresses || []).some((a) => { const x = domainOf(a); return !!x && (d === x || d.endsWith(`.${x}`)); }));
+  // 더하기 전에 온 반송은 더한 곳의 것이 아니다. 남은 곳 가운데 제외하지 않은 곳이 먼저 — 틀린 주소를 제외하고 맞는 주소를 더한 뒤의 반송은 새 주소의 것이다(2026-12-16).
+  const live = at.filter((e) => e.state !== 'excluded');
+  const pick = live.length ? live : at;
+  return pick.length === 1 ? pick[0].key : null;
 }
 
 /**
@@ -214,6 +217,31 @@ export function setExpect(item, key, state, { now = null } = {}) {
     return { ...e, state, manual: true, by: r ? r.from.address : e.by || '', doneAt: r ? r.receivedAt : e.doneAt || at };
   });
   return withStatus({ ...item, expect });
+}
+
+/**
+ * 받을 곳을 하나 더한다(2026-12-16 사용자 지정: "추가도 넣으면 좋을듯 한데. 그거 제외 하고 새로 넣어줘") — 주소가 틀려 반송된 곳을 제외하고 맞는 주소로 다시 기다릴 때.
+ * 늘 주소 하나가 키 하나이고, 받는 사람(to)에도 들어가되 더한 때(addedAt)로 실제로 보낸 주소와 가른다. 자문이면 제외한 같은 도메인 위원의 문건을, 없으면 이 메일의 문건 모두를 맡긴다.
+ * 이미 "대상 아님" 으로 와 있던 그 사람의 답은 잇고, synced 를 풀어 다음 갱신이 보낸 때부터 다시 훑게 한다. 주소가 아니거나 이미 있는 곳이면 그대로(같은 item).
+ */
+export function addExpect(item, address, { autoCount = true, now = Date.now() } = {}) {
+  const a = toAddr(address).address;
+  const expect = item.expect || [];
+  if (!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(a) || expect.some((e) => e.key === `addr:${a}` || (e.addresses || []).includes(a))) return item;
+  const key = `addr:${a}`;
+  const next = {
+    ...item, synced: false,
+    to: [...(item.to || []).filter((x) => x.address !== a), { name: '', address: a }],
+    expect: [...expect, { key, kind: 'address', label: a, addresses: [a], state: 'open', manual: false, doneAt: '', by: '', addedAt: isoTime(now) }],
+    replies: (item.replies || []).map((r) => (r.key || r.manual || r.via === 'block' || r.kind !== 'reply' || toAddr(r.from).address !== a ? r : { ...r, key, counted: autoCount !== false })),
+  };
+  if (item.consult) {
+    const given = item.consult.assignments || [];
+    const off = new Set(expect.filter((e) => e.state === 'excluded').flatMap((e) => e.addresses || []).filter((x) => domainOf(x) === domainOf(a)));
+    const from = given.filter((x) => off.has(x.address) && x.topics.length).at(-1);
+    next.consult = { ...item.consult, assignments: [...given.filter((x) => x.address !== a), { address: a, topics: from ? [...from.topics] : [...new Set(given.flatMap((x) => x.topics))] }] };
+  }
+  return settle(next);
 }
 
 const replaceReply = (item, next) => ({ ...item, replies: item.replies.map((r) => (r.id === next.id ? next : r)) });

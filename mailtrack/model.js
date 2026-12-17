@@ -153,6 +153,7 @@ function normalizeExpect(raw) {
     key, kind: address ? 'address' : 'domain', label: str(o.label) || (address ? key.slice(5) : key),
     addresses: [...new Set(arr(o.addresses).map(lower).filter(Boolean))],
     state: EXPECT_STATES.includes(o.state) ? o.state : 'open', manual: o.manual === true, doneAt: str(o.doneAt), by: lower(o.by),
+    ...(str(o.addedAt) ? { addedAt: str(o.addedAt) } : {}),   // 사람이 더한 곳과 그때(match.js addExpect) — 이 메일이 실제로 간 주소가 아니다
   };
 }
 

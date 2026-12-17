@@ -210,6 +210,9 @@
 .mail .mt-expect .mt-state-cell[data-docs="held"] { border-style: dashed; border-color: var(--unknown); background: color-mix(in srgb, var(--unknown) 14%, var(--surface)); color: var(--fg); }
 .mail .mt-expect .mt-state-cell[data-docs="review"] { border-color: var(--unknown); background: color-mix(in srgb, var(--unknown) 14%, var(--surface)); color: var(--fg); }
 .mail .mt-expect .mt-state-cell[data-docs="missing"], .mail .mt-expect .mt-state-cell[data-docs="failed"] { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); background: var(--surface); color: var(--danger); }
+.mail .mt-expect-add { display: flex; gap: 6px; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
+.mail .mt-expect-add.hidden { display: none; }
+.mail .mt-expect-add input { flex: 1; min-width: 0; }
 .mail .mt-expect .mt-exp-extra { grid-column: 1 / -1; line-height: 26px; }
 /* 단추 옆에는 접힌 요약만 놓고, 펼친 서류는 행 너비를 다 쓴다. */
 .mail .mt-expect .mt-btns { float: right; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; margin-left: 6px; }

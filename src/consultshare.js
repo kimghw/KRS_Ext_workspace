@@ -16,6 +16,7 @@
 import { consultReportTitle, consultSubject } from './gongmun.js';
 import { addrsOf, sameAssignments } from './gmmail.js';
 import { consultProgress } from '../mailtrack/status.js';
+import { liveAssignments } from '../mailtrack/consult.js';
 
 export const CONSULT_SHARE_KEY = 'rndConsultShare';
 const FILE = /^자문_\d{1,4}_[0-9a-z]{4,12}\.json$/;
@@ -114,7 +115,7 @@ export function planConsult({ on, works, items, memo: raw, projectKey, shared, k
   const taken = new Set([...links.values()].flatMap((s) => [...s]));
   for (const it of tracked) {
     if (taken.has(it.id)) continue;
-    const hit = works.filter((w) => sameAssignments(it.consult.assignments, w.draft.cases, w.consult));
+    const hit = works.filter((w) => sameAssignments(liveAssignments(it), w.draft.cases, w.consult));
     if (hit.length === 1) links.get(hit[0].card.id).add(it.id);
   }
   for (const w of works) {

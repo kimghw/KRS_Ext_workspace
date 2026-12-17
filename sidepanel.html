@@ -162,6 +162,8 @@
       <section id="gmConsultCards" class="gm-consult-cards" aria-labelledby="gmCardHeading" hidden>
         <div class="gm-card-heading">
           <h2 id="gmCardHeading">자문 카드 <span id="gmCardCount" class="count"></span></h2>
+          <!-- 같은 내용으로 위원만 비운 카드를 하나 더(2026-12-17 사용자 지정: "같은 내용으로 자문위원을 추가 공문을 추가 작성하는 기능 … 자문카드를 추가로 생성하면 될거 같은데"). -->
+          <button type="button" id="gmCardAdd" class="small" title="고른 카드와 같은 내용으로 자문위원만 비운 카드를 만들어 메일과 공문을 따로 씁니다">위원 추가 카드</button>
           <button type="button" id="gmCardNew" class="primary small"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>새 자문</button>
         </div>
         <div id="gmCardList" class="gm-card-list" role="group" aria-label="자문 선택"></div>
@@ -293,6 +295,18 @@
           </div>
           <!-- 만든 공문. 제목·본문은 여기서 바로 고쳐도 된다(고치면 위 칸을 바꿔도 그대로 둔다 — 양식으로 다시 만들기로 되돌린다). -->
           <div id="gmDoc" class="gm-doc hidden" role="tabpanel" aria-labelledby="gmViewDoc" tabindex="0" hidden>
+            <!-- 자문 공문의 시점(2026-12-17 사용자 지정: "공문이 자문요청 전/ 공문이 있고 자문완료 후 공문이 있거든") — 제목·본문·양식을 따로 둔다. 자문 후면 메일로 받은
+                 위원들의 자문의견서를 공문 작성 때 PDF 한 파일로 합쳐 붙이고, 그 아래 줄에 누구 것이 왔는지 보인다(gongmunpanel.js paintStage). -->
+            <div id="gmStage" class="gm-stage" hidden>
+              <div class="gm-tpl-mode" role="group" aria-label="공문 시점">
+                <button type="button" id="gmStageBefore" aria-pressed="true" title="자문을 받겠다는 품의 — 보고서와 자문의견서 양식을 붙입니다">자문 전</button>
+                <button type="button" id="gmStageAfter" aria-pressed="false" title="자문을 마친 뒤의 품의 — 메일로 받은 자문의견서를 한 파일로 합쳐 붙입니다">자문 후</button>
+              </div>
+              <div id="gmOpinions" class="gm-opinions" hidden>
+                <p id="gmOpinionsText" role="status"></p>
+                <button type="button" id="gmOpinionsFresh" class="ghost small" title="받은 메일에서 회신을 다시 찾습니다">회신 새로고침</button>
+              </div>
+            </div>
             <div class="gm-doc-head"><span>양식</span><span id="gmFormName" class="gm-form-name"></span></div>
             <label for="gmTitle" class="gm-label">제목</label>
             <input type="text" id="gmTitle" autocomplete="off" spellcheck="false" />

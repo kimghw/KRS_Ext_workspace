@@ -172,3 +172,14 @@ test('메일 보안에 붙잡힌 위원은 인증, 배달 실패 통지면 배�
   }
   assert.equal(normalizeDoc({ v: 2, kind: 'consult' }), null);
 });
+
+test('틀린 주소를 제외하고 카드의 주소를 고친 뒤에도 메일이 그 자문 카드에 이어진다', () => {
+  const w = work();
+  const it = mail('m1', w, LEE);
+  const WRONG = 'kin@example.org';
+  const both = { ...it, to: [...it.to, { name: '', address: WRONG }], expect: [...it.expect, { key: 'addr:' + WRONG, addresses: [WRONG], state: 'open' }], consult: { ...it.consult, assignments: [...it.consult.assignments, { address: WRONG, topics: [...it.consult.assignments[0].topics] }] } };
+  const mailsOf = (x) => Object.values(plan({ works: [w], items: normalizeBook({ items: [x] }).items }).memo.mine)[0].mails;
+  assert.deepEqual(mailsOf(both), [], '카드에 없는 주소가 남으면 이어지지 않는다');
+  both.expect[1] = { ...both.expect[1], state: 'excluded', manual: true };
+  assert.deepEqual(mailsOf(both), ['m1']);
+});

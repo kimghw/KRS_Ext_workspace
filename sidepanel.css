@@ -1527,7 +1527,9 @@ button.danger:hover { filter: brightness(1.08); }
 /* 자문 요청 한 벌마다 카드 하나. 긴 목록은 이 안에서 스크롤한다. */
 .gm-consult-cards { margin: 0 0 12px; }
 .gm-card-heading, .gm-card-actions, .gm-card-edit label { display: flex; align-items: center; gap: 6px; }
-.gm-card-heading { justify-content: space-between; margin: 0 2px; }
+.gm-card-heading { margin: 0 2px; }
+.gm-card-heading h2 { margin-right: auto; }
+.gm-card-heading #gmCardAdd { border: 1px solid var(--line); background: var(--surface); }
 .gm-consult-cards button.small { font-size: 12px; gap: 3px; }
 .gm-card-heading svg { width: 15px; height: 15px; stroke-width: 2; }
 .gm-card-list {
@@ -1802,6 +1804,15 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gm-need:empty { display: none; }
 
 .gongmun .gm-form-name { color: var(--muted); font-size: 12px; }
+.gongmun .gm-stage { margin-bottom: 12px; }
+.gongmun .gm-stage .gm-tpl-mode { margin-top: 0; }
+.gongmun .gm-stage .gm-tpl-mode button { min-height: 28px; padding: 3px 14px; font-size: 12.5px; }
+.gongmun .gm-opinions { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--surface-soft); font-size: 12px; line-height: 1.6; }
+.gongmun .gm-opinions[hidden] { display: none; }
+.gongmun .gm-opinions p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.gongmun .gm-opinions p small { display: block; color: var(--muted); font-size: 11.5px; }
+.gongmun .gm-opinions p.error { color: var(--danger); }
+.gongmun .gm-opinions button { flex: none; min-height: 26px; padding: 2px 9px; border: 1px solid var(--line); background: var(--surface); font-size: 12px; }
 .gongmun .gm-doc .gm-label:first-of-type { margin-top: 0; }
 .gongmun .gm-edited { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .gongmun .gm-actions { display: flex; gap: 6px; margin-top: 10px; }

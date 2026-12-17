@@ -2,8 +2,10 @@
 // 갈래별 세기·회신 더하기(중복·수동 표시)·수동 조작(키 상태·연결·떼기·세기). 순수 함수만 — 네트워크 없음.
 import assert from 'node:assert/strict';
 
-import { AUTO_SUBJECT, NDR_SUBJECT, SYSTEM_FROM, classify, keyOf, scoreOf, matchAll, applyReplies, setExpect, linkReply, unlinkReply, setCounted, setReview } from '../match.js';
+import { AUTO_SUBJECT, NDR_SUBJECT, SYSTEM_FROM, classify, keyOf, scoreOf, matchAll, applyReplies, setExpect, addExpect, linkReply, unlinkReply, setCounted, setReview } from '../match.js';
 import { newItem, normalizeItem } from '../model.js';
+import { liveAssignments } from '../consult.js';
+import { heldOpen } from '../block.js';
 
 let pass = 0;
 const t = (name, fn) => { fn(); pass++; console.log('  ok  ' + name); };
@@ -229,6 +231,36 @@ t("setExpect 'auto'(덧붙임) — 수동 표시를 풀고 회신대로 다시 �
   assert.deepEqual([it.expect[0].state, it.expect[0].manual, it.expect[0].by], ['done', false, 'kim@foo.com']);
   it = setExpect(setExpect(it, 'bar.org', 'done'), 'bar.org', 'auto');
   assert.deepEqual([it.expect[2].state, it.expect[2].manual], ['open', false]);
+});
+t('addExpect — 주소 하나를 받을 곳으로 더한다: 장부를 거쳐도 남고, 와 있던 그 사람의 답을 이으며, 다음 갱신이 보낸 때부터 다시 훑는다', () => {
+  let it = { ...mkItem(), synced: true };
+  it = applyReplies(it, matchAll([mail('r1', 'new@baz.com', { conversationId: 'conv-sent-1' })], [it], { me: ME }).linked.map((l) => l.reply));
+  assert.deepEqual([it.replies[0].key, it.status.expected], [null, 3], '받는 사람에 없던 사람의 답은 대상 아님');
+  const x = normalizeItem(addExpect(it, 'New@Baz.com', { now: Date.parse(at(SENT1, 90)) }));
+  assert.deepEqual(x.expect.at(-1), { key: 'addr:new@baz.com', kind: 'address', label: 'new@baz.com', addresses: ['new@baz.com'], state: 'done', manual: false, doneAt: at(SENT1, 60), by: 'new@baz.com', addedAt: at(SENT1, 90) });
+  assert.deepEqual([x.replies[0].key, x.replies[0].counted, x.synced, x.status.expected, x.status.responded], ['addr:new@baz.com', true, false, 4, 1]);
+  assert.equal(addExpect(it, 'new@baz.com', { autoCount: false }).expect.at(-1).state, 'open', '수락을 기다리는 설정이면 세지 않는다');
+  for (const bad of ['', '주소 아님', 'a@b', 'kim@foo.com', 'lee@krs.co.kr']) assert.equal(addExpect(it, bad), it, `그대로: ${bad}`);
+});
+t('addExpect — 자문: 반송된 주소를 제외하고 맞는 주소를 더하면 그 위원의 문건을 잇고, 제외한 곳의 알림·배정은 보지 않는다', () => {
+  const people = [['wrong@uni.ac.kr', ['가', '나']], ['lee@corp.com', ['가']]];
+  let it = normalizeItem({
+    ...mkItem('c1', { to: people.map(([a]) => A(a)) }), synced: true, heldScan: true,
+    expect: people.map(([a]) => ({ key: `addr:${a}`, addresses: [a], state: 'open' })), consult: { requestedAt: 1, assignments: people.map(([address, topics]) => ({ address, topics })) },
+    replies: [{ id: 'n1', kind: 'ndr', via: 'block', key: 'addr:wrong@uni.ac.kr', from: 'postmaster@mx.uni.ac.kr', subject: 'Delivery failure', receivedAt: at(SENT1, 1) }],
+  });
+  assert.equal(heldOpen(it).length, 1);
+  it = normalizeItem(addExpect(setExpect(it, 'addr:wrong@uni.ac.kr', 'excluded'), 'right@uni.ac.kr', { now: Date.parse(at(SENT1, 30)) }));
+  assert.deepEqual(it.consult.assignments.at(-1), { address: 'right@uni.ac.kr', topics: ['가', '나'] });
+  assert.deepEqual(liveAssignments(it).map((a) => a.address), ['lee@corp.com', 'right@uni.ac.kr']);
+  assert.deepEqual([heldOpen(it).length, it.synced, it.status.expected, it.status.excluded], [0, false, 2, 1]);
+  // 더한 뒤의 반송은 새 주소에, 더하기 전에 온 것(다시 훑다가 찾은 것)은 제외한 옛 주소에 선다
+  const bounce = { ...mail('n2', 'postmaster@mx.uni.ac.kr', { subject: 'Delivery failure', conversationId: '' }), via: 'block' };
+  assert.deepEqual(matchAll([bounce], [it], { me: ME }).linked.map((l) => [l.reply.kind, l.reply.key]), [['ndr', 'addr:right@uni.ac.kr']]);
+  assert.deepEqual(matchAll([{ ...bounce, receivedAt: at(SENT1, 20) }], [it], { me: ME }).linked.map((l) => l.reply.key), ['addr:wrong@uni.ac.kr']);
+  assert.deepEqual(matchAll([mail('r1', 'right@uni.ac.kr')], [it], { me: ME }).linked.map((l) => [l.reply.key, l.reply.counted]), [['addr:right@uni.ac.kr', true]]);
+  // 같은 도메인의 제외한 위원이 없으면 이 메일의 문건 모두
+  assert.deepEqual(addExpect(it, 'park@other.org').consult.assignments.at(-1).topics, ['가', '나']);
 });
 t('linkReply — 후보를 키에 이으면 세고 reply 가 되며 키가 done; 모르는 키·없는 회신은 그대로', () => {
   let it = mkItem();

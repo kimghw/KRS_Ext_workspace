@@ -19,7 +19,9 @@
 
 import { buildZip } from '../src/zip.js';
 import { heldOpen } from './block.js';
-import { consultCounts, consultStates, consultSummary, consultText } from './consult.js';
+import { consultCounts, consultStates, consultSummary, consultText, liveAssignments } from './consult.js';
+import { mergeOpinions } from './consultbundle.js';
+import { opinionPeople } from './consultopinions.js';
 import { createConsultView } from './consultview.js';
 import { heldNotices, shownStates as statesOf } from './status.js';
 
@@ -94,7 +96,7 @@ export function createMailPanel({
     state: q('mtState'), auth: q('mtAuth'), refresh: q('mtRefresh'), register: q('mtRegister'), summary: q('mtSummary'), stamp: q('mtStamp'), msg: q('mtMsg'),
     reg: q('mtReg'), regDays: q('mtRegDays'), regQ: q('mtRegQ'), regList: q('mtRegList'), regMsg: q('mtRegMsg'), regGo: q('mtRegGo'), regCancel: q('mtRegCancel'),
     listBox: q('mtListBox'), list: q('mtList'), empty: q('mtEmpty'), pending: q('mtPending'),
-    detail: q('mtDetail'), back: q('mtBack'), header: q('mtHeader'), status: q('mtStatus'), progress: q('mtProgress'), expect: q('mtExpect'), expectRows: q('mtConsultList'),
+    detail: q('mtDetail'), back: q('mtBack'), header: q('mtHeader'), status: q('mtStatus'), progress: q('mtProgress'), expect: q('mtExpect'), expectRows: q('mtConsultList'), expectAdd: q('mtExpectAdd'), expectAddr: q('mtExpectAddr'),
     sent: q('mtSent'), sentBody: q('mtSentBody'), sentText: q('mtSentText'), sentAtts: q('mtSentAtts'),
     replies: q('mtReplies'), replyCount: q('mtReplyCount'),
     merge: q('mtMerge'), mergeTpl: q('mtMergeTpl'), mergeFiles: q('mtMergeFiles'), mergeHdrRow: q('mtMergeHdrRow'), mergeHdr: q('mtMergeHdr'),
@@ -521,12 +523,12 @@ export function createMailPanel({
     const addrs = (list) => (list || []).map((a) => esc(a.name && a.name !== a.address ? `${a.name} <${a.address}>` : a.address || a.name || '')).join(', ');
     const web = safeUrl(it.webLink);
     // 보낸 날·받는 사람·참조·Outlook 링크는 접어 둔다(2026-10-16 사용자 지정 "이 부분은 접어줘") — 접힌 줄에 날짜와 사람 수만.
-    const brief = `${fmtTime(it.sentAt)} · 받는 사람 ${(it.to || []).length}명${it.cc?.length ? ` · 참조 ${it.cc.length}명` : ''}`;
+    const brief = `${fmtTime(it.sentAt)} · 받는 사람 ${sentTo(it).length}명${it.cc?.length ? ` · 참조 ${it.cc.length}명` : ''}`;
     el.header.innerHTML = `<h3 class="mt-title">${esc(it.subject || '(제목 없음)')}</h3>`
       + `<details class="mt-meta-fold"${st.metaOpen ? ' open' : ''}><summary>${esc(brief)}</summary>`
       + '<dl class="mt-meta">'
       + `<dt>보낸 날</dt><dd>${esc(fmtTime(it.sentAt))}</dd>`
-      + `<dt>받는 사람</dt><dd>${addrs(it.to) || '—'}</dd>`
+      + `<dt>받는 사람</dt><dd>${addrs(sentTo(it)) || '—'}</dd>`
       + (it.cc?.length ? `<dt>참조</dt><dd>${addrs(it.cc)} <span class="mt-cc-note" title="참조는 받을 곳이 아닙니다 — 받는 사람의 회신만 셉니다">(세지 않음)</span></dd>` : '')
       + '</dl>'
       + (web ? `<button type="button" class="small ghost mt-web" data-act="web" data-url="${esc(web)}">Outlook에서 열기${icon('external')}</button>` : '')
@@ -553,6 +555,7 @@ export function createMailPanel({
    */
   function paintExpect(it) {
     q('mtExpectRule').classList.toggle('hidden', !!it.consult);
+    el.expectAdd.classList.toggle('hidden', !!it.closed);
     const docs = consult.paint(it);
     const held = heldByKey(it);
     const shownBy = shownStates(it, held);
@@ -583,6 +586,7 @@ export function createMailPanel({
       if (noticeUrl) btns.unshift(`<button type="button" class="small ghost" data-act="web" data-url="${esc(noticeUrl)}" title="Outlook에서 메일 보안 알림을 엽니다 — 거기서 [수신]을 누르세요">알림 열기</button>`);
       return `<tr class="mt-exp ${state}${extra ? '' : ' compact'}" data-key="${esc(e.key)}">`
         + `<th scope="row" class="mt-expect-org"><span class="mt-key ${state}" title="${esc(label)}">${esc(label)}</span>${documents ? info : ''}`
+        + (e.addedAt ? '<span class="mt-manual" title="이 메일을 보낸 뒤에 더한 받을 곳">추가</span>' : '')
         + (e.manual ? '<span class="mt-manual" title="손으로 정한 상태 — 저절로 갱신해도 되돌리지 않습니다">수동</span>' : '')
         + (bounced ? `<span class="mt-chip ndr" title="${BOUNCE_TIP}">배달 실패</span>` : '') + '</th>'
         + `<td class="mt-state-cell"${docState !== state ? ` data-docs="${docState}"` : ''}${notice ? ` title="${esc(`${fmtTime(notice.receivedAt)} · ${notice.subject || '(제목 없음)'} — ${bounced ? `${BOUNCE_TIP}. ` : ''}${HELD_TIP}`)}"` : ''}><span class="mt-expect-state">${shownText(docState)}</span></td>`
@@ -953,6 +957,22 @@ export function createMailPanel({
     act(b, '받을 곳 상태 바꾸기', () => sync.expect(it.id, key, state), `받을 곳 ${labelOfKey(it, key)}: ${said}`);
   }
 
+  /** 받을 곳 더하기 — 틀린 주소는 제외하고 맞는 주소를 넣는다(match.js addExpect). 활동 로그에 주소를 남기지 않는다. */
+  async function onExpectAdd(e) {
+    e.preventDefault();
+    const it = itemOf(st.itemId);
+    if (!it || el.expectAdd.querySelector('button').disabled) return;
+    const address = (/[^\s<>,;"']+@[^\s<>,;"']+\.[^\s<>,;"']+/.exec(el.expectAddr.value) || [''])[0].toLowerCase();
+    const bad = !address ? '추가할 메일 주소를 넣어 주세요.' : (it.expect || []).some((x) => (x.addresses || []).includes(address)) ? '이미 받을 곳에 있는 주소입니다.' : '';
+    if (bad) {
+      setMsg(bad, 'error');
+      el.expectAddr.focus();
+      return;
+    }
+    const ret = await act(el.expectAdd.querySelector('button'), '받을 곳 추가', () => sync.addExpect(it.id, address), '받을 곳을 추가했습니다 — 새로고침하면 이 메일을 보낸 때부터 회신을 찾습니다');
+    if (ret && st.itemId === it.id) el.expectAddr.value = '';
+  }
+
   function onRepliesClick(e) {
     const b = closest(e, '[data-act]');
     if (!b || !el.replies.contains(b)) return;
@@ -1108,7 +1128,7 @@ export function createMailPanel({
     const notes = [];
     try {
       const ids = new Set(unit.map((it) => it.id));
-      const asked = (list) => list.filter((it) => it.consult).map((it) => it.consult.assignments);
+      const asked = (list) => list.filter((it) => it.consult).map(liveAssignments);
       // 카드가 작업 중이면 던진다 — 다른 것을 지우기 전에 먼저.
       if (clearConsultFiles && unit.some((it) => it.consult)) {
         const card = await clearConsultFiles(asked(unit), asked(items().filter((it) => !it.closed && !ids.has(it.id))));
@@ -1478,6 +1498,7 @@ export function createMailPanel({
       if (e.target.classList?.contains('mt-meta-fold')) st.metaOpen = e.target.open;
     }, true);
     el.expect.addEventListener('click', onExpectClick);
+    el.expectAdd.addEventListener('submit', onExpectAdd);
     el.sentBody.addEventListener('click', toggleSentBody);
     el.sentAtts.addEventListener('click', (e) => {
       const b = closest(e, '.mt-att [data-act]');
@@ -1578,7 +1599,26 @@ export function createMailPanel({
   paint();
   paintSettings();
 
-  return { wire, show, hide, reload, loadSettings, registerConsult, state: () => st };
+  /**
+   * 공문 탭의 자문 후 공문이 부른다 — 이 공문의 위원(order)마다 의견서가 왔는가. fresh 면 받은 메일을 먼저 다시 찾는다(실패는 메일 탭의 알림 줄에 남고, 받아 둔 것으로 답한다).
+   * merge 면 받은 자문의견서를 PDF 한 파일로 합친다. 장부만 보고 합본은 남기지 않는다.
+   */
+  async function consultOpinions(order, { fresh = false, merge = false, progress } = {}) {
+    if (fresh) await refresh({ force: true, why: '자문 후 공문' });
+    const book = await sync.load();
+    const people = opinionPeople(book?.items, order);
+    if (!merge) return { people };
+    const read = new Map();
+    const filesOf = (id) => {
+      if (!read.has(id)) read.set(id, sync.files(id));
+      return read.get(id);
+    };
+    const merged = await mergeOpinions(people.filter((p) => p.sources.length), { ...consultBundle, filesOf, progress });
+    log('mail', !!merged.bytes, '자문의견서 한 파일로 합치기', { people: merged.people.length, files: merged.people.reduce((n, p) => n + p.count, 0) });
+    return { ...merged, people: people.map((p) => ({ ...p, ...(merged.people.find((m) => m.address === p.address) || { count: 0, total: 0 }) })) };
+  }
+
+  return { wire, show, hide, reload, loadSettings, registerConsult, consultOpinions, state: () => st };
 }
 
 /* ------------------------------------------------------------ 화면 뼈대(정적 — 메일에서 온 글은 없다) */
@@ -1664,6 +1704,7 @@ const TEMPLATE = `
       <thead><tr><th scope="col">받을 곳</th><th scope="col">회신 상태</th><th scope="col">상세 및 관리</th></tr></thead>
       <tbody id="mtConsultList"></tbody>
     </table>
+    <form id="mtExpectAdd" class="mt-expect-add" novalidate><input type="text" inputmode="email" id="mtExpectAddr" placeholder="메일 주소" aria-label="추가할 받을 곳의 메일 주소" autocomplete="off" spellcheck="false" /><button type="submit" class="small" title="이 메일의 회신을 기다릴 사람을 더합니다">추가</button></form>
   </section>
   <section class="mt-sec card" aria-label="회신">
     <div class="mt-sec-head"><h3 class="mt-h"><span class="mt-dir-icon in" aria-hidden="true">${icon('inbox')}</span>받은 회신 <span id="mtReplyCount" class="count"></span></h3><span class="mt-section-note">최신순</span></div>
@@ -1774,6 +1815,12 @@ function statusOf(item) {
   const live = all.filter((e) => e.state !== 'excluded');
   const responded = live.filter((e) => e.state === 'done').length;
   return { expected: live.length, responded, excluded: all.length - live.length, done: live.length > 0 && responded === live.length };
+}
+
+/** 이 메일이 실제로 간 사람 — 나중에 더한 받을 곳(addedAt)은 뺀다. */
+function sentTo(it) {
+  const added = new Set((it?.expect || []).filter((e) => e.addedAt).flatMap((e) => e.addresses || []));
+  return (it?.to || []).filter((a) => !added.has(a.address));
 }
 
 const stateOf = (e) => (EXPECT_STATES.includes(e?.state) ? e.state : 'open');
@@ -1989,7 +2036,7 @@ function summaryText(it) {
     `제목: ${it.subject || ''}`,
     `메일 ID: ${it.id || ''}`,
     `보낸 날: ${fmtTime(it.sentAt)}`,
-    `받는 사람: ${(it.to || []).map(addr).join(', ')}`,
+    `받는 사람: ${sentTo(it).map(addr).join(', ')}`,
     ...(it.cc?.length ? [`참조: ${it.cc.map(addr).join(', ')}`] : []),
     `상태: ${s.responded}/${s.expected} · ${done ? '완료' : '진행 중'}${it.consult ? ` · ${consultSummary(it).text}` : ''}`,
     '',

@@ -143,11 +143,13 @@ export function unwrapNotice(mail, body) {
 /**
  * 항목의 회신 중 아직 메일 보안에 붙잡혀 있는 것(via:'block' 알림) — 같은 사람이 같은 제목(머리표 뗀 것)으로 보낸 원 메일이 알림보다 늦게 이어졌으면 풀린 것이다
  * ([수신] 을 누르면 원 메일은 그때 받은 편지함에 들어오므로 받은 때가 알림보다 늦다). 원 메일 하나는 알림 하나만 푼다(이른 알림부터). 받은 차례로.
+ * 제외한 받을 곳의 알림은 빼고 본다(2026-12-16 — 주소가 틀려 반송된 위원을 제외하고 맞는 주소를 더했을 때).
  */
 export function heldOpen(item) {
   const replies = (Array.isArray(item?.replies) ? item.replies : []).filter(Boolean);
   const at = (r) => timeOf(r.receivedAt) || 0;
-  const held = replies.filter((r) => r.via === 'block').sort((a, b) => at(a) - at(b));
+  const off = new Set((Array.isArray(item?.expect) ? item.expect : []).filter((e) => e.state === 'excluded').map((e) => e.key));
+  const held = replies.filter((r) => r.via === 'block' && !off.has(r.key)).sort((a, b) => at(a) - at(b));
   if (!held.length) return [];
   const real = replies.filter((r) => r.via !== 'block').sort((a, b) => at(a) - at(b));
   const used = new Set();

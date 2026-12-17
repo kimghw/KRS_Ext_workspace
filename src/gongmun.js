@@ -99,6 +99,16 @@ export const DEFAULT_TEMPLATES = Object.fromEntries(KIND_ORDER.map((k) => {
 }));
 
 /**
+ * 일을 마친 뒤의 공문(레시피 body_spec.yaml 의 after — 지금은 자문 후, 2026-12-17 사용자 지정: "공문이 자문요청 전/ 공문이 있고 자문완료 후 공문이 있거든").
+ * 틀은 갈래와 따로 '<갈래>.after' 열쇠로 둔다 — 기본 틀도, 등록한 내 양식도 전·후가 섞이지 않는다.
+ */
+const afterOf = (kind) => RECIPE.purposes[kind]?.after || null;
+export const templateKey = (kind, stage) => (stage === 'after' && afterOf(kind) ? `${kind}.after` : kind);
+for (const k of KIND_ORDER) if (afterOf(k)) DEFAULT_TEMPLATES[templateKey(k, 'after')] = { form: RECIPE.purposes[k].form, title: afterOf(k).title, body: afterOf(k).body };
+/** 자문 후 공문의 첨부 한 줄 — 메일로 받은 자문의견서를 합친 PDF 하나(파일은 공문을 쓸 때 만든다). */
+export const afterAttach = (kind) => [{ label: afterOf(kind)?.attach || '', files: [] }];
+
+/**
  * 틀에 쓸 수 있는 이름 — 양식 칸 아래에 [적는 꼴, 뜻] 으로 보여 준다. 공통 이름(레시피 registries/vars.yaml)은 갈래마다 앞에 붙고, 갈래의 이름과
  * 목록은 body_spec.yaml 의 vars·lists 다.
  */
@@ -208,7 +218,7 @@ function boxOf(kind, v) {
 export function normalizeTemplates(saved) {
   const out = {};
   if (!saved || typeof saved !== 'object') return out;
-  for (const kind of KIND_ORDER) {
+  for (const kind of Object.keys(DEFAULT_TEMPLATES)) {
     const box = boxOf(kind, saved[kind]);
     if (box) out[kind] = box;
   }

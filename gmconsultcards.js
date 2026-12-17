@@ -47,7 +47,16 @@ function summary(w, project) {
   return { projectName, lines: [details, stats].filter(Boolean) };
 }
 
-export function createConsultCards({ $, escapeHtml: esc, project, select, change, remove }) {
+/** 위원을 추가하는 카드의 이름 — '원래 이름 (위원 추가)', 이미 있으면 (위원 추가 2) … */
+export function addedName(base, taken) {
+  const head = base.replace(/ \(위원 추가(?: \d+)?\)$/, '').slice(0, 88);
+  for (let n = 1; ; n++) {
+    const name = head + ' (위원 추가' + (n > 1 ? ' ' + n : '') + ')';
+    if (!taken.includes(name)) return name;
+  }
+}
+
+export function createConsultCards({ $, escapeHtml: esc, project, select, add, change, remove }) {
   const root = $('gmConsultCards');
   const list = $('gmCardList');
   const edit = $('gmCardEdit');
@@ -73,6 +82,7 @@ export function createConsultCards({ $, escapeHtml: esc, project, select, change
     if (root.hidden) return;
     $('gmCardCount').textContent = compare ? '' : works.length;
     $('gmCardNew').hidden = compare;
+    $('gmCardAdd').hidden = compare || !works.length;
     const focus = list.contains(document.activeElement);
     const visible = compare ? [active] : [...works].sort((a, b) => b.card.no - a.card.no);
     const html = visible.map(w => {
@@ -102,6 +112,7 @@ export function createConsultCards({ $, escapeHtml: esc, project, select, change
   }
 
   $('gmCardNew').addEventListener('click', () => select(''));
+  $('gmCardAdd').addEventListener('click', () => add(title(active)));
   list.addEventListener('click', e => {
     const btn = e.target.closest('button');
     if (!btn || btn.disabled) return;

@@ -160,6 +160,9 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
    새로 이어진 회신은 모두 `review: 'pending'`(확인 필요). 설정 `requireAccept` 를 켜면(`matchAll` 의 `autoCount:false`) 사람의 답도 세지 않고 수락을 기다린다.
 5. **완료** — `expected` = 제외 아닌 받을 곳 수, `responded` = 그중 완료, `done = expected > 0 && responded === expected`. 센 회신의 키는 완료(누가·언제).
    손으로 정한 것(`완료로 표시`·`제외`)은 `manual` 이라 새로고침이 되돌리지 않는다 — `되돌리기`·`포함` 이 표시를 풀고 회신대로 다시 센다.
+   **추가**(2026-12-16, `match.js addExpect`)는 주소 하나를 받을 곳으로 더한다 — 틀려서 반송된 주소는 제외로 남기고 맞는 주소로 기다릴 때. 항목의 `to` 에도 들어가고 더한 때 `addedAt` 이 실제로
+   보낸 주소와 가른다(상세의 받는 사람에는 안 보이고, 그 전에 온 배달 실패는 이 주소의 것으로 보지 않는다). 자문이면 제외한 같은 도메인 위원의 문건(없으면 이 메일의 문건 모두)을 맡고, `synced` 를 풀어 다음 새로고침이 보낸 때부터 다시 찾는다.
+   제외한 곳의 메일 보안 알림은 세지 않고(`block.js heldOpen`), 자문 카드와 이을 때도 제외한 위원은 보지 않는다(`consult.js liveAssignments`).
    **수락/거부(setReview)** — 2026-10-15 사용자 지정 "받은거 accept 할지 거부할지". `accepted` 는 센다(키가 없으면 보낸 사람으로 찾고, 후보는 `reply` 로), `rejected` 는 세지 않되
    키는 남긴다(어디서 온 답이었는지) — 그 받을 곳의 유일한 센 회신이었으면 수동 아닌 받을 곳은 다시 `open`. 둘 다 `manual`·`reviewedAt`. 거부한 메일 id 는 이미 이은 것이라 다음 갱신이
    다시 잇지 않고, 그 사람이 다시 보내면 새 회신으로 선다. `연결`(linkReply)도 수락이다. `pending` 으로 되돌리는 길은 없다(수락↔거부로만 바꾼다).
@@ -219,6 +222,7 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 | `src/consultreceipt.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` | `sidepanel.js`가 `readConsultText`와 `askConsultReceipt`를 주입한다. 로컬 OCR과 Claude CLI 전용 판독 작업이다. |
 | `gongmunpanel.js` · `src/gmmail.js` · `sidepanel.js` · `test/gmconsultcards.test.mjs` | 완료할 때 자문 카드의 파일 지우기 — `clearConsultFiles(done, open)`(배정으로 카드를 찾음, 2026-12-16) |
 | `src/consultreceipt.js` · `src/wordpdf.js` · `native/topdf.mjs` · `native/topdf.ps1` · `native/host.mjs` · `sidepanel.js` · `test/consultbundle.test.mjs` | 자문 서류 합본에 `consultBundle: consultBundleDeps`(PDF 묶기 `src/pdf.js buildPdf` · 워드 → PDF `wordToPdf`(다리 작업 `topdf`·`stashRead`) · 위원 성명·소속 `consultExpert`)를 주입한다. 모두 쓸 때 불러온다. |
+| `sidepanel.js` · `gongmunpanel.js` · `src/gmmail.js` · `test/gmconsultcards.test.mjs` | 자문 후 공문의 첨부(2026-12-17) — `consultOpinions(order, { fresh, merge, progress })`: 공문 탭이 위원 주소·맡은 문건 → 위원 차례(`expertOf`)를 주면 `consultopinions.js` 가 장부에서 의견서가 왔는지 찾고, merge 면 `consultbundle.js mergeOpinions` 가 PDF 한 파일로 합친다(개인 서류는 넣지 않는다) |
 | `actions/spec/gongmun/mail.yaml` · `actions/spec.js` · `test/consultmailflow.test.mjs` · `test/gmmail.test.mjs` · `test/host.test.mjs` | 자문 메일 발송 후 자동 등록과 CLI 검사 명세·연결 테스트 |
 | `src/consultshare.js` · `rndpanel.js` · `sidepanel.html` · `test/consultshare.test.mjs` | 자문·메일 내역 공유(2026-12-16) — 장부(`mailtrackBook`)를 읽기만 하고 `status.js consultProgress` 로 위원별 상태를 얻어 과제 공유 폴더의 자문 파일에 싣는다. 모두 완료되면 그 파일을 지운다 |
 | `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음) |

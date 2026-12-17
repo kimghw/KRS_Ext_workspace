@@ -4884,6 +4884,19 @@ export const ACTIONS = {
           "ui": true,
           "max": 20000
         },
+        "stage": {
+          "type": "enum",
+          "label": "시점",
+          "desc": "자문 전(before — 자문을 받겠다는 품의)·자문 후(after — 자문을 마치고 자문의견서를 붙여 자문료 지급을 품의). 공문작성 탭의 단추가 정한다",
+          "read": "자문을 마친 뒤의 공문이라고 했을 때만 after",
+          "llm": false,
+          "ui": true,
+          "default": "before",
+          "values": [
+            "before",
+            "after"
+          ]
+        },
         "draft": {
           "type": "object",
           "label": "초안",

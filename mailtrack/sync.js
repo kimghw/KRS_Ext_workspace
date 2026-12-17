@@ -11,7 +11,7 @@
 // refresh 는 던지지 않는다 — 오류는 장부의 lastSync 와 돌려주는 { ok:false, error:{ kind, message, authUrl? } } 로 말한다(패널이 kind 'auth' 면 "Microsoft 로그인 필요").
 
 import { normalizeBook, normalizeConsultRequest, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
-import { matchAll, applyReplies, setExpect, linkReply, unlinkReply, setCounted, setReview } from './match.js';
+import { matchAll, applyReplies, setExpect, addExpect, linkReply, unlinkReply, setCounted, setReview } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
 
@@ -445,6 +445,8 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     },
     /** 기대 키 상태를 사람이 정한다(open·done·excluded — 수동, 갱신이 되돌리지 않음; 'auto' 는 수동 표시를 풀고 회신대로). → 고친 항목 | null */
     expect: (itemId, key, state) => updateItem(itemId, (it) => setExpect(it, key, state, { now: now() })),
+    /** 받을 곳(주소 하나)을 더한다 — 다음 갱신이 보낸 때부터 그 사람의 회신을 찾는다. 주소가 아니거나 이미 있으면 그대로. → 항목 | null */
+    addExpect: (itemId, address) => updateItem(itemId, (it) => addExpect(it, address, { autoCount: !last.settings.requireAccept, now: now() })),
     /** 회신을 키에 잇는다(후보 "연결") — 사람이 이은 것이니 수락으로. → 고친 항목 | null */
     link: (itemId, replyId, key) => updateItem(itemId, (it) => linkReply(it, replyId, key, { now: now() })),
     /** 회신을 키에서 뗀다(회신은 남는다). → 고친 항목 | null */

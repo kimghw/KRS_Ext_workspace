@@ -180,6 +180,13 @@ function fakeSync(book) {
       }
       return restat(it);
     },
+    async addExpect(id, address) {
+      s.calls.push(['addExpect', id, address]);
+      const it = itemOf(id);
+      it.to.push({ name: '', address });
+      it.expect.push({ ...exp(`addr:${address}`, 'open', [address]), addedAt: '2026-10-15T06:00:00Z' });
+      return restat(it);
+    },
     async complete(id, { downloads = [] } = {}) {
       s.calls.push(['complete', id, downloads]);
       const it = book.items.find((x) => x.id === id);
@@ -653,6 +660,33 @@ await ta('받을 곳 단추 → sync.expect(itemId, key, state) — 되돌리기
     ['expect', 'A', 'bar.com', 'done'], ['expect', 'A', 'zed.com', 'auto'], ['expect', 'A', 'bar.com', 'auto'], ['expect', 'A', 'zed.com', 'excluded'],
   ]);
   assert.ok(logs.some((l) => l.ok && l.text === '받을 곳 bar.com: 회신대로 셉니다'));
+});
+await ta('받을 곳 추가 — 표 아래 칸에 주소를 넣으면 sync.addExpect, 보낸 메일의 받는 사람에는 서지 않는다(2026-12-16 "추가도 넣으면 좋을듯 한데")', async () => {
+  const submit = () => $('mtExpectAdd').querySelector('button').click();
+  const before = s.book().items.find((x) => x.id === 'A');
+  const kept = [before.to.length, before.expect.length];
+  submit();
+  assert.equal($('mtMsg').textContent, '추가할 메일 주소를 넣어 주세요.');
+  $('mtExpectAddr').value = 'C@bar.com';
+  submit();
+  assert.equal($('mtMsg').textContent, '이미 받을 곳에 있는 주소입니다.');
+  assert.deepEqual(callsOf(s, 'addExpect'), []);
+  $('mtExpectAddr').value = '박새롬 <New@Right.org>';
+  submit();
+  await until(() => expRow('addr:new@right.org'));
+  await until(() => $('mtExpectAddr').value === '');
+  assert.deepEqual(callsOf(s, 'addExpect'), [['addExpect', 'A', 'new@right.org']]);
+  assert.equal(expRow('addr:new@right.org').querySelector('.mt-manual').textContent, '추가');
+  assert.match($('mtHeader').querySelector('summary').textContent, / · 받는 사람 2명 · /);
+  assert.doesNotMatch($('mtHeader').textContent, /new@right\.org/);
+  assert.ok(logs.every((l) => !/new@right\.org/.test(l.text)), '활동 로그에 주소를 남기지 않는다');
+  // 뒤 검사는 더하기 전의 장부로
+  const it = s.book().items.find((x) => x.id === 'A');
+  [it.to.length, it.expect.length] = kept;
+  await s.expect('A', 'zed.com', 'excluded');
+  s.calls.pop();
+  $('mtBack').click();
+  card('A').click();
 });
 await ta('예전에 추적만 끝낸 메일(파일은 남음)은 "닫음" — 다시 추적 → sync.close(itemId, false)', async () => {
   assert.equal($('mtClose').textContent, '완료');

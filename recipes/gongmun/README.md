@@ -14,7 +14,7 @@ registries/                 모든 목적에 같이 가는 것
   fieldmap.yaml             새 공문 창의 칸 지도 — 제목·과제 피커·본문 편집기, 칸이 정해진 폼이면 source: draft 칸마다, 표가 있으면 rows 절
   purposes/<목적>/
     purpose.yaml            이름·rule_key·document_setting·limit·account·project(false 면 과제를 고르지 않음)·fields(칸마다 from·read·write·example)·reads·reading·quote_crop·writing
-    body_spec.yaml          제목·본문 틀과 자리(vars·lists)
+    body_spec.yaml          제목·본문 틀과 자리(vars·lists). after(title·body·attach)가 있으면 일을 마친 뒤의 공문 틀이다 — 지금은 consult(자문 후, 2026-12-17)
     attach_rules.yaml       첨부 문서(doc·ask·more·need·parts·who)
     mail.yaml · files/      (있을 때만) 그 갈래에서 보내는 메일 — 제목·본문 틀(공문 틀과 같은 자리)·body_type·cc·files(files/ 안의 고정 첨부)·draft(임시 틀). 자문 메일의 {자문위원명} {자문위원직급}님은 위원별 발송 시 각 위원의 호칭으로, 한 통 발송 시 수신자 제위로 바뀐다. {제출안내}는 submission을 쓰고 통합 HTML을 붙이면 web_submission의 {웹파일명}을 채워 덧붙인다. {서면자문료}는 공통 단가를 표시하고 위원별 발송 시 실제 배정된 자문 건수와 합계를 넣는다.
                             {검토요청문건표}는 자문 주제 아래에 한 줄로 넣는다. 위원별 발송 시 해당 위원에게 배정된 문건만 표에 표시한다. 배정 전에는 번호를 붙인 주제 목록이 들어간다.
