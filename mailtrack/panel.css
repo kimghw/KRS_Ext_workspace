@@ -233,6 +233,12 @@
 /* 자문 위원은 회신이 와도 서류 검사가 끝나야 완료 — 검사 중·검사 전은 기다림과 같은 파랑, 확인 필요는 노랑, 서류 부족·검사 실패는 빨강(consult.js consultStates). */
 .mail .mt-expect .mt-state-cell[data-docs="checking"], .mail .mt-expect .mt-state-cell[data-docs="ready"] { border-color: color-mix(in srgb, var(--pick) 20%, var(--line)); background: var(--pick-soft); color: var(--pick); }
 .mail .mt-expect .mt-state-cell[data-docs="held"] { border-style: dashed; border-color: var(--unknown); background: color-mix(in srgb, var(--unknown) 14%, var(--surface)); color: var(--fg); }
+/* 인증·배달 실패 배지는 알림 메일을 Outlook 에서 여는 단추(2026-12-17) — 모양(점선 테두리·글자)은 칸 그대로, 단추가 칸을 채워 어디를 눌러도 열리고 손가락 커서·hover 에 짙어진다. */
+.mail .mt-expect .mt-state-cell:has(> .mt-state-open) { padding: 0; }
+.mail .mt-expect button.mt-state-open { display: block; width: 100%; min-height: 0; margin: 0; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; text-align: inherit; white-space: nowrap; box-shadow: none; cursor: pointer; transition: background .16s ease; }
+.mail .mt-expect button.mt-state-open:hover { background: color-mix(in srgb, var(--unknown) 30%, var(--surface)); }
+.mail .mt-expect button.mt-state-open:active { transform: none; background: color-mix(in srgb, var(--unknown) 40%, var(--surface)); }
+.mail .mt-expect button.mt-state-open:focus-visible { outline-offset: 2px; }
 /* 인증·배달 실패 밑의 회신·서류 상태("인증 · 기다림" — 목록의 위원 줄과 같은 글자), 배달 실패 통지는 빨간 글자. */
 .mail .mt-expect .mt-expect-under { font-weight: 400; }
 .mail .mt-expect .mt-state-cell[data-notice="ndr"] .mt-expect-state { color: var(--danger); }

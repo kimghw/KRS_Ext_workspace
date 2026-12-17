@@ -678,8 +678,9 @@ t('목록을 누르면 상세 — 머리(제목·받는 사람·참조) · 상�
     '보낸 날·받는 사람·참조·Outlook 링크는 접혀 선다(2026-10-16 사용자 지정)');
   assert.match(fold.querySelector('summary').textContent, / · 받는 사람 2명 · 참조 1명$/);
   assert.equal($('mtStatus').textContent, '3/5 · 진행 중 · 제외 1');
-  const btns = (key) => [...expRow(key).querySelectorAll('button')].map((b) => b.textContent);
-  assert.deepEqual(btns('bar.com'), ['알림 열기', '완료로 표시', '제외']);
+  const btns = (key) => [...expRow(key).querySelectorAll('.mt-btns button')].map((b) => b.textContent);
+  assert.deepEqual(btns('bar.com'), ['완료로 표시', '제외'], '알림은 인증 배지 자체가 연다 — 줄의 알림 열기 단추는 겹쳐서 뺐다(2026-12-17)');
+  assert.equal(expRow('bar.com').querySelector('.mt-state-cell button')?.textContent, '인증 · 기다림');
   assert.deepEqual(btns('foo.com'), ['제외'], '회신으로 완료된 곳은 회신의 "거부" 로 되돌린다');
   assert.deepEqual(btns('addr:kim@krs.co.kr'), ['되돌리기', '제외'], '손으로 정한 것만 되돌리기');
   assert.deepEqual(btns('zed.com'), ['포함']);
@@ -782,9 +783,20 @@ t('메일 보안이 붙잡은 회신 — 카드가 아니라 받은 회신 맨 �
   assert.deepEqual([cell.textContent, cell.querySelector('.mt-expect-state').textContent, cell.dataset.docs], ['인증 · 기다림', '인증', 'held']);
   assert.match(cell.title, /block@krs\.co\.kr.*\[수신\]/);
   assert.ok(expRow('bar.com').classList.contains('open'), '세지는 않는다 — 회신 상태는 기다림');
-  assert.deepEqual([...expRow('bar.com').querySelectorAll('button')].map((b) => b.textContent), ['알림 열기', '완료로 표시', '제외']);
+  assert.deepEqual([...expRow('bar.com').querySelectorAll('button')].map((b) => b.textContent), ['인증 · 기다림', '완료로 표시', '제외'], '줄에서 바로 여는 것은 배지 — 따로 있던 알림 열기 단추는 뺐다');
   assert.equal(expRow('bar.com').querySelector('[data-act="web"]').dataset.url, 'https://outlook.office365.com/owa/?ItemID=n7');
   assert.equal(expRow('foo.com').querySelector('.mt-expect-state').textContent, '완료', '풀린 곳(foo.com — r8)에는 없다');
+  // 2026-12-17 사용자 지정: "여기 인증 뱃지 자체가 outlook 에서 열기로 바로 가기 했으면 좋겠는데" — 배지 자체가 알림 메일을 여는 단추(키보드로도 눌린다).
+  const badge = cell.querySelector('button.mt-state-open');
+  assert.ok(badge && badge.type === 'button' && !badge.disabled && badge.tabIndex === 0, '인증 배지는 단추');
+  assert.deepEqual([badge.dataset.act, badge.dataset.url, badge.textContent], ['web', 'https://outlook.office365.com/owa/?ItemID=n7', '인증 · 기다림'], '받은 회신의 알림과 같은 메일, 글자는 그대로');
+  assert.match(cell.title, /^누르면 Outlook에서 메일 보안 알림을 엽니다 — 거기서 \[수신\]을 누르세요\n\d{4}-\d\d-\d\d \d\d:\d\d · /, '누르면 무엇을 여는지 앞세우고 받은 시각 · 제목 — 안내는 남긴다');
+  assert.equal(badge.getAttribute('aria-label'), '인증 · 기다림 — Outlook에서 메일 보안 알림 열기');
+  const [before, calls] = [opened.length, s.calls.length];
+  badge.click();
+  assert.deepEqual(opened.slice(before), ['https://outlook.office365.com/owa/?ItemID=n7'], '누르면 그 알림 메일을 새 탭으로(받은 회신의 Outlook에서 열기와 같은 길)');
+  assert.ok(expRow('bar.com').classList.contains('open') && s.calls.length === calls, '상태는 바꾸지 않는다(sync 를 부르지 않는다)');
+  for (const key of ['foo.com', 'addr:kim@krs.co.kr', 'zed.com']) assert.equal(expRow(key).querySelector('.mt-state-cell button'), null, `인증이 아닌 상태 배지는 눌리지 않는다(${key})`);
 });
 await ta('수락/거부 → sync.review(itemId, replyId, state) — 거부하면 받을 곳이 다시 기다림(N/M 내려감)·병합 칸에서 잠김, 수락하면 되돌아온다', async () => {
   reviewBtn('r1', 'rejected').click();
@@ -1330,20 +1342,38 @@ await ta('자문 — 붙잡힌 메일이 같은 위원의 다른 자문 메일�
     consultItem('NEW', at('2026-12-14'), ['kim@a.org'], [held('h1', 'kim@a.org', 'kim@a.org', { kind: 'candidate', subject: '의견서 송부' })]),
     consultItem('NDR', at('2026-12-14'), ['lee@b.org'], [held('h2', 'postmaster@mx.b.org', 'lee@b.org', { kind: 'ndr', subject: 'Delivery failure' })]),
     consultItem('LATE', at('2026-12-16'), ['lee@b.org']),
+    consultItem('BARE', at('2026-12-14'), ['yoo@e.org'], [held('h3', 'yoo@e.org', 'yoo@e.org', { kind: 'candidate', subject: '의견서', webLink: '' })]),
   ];
-  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fakeSync(b), logEvent: () => {}, flash: () => {}, now: () => clock });
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fakeSync(b), logEvent: () => {}, flash: () => {}, now: () => clock, openTab: (url) => { opened.push(url); } });
   p.wire();
   await p.show();
   const show = (id) => {
     g('mtList').querySelector(`.mt-item[data-id="${id}"]`).click();
     const rows = [...g('mtConsultList').querySelectorAll('tr.mt-exp')].map((r) => [r.dataset.key, r.querySelector('.mt-state-cell').textContent, r.querySelector('.mt-state-cell').dataset.notice === 'ndr', r.querySelector('[data-act="web"]')?.dataset.url.slice(-2) || '']);
+    // 인증·배달 실패 배지 자체가 알림 메일을 여는 단추(2026-12-17) — 배지의 URL 과 누르면 열리는 URL, 칸의 title 첫 줄.
+    const badges = [...g('mtConsultList').querySelectorAll('tr.mt-exp')].map((r) => {
+      const b = r.querySelector('.mt-state-cell button.mt-state-open');
+      const before = opened.length;
+      b?.click();
+      return [b?.dataset.url.slice(-2) || '', opened.slice(before).map((u) => u.slice(-2)).join(), (r.querySelector('.mt-state-cell').title || '').split('\n')[0]];
+    });
     const notes = [...g('mtReplies').querySelectorAll('.mt-held')].map((n) => n.textContent);
     g('mtBack').click();
-    return { rows, notes };
+    return { rows, badges, notes };
   };
   // 배달 실패 통지로 선 곳은 인증 대신 배달 실패(과제 공유 파일과 같은 말 — 2026-12-17, 따로 있던 배달 실패 칩은 겹쳐서 뺐다), 그 밑의 회신·서류 상태도 함께.
-  assert.deepEqual(show('OLD').rows, [['addr:kim@a.org', '인증 · 기다림', false, 'h1'], ['addr:lee@b.org', '배달 실패 · 기다림', true, 'h2'], ['addr:han@c.org', '기다림', false, '']]);
+  const old = show('OLD');
+  assert.deepEqual(old.rows, [['addr:kim@a.org', '인증 · 기다림', false, 'h1'], ['addr:lee@b.org', '배달 실패 · 기다림', true, 'h2'], ['addr:han@c.org', '기다림', false, '']]);
   assert.equal(g('mtConsultList').querySelector('.mt-chip.ndr'), null);
+  // 자문 서류 표에서도 배지를 누르면 그 알림 메일 — 배달 실패로 선 곳은 그 통지 메일, 기다림은 눌리지 않는다.
+  assert.deepEqual(old.badges, [
+    ['h1', 'h1', '누르면 Outlook에서 메일 보안 알림을 엽니다 — 거기서 [수신]을 누르세요'],
+    ['h2', 'h2', '누르면 Outlook에서 배달 실패 통지를 엽니다 — 거기서 [수신]을 누르면 까닭을 볼 수 있습니다'],
+    ['', '', ''],
+  ]);
+  const bare = show('BARE');
+  assert.deepEqual([bare.rows, bare.badges], [[['addr:yoo@e.org', '인증 · 기다림', false, '']], [['', '', bare.badges[0][2]]]], '알림 메일 링크가 없는 인증은 누를 수 없는 글자');
+  assert.match(bare.badges[0][2], /^\d{4}-\d\d-\d\d \d\d:\d\d · 의견서 — /, '누르라는 말 없이 받은 시각 · 제목 — 안내만');
   // 목록 카드의 위원 줄도 같은 글자(카드 자체가 단추라 줄은 글자)
   const listRows = [...g('mtList').querySelector('.mt-item[data-id="OLD"]').querySelectorAll('.mt-person')]
     .map((x) => [x.querySelector('.mt-person-name').textContent, x.querySelector('.mt-person-state').textContent, x.querySelector('.mt-person-docs').textContent, x.tagName, x.classList.contains('bounced')]);

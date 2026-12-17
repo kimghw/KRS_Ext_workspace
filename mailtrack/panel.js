@@ -754,14 +754,20 @@ export function createMailPanel({
       const btns = state === 'open' ? [btn('done', '완료로 표시', '회신이 없어도 받은 것으로 칩니다'), exclude, ...(e.manual ? [undo] : [])]
         : state === 'done' ? [...(e.manual ? [undo] : []), exclude]
           : [btn('auto', '포함', '다시 셉니다 — 회신이 와 있으면 완료로')];
-      if (noticeUrl) btns.unshift(`<button type="button" class="small ghost" data-act="web" data-url="${esc(noticeUrl)}" title="Outlook에서 메일 보안 알림을 엽니다 — 거기서 [수신]을 누르세요">알림 열기</button>`);
+      // 상태 글자. 인증·배달 실패에 알림 메일 링크가 있으면 배지 자체가 그 메일을 Outlook 에서 여는 단추다(2026-12-17 사용자 지정: "여기 인증 뱃지 자체가 outlook 에서 열기로
+      // 바로 가기 했으면 좋겠는데") — data-act="web" 이라 onExpectClick 이 받은 회신의 Outlook에서 열기와 같은 길(openUrl)로 연다. 칸의 title(받은 시각 · 제목 — 안내)에 누르면 무엇을 여는지를 앞세운다.
+      // 줄에 따로 있던 '알림 열기' 단추는 겹쳐서 뺐다(fable·astra 와 정함 — [수신] 안내는 title·받은 회신의 알림 줄에 남는다). 아이콘은 넣지 않는다(모양 그대로).
+      const word = `<span class="mt-expect-state">${esc(v.word)}</span>${v.under ? `<span class="mt-expect-under"> · ${esc(v.underWord)}</span>` : ''}`;
+      const opens = bounced ? '배달 실패 통지' : '메일 보안 알림';
+      const openTip = noticeUrl ? `누르면 Outlook에서 ${opens}${bounced ? '를' : '을'} 엽니다 — 거기서 [수신]을 누르${bounced ? '면 까닭을 볼 수 있습니다' : '세요'}\n` : '';
+      const badge = noticeUrl ? `<button type="button" class="mt-state-open" data-act="web" data-url="${esc(noticeUrl)}" aria-label="${esc(`${v.text} — Outlook에서 ${opens} 열기`)}">${word}</button>` : word;
       return `<tr class="mt-exp ${state}${extra ? '' : ' compact'}" data-key="${esc(e.key)}">`
         + `<th scope="row" class="mt-expect-org"><span class="mt-key ${state}" title="${esc([...new Set([label, ...addresses])].join(' · '))}">${esc(label)}</span>${documents ? info : ''}`
         + (e.fixedFrom ? `<span class="mt-manual" title="주소를 고친 받을 곳 — 고침 전 ${esc(e.fixedFrom)}">고침</span>` : e.addedAt ? '<span class="mt-manual" title="이 메일을 보낸 뒤에 더한 받을 곳">추가</span>' : '')
         + (e.manual ? '<span class="mt-manual" title="손으로 정한 상태 — 저절로 갱신해도 되돌리지 않습니다">수동</span>' : '') + '</th>'
         // 상태 칸 — 목록과 같은 글자(인증·배달 실패면 그 밑의 회신·서류 상태도: "인증 · 기다림"). 배달 실패 통지는 따로 칩을 두지 않고 이 칸이 말한다.
-        + `<td class="mt-state-cell"${docState !== state ? ` data-docs="${docState}"` : ''}${bounced ? ' data-notice="ndr"' : ''}${notice ? ` title="${esc(`${fmtTime(notice.receivedAt)} · ${notice.subject || '(제목 없음)'} — ${bounced ? `${BOUNCE_TIP}. ` : ''}${HELD_TIP}`)}"` : ''}>`
-        + `<span class="mt-expect-state">${esc(v.word)}</span>${v.under ? `<span class="mt-expect-under"> · ${esc(v.underWord)}</span>` : ''}</td>`
+        + `<td class="mt-state-cell"${docState !== state ? ` data-docs="${docState}"` : ''}${bounced ? ' data-notice="ndr"' : ''}${notice ? ` title="${esc(`${openTip}${fmtTime(notice.receivedAt)} · ${notice.subject || '(제목 없음)'} — ${bounced ? `${BOUNCE_TIP}. ` : ''}${HELD_TIP}`)}"` : ''}>`
+        + `${badge}</td>`
         + `<td class="mt-exp-extra"><div class="mt-btns">${btns.join('')}</div>${extra}</td></tr>`;
     });
     el.expectRows.innerHTML = rows.join('') || '<tr><td colspan="3" class="hint">받을 곳이 없습니다 — 받는 사람이 나뿐인 메일입니다(참조는 세지 않습니다)</td></tr>';
