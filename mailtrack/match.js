@@ -10,7 +10,7 @@
 // 거부('rejected')하면 세지 않아 그 받을 곳은 다시 기다림이 된다(같은 메일은 taken 이라 다시 잇지 않고, 다음 회신이 오면 새로 선다). 둘 다 manual.
 // matchAll 의 autoCount(설정 requireAccept 의 반대)가 false 면 새 회신을 세지 않고 수락을 기다린다.
 
-import { toAddr, domainOf, normalizeSubject, normalizeReply, withStatus, timeOf, isoTime, REVIEW_STATES } from './model.js';
+import { toAddr, domainOf, expectOf, normalizeSubject, normalizeReply, normalizeFollowup, withStatus, timeOf, isoTime, REVIEW_STATES } from './model.js';
 
 /** 시스템이 보낸 주소(로컬 부분) — 배달 실패 알림을 보내는 곳. Exchange 의 NDR 은 MicrosoftExchange<32자리 16진> 로도 온다. */
 export const SYSTEM_FROM = [/^(postmaster|mailer-daemon|no-?reply|do-?not-?reply|noreply|bounce)/i, /^microsoftexchange[0-9a-f]{32}/i];
@@ -89,8 +89,36 @@ export function heldKeyOf(mail, item, held = heldIn(item)) {
 }
 
 /**
+ * 항목의 메일들 — 원 메일과 더한 메일(followups — 같은 일로 뒤에 보낸 정정·독촉·추가 안내, 2026-12-17). 회신 잇기의 점수는 메일마다 따로 매겨 가장 높은 것을 쓴다
+ * (더한 메일에 온 회신도 이 항목의 받을 곳으로 센다). 받을 곳·자문 배정은 항목 하나의 것을 같이 쓴다.
+ */
+export function headsOf(item) {
+  const it = item || {};
+  const head = (x) => ({ id: x.id, sentAt: x.sentAt, conversationId: x.conversationId, internetMessageId: x.internetMessageId, subjectKey: x.subjectKey || normalizeSubject(x.subject) });
+  return [head(it), ...(Array.isArray(it.followups) ? it.followups.filter((f) => f && f.id).map(head) : [])];
+}
+
+/** 메일 하나(head)에 대한 점수 — 3/2/1/0. 받을 곳의 사람(key)은 항목의 것. 아무것도 닿지 않으면 0(느슨한 후보는 scoreOf 가 본다). */
+function headScore(m, it, head, key, mine) {
+  const got = timeOf(m.receivedAt);
+  const sent = timeOf(head.sentAt);
+  if (Number.isFinite(got) && Number.isFinite(sent) && got < sent) return 0;
+  if (m.conversationId && head.conversationId && m.conversationId === head.conversationId) return 3;
+  const mid = String(head.internetMessageId || '');
+  const h = m.headers || {};
+  if (mid && (String(h.inReplyTo || '').includes(mid) || String(h.references || '').includes(mid))) return 3;
+  const subjectKey = head.subjectKey;
+  if (key === null || !subjectKey) return 0;
+  const subject = normalizeSubject(m.subject);
+  if (subject === subjectKey) return 2;   // 보낸 뒤인 것은 위에서 가렸다
+  const toMe = [...(m.to || []), ...(m.cc || [])].some((a) => mine.has(toAddr(a).address));
+  if (got >= sent && toMe && subject.includes(subjectKey)) return 1;
+  return 0;
+}
+
+/**
  * 메일이 이 항목의 회신일 확률 — 3/2/1/0(위 머리 주석). 점수 1 의 "나에게 온" 은 opts.me(없으면 항목을 보낸 주소 = 나)가 받는 사람(To∪CC)에 있는가.
- * 제목 견주기는 보낸 제목이 빈 글이면 하지 않는다(빈 제목끼리 모두 같아져서).
+ * 제목 견주기는 보낸 제목이 빈 글이면 하지 않는다(빈 제목끼리 모두 같아져서). 더한 메일이 있으면 메일마다 매겨 가장 높은 것(headsOf).
  */
 export function scoreOf(mail, item, { me = '', held } = {}) {
   const m = mail || {};
@@ -99,25 +127,26 @@ export function scoreOf(mail, item, { me = '', held } = {}) {
   const sent = timeOf(it.sentAt);
   // 보낸 때보다 먼저 받은 메일은 그 대화의 앞선 글이지 답이 아니다 — 내가 "Re:" 로 답한 메일을 등록하면 상대가 먼저 보낸 메일이 같은 대화 id 로 잡혀
   // 곧바로 완료가 됐다(2026-10-15 실제 메일함으로 실측 — 받고 2분 뒤에 답한 것이라 5분 여유로는 못 걸렀다). 두 시각 다 같은 Exchange 가 찍은 것이라
-  // 시계 어긋남은 없고, 답은 보낸 뒤에만 온다 → 여유 없이 가른다. 시각을 모르면 가리지 않는다.
+  // 시계 어긋남은 없고, 답은 보낸 뒤에만 온다 → 여유 없이 가른다. 시각을 모르면 가리지 않는다. 더한 메일은 원 메일보다 뒤라 원 메일의 때로 먼저 가른다.
   if (Number.isFinite(got) && Number.isFinite(sent) && got < sent) return 0;
   if (it.consult && !keyOf(m, it) && classify(m) !== 'ndr') return 0;
-  if (m.conversationId && it.conversationId && m.conversationId === it.conversationId) return 3;
-  const mid = String(it.internetMessageId || '');
-  const h = m.headers || {};
-  if (mid && (String(h.inReplyTo || '').includes(mid) || String(h.references || '').includes(mid))) return 3;
   const key = keyOf(m, it);
-  const subjectKey = it.subjectKey || normalizeSubject(it.subject);
-  // 제목이 닿지 않는 자문 메일 — 메일 보안에 붙잡힌 것과 그 원 메일만 후보로 잇는다.
-  const loose = () => (heldKeyOf(m, it, held) ? 1 : 0);
-  if (key === null || !subjectKey) return loose();
-  const subject = normalizeSubject(m.subject);
-  if (subject === subjectKey) return 2;   // 보낸 뒤인 것은 위에서 가렸다
   const mine = meSet(me);
   if (!mine.size) mine.add(toAddr(it.from).address);
-  const toMe = [...(m.to || []), ...(m.cc || [])].some((a) => mine.has(toAddr(a).address));
-  if (got >= sent && toMe && subject.includes(subjectKey)) return 1;
-  return loose();
+  let best = 0;
+  for (const head of headsOf(it)) {
+    best = Math.max(best, headScore(m, it, head, key, mine));
+    if (best === 3) return 3;
+  }
+  // 제목이 닿지 않는 자문 메일 — 메일 보안에 붙잡힌 것과 그 원 메일만 후보로 잇는다.
+  return best || (heldKeyOf(m, it, held) ? 1 : 0);
+}
+
+/** 받은 때(got)보다 앞서 보낸 항목의 메일 가운데 가장 늦은 때 — 같은 사람에게 여러 번 보냈으면 늦게 보낸 것에 대한 답(matchAll 의 동점 가르기). 없으면 원 메일의 때. */
+function lastSentBefore(item, got) {
+  const times = headsOf(item).map((h) => timeOf(h.sentAt)).filter(Number.isFinite);
+  const fit = times.filter((t) => t <= got);
+  return fit.length ? Math.max(...fit) : timeOf(item.sentAt);
 }
 
 /**
@@ -149,7 +178,7 @@ export function matchAll(mails, items, { me = '', known = [], autoCount = true }
       if (!item) continue;
       const score = scoreOf(mail, item, { me, held: heldBy.get(item.id) });
       if (!score) continue;
-      const sent = timeOf(item.sentAt);
+      const sent = lastSentBefore(item, got);
       const fits = sent <= got;
       if (!best || score > best.score || (score === best.score && ((fits && !best.fits) || (fits === best.fits && sent > best.sent)))) best = { item, score, fits, sent };
     }
@@ -261,6 +290,158 @@ export function addExpect(item, address, { autoCount = true, now = Date.now() } 
     next.consult = { ...item.consult, assignments: [...given.filter((x) => x.address !== a), { address: a, topics: from ? [...from.topics] : [...new Set(given.flatMap((x) => x.topics))] }] };
   }
   return settle(next);
+}
+
+/**
+ * 같은 일로 뒤에 보낸 메일(정정·독촉·추가 안내)을 항목에 더한다(2026-12-17 사용자 지정: "메일 추가 및 수정할 수 있는 기능도 안보이고" — 같은 자문의 정정 안내를 따로 등록했던 캡처).
+ * mail 은 보낸 메일의 상세(id·대화 id·Message-ID·제목·보낸 때·받는 사람·첨부). 그 메일에 온 회신은 이 항목의 받을 곳으로 센다(scoreOf 가 메일마다 매긴다) —
+ * synced 를 풀어 다음 갱신이 보낸 때부터 다시 훑게 한다.
+ * replies 는 따로 등록돼 있던 그 메일의 회신(등록을 이 항목으로 옮길 때) — 이 항목의 받을 곳으로 다시 잇는다(받을 곳에 없는 사람의 것은 "대상 아님", 사람이 정한 수락·거부는 그대로).
+ * addRecipients 면(자문이 아닌 메일만) 받을 곳에 없던 받는 사람을 받을 곳으로 세운다(더한 때를 적는다). 원 메일·이미 더한 메일이면 그대로(같은 item).
+ */
+export function attachMail(item, mail, { replies = [], now = Date.now(), autoCount = true, addRecipients = false, me = '', ownByAddress = true } = {}) {
+  const f = normalizeFollowup({ ...(mail || {}), addedAt: isoTime(now) });
+  if (!f || f.id === item.id || (item.followups || []).some((x) => x.id === f.id)) return item;
+  const followups = [...(item.followups || []), f].sort((a, b) => (timeOf(a.sentAt) || 0) - (timeOf(b.sentAt) || 0));
+  let expect = item.expect || [];
+  if (addRecipients && !item.consult) {
+    const covered = (a) => expect.some((e) => (e.addresses || []).includes(a) || (e.kind === 'domain' && domainOf(a) && (domainOf(a) === e.key || domainOf(a).endsWith(`.${e.key}`))));
+    const fresh = expectOf({ to: f.to.filter((a) => !covered(a.address)), me: [me, toAddr(item.from).address].filter(Boolean), ownByAddress })
+      .filter((e) => !expect.some((x) => x.key === e.key))
+      .map((e) => ({ ...e, addedAt: f.addedAt }));
+    expect = [...expect, ...fresh];
+  }
+  const next = { ...item, synced: false, followups, expect };
+  const have = new Set((item.replies || []).map((r) => r.id));
+  const keys = new Set(expect.map((e) => e.key));
+  const moved = (Array.isArray(replies) ? replies : []).map(normalizeReply).filter((r) => r && !have.has(r.id)).map((r) => {
+    if (r.key && keys.has(r.key)) return r;
+    const key = keyOf(r, next) || (r.via === 'block' ? heldKeyOf(r, next, []) : null);
+    return { ...r, key, counted: key !== null && r.counted };
+  });
+  return applyReplies(next, moved);
+}
+
+/** 더한 메일을 뗀다(잘못 더했을 때) — 더한 메일 목록에서만 빼고, 이미 이어진 회신은 그대로 둔다. 없는 id 면 그대로(같은 item). */
+export function detachMail(item, mailId) {
+  if (!(item.followups || []).some((f) => f.id === mailId)) return item;
+  const followups = item.followups.filter((f) => f.id !== mailId);
+  const { followups: _gone, ...rest } = item;
+  return withStatus(followups.length ? { ...rest, followups } : rest);
+}
+
+const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+
+/**
+ * 받을 곳 하나를 고친다(2026-12-17 사용자 지정: "메일 추가 및 수정할 수 있는 기능도 안보이고") — 이름(label)과 주소(changes: [{ from, address }])를 한 번에.
+ *   · label: 빈 글이면 사람이 정한 이름을 풀고 받는 사람 이름·주소로 되돌린다. 있으면 named(자문 카드에서 찾은 성명보다 먼저 보인다). undefined 면 그대로.
+ *   · 주소: 틀린 주소(from)를 맞는 주소(address)로 — 지금까지는 '제외'+'추가' 두 번이었다(fable·astra 와 정함: 그 줄을 그 자리에서 바꾼다).
+ *     주소 키 줄은 키가 addr:새 주소. 도메인 키 줄은 같은 회사 주소면 키 그대로 주소만 바꾸고, 다른 도메인이면 주소 하나짜리 줄은 그 도메인 키로(이미 있으면 addr:새 주소),
+ *     주소가 여럿인 줄은 그 주소만 빼서 새 줄로 세운다. 옛 주소는 fixedFrom(처음 주소)으로 남고, 고친 때(addedAt) 이전의 반송은 새 주소의 것이 아니다(heldKeyOf).
+ *     키가 바뀌면 손으로 정한 상태·제외를 풀어 다시 기다리고, 옛 주소의 메일 보안 알림·배달 실패는 그 줄에서 떼며, 사람의 회신과 받을 곳 키로 적은 기록
+ *     (받을 것의 판정·사람 표시, 자문 서류 확인의 위원 주소)은 새 줄로 옮긴다. 고친 주소에서 이미 "대상 아님" 으로 와 있던 답은 잇는다.
+ *     자문이면 고친 주소를 받는 사람(to — 배정이 to 로 선다)에 넣고 옛 주소의 문건을 잇는다(실제로 보낸 옛 주소는 to 에 남고, sentTo 는 더한 때로 가른다).
+ *     synced 를 풀어 다음 갱신이 보낸 때부터 고친 주소의 회신을 찾는다.
+ * from 이 없으면 그 줄의 첫 주소. 주소가 아니거나 다른 줄에 이미 있는 주소면 그대로(같은 item) — 패널이 먼저 까닭을 말한다.
+ */
+export function editExpect(item, key, { label, changes = [], now = Date.now(), autoCount = true } = {}) {
+  let k = lower(key);
+  if (!(item.expect || []).some((x) => x.key === k)) return item;
+  let next = item;
+  for (const c of Array.isArray(changes) ? changes : []) {
+    const out = fixAddress(next, k, c?.from, c?.address, { now, autoCount });
+    if (!out) return item;
+    next = out.item;
+    k = out.key;
+  }
+  if (label !== undefined) {
+    const name = String(label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    next = { ...next, expect: next.expect.map((x) => {
+      if (x.key !== k) return x;
+      if (name) return { ...x, label: name, named: true };
+      if (!x.named) return x;
+      const { named: _n, ...rest } = x;
+      const first = rest.addresses[0] || '';
+      return { ...rest, label: rest.kind === 'domain' ? rest.key : (next.to || []).find((y) => y.address === first)?.name || first };
+    }) };
+  }
+  return next === item ? item : settle(next);
+}
+
+/** 주소 하나 고치기(editExpect 의 한 걸음). → { item, key: 이 줄의 지금 키 } · 고칠 것이 없으면 그대로 · 못 고치면 null. */
+function fixAddress(item, k, from, address, { now, autoCount }) {
+  const e = item.expect.find((x) => x.key === k);
+  const a = toAddr(address).address;
+  const old = lower(from) && e.addresses.includes(lower(from)) ? lower(from) : e.addresses[0] || '';
+  if (!a || a === old) return { item, key: k };
+  if (!EMAIL.test(a) || item.expect.some((x) => x.key === `addr:${a}` || (x.addresses || []).includes(a))) return null;
+  const d = domainOf(a);
+  const same = e.kind === 'domain' && !!d && (d === e.key || d.endsWith(`.${e.key}`));
+  const split = e.kind === 'domain' && !same && e.addresses.length > 1;
+  const free = (x) => !item.expect.some((y) => y.key === x);
+  const newKey = e.kind !== 'domain' ? `addr:${a}` : same ? k : d && free(d) ? d : `addr:${a}`;
+  if (newKey !== k && !free(newKey)) return null;
+  const at = isoTime(now);
+  const fresh = { state: 'open', manual: false, by: '', doneAt: '', addedAt: at };
+  const kind = newKey.startsWith('addr:') ? 'address' : 'domain';
+  // 이름: 사람이 정한 것·주소 줄의 사람 이름은 그대로, 주소였으면 새 주소, 도메인이 바뀌면 새 도메인.
+  const labelOf = () => (e.named ? e.label : kind === 'domain' ? (same ? e.label : d) : e.kind === 'address' && e.label && e.label !== old ? e.label : a);
+  let expect;
+  if (split) {
+    const born = { key: newKey, kind, label: kind === 'domain' ? d : a, addresses: [a], ...fresh, fixedFrom: old };
+    expect = item.expect.flatMap((x) => (x.key === k ? [{ ...x, addresses: x.addresses.filter((y) => y !== old) }, born] : [x]));
+  } else {
+    const row = { ...e, key: newKey, kind, label: labelOf(), addresses: same ? [...new Set([...e.addresses.filter((y) => y !== old), a])] : [a], fixedFrom: e.fixedFrom || old, ...(newKey !== k ? fresh : {}) };
+    expect = item.expect.map((x) => (x.key === k ? row : x));
+  }
+  const moved = !split && newKey !== k;
+  const replies = (item.replies || []).map((r) => {
+    if (moved && r.key === k) return r.via === 'block' || r.kind === 'ndr' ? { ...r, key: null, counted: false } : { ...r, key: newKey };
+    if (!r.key && !r.manual && r.via !== 'block' && r.kind === 'reply' && toAddr(r.from).address === a) return { ...r, key: newKey, counted: autoCount !== false };
+    return r;
+  });
+  const next = { ...item, synced: false, expect, replies };
+  if (moved && item.asks) next.asks = renameAskKey(item.asks, k, newKey);
+  if (item.consult) {
+    // 자문 줄은 늘 주소 하나 — 배정은 받는 사람(to)으로 선다(model.js normalizeItem). 옛 주소도 사람이 더하거나 고친 것(addedAt — 메일이 실제로 가지 않았다)이면 뺀다.
+    const given = item.consult.assignments || [];
+    const topics = given.find((x) => x.address === old)?.topics || [];
+    const named = (item.to || []).find((x) => x.address === old)?.name || '';
+    const gone = (x) => x === a || (!!e.addedAt && x === old);
+    next.to = [...(item.to || []).filter((x) => !gone(x.address)), { name: named, address: a }];
+    next.consult = { ...item.consult, assignments: [...given.filter((x) => !gone(x.address)), { address: a, topics: [...topics] }] };
+    const people = item.consult.review?.people;
+    if (Array.isArray(people)) next.consult.review = { ...item.consult.review, people: people.map((p) => (p?.address === old ? { ...p, address: a } : p)) };
+  }
+  return { item: next, key: split ? k : newKey };
+}
+
+/** 받을 것(asks)에 받을 곳 키로 적은 판정·사람 표시를 새 키로 옮긴다. */
+function renameAskKey(asks, from, to) {
+  const marks = asks.marks ? Object.fromEntries(Object.entries(asks.marks).map(([mk, v]) => {
+    const [key, id] = mk.split('\u0001');
+    return [key === from ? `${to}\u0001${id}` : mk, v];
+  })) : null;
+  const people = asks.review?.people;
+  return {
+    ...asks,
+    ...(marks ? { marks } : {}),
+    ...(Array.isArray(people) ? { review: { ...asks.review, people: people.map((p) => (p?.key === from ? { ...p, key: to } : p)) } } : {}),
+  };
+}
+
+/**
+ * 보낸 편지함의 메일이 이 항목과 닿는 정도 — 메일 더하기의 후보를 앞에 세우는 데 쓴다(2026-12-17). people 은 받는 사람 가운데 받을 곳의 주소 수,
+ * subject 는 2(머리표 뗀 제목이 같거나 서로 품는다) · 1(맨 앞 [머리표]가 같다 — "[서면 자문 요청] 자문 일자 정정 안내") · 0. score 가 0 이면 닿지 않는다.
+ */
+export function relatedOf(mail, item) {
+  const mine = new Set((item?.expect || []).flatMap((e) => e.addresses || []));
+  const people = new Set((mail?.to || []).map((a) => toAddr(a).address).filter((a) => mine.has(a))).size;
+  const s = normalizeSubject(mail?.subject);
+  const k = item?.subjectKey || normalizeSubject(item?.subject);
+  const tag = (x) => (/^\s*(\[[^\]]+\]|【[^】]+】)/.exec(x)?.[1] || '').replace(/\s+/g, '');
+  const subject = s && k && (s === k || s.includes(k) || k.includes(s)) ? 2 : tag(s) && tag(s) === tag(k) ? 1 : 0;
+  return { people, subject, score: (people ? 2 : 0) + subject };
 }
 
 const replaceReply = (item, next) => ({ ...item, replies: item.replies.map((r) => (r.id === next.id ? next : r)) });

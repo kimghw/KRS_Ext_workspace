@@ -19,7 +19,10 @@
 //    review·reviewedAt 도 덧붙인 것(2026-10-15 사용자 지정 "받은거 accept 할지 거부할지") — 사람이 회신을 보고 수락(센다)·거부(세지 않고 그 받을 곳은 다시 기다림)한다.
 //    via 도 덧붙인 것(2026-10-16) — 'block' 이면 메일 보안(block@krs.co.kr)이 붙잡아 둔 메일의 인증 요청 알림을 원 메일로 푼 회신(block.js). 없으면 칸이 없다.
 //    via 'block' 은 세지 않는다(2026-12-16 사용자 지정 "보완메일은 인증 필요하다는 알림 정도만") — 화면에는 알림으로만 선다.
-//    asks 도 덧붙인 것(2026-12-17) — 자문이 아닌 메일에서 회신으로 받을 파일·확인할 내용(normalizeAsks). 없으면 칸이 없다.)
+//    asks 도 덧붙인 것(2026-12-17) — 자문이 아닌 메일에서 회신으로 받을 파일·확인할 내용(normalizeAsks). 없으면 칸이 없다.
+//    followups 도 덧붙인 것(2026-12-17) — 같은 일로 뒤에 보낸 메일(정정·독촉·추가 안내)을 이 항목에 더한 것(normalizeFollowup). 그 메일에 온 회신도 이 항목의
+//    받을 곳으로 센다(match.js scoreOf 가 메일마다 점수를 매긴다). 없으면 칸이 없다. Expect 의 fixedFrom·named 도 덧붙인 것 — 주소를 고친 곳의 옛 주소와
+//    사람이 이름을 정한 표시(match.js editExpect).)
 
 /** 장부의 chrome.storage 키 — store/book.js 의 BOOK_KEY 와 같은 값(서로 import 하지 않는다). */
 export const BOOK_KEY = 'mailtrackBook';
@@ -156,8 +159,28 @@ function normalizeExpect(raw) {
     addresses: [...new Set(arr(o.addresses).map(lower).filter(Boolean))],
     state: EXPECT_STATES.includes(o.state) ? o.state : 'open', manual: o.manual === true, doneAt: str(o.doneAt), by: lower(o.by),
     ...(str(o.addedAt) ? { addedAt: str(o.addedAt) } : {}),   // 사람이 더한 곳과 그때(match.js addExpect) — 이 메일이 실제로 간 주소가 아니다
+    ...(lower(o.fixedFrom) ? { fixedFrom: lower(o.fixedFrom) } : {}),   // 주소를 고친 곳의 옛 주소(match.js editExpect) — 이 메일이 실제로 간 주소
+    ...(o.named === true ? { named: true } : {}),   // 사람이 이름을 정했다 — 자문 카드에서 찾은 성명보다 먼저 보인다
   };
 }
+
+/**
+ * 더한 메일(followups) 하나의 꼴 — 같은 일로 뒤에 보낸 메일(2026-12-17 사용자 지정: "메일 추가 및 수정할 수 있는 기능도 안보이고"). 회신 잇기에 쓰는 대화 id·Message-ID·
+ * 제목·보낸 때와, 상세·ZIP 에 보일 받는 사람·첨부. id 가 없으면 null.
+ */
+export function normalizeFollowup(raw) {
+  const o = obj(raw);
+  const id = str(o.id);
+  if (!id) return null;
+  const subject = str(o.subject);
+  return {
+    id, conversationId: str(o.conversationId), internetMessageId: str(o.internetMessageId), subject, subjectKey: normalizeSubject(subject),
+    sentAt: str(o.sentAt), webLink: str(o.webLink), to: addrs(o.to), attachments: attachmentsOf(o.attachments), addedAt: str(o.addedAt),
+    ...(o.bodyStored === true ? { bodyStored: true } : {}),
+  };
+}
+/** 항목의 메일 id 들 — 원 메일과 더한 메일. */
+export const mailIdsOf = (item) => [str(obj(item).id), ...arr(obj(item).followups).map((f) => str(obj(f).id))].filter(Boolean);
 
 /**
  * 회신 하나의 꼴. 키가 없으면 null("대상 아님" — 받는 사람에 없던 사람이 답했다). review 가 없거나 모르는 값이면 pending(옛 장부의 회신은 확인 필요로 선다).
@@ -276,6 +299,8 @@ export function normalizeItem(raw) {
   const expect = uniqBy(arr(o.expect).map(normalizeExpect).filter(Boolean), 'key');
   const heldCounted = arr(o.replies).some((r) => obj(r).via === 'block' && obj(r).counted === true);
   const asks = Array.isArray(consult.assignments) ? null : normalizeAsks(o.asks);
+  // 더한 메일 — 원 메일 자신과 겹친 id 는 뺀다.
+  const followups = uniqBy(arr(o.followups).map(normalizeFollowup).filter((f) => f && f.id !== id), 'id');
   return withStatus({
     id, conversationId: str(o.conversationId), internetMessageId: str(o.internetMessageId), subject, subjectKey: normalizeSubject(subject),
     sentAt: str(o.sentAt), registeredAt: str(o.registeredAt), webLink: str(o.webLink),
@@ -296,6 +321,7 @@ export function normalizeItem(raw) {
       ...(consult.review && typeof consult.review === 'object' && !Array.isArray(consult.review) ? { review: consult.review } : {}),
     } } : {}),
     ...(asks ? { asks } : {}),
+    ...(followups.length ? { followups } : {}),
   });
 }
 

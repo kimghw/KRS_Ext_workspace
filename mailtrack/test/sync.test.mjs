@@ -639,4 +639,75 @@ await ta('mergeFiles — 양식 바이트 + 고른 회신 첨부들(출처 sourc
   await assert.rejects(ctx.sync.mergeFiles('s1', {}), /양식 파일\(실적양식\.xlsx\)이 금고에 없습니다/);
 });
 
+console.log('메일 더하기·받을 곳 고치기(2026-12-17)');
+/** 같은 일로 뒤에 보낸 독촉 — 김(foo.com)과 받을 곳이 아닌 사람에게. */
+const S3 = { ...S2, id: 's3', subject: '2026 실적 자료 요청 — 다시 안내', to: [A('kim@foo.com', '김'), A('new@zzz.com')], sentAt: '2026-10-11T01:00:00Z', receivedAt: '2026-10-11T01:00:00Z', conversationId: 'conv-s3', internetMessageId: '<s3@krs.co.kr>', body: { contentType: 'text', content: '다시 안내드립니다' } };
+const S3_META = { id: 's3', subject: S3.subject, from: A(ME), to: S3.to, receivedAt: S3.sentAt, hasAttachments: false, body: S3.body, attachments: [] };
+await ta('addMail — 뒤에 보낸 메일을 항목에 더하면 본문을 받아 두고, 그 메일에 온 회신도 이 항목의 받을 곳으로 센다; 받을 곳이 아닌 받는 사람은 세지 않고 수만 알린다', async () => {
+  const ctx = await registered({ outlook: { details: { s3: S3 }, metas: { s3: S3_META } } });
+  const r = await ctx.sync.addMail(['s1'], ['s3']);
+  assert.deepEqual([r.attached.map((x) => [x.id, x.itemIds]), r.moved, r.skipped, r.failed, r.notCounted, r.errors], [[['s3', ['s1']]], [], [], [], 1, []]);
+  const it = ctx.sync.book().items.find((x) => x.id === 's1');
+  assert.deepEqual(it.followups.map((f) => [f.id, f.conversationId, f.bodyStored]), [['s3', 'conv-s3', true]]);
+  assert.equal(it.synced, false);
+  assert.ok(ctx.vault.bodiesMap.has('s1\u0001s3'), '본문은 이 항목의 금고에');
+  assert.deepEqual(names(ctx.outlook.calls), ['run', 'fetchDetails', 'attachmentMeta']);
+  // 그 메일(대화 conv-s3)에 김이 답하면 foo.com 이 완료.
+  ctx.outlook.data.inbox = [inboxMail('q1', A('kim@foo.com', '김'), { subject: 'RE: 2026 실적 자료 요청 — 다시 안내', conversationId: 'conv-s3', receivedAt: '2026-10-11T03:00:00Z' })];
+  ctx.outlook.data.metas.q1 = { id: 'q1', subject: 'RE', from: A('kim@foo.com'), to: [A(ME)], receivedAt: '2026-10-11T03:00:00Z', hasAttachments: false, body: { contentType: 'text', content: '네' }, attachments: [] };
+  await ctx.sync.refresh();
+  const x = ctx.sync.book().items.find((y) => y.id === 's1');
+  assert.deepEqual(x.replies.map((q) => [q.id, q.key, q.score]), [['q1', 'foo.com', 3]]);
+  assert.equal(x.expect.find((e) => e.key === 'foo.com').state, 'done');
+  // 이미 더한 메일은 따로 등록하지 않고, 보낸 메일 목록에 '더함' 으로 선다.
+  const reg = await ctx.sync.register(['s3']);
+  assert.deepEqual([reg.added, reg.skipped], [[], ['s3']]);
+  ctx.outlook.data.sent = [{ id: 's3', subject: S3.subject, receivedAt: S3.sentAt }, { id: 's1', subject: S1.subject, receivedAt: SENT_AT }];
+  assert.deepEqual((await ctx.sync.listSent({ days: 30 })).map((h) => [h.id, h.registered, h.attachedTo || '']), [['s3', true, 's1'], ['s1', true, '']]);
+  assert.deepEqual((await ctx.sync.addMail(['s1'], ['s3', 's1'])).skipped.map((x) => x.id), ['s3', 's1'], '이 항목의 메일');
+});
+await ta('addMail — 따로 등록된 메일을 더하면 그 등록을 옮긴다: 회신·본문·첨부는 이 항목으로, 따로 등록된 항목과 그 금고는 지운다', async () => {
+  const ctx = await registered({ ids: ['s1', 's3'], outlook: { details: { s3: S3 }, metas: { s3: S3_META } } });
+  ctx.outlook.data.inbox = [inboxMail('q1', A('kim@foo.com', '김'), { subject: 'RE: 2026 실적 자료 요청 — 다시 안내', conversationId: 'conv-s3', receivedAt: '2026-10-11T03:00:00Z' })];
+  ctx.outlook.data.metas.q1 = { id: 'q1', subject: 'RE', from: A('kim@foo.com'), to: [A(ME)], receivedAt: '2026-10-11T03:00:00Z', hasAttachments: false, body: { contentType: 'text', content: '네' }, attachments: [] };
+  await ctx.sync.refresh();
+  assert.deepEqual(ctx.sync.book().items.find((x) => x.id === 's3').replies.map((q) => q.id), ['q1'], '따로 등록한 항목에 이어졌다');
+  await ctx.sync.review('s3', 'q1', 'accepted');
+  ctx.outlook.reset();
+  const r = await ctx.sync.addMail(['s1'], ['s3']);
+  assert.deepEqual([r.moved, r.notCounted], [['s3'], 1]);
+  assert.deepEqual(ctx.outlook.calls, [], '등록된 것은 다시 받지 않는다');
+  const items = ctx.sync.book().items;
+  assert.deepEqual(items.map((x) => x.id), ['s1'], '따로 등록된 항목은 남지 않는다');
+  assert.deepEqual(items[0].followups.map((f) => f.id), ['s3']);
+  assert.deepEqual(items[0].replies.map((q) => [q.id, q.key, q.review]), [['q1', 'foo.com', 'accepted']]);
+  assert.ok(ctx.vault.bodiesMap.has('s1\u0001q1') && ctx.vault.bodiesMap.has('s1\u0001s3'), '회신·더한 메일의 본문을 옮겨 담았다');
+  assert.ok(ctx.vault.removed.includes('s3'));
+});
+await ta('addMail — 위원별 자문 묶음: 받는 사람에 든 위원의 메일에만 더하고, 위원이 없으면 까닭과 함께 건너뛴다; 자문으로 등록된 메일은 옮기지 않는다', async () => {
+  const c = (id, address) => ({ id, subject: '[서면 자문 요청] 점검', from: A(ME), to: [A(address)], sentAt: SENT_AT, conversationId: 'conv-' + id,
+    expect: [{ key: `addr:${address}`, addresses: [address], state: 'open' }], consult: { requestedAt: 1, assignments: [{ address, topics: ['가'] }], batch: 'b1' } });
+  const book = fakeBook({ me: ME, items: [c('c1', 'a@uni.ac.kr'), c('c2', 'b@uni2.ac.kr')] });
+  const F1 = { ...S2, id: 'f1', subject: '[서면 자문 요청] 자문 일자 정정 안내', to: [A('a@uni.ac.kr')], sentAt: '2026-10-11T00:00:00Z', conversationId: 'conv-f1' };
+  const F2 = { ...F1, id: 'f2', to: [A('z@x.com')] };
+  const outlook = fakeOutlook({ details: { f1: F1, f2: F2 }, metas: {} });
+  const sync = createSync({ outlook, book, vault: fakeVault(), now: () => NOW0 });
+  const r = await sync.addMail(['c1', 'c2'], ['f1', 'f2', 'c2']);
+  assert.deepEqual(r.attached.map((x) => [x.id, x.itemIds]), [['f1', ['c1']]]);
+  assert.deepEqual(r.skipped.map((x) => [x.id, x.why]), [['c2', '이 항목의 메일입니다'], ['f2', '받는 사람에 이 자문의 위원이 없습니다 — 위원의 메일을 열어 더하세요']]);
+  assert.deepEqual(sync.book().items.map((x) => [x.id, (x.followups || []).map((f) => f.id)]), [['c1', ['f1']], ['c2', []]]);
+  const other = await createSync({ outlook, book: fakeBook({ me: ME, items: [c('c1', 'a@uni.ac.kr'), { ...c('c9', 'a@uni.ac.kr'), consult: { requestedAt: 2, assignments: [] } }] }), vault: fakeVault() }).addMail(['c1'], ['c9']);
+  assert.deepEqual(other.skipped.map((x) => x.why), ['자문 메일로 등록된 메일은 옮기지 않습니다']);
+});
+await ta('editExpect — 받을 곳 주소를 한 번에 고친다(다음 갱신이 보낸 때부터), 고치지 못하는 것은 던진다; detachMail 은 더한 메일만 뗀다', async () => {
+  const ctx = await registered({ outlook: { details: { s3: S3 }, metas: { s3: S3_META } } });
+  const it = await ctx.sync.editExpect('s1', 'bar.org', { label: '박 연구원', changes: [{ from: 'park@bar.org', address: 'park@bar.com' }] });
+  assert.deepEqual(it.expect.filter((e) => e.fixedFrom).map((e) => [e.key, e.label, e.addresses, e.fixedFrom]), [['bar.com', '박 연구원', ['park@bar.com'], 'park@bar.org']]);
+  assert.equal(it.synced, false);
+  await assert.rejects(ctx.sync.editExpect('s1', 'bar.com', { changes: [{ from: 'park@bar.com', address: 'kim@foo.com' }] }), /이미 다른 받을 곳/);
+  await ctx.sync.addMail(['s1'], ['s3']);
+  const x = await ctx.sync.detachMail('s1', 's3');
+  assert.equal(x.followups, undefined);
+});
+
 console.log(`\n${pass} passed`);

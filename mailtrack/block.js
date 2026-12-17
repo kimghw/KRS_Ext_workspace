@@ -41,10 +41,11 @@ export const noticeSubject = (subject) => str(subject).replace(NOTICE_TAIL, '').
 export function mayMatch(mail, items) {
   const s = normalizeSubject(noticeSubject(mail?.subject));
   if (!s) return false;
-  return (Array.isArray(items) ? items : []).some((it) => {
-    const k = it?.subjectKey || normalizeSubject(it?.subject);
+  // 더한 메일(followups — 같은 일로 뒤에 보낸 정정·독촉, 2026-12-17)의 제목도 본다 — 그 메일에 온 회신도 이 항목의 것이다.
+  return (Array.isArray(items) ? items : []).some((it) => [it, ...(Array.isArray(it?.followups) ? it.followups : [])].some((x) => {
+    const k = x?.subjectKey || normalizeSubject(x?.subject);
     return !!k && (s.includes(k) || k.startsWith(s));
-  });
+  }));
 }
 
 /**

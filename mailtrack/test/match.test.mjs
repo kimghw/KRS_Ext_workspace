@@ -2,10 +2,10 @@
 // 갈래별 세기·회신 더하기(중복·수동 표시)·수동 조작(키 상태·연결·떼기·세기). 순수 함수만 — 네트워크 없음.
 import assert from 'node:assert/strict';
 
-import { AUTO_SUBJECT, NDR_SUBJECT, SYSTEM_FROM, classify, keyOf, scoreOf, matchAll, applyReplies, rescore, setExpect, addExpect, linkReply, unlinkReply, setCounted, setReview } from '../match.js';
+import { AUTO_SUBJECT, NDR_SUBJECT, SYSTEM_FROM, classify, keyOf, scoreOf, matchAll, applyReplies, rescore, setExpect, addExpect, linkReply, unlinkReply, setCounted, setReview, attachMail, detachMail, editExpect, relatedOf } from '../match.js';
 import { newItem, normalizeItem } from '../model.js';
 import { liveAssignments, consultPeople, consultStates } from '../consult.js';
-import { heldOpen } from '../block.js';
+import { heldOpen, mayMatch } from '../block.js';
 
 let pass = 0;
 const t = (name, fn) => { fn(); pass++; console.log('  ok  ' + name); };
@@ -387,6 +387,97 @@ t('rescore — 옛 규칙으로 후보가 된 것(손대지 않은 것)만 회�
   }
   const loose = applyReplies(consultItem(), [{ ...stored, subject: '[RE][서면 자문 요청] 주제 가 외 1건 — 질문' }]);
   assert.equal(rescore(loose, { me: ME }), loose, '제목이 같지 않은 후보는 그대로');
+});
+
+console.log('메일 더하기·받을 곳 고치기(2026-12-17)');
+/** 같은 자문으로 뒤에 보낸 정정 안내 — 한 위원에게만 보냈다. */
+const fixMail = (extra = {}) => ({
+  id: 'fx1', subject: '[서면 자문 요청] 자문 일자 정정 안내', sentAt: at(SENT1, 120), conversationId: 'conv-fx1', internetMessageId: '<fx1@krs.co.kr>',
+  to: [A('park@inst.re.kr', '박')], webLink: 'https://outlook/fx1', attachments: [], ...extra,
+});
+t('attachMail — 더한 메일에 온 회신(대화 id·같은 제목)도 이 항목의 받을 곳으로 세고, 더한 메일보다 먼저 받은 같은 대화의 글은 답이 아니다', () => {
+  const it = normalizeItem(attachMail(consultItem(), fixMail(), { now: Date.parse(at(SENT1, 121)) }));
+  assert.deepEqual(it.followups.map((f) => [f.id, f.subjectKey, f.to.map((a) => a.address)]), [['fx1', '[서면 자문 요청] 자문 일자 정정 안내', ['park@inst.re.kr']]]);
+  assert.equal(it.synced, false, '다음 갱신이 보낸 때부터 다시 훑는다');
+  const byConv = mail('k1', 'park@inst.re.kr', { subject: '확인했습니다', conversationId: 'conv-fx1', receivedAt: at(SENT1, 180) });
+  const bySubject = mail('k2', 'park@inst.re.kr', { subject: '[RE][서면 자문 요청] 자문 일자 정정 안내', conversationId: 'conv-new', receivedAt: at(SENT1, 190) });
+  const before = mail('k3', 'park@inst.re.kr', { subject: '먼저 쓴 글', conversationId: 'conv-fx1', receivedAt: at(SENT1, 100) });
+  assert.equal(scoreOf(byConv, it, { me: ME }), 3);
+  assert.equal(scoreOf(bySubject, it, { me: ME }), 2);
+  assert.equal(scoreOf(before, it, { me: ME }), 0, '더한 메일을 보내기 전에 받은 글');
+  assert.equal(scoreOf(mail('k4', 'other@inst.re.kr', { conversationId: 'conv-fx1', receivedAt: at(SENT1, 180) }), it, { me: ME }), 0, '자문은 위원 주소에서 온 것만');
+  const { linked } = matchAll([byConv], [consultItem(), it].map((x, i) => ({ ...x, id: `i${i}` })), { me: ME });
+  assert.equal(linked[0].itemId, 'i1');
+  assert.equal(attachMail(it, fixMail()), it, '이미 더한 메일은 그대로');
+  assert.equal(attachMail(it, { ...fixMail(), id: it.id }), it, '원 메일 자신은 그대로');
+});
+t('attachMail — 받을 곳에 없는 받는 사람은 세우지 않는다(fable·astra 와 정함 — addRecipients 를 켜면 일반 메일만 세운다)', () => {
+  const it = mkItem();
+  const extra = { id: 'fu1', subject: '실적 자료 요청 — 독촉', sentAt: at(SENT1, 60), conversationId: 'conv-fu1', to: [A('kim@foo.com'), A('new@baz.com')] };
+  assert.equal(attachMail(it, extra).expect.length, it.expect.length);
+  const on = attachMail(it, extra, { addRecipients: true, me: ME, now: Date.parse(at(SENT1, 61)) });
+  assert.deepEqual(on.expect.slice(it.expect.length).map((e) => [e.key, e.addedAt]), [['baz.com', at(SENT1, 61)]]);
+  assert.equal(attachMail(consultItem(), { ...extra, to: [A('new@baz.com')] }, { addRecipients: true }).expect.length, 1, '자문은 세우지 않는다');
+});
+t('attachMail — 따로 등록돼 있던 그 메일의 회신을 옮겨 오면 받을 곳으로 다시 잇는다(수락·거부는 그대로, 받을 곳에 없는 사람은 대상 아님)', () => {
+  const r1 = { ...mail('m1', 'park@inst.re.kr', { conversationId: 'conv-fx1', receivedAt: at(SENT1, 200) }), key: 'park@inst.re.kr', kind: 'reply', counted: true, review: 'accepted', manual: true };
+  const r2 = { ...mail('m2', 'stranger@x.com', { conversationId: 'conv-fx1', receivedAt: at(SENT1, 210) }), key: 'x.com', kind: 'reply', counted: true, review: 'pending' };
+  const it = normalizeItem(attachMail(consultItem(), fixMail(), { replies: [r1, r2] }));
+  assert.deepEqual(it.replies.map((r) => [r.id, r.key, r.counted, r.review]), [['m1', 'addr:park@inst.re.kr', true, 'accepted'], ['m2', null, false, 'pending']]);
+  assert.equal(it.expect[0].state, 'done');
+});
+t('detachMail — 더한 메일 목록에서만 빼고 이어진 회신은 남는다', () => {
+  const it = attachMail(consultItem(), fixMail(), { replies: [{ ...mail('m1', 'park@inst.re.kr', { receivedAt: at(SENT1, 200) }), key: 'addr:park@inst.re.kr', counted: true }] });
+  const x = normalizeItem(detachMail(it, 'fx1'));
+  assert.equal(x.followups, undefined);
+  assert.deepEqual(x.replies.map((r) => r.id), ['m1']);
+  assert.equal(detachMail(x, 'fx1'), x);
+});
+t('editExpect — 틀린 주소를 그 줄에서 한 번에 고친다: 키·주소·고침 전·더한 때, 옛 주소의 반송은 떼고, 문건은 새 주소가 잇고, 고친 주소의 답은 그 줄에', () => {
+  const ndr = { ...mail('nd1', 'park@inst.re.kr', { subject: '배달 못 함', receivedAt: at(SENT1, 5) }), key: 'addr:park@inst.re.kr', via: 'block', kind: 'ndr' };
+  const base = normalizeItem({ ...applyReplies(consultItem(), [ndr]), consult: { ...consultItem().consult, review: { people: [{ address: 'park@inst.re.kr', stamp: 's' }] } } });
+  const x = normalizeItem(editExpect(base, 'addr:park@inst.re.kr', { changes: [{ address: 'Park2@Inst.re.kr' }], now: Date.parse(at(SENT1, 30)) }));
+  assert.deepEqual(x.expect.map((e) => [e.key, e.addresses, e.fixedFrom, e.addedAt, e.state]), [['addr:park2@inst.re.kr', ['park2@inst.re.kr'], 'park@inst.re.kr', at(SENT1, 30), 'open']]);
+  assert.equal(x.expect[0].label, 'park2@inst.re.kr', '이름이 주소였으면 새 주소');
+  assert.equal(x.replies[0].key, null, '옛 주소의 메일 보안 알림은 그 줄에서 뗀다');
+  assert.deepEqual(x.consult.assignments.find((a) => a.address === 'park2@inst.re.kr').topics, ['가', '나']);
+  assert.deepEqual(liveAssignments(x).map((a) => a.address), ['park2@inst.re.kr'], '옛 주소는 제외한 것과 같다');
+  assert.equal(x.consult.review.people[0].address, 'park2@inst.re.kr');
+  assert.equal(x.synced, false);
+  const answer = mail('ok1', 'park2@inst.re.kr', { subject: '[RE][서면 자문 요청] 주제 가 외 1건', conversationId: 'conv-new', receivedAt: at(SENT1, 60) });
+  const { linked } = matchAll([answer], [x], { me: ME });
+  assert.deepEqual(linked.map((l) => [l.reply.key, l.reply.counted]), [['addr:park2@inst.re.kr', true]], '고친 주소로 온 회신이 그 줄에');
+  assert.equal(normalizeItem(applyReplies(x, linked.map((l) => l.reply))).expect[0].state, 'done');
+  // 다른 줄에 있는 주소·주소 아닌 것은 그대로.
+  assert.equal(editExpect(base, 'addr:park@inst.re.kr', { changes: [{ address: '주소 아님' }] }), base);
+});
+t('editExpect — 이름만 고치면 named(자문 카드의 성명보다 먼저), 비우면 받는 사람 이름으로 되돌린다', () => {
+  const it = mkItem();
+  const x = normalizeItem(editExpect(it, 'addr:lee@krs.co.kr', { label: '  이 과장 ' }));
+  assert.deepEqual([x.expect.find((e) => e.key === 'addr:lee@krs.co.kr').label, x.expect.find((e) => e.key === 'addr:lee@krs.co.kr').named], ['이 과장', true]);
+  const y = normalizeItem(editExpect(x, 'addr:lee@krs.co.kr', { label: '' }));
+  assert.deepEqual([y.expect.find((e) => e.key === 'addr:lee@krs.co.kr').label, y.expect.find((e) => e.key === 'addr:lee@krs.co.kr').named], ['이', undefined]);
+  assert.equal(editExpect(it, 'nope', { label: 'x' }), it);
+});
+t('editExpect — 도메인 줄: 같은 회사 주소는 키 그대로 주소만, 주소가 여럿인 줄의 다른 도메인 주소는 그 주소만 새 줄로', () => {
+  const it = mkItem();
+  const same = normalizeItem(editExpect(it, 'foo.com', { changes: [{ from: 'choi@foo.com', address: 'choi2@foo.com' }] }));
+  assert.deepEqual(same.expect.find((e) => e.key === 'foo.com').addresses, ['kim@foo.com', 'choi2@foo.com']);
+  const split = normalizeItem(editExpect(it, 'foo.com', { changes: [{ from: 'choi@foo.com', address: 'choi@zap.com' }], now: 0 }));
+  assert.deepEqual(split.expect.filter((e) => ['foo.com', 'zap.com'].includes(e.key)).map((e) => [e.key, e.addresses, e.fixedFrom || '']), [['foo.com', ['kim@foo.com'], ''], ['zap.com', ['choi@zap.com'], 'choi@foo.com']]);
+  const one = normalizeItem(editExpect(it, 'bar.org', { changes: [{ address: 'park@bar.com' }] }));
+  assert.deepEqual(one.expect.filter((e) => e.fixedFrom).map((e) => [e.key, e.label, e.kind]), [['bar.com', 'bar.com', 'domain']]);
+});
+t('relatedOf — 받는 사람이 받을 곳과 겹치거나 제목이 닿으면(같은 [머리표] 포함) 후보 앞으로', () => {
+  const it = consultItem();
+  assert.deepEqual(relatedOf(fixMail(), it), { people: 1, subject: 1, score: 3 });
+  assert.equal(relatedOf({ subject: 'RE: [서면 자문 요청] 주제 가 외 1건', to: [] }, it).subject, 2);
+  assert.equal(relatedOf({ subject: '회의록', to: [A('x@y.com')] }, it).score, 0);
+});
+t('mayMatch — 메일 보안 알림의 원 제목이 더한 메일의 제목과 닿아도 본문을 받아 본다', () => {
+  const it = attachMail(mkItem(), { id: 'fu2', subject: '실적 자료 추가 안내', sentAt: at(SENT1, 10), to: [A('kim@foo.com')] });
+  assert.equal(mayMatch({ subject: '실적 자료 추가 안내 [인증 요청] 본 메일은' }, [it]), true);
+  assert.equal(mayMatch({ subject: '실적 자료 추가 안내 [인증 요청] 본 메일은' }, [mkItem()]), false);
 });
 
 console.log(`\n${pass} passed`);

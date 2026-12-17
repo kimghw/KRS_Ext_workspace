@@ -435,6 +435,55 @@
 .mail .mt-row.mt-new .mt-item { border-color: var(--pick); box-shadow: 0 0 0 2px color-mix(in srgb, var(--pick) 25%, transparent); }
 .mail .mt-chip.new { border-color: var(--pick); background: var(--pick-soft); color: var(--pick); font-weight: 650; }
 
+/* 메일 더하기 · 고치기(2026-12-17 사용자 지정: "메일 추가 및 수정할 수 있는 기능도 안보이고") — 목록 카드는 아래 띠(메일 더하기 · 고치기 · 완료 · 지우기), 상세는 제목 옆 아이콘. */
+.mail .mt-row:has(.mt-item-tools) .mt-item { padding-bottom: 42px; }
+.mail .mt-row:has(.mt-item-tools) :is(.mt-item-meta, .mt-keys) { padding-right: 0; }
+.mail .mt-item-tools { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 20px); }
+.mail .mt-item-tools button:is(.mt-item-add, .mt-item-edit) { position: static; min-height: 24px; padding: 2px 8px; border: 1px solid transparent; border-radius: 7px; background: var(--surface); color: var(--pick); font-size: 12px; font-weight: 500; line-height: 18px; }
+.mail .mt-item-tools button:is(.mt-item-add, .mt-item-edit):hover { border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); background: var(--pick-soft); }
+.mail .mt-title-row { display: flex; align-items: flex-start; gap: 8px; }
+.mail .mt-title-row .mt-title { flex: 1 1 auto; min-width: 0; }
+.mail .mt-title-tools { display: inline-flex; flex: none; gap: 4px; margin-top: -3px; }
+.mail .mt-title-tools button.icon { width: 30px; min-height: 30px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); }
+.mail .mt-title-tools button.icon:hover:not(:disabled) { border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); background: var(--pick-soft); color: var(--pick); }
+.mail .mt-title-tools button.icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* 메일 더하기 칸(등록 칸을 같은 자리에서) — 안내 한 줄과 관련·옮김 칩. */
+.mail .mt-reg-hint { margin: -4px 0 10px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.mail .mt-chip.rel { border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); background: var(--pick-soft); color: var(--pick); }
+.mail .mt-chip.move { border-style: dashed; border-color: color-mix(in srgb, var(--unknown) 60%, var(--line)); color: var(--fg); }
+/* 더한 메일 — 보낸 메일 카드 안, 첨부·본문 아래. */
+.mail .mt-followups { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.mail .mt-fu-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.mail .mt-fu-head .count { min-width: 20px; padding: 0 5px; border-radius: 6px; background: var(--surface-soft); color: var(--muted); font-size: 12px; text-align: center; }
+.mail .mt-fu-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.mail .mt-fu { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.mail .mt-fu-info { display: flex; flex: 1 1 200px; flex-direction: column; min-width: 0; }
+.mail .mt-fu-subj { color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
+.mail .mt-fu-meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.mail .mt-fu-acts { display: inline-flex; flex: none; gap: 2px; }
+.mail .mt-fu-acts button { min-height: 26px; padding: 3px 8px; }
+.mail .mt-fu-acts button svg { width: 12px; height: 12px; margin-left: 3px; }
+.mail .mt-fixed-from { color: var(--muted); }
+.mail .mt-expect .mt-addrs + .mt-fixed-from::before, .mail .mt-expect .mt-fixed-from + .mt-who::before { content: ' · '; }
+/* 고치기 칸 — 받을 곳마다 이름 | 주소(여럿이면 여러 칸), 밑에 받을 곳 추가 · 받을 것. */
+.mail .mt-edit { margin-bottom: 12px; }
+.mail .mt-edit > .hint { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+.mail .mt-edit-rows { display: flex; flex-direction: column; gap: 6px; }
+.mail .mt-edit-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 6px; align-items: start; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.mail .mt-edit-row:last-child { border-bottom: 0; }
+.mail .mt-edit-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px; color: var(--muted); font-size: 12px; font-weight: 550; }
+.mail .mt-edit-row.excluded .mt-edit-name { opacity: .7; }
+.mail .mt-edit-addrs { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mail .mt-edit-row input, .mail .mt-edit-new input { width: 100%; min-width: 0; }
+.mail .mt-edit-note { grid-column: 1 / -1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.mail .mt-edit-new { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.mail .mt-edit-asks { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.mail p.mt-edit-asks { display: block; }
+@media (max-width: 380px) {
+  .mail .mt-edit-row { grid-template-columns: minmax(0, 1fr); }
+  .mail .mt-edit-cols { display: none; }
+}
+
 @media (max-width: 330px) {
   .mail #mtConsult .mt-h > span { display: none; }
 }

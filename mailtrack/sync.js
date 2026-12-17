@@ -10,8 +10,8 @@
 // 등록·갱신 하나는 outlook.run(api => …) 안에서 MCP 세션 하나로 여러 도구를 부른다(세션을 열고 닫는 왕복을 줄이고 서버에 세션이 쌓이지 않게).
 // refresh 는 던지지 않는다 — 오류는 장부의 lastSync 와 돌려주는 { ok:false, error:{ kind, message, authUrl? } } 로 말한다(패널이 kind 'auth' 면 "Microsoft 로그인 필요").
 
-import { normalizeBook, normalizeConsultRequest, normalizeAsks, hasAsks, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
-import { matchAll, applyReplies, rescore, setExpect, addExpect, linkReply, unlinkReply, setCounted, setReview } from './match.js';
+import { normalizeBook, normalizeConsultRequest, normalizeAsks, hasAsks, mailIdsOf, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
+import { matchAll, applyReplies, rescore, setExpect, addExpect, attachMail, detachMail, editExpect, keyOf, linkReply, unlinkReply, setCounted, setReview } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
 
@@ -322,14 +322,17 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       }
     },
 
-    /** 등록 대화의 보낸 메일 목록 — 최근 days 일(기본 설정 sentDays), 최근 것부터, 이미 등록한 것은 registered:true. 실패는 던진다(오류에 kind). */
+    /** 등록 대화의 보낸 메일 목록 — 최근 days 일(기본 설정 sentDays), 최근 것부터, 이미 등록한 것은 registered:true(다른 항목에 더한 메일은 attachedTo 에 그 항목 id). 실패는 던진다(오류에 kind). */
     async listSent({ days } = {}) {
       const b = await load();
       const d = Number.isFinite(+days) && +days > 0 ? +days : b.settings.sentDays;
       const t = now();
       const list = (await outlook.listSent({ from: isoTime(t - d * DAY_MS), to: isoTime(t) })) || [];
       const have = new Set(b.items.map((it) => it.id));
-      return list.filter((h) => h && h.id).map((h) => ({ ...h, registered: have.has(h.id) })).sort((x, y) => (timeOf(y.receivedAt) || 0) - (timeOf(x.receivedAt) || 0));
+      const attached = new Map(b.items.flatMap((it) => (it.followups || []).map((f) => [f.id, it.id])));
+      return list.filter((h) => h && h.id)
+        .map((h) => ({ ...h, registered: have.has(h.id) || attached.has(h.id), ...(attached.has(h.id) ? { attachedTo: attached.get(h.id) } : {}) }))
+        .sort((x, y) => (timeOf(y.receivedAt) || 0) - (timeOf(x.receivedAt) || 0));
     },
 
     /** 발송이 확인된 자문 메일의 실제 수신자와 담당 건을 먼저 보관한다. 다시 시도하는 것은 조회·등록뿐이다. */
@@ -396,7 +399,8 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       const todo = [];
       try {
         const b = await load();
-        const have = new Set(b.items.map((it) => it.id));
+        // 다른 항목에 더한 메일(followups)도 이미 추적 중인 메일이다 — 따로 등록하지 않는다.
+        const have = new Set(b.items.flatMap(mailIdsOf));
         for (const id of uniq(ids)) (have.has(id) ? out.skipped : todo).push(id);
         if (!request && !todo.length) return out;
         if (request && !hasRequest(b, request)) return out;
@@ -481,6 +485,133 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     expect: (itemId, key, state) => updateItem(itemId, (it) => setExpect(it, key, state, { now: now() })),
     /** 받을 곳(주소 하나)을 더한다 — 다음 갱신이 보낸 때부터 그 사람의 회신을 찾는다. 주소가 아니거나 이미 있으면 그대로. → 항목 | null */
     addExpect: (itemId, address) => updateItem(itemId, (it) => addExpect(it, address, { autoCount: !last.settings.requireAccept, now: now() })),
+    /**
+     * 받을 곳 하나의 이름·주소를 한 번에 고친다(match.js editExpect — 2026-12-17 사용자 지정: "메일 추가 및 수정할 수 있는 기능도 안보이고").
+     * patch = { label?, changes?: [{ from, address }] }. 주소가 아니거나 다른 받을 곳에 이미 있는 주소·도메인이라 고치지 못하면 던진다(kind 'args'). → 고친 항목 | null
+     */
+    async editExpect(itemId, key, patch = {}) {
+      let refused = false;
+      const changes = arr(patch.changes).map((c) => ({ from: str(c?.from).trim().toLowerCase(), address: str(c?.address).trim().toLowerCase() }));
+      const wanted = changes.some((c) => c.address && c.address !== c.from);
+      const item = await updateItem(itemId, (it) => {
+        const x = editExpect(it, key, { label: patch.label, changes, now: now(), autoCount: !last.settings.requireAccept });
+        if (x === it && wanted) refused = true;
+        return x;
+      });
+      if (refused) throw fail('args', '고치지 못했습니다 — 메일 주소가 아니거나 이미 다른 받을 곳에 있는 주소·도메인입니다');
+      return item;
+    },
+    /** 더한 메일을 뗀다 — 더한 메일 목록에서만 빼고 이어진 회신은 그대로(옮겨 온 따로 등록은 되살리지 않는다). → 고친 항목 | null */
+    detachMail: (itemId, mailId) => updateItem(itemId, (it) => detachMail(it, mailId)),
+
+    /**
+     * 같은 일로 뒤에 보낸 메일(정정·독촉·추가 안내)을 추적 중인 항목에 더한다(2026-12-17 사용자 지정: "메일 추가 및 수정할 수 있는 기능도 안보이고" — 같은 자문의 정정 안내를
+     * 따로 등록했던 캡처). itemIds 는 대상 항목들 — 하나면 그 항목에, 여럿이면(위원별로 보낸 자문 묶음) 고른 메일의 받는 사람이 받을 곳(제외하지 않은 주소)에 든 항목에만
+     * (fable·astra 와 정함 — 자문 회신은 위원 주소로만 잇는다). 받을 곳에 없는 받는 사람은 세우지 않고 notCounted 로 센다(같이 정함).
+     * 보낸 메일의 상세·본문·첨부는 등록처럼 받아 금고에 둔다. 따로 등록돼 있던 일반 메일이면 그 등록을 옮긴다 — 회신·본문·첨부를 이 항목으로 옮기고 그 항목은 지운다
+     * (따로 등록된 항목은 남지 않는다). 자문으로 등록된 메일·다른 항목에 이미 더한 메일은 건너뛴다. 던지지 않는다 — 통째 실패는 error, 메일마다는 skipped·failed.
+     * → { attached:[{ id, subject, itemIds }], moved:[id], skipped:[{ id, why }], failed:[{ id, message }], notCounted, errors, warnings, error? }
+     */
+    async addMail(itemIds, ids) {
+      const out = { attached: [], moved: [], skipped: [], failed: [], notCounted: 0, errors: [], warnings: [] };
+      try {
+        await running;
+        const b = await load();
+        const targets = uniq(itemIds).map((id) => b.items.find((it) => it.id === id)).filter(Boolean);
+        if (!targets.length) throw fail('notfound', '메일을 더할 항목을 찾지 못했습니다');
+        const todo = [];
+        for (const id of uniq(ids)) {
+          const owner = b.items.find((it) => mailIdsOf(it).includes(id) && it.id !== id);
+          const reg = b.items.find((it) => it.id === id) || null;
+          if (targets.some((it) => mailIdsOf(it).includes(id))) out.skipped.push({ id, why: '이 항목의 메일입니다' });
+          else if (owner) out.skipped.push({ id, why: '다른 항목에 더한 메일입니다' });
+          else if (reg?.consult) out.skipped.push({ id, why: '자문 메일로 등록된 메일은 옮기지 않습니다' });
+          else todo.push({ id, reg });
+        }
+        if (!todo.length) return out;
+        const ask = todo.filter((x) => !x.reg).map((x) => x.id);
+        const got = !ask.length ? { details: [], metas: [], dl: NO_DOWNLOAD } : await outlook.run(async (api) => {
+          const details = ((await api.fetchDetails(ask)) || []).filter((m) => m && m.id && !m.isDraft);
+          const found = ask.filter((id) => details.some((m) => m.id === id));
+          if (!found.length) return { details, metas: [], dl: NO_DOWNLOAD };
+          const metas = ((await api.attachmentMeta(found)) || []).filter(Boolean);
+          return { details, metas, dl: await downloadFor(api, metas, out.errors, out.warnings) };
+        });
+        const detBy = new Map(got.details.map((m) => [m.id, m]));
+        const metaBy = new Map(got.metas.map((m) => [m.id, m]));
+        const live = (it) => new Set(it.expect.filter((e) => e.state !== 'excluded').flatMap((e) => e.addresses));
+        const plan = [];   // { head, itemIds, replies: Map<itemId, Reply[]>, reg, follow: 옮겨 오는 항목이 더해 두었던 메일 }
+        for (const { id, reg } of todo) {
+          const full = reg ? null : detBy.get(id);
+          if (!reg && !full) { out.failed.push({ id, message: '보낸 편지함에서 이 메일을 찾지 못했습니다(지웠거나 임시 보관 메일)' }); continue; }
+          const src = reg || full;
+          const head = { id, conversationId: src.conversationId, internetMessageId: src.internetMessageId, subject: src.subject, sentAt: str(src.sentAt) || str(src.receivedAt), webLink: src.webLink, to: src.to, attachments: reg ? reg.attachments : attachmentsOf(metaBy.get(id)?.attachments) };
+          const to = arr(head.to).map((a) => toAddr(a).address);
+          const hit = targets.length === 1 ? targets : targets.filter((it) => to.some((a) => live(it).has(a)));
+          if (!hit.length) { out.skipped.push({ id, why: '받는 사람에 이 자문의 위원이 없습니다 — 위원의 메일을 열어 더하세요' }); continue; }
+          const mine = new Set([b.me, ...hit.map((it) => it.from.address)].filter(Boolean));
+          const covered = new Set(hit.flatMap((it) => it.expect.flatMap((e) => e.addresses)));
+          out.notCounted += to.filter((a) => !mine.has(a) && !covered.has(a) && !hit.some((it) => keyOf({ from: { address: a } }, it))).length;
+          // 옮겨 오는 회신은 그 사람이 받을 곳인 항목으로(자문은 위원 주소), 없으면 첫 항목에(대상 아님).
+          const replies = new Map(hit.map((it) => [it.id, []]));
+          for (const r of reg?.replies || []) replies.get((hit.find((it) => keyOf(r, it)) || hit[0]).id).push(r);
+          plan.push({ head, itemIds: hit.map((it) => it.id), replies, reg, follow: reg?.followups || [] });
+        }
+        // 금고 — 새로 받은 메일은 본문·첨부를 대상마다, 옮기는 등록은 그 금고의 것을 대상마다 옮겨 담는다.
+        for (const p of plan) {
+          const { head, reg } = p;
+          const old = reg ? { bodies: arr(await vault.bodies(reg.id)), files: arr(await vault.files(reg.id)) } : null;
+          for (const itemId of p.itemIds) {
+            if (!reg) {
+              const full = detBy.get(head.id);
+              const meta = metaBy.get(head.id) || null;
+              const body = full.body && full.body.content != null ? full.body : meta?.body;
+              head.bodyStored = await putBody(itemId, head.id, { subject: head.subject, from: toAddr(full.from), receivedAt: head.sentAt, body }, out.errors);
+              head.attachments = await putFiles(itemId, head.id, attachmentsOf(meta?.attachments).map((a) => ({ ...a, stored: false, missing: false })), got.dl, out.errors);
+              continue;
+            }
+            const want = new Set([head.id, ...p.follow.map((f) => f.id), ...p.replies.get(itemId).map((r) => r.id)]);
+            try {
+              for (const x of old.bodies.filter((x) => want.has(x.messageId))) await vault.putBody({ ...x, itemId });
+              for (const x of old.files.filter((x) => want.has(x.messageId))) await vault.putFile({ ...x, itemId });
+            } catch (e) {
+              out.errors.push(`받아 둔 본문·첨부 옮기기 실패(${head.subject || head.id}): ${explain(e).message}`);
+            }
+            head.bodyStored = old.bodies.some((x) => x.messageId === head.id);
+          }
+        }
+        const t = now();
+        const autoCount = !b.settings.requireAccept;
+        const moving = new Set(plan.filter((p) => p.reg).map((p) => p.reg.id));
+        await commit((cur) => ({
+          ...cur,
+          items: cur.items.filter((it) => !moving.has(it.id)).map((it) => {
+            let x = it;
+            for (const p of plan) {
+              if (!p.itemIds.includes(it.id)) continue;
+              // 옮기는 사이에 갱신이 이은 회신까지(지금 장부의 것) — 받을 곳은 그 항목의 사람으로.
+              const now0 = p.reg ? cur.items.find((y) => y.id === p.reg.id) : null;
+              const extra = now0 ? now0.replies.filter((r) => !p.reg.replies.some((y) => y.id === r.id) && (p.itemIds.length === 1 || keyOf(r, it))) : [];
+              x = attachMail(x, p.head, { replies: [...p.replies.get(it.id), ...extra], now: t, autoCount });
+              for (const f of p.follow) x = attachMail(x, f, { now: t, autoCount });
+            }
+            return x;
+          }),
+        }));
+        for (const p of plan) {
+          out.attached.push({ id: p.head.id, subject: p.head.subject, itemIds: p.itemIds });
+          if (!p.reg) continue;
+          out.moved.push(p.reg.id);
+          try { await vault.removeItem(p.reg.id); } catch (e) { say(false, `메일 금고 지우기 실패 — ${explain(e).message}`, { itemId: p.reg.id }); }
+        }
+      } catch (e) {
+        const err = explain(e);
+        forget(err);
+        out.errors.push(err.message);
+        out.error = err;
+      }
+      return out;
+    },
     /** 회신을 키에 잇는다(후보 "연결") — 사람이 이은 것이니 수락으로. → 고친 항목 | null */
     link: (itemId, replyId, key) => updateItem(itemId, (it) => linkReply(it, replyId, key, { now: now() })),
     /** 회신을 키에서 뗀다(회신은 남는다). → 고친 항목 | null */
@@ -514,6 +645,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       const item = await updateItem(itemId, (it) => ({
         ...it, closed: true, cleanedAt: isoTime(now()), downloads, attachments: gone(it.attachments), templates: it.templates.map((t) => ({ ...t, stored: false })),
         replies: it.replies.map((r) => ({ ...r, bodyStored: false, attachments: gone(r.attachments) })),
+        ...(it.followups ? { followups: it.followups.map((f) => { const { bodyStored: _b, ...rest } = f; return { ...rest, attachments: gone(f.attachments) }; }) } : {}),
       }));
       return { item, bodies: Number(n?.bodies) || 0, files: Number(n?.files) || 0 };
     },

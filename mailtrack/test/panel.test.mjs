@@ -1667,4 +1667,221 @@ await ta('한 건 등록 직후에는 받을 것 정하기가 펼쳐지고 Claud
   p.hide();
 });
 
+console.log('메일 더하기 · 고치기(2026-12-17)');
+await ta('목록 카드(한 통짜리·자문 묶음)와 상세 머리에 메일 더하기·고치기가 보인다 — 상세 머리는 아이콘, 받을 곳 추가 단추는 "받을 곳 추가"', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const g = (id) => window.document.getElementById(id);
+  const ci = (id, address) => restat(baseItem(id, '[서면 자문 요청] 선적 전 점검', at('2026-12-16'), {
+    to: [{ name: '', address }], expect: [exp(`addr:${address}`, 'open', [address])], consult: { requestedAt: 1, assignments: [{ address, topics: ['가'] }], batch: 'b1' } }));
+  const b = makeBook();
+  b.items = [ci('P1', 'kim@a.ac.kr'), ci('P2', 'lee@b.ac.kr'), ...b.items];
+  const fs = fakeSync(b);
+  fs.addMail = async () => ({ attached: [] });
+  fs.editExpect = async () => null;
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock });
+  p.wire();
+  await p.show();
+  await p.state().bg;
+  const refreshed = callsOf(fs, 'refresh').length;
+  const batch = g('mtList').querySelector('.mt-batch').closest('.mt-row');
+  assert.deepEqual([...batch.querySelectorAll('.mt-item-tools button')].map((x) => x.textContent), ['메일 더하기', '고치기', '완료', '지우기'], '묶음 카드: 완료·지우기 옆');
+  const one = g('mtList').querySelector('.mt-item[data-id="A"]').closest('.mt-row');
+  assert.deepEqual([...one.querySelectorAll('.mt-item-tools button')].map((x) => x.textContent), ['메일 더하기', '고치기', '지우기'], '한 통짜리 카드');
+  one.querySelector('.mt-item[data-id="A"]').click();
+  assert.deepEqual([...g('mtHeader').querySelectorAll('.mt-title-tools button')].map((x) => [x.dataset.act, x.getAttribute('aria-label'), !!x.querySelector('svg'), x.textContent.trim()]), [['add-mail', '메일 더하기', true, ''], ['edit', '고치기', true, '']]);
+  assert.equal(g('mtExpectAdd').querySelector('button').textContent, '받을 곳 추가');
+  p.hide();
+  // 기능이 없는 sync(옛 것)면 단추를 두지 않는다.
+  const { window: w2 } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const g2 = (id) => w2.document.getElementById(id);
+  const p2 = createMailPanel({ root: g2('mail'), $: g2, escapeHtml, sync: fakeSync(makeBook()), logEvent: () => {}, flash: () => {}, now: () => clock });
+  p2.wire();
+  await p2.show();
+  assert.equal(g2('mtList').querySelector('.mt-item-add, .mt-item-edit'), null);
+  p2.hide();
+});
+
+await ta('메일 더하기 — 등록 칸을 같은 자리에서 "메일 더하기 — 제목" 으로: 뒤에 보낸 메일만, 관련(받는 사람·[머리표])이 위로, 따로 등록된 메일은 옮긴다고, 고른 것을 sync.addMail 로 → 칸을 닫고 더한 메일이 상세에 · 새로고침', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const g = (id) => window.document.getElementById(id);
+  const address = 'whdgns@cnu.ac.kr';
+  const P1 = restat(baseItem('P1', '[서면 자문 요청] 선적 전 점검과 화재 예방 외 3건', '2026-12-16T11:52:00Z', {
+    to: [{ name: '', address }], expect: [exp(`addr:${address}`, 'open', [address])], consult: { requestedAt: 1, assignments: [{ address, topics: ['가'] }], batch: 'b1' } }));
+  // 캡처처럼 정정 안내를 따로 등록해 둔 것(일반 메일 항목).
+  const FIX = restat(baseItem('fix', '[서면 자문 요청] 자문 일자 정정 안내', '2026-12-16T12:13:00Z', { to: [{ name: '', address }], expect: [exp('cnu.ac.kr', 'open', [address])] }));
+  const b = makeBook();
+  b.items = [P1, FIX];
+  const fs = fakeSync(b);
+  fs.sent = [
+    { id: 'late', subject: '회의록 공유', to: [{ name: '', address: 'x@y.com' }], receivedAt: '2026-12-17T01:00:00Z' },
+    { id: 'fix', subject: '[서면 자문 요청] 자문 일자 정정 안내', to: [{ name: '', address }], receivedAt: '2026-12-16T12:13:00Z' },
+    { id: 'P1', subject: P1.subject, to: [{ name: '', address }], receivedAt: P1.sentAt },
+    { id: 'old', subject: '[서면 자문 요청] 예전 것', to: [{ name: '', address }], receivedAt: '2026-12-01T00:00:00Z' },
+  ];
+  fs.addMail = async (itemIds, ids) => {
+    fs.calls.push(['addMail', itemIds, ids]);
+    const it = b.items.find((x) => x.id === itemIds[0]);
+    it.followups = [{ id: 'fix', subject: FIX.subject, sentAt: FIX.sentAt, to: FIX.to, attachments: [], webLink: 'https://outlook.office365.com/owa/?ItemID=fix', addedAt: '2026-12-18T00:00:00Z' }];
+    b.items = b.items.filter((x) => x.id !== 'fix');
+    return { attached: [{ id: 'fix', subject: FIX.subject, itemIds }], moved: ['fix'], skipped: [], failed: [], notCounted: 0, errors: [], warnings: [] };
+  };
+  fs.detachMail = async (id, fid) => { fs.calls.push(['detachMail', id, fid]); const it = b.items.find((x) => x.id === id); delete it.followups; return it; };
+  const logs = [];
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: (...a) => logs.push(a), flash: () => {}, now: () => clock, confirmMs: 80 });
+  p.wire();
+  await p.show();
+  await p.state().bg;
+  const refreshed = callsOf(fs, 'refresh').length;
+  g('mtList').querySelector('.mt-item[data-id="P1"]').click();
+  g('mtHeader').querySelector('[data-act="add-mail"]').click();
+  await until(() => !g('mtReg').classList.contains('hidden') && g('mtReg').getAttribute('aria-busy') === 'false' && g('mtRegList').querySelector('input'), '더하기 칸');
+  assert.ok(!g('mtDetail').classList.contains('hidden'), '상세에 머문 채');
+  assert.match(g('mtRegTitle').textContent, /^메일 더하기 — \[서면 자문 요청\] 선적 전 점검/);
+  assert.ok(!g('mtRegHint').classList.contains('hidden'));
+  const rows = [...g('mtRegList').querySelectorAll('.mt-reg-row')];
+  assert.deepEqual(rows.map((r) => r.querySelector('input').value), ['fix', 'late'], '원 메일 자신·그보다 앞선 메일은 빼고, 관련이 위로');
+  assert.match(rows[0].textContent, /관련.*따로 등록됨 · 옮깁니다/);
+  assert.equal(rows[0].querySelector('input').disabled, false);
+  assert.equal(g('mtRegGo').textContent, '선택 더하기');
+  const box = rows[0].querySelector('input');
+  box.checked = true;
+  box.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(g('mtRegGo').textContent, '선택 더하기 (1)');
+  g('mtRegGo').click();
+  await until(() => callsOf(fs, 'refresh').length === refreshed + 1 && !g('mtRefresh').disabled, '더한 뒤 새로고침');
+  assert.deepEqual(callsOf(fs, 'addMail')[0].slice(1), [['P1'], ['fix']]);
+  assert.ok(g('mtReg').classList.contains('hidden'), '모두 되면 칸을 닫는다');
+  assert.match(g('mtMsg').textContent, /메일을 더했습니다: \[서면 자문 요청\] 자문 일자 정정 안내 · 따로 등록돼 있던 1건을 이 항목으로 옮겼습니다/);
+  assert.ok(logs.some((l) => /메일 더하기: 더함 1 · 건너뜀 0 · 옮김 1/.test(l[2])));
+  assert.ok(!logs.some((l) => JSON.stringify(l).includes(address)), '기록에 주소를 남기지 않는다');
+  const fu = g('mtFollowups');
+  assert.ok(!fu.classList.contains('hidden'));
+  assert.match(fu.textContent, /더한 메일1.*자문 일자 정정 안내/);
+  // 떼기 — 두 번 눌러 확인
+  const detach = fu.querySelector('[data-act="detach"]');
+  detach.click();
+  assert.equal(callsOf(fs, 'detachMail').length, 0);
+  assert.match(detach.textContent, /한 번 더/);
+  detach.click();
+  await until(() => callsOf(fs, 'detachMail').length === 1 && g('mtFollowups').classList.contains('hidden'), '뗌');
+  assert.match(g('mtMsg').textContent, /이어진 회신은 이 항목에 남습니다/);
+  p.hide();
+});
+
+await ta('메일 더하기 — 자문 묶음 카드에서 누르면 묶음의 위원별 메일 모두를 대상으로(받는 사람에 든 위원에게만 더한다), 건너뛴 것은 줄마다 까닭', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const g = (id) => window.document.getElementById(id);
+  const ci = (id, address) => restat(baseItem(id, '[서면 자문 요청] 점검', at('2026-12-16'), {
+    to: [{ name: '', address }], expect: [exp(`addr:${address}`, 'open', [address])], consult: { requestedAt: 1, assignments: [{ address, topics: ['가'] }], batch: 'b1' } }));
+  const b = makeBook();
+  b.items = [ci('P1', 'kim@a.ac.kr'), ci('P2', 'lee@b.ac.kr')];
+  const fs = fakeSync(b);
+  fs.sent = [{ id: 'f1', subject: '[서면 자문 요청] 독촉', to: [{ name: '', address: 'kim@a.ac.kr' }], receivedAt: at('2026-12-17') }, { id: 'f2', subject: '다른 일', to: [{ name: '', address: 'z@z.com' }], receivedAt: at('2026-12-17') }];
+  fs.addMail = async (itemIds, ids) => { fs.calls.push(['addMail', itemIds, ids]); return { attached: [{ id: 'f1', subject: '[서면 자문 요청] 독촉', itemIds: ['P1'] }], skipped: [{ id: 'f2', why: '받는 사람에 이 자문의 위원이 없습니다 — 위원의 메일을 열어 더하세요' }], moved: [], failed: [], errors: [], warnings: [] }; };
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock });
+  p.wire();
+  await p.show();
+  await p.state().bg;
+  const refreshed = callsOf(fs, 'refresh').length;
+  g('mtList').querySelector('.mt-item-add[data-batch="b1"]').click();
+  await until(() => g('mtReg').getAttribute('aria-busy') === 'false' && g('mtRegList').querySelectorAll('input').length === 2, '더하기 칸');
+  assert.match(g('mtRegHint').textContent, /받는 사람에 든 위원의 메일에 더합니다/);
+  for (const box of g('mtRegList').querySelectorAll('input')) { box.checked = true; box.dispatchEvent(new window.Event('change', { bubbles: true })); }
+  g('mtRegGo').click();
+  await until(() => !g('mtRefresh').disabled && callsOf(fs, 'refresh').length === refreshed + 1, '새로고침');
+  assert.deepEqual(callsOf(fs, 'addMail')[0].slice(1), [['P1', 'P2'], ['f1', 'f2']]);
+  assert.ok(!g('mtReg').classList.contains('hidden'), '건너뛴 것이 있으면 칸을 열어 둔다');
+  assert.match(g('mtRegList').textContent, /방금 더함/);
+  assert.match(g('mtRegList').textContent, /건너뜀 · 받는 사람에 이 자문의 위원이 없습니다/);
+  assert.match(g('mtMsg').textContent, /위원 1명의 메일에/);
+  p.hide();
+});
+
+await ta('고치기 — 목록 카드에서 누르면 상세와 고치기 칸: 받을 곳 주소를 한 번에(sync.editExpect — 바꾼 칸만), 이름만 바꾸면 이름만, 틀린 주소·겹친 주소는 막고, 저장 뒤 새로고침; 받을 것 고치기는 받을 것 칸을 다시 연다', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const g = (id) => window.document.getElementById(id);
+  const b = makeBook();
+  const fs = fakeSync(b);
+  fs.editExpect = async (id, key, patch) => {
+    fs.calls.push(['editExpect', id, key, patch]);
+    const it = b.items.find((x) => x.id === id);
+    const e = it.expect.find((x) => x.key === key);
+    for (const c of patch.changes || []) { e.addresses = e.addresses.map((a) => (a === c.from ? c.address : a)); e.fixedFrom = c.from; }
+    if (patch.label !== undefined) e.label = patch.label;
+    return restat(it);
+  };
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock });
+  p.wire();
+  await p.show();
+  await p.state().bg;
+  const refreshed = callsOf(fs, 'refresh').length;
+  g('mtList').querySelector('.mt-item-edit[data-id="A"]').click();
+  assert.ok(!g('mtDetail').classList.contains('hidden'), '상세가 열린다');
+  assert.ok(!g('mtEdit').classList.contains('hidden'), '고치기 칸');
+  const row = (key) => g('mtEdit').querySelector(`.mt-edit-row[data-key="${key}"]`);
+  assert.equal(g('mtEdit').querySelectorAll('.mt-edit-row').length, 6);
+  assert.equal(row('bar.com').querySelector('[data-f="addr"]').value, 'c@bar.com');
+  assert.ok(g('mtEdit').querySelector('[data-act="edit-asks"]'), '일반 메일은 받을 것 고치기');
+  // 겹친 주소는 막는다
+  const addr = row('bar.com').querySelector('[data-f="addr"]');
+  addr.value = 'a@foo.com';
+  g('mtEdit').querySelector('[data-act="edit-save"]').click();
+  assert.equal(addr.getAttribute('aria-invalid'), 'true');
+  assert.match(g('mtEdit').querySelector('.mt-edit-msg').textContent, /이미 받을 곳에 있는 주소/);
+  addr.value = '틀린 주소';
+  g('mtEdit').querySelector('[data-act="edit-save"]').click();
+  assert.match(g('mtEdit').querySelector('.mt-edit-msg').textContent, /메일 주소 꼴이 아닙니다/);
+  assert.equal(callsOf(fs, 'editExpect').length, 0);
+  // 맞는 주소 + 다른 줄의 이름
+  addr.value = 'C@Bar2.com';
+  row('qux.com').querySelector('[data-f="label"]').value = '큐엑스';
+  g('mtEdit').querySelector('[data-act="edit-save"]').click();
+  await until(() => callsOf(fs, 'refresh').length === refreshed + 1 && !g('mtRefresh').disabled, '고친 뒤 새로고침');
+  assert.deepEqual(callsOf(fs, 'editExpect').map((c) => c.slice(1)), [['A', 'bar.com', { changes: [{ from: 'c@bar.com', address: 'c@bar2.com' }] }], ['A', 'qux.com', { label: '큐엑스', changes: [] }]]);
+  assert.ok(g('mtEdit').classList.contains('hidden'), '저장하면 닫는다');
+  assert.match(g('mtMsg').textContent, /받을 곳 2곳을 고쳤습니다/);
+  const tr = g('mtConsultList').querySelector('tr[data-key="bar.com"]');
+  assert.match(tr.textContent, /고침/);
+  assert.match(tr.textContent, /고침 전 c@bar\.com/);
+  // 받을 것 고치기 → 받을 것 칸을 다시 연다
+  g('mtHeader').querySelector('[data-act="edit"]').click();
+  g('mtEdit').querySelector('[data-act="edit-asks"]').click();
+  assert.ok(g('mtEdit').classList.contains('hidden'));
+  assert.ok(g('mtAsks').querySelector('[data-act="ask-save"], .mt-ask-row, [data-f="label"]'), '받을 것 고치는 칸');
+  p.hide();
+});
+
+await ta('고치기 — 자문 묶음 카드에서는 위원마다 한 줄, 받을 서류는 자문에서 고친다고 안내(메일 탭에서 고치지 않는다)', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const g = (id) => window.document.getElementById(id);
+  const ci = (id, address) => restat(baseItem(id, '[서면 자문 요청] 점검', at('2026-12-16'), {
+    to: [{ name: '', address }], expect: [exp(`addr:${address}`, 'open', [address])], consult: { requestedAt: 1, assignments: [{ address, topics: ['가'] }], batch: 'b1' } }));
+  const b = makeBook();
+  b.items = [ci('P1', 'kim@a.ac.kr'), ci('P2', 'lee@b.ac.kr')];
+  const fs = fakeSync(b);
+  fs.editExpect = async (id, key, patch) => { fs.calls.push(['editExpect', id, key, patch]); return b.items.find((x) => x.id === id); };
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock, consultBundle: { expert: async (a) => (a === 'kim@a.ac.kr' ? { name: '김위원', org: '가대' } : null) } });
+  p.wire();
+  await p.show();
+  await p.state().bg;
+  const refreshed = callsOf(fs, 'refresh').length;
+  await wait(20);
+  g('mtList').querySelector('.mt-item-edit[data-batch="b1"]').click();
+  assert.ok(!g('mtListBox').classList.contains('hidden'), '목록에 머문다');
+  const rows = [...g('mtEdit').querySelectorAll('.mt-edit-row')];
+  assert.deepEqual(rows.map((r) => [r.dataset.item, r.querySelector('[data-f="label"]').value]), [['P1', '김위원(가대)'], ['P2', 'lee@b.ac.kr']]);
+  assert.match(g('mtEdit').textContent, /받을 서류는 자문\(공문 탭의 자문 카드\)에서 고칩니다/);
+  assert.equal(g('mtEdit').querySelector('[data-act="edit-asks"]'), null);
+  rows[1].querySelector('[data-f="addr"]').value = 'lee@b2.ac.kr';
+  g('mtEdit').querySelector('[data-act="edit-save"]').click();
+  await until(() => callsOf(fs, 'editExpect').length === 1 && !g('mtRefresh').disabled, '저장');
+  assert.deepEqual(callsOf(fs, 'editExpect')[0].slice(1), ['P2', 'addr:lee@b.ac.kr', { changes: [{ from: 'lee@b.ac.kr', address: 'lee@b2.ac.kr' }] }], '바꾸지 않은 이름(찾은 성명)은 보내지 않는다');
+  p.hide();
+});
+
 console.log(`\n${pass} passed`);

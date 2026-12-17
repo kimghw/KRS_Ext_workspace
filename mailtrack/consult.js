@@ -43,7 +43,8 @@ export function consultPeople(item) {
 
 /** 제외하지 않은 위원의 배정 — 자문 카드와 이을 때 본다. 틀린 주소를 제외하고 카드의 주소를 고친 뒤에도 이어지게(2026-12-16). 모두 제외했으면 전부. */
 export function liveAssignments(item) {
-  const off = new Set((item?.expect || []).filter(e => e.state === 'excluded').flatMap(e => e.addresses || []).map(lower));
+  // 주소를 고친 곳의 옛 주소(match.js editExpect — fixedFrom)도 제외한 것과 같다(2026-12-17).
+  const off = new Set((item?.expect || []).flatMap(e => [...(e.state === 'excluded' ? e.addresses || [] : []), ...(e.fixedFrom ? [e.fixedFrom] : [])]).map(lower));
   const all = item?.consult?.assignments || [];
   const live = all.filter(a => !off.has(lower(a.address)));
   return live.length ? live : all;

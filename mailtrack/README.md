@@ -45,9 +45,9 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
 | `asks.js` · `askview.js` | 일반 메일의 **받을 것**(아래 **받을 것**) — `askPeople`·`askStates`·`askCounts`·`askSummary`·`ownText`(인용 떼기)·`redact`·`readDocs`(일반 문서 글 앞부분)·`suggestAsks`·`checkAsks`, 화면은 `createAskView`(정하기·제안·저장·회신 확인·받음/안 옴) |
 | `consultbundle.js` | 자문 서류 합본 — 위원의 회신 첨부를 `전문가자문의견서_성명_소속.pdf` · `전문가개인정보_성명_소속.pdf` 두 PDF 로(`buildBundles`·`sortFiles`·`placeOf`·`shortOrg`·`bundleName`). 아래 **자문 서류 합본** |
 | `panel.js` · `panel.css` | 화면(모든 id·class 는 `mt` 접두). 메일 본문 HTML 은 태그를 떼어 **글자로만**(`htmlToText` → textContent), 메일에서 온 글은 전부 escape. 내려받기는 `chrome.downloads`(없으면 `<a download>`) |
-| `sync.js` | `probe`·`listSent`·`register`(메일마다 실패는 `failed:[{id,message}]`)·`refresh`·`remove`·`expect`·`link`·`unlink`·`review`(수락/거부)·`counted`(= review 의 옛 이름)·`close`·`bodies`·`files`·`fetchServerCopy`·`mergeFiles`·`settings`·`book`·`load`, 받을 것 `saveAsks`·`saveAskReview`·`markAsk` |
-| `model.js` | `normalizeBook`·`expectOf`·`newItem`·`statusOf`·`sinceOf`·`sourceOf`·`templateKind`·`normalizeSubject`·`domainOf`, `REVIEW_STATES`(pending·accepted·rejected), 받을 것 `normalizeAsks`·`hasAsks`·`ASK_KINDS` |
-| `match.js` | `classify`·`keyOf`·`scoreOf`·`matchAll`(opts.autoCount)·`applyReplies`·`setExpect`·`linkReply`·`unlinkReply`·`setReview`·`setCounted`(= setReview) |
+| `sync.js` | `probe`·`listSent`·`register`(메일마다 실패는 `failed:[{id,message}]`)·`refresh`·`remove`·`expect`·`link`·`unlink`·`review`(수락/거부)·`counted`(= review 의 옛 이름)·`close`·`bodies`·`files`·`fetchServerCopy`·`mergeFiles`·`settings`·`book`·`load`, 받을 것 `saveAsks`·`saveAskReview`·`markAsk`, 메일 더하기·고치기 `addMail`·`detachMail`·`editExpect`·`addExpect` |
+| `model.js` | `normalizeBook`·`expectOf`·`newItem`·`statusOf`·`sinceOf`·`sourceOf`·`templateKind`·`normalizeSubject`·`domainOf`, `REVIEW_STATES`(pending·accepted·rejected), 받을 것 `normalizeAsks`·`hasAsks`·`ASK_KINDS`, 더한 메일 `normalizeFollowup`·`mailIdsOf` |
+| `match.js` | `classify`·`keyOf`·`scoreOf`·`matchAll`(opts.autoCount)·`applyReplies`·`setExpect`·`linkReply`·`unlinkReply`·`setReview`·`setCounted`(= setReview), 메일 더하기·고치기 `headsOf`·`attachMail`·`detachMail`·`editExpect`·`addExpect`·`relatedOf` |
 | `block.js` | `BLOCK_FROM`·`isBlockFrom`·`isNotice`(스팸 리포트 빼고)·`noticeSubject`(꼬리 `[인증 요청] …` 떼기)·`mayMatch`(본문을 받아 볼 알림)·`parseNotice`(본문 표)·`unwrapNotice` |
 | `mcp/outlook.js` | `createOutlook({ url, userEmail, fetch })` → `probe`·`run(api => …)`(세션 하나에 여러 도구)·`listSent`·`fetchDetails`·`fetchInbox`·`attachmentMeta`·`downloadAll`·`saveOnServer`, `describe(e)` |
 | `store/book.js` · `store/vault.js` | 장부(줄 세운 `update`, `onChange`) · 금고(`idbBackend`·`memoryBackend`, `putBody`·`putFile`·`bodies`·`files`·`removeItem`·`usage`) |
@@ -109,6 +109,35 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
 - **사람 표시** — 줄마다 `받음`·`안 옴`(`sync.markAsk` → `asks.marks`, 다시 확인해도 그대로 · `수동` 표시), `되돌리기` 로 풀어 확인 결과대로. 목록에서 지운 항목의 표시는 저장할 때 지운다.
 - **자문 메일** — 이 화면을 거치지 않는다. 같은 자리(`받을 것 · 자문에서 정함`)에 위원마다 맡은 자문의견서와 공통 서류(신분증 사본·통장 사본·개인정보 이용 동의서·이력서)를 보기로만 보이고 "고치는 곳은 자문 카드" 라고 적는다. `sync.saveAsks` 도 자문 메일은 받지 않는다.
 - 보내는 글은 CLI 만(API 키 길은 쓰지 않는다 — `src/mailasks.js` 가 `via !== 'cli'` 면 버림), 다리는 도구 없는 단일 호출로 부르고 입력·결과·오류 원문을 호출 기록에 남기지 않는다(`native/host.mjs PRIVATE_TASKS` — `consultReceipt` 와 같은 취급). 모델의 글은 제안(사람이 고쳐 저장)만 장부에 들고, 판정은 상태와 근거 번호만.
+
+## 메일 더하기 · 고치기 — 추적 중인 항목에 뒤에 보낸 메일을 더하고 받을 곳을 고친다
+
+2026-12-17 사용자 지정: "메일 추가 및 수정할 수 있는 기능도 안보이고"(같은 자문의 뒤따른 메일 "자문 일자 정정 안내"(한 위원에게 보냄)를 붙일 길이 없어 보낸 메일 등록으로 따로 등록한 캡처) ·
+"자문인 경우 자문에서 그 내용을 지정해서 여기 메일 회신 추적으로 보내는 거라 보면될거 같아". 정한 것은 fable·astra 와 협의(둘 다 같은 답): 메일 더하기 = 뒤따른 메일을 항목에 더하기,
+묶음 카드는 받는 사람에 든 위원의 메일에만, 받을 곳이 아닌 받는 사람은 세우지 않음, 주소 고치기는 그 줄에서 바꾸기, 더한 메일은 뗄 수 있음.
+
+- **단추** — 목록 카드(한 통짜리·자문 묶음) 아래 띠에 `메일 더하기` · `고치기` · (`완료`) · `지우기`, 상세는 제목 옆 아이콘 둘(메일 더하기 · 고치기). 완료해 파일을 지운 메일에는 없다.
+  받을 곳 표 아래 칸의 단추는 `받을 곳 추가`(받는 사람 하나를 받을 곳으로 — 메일 더하기와 헷갈리지 않게 이름을 바꿈).
+- **메일 더하기**(`panel.js openAttach` → `sync.addMail`) — 보낸 메일 등록 칸을 같은 자리에서 `메일 더하기 — 제목` 으로 다시 쓴다(같은 목록·검색·기간). 그 항목의 원 메일보다 뒤에 보낸 것만 보이고,
+  받는 사람이 받을 곳과 겹치거나 제목이 닿는 것(머리표 뗀 제목이 같거나 품음 · 맨 앞 `[머리표]`가 같음 — `match.js relatedOf`)이 `관련` 칩과 함께 위로 선다.
+  더한 메일은 항목의 `followups` 에 남고(상세의 보낸 메일 카드 아래 **더한 메일** — 보낸 때 · 받는 사람 · 첨부 수 · Outlook에서 열기 · `떼기`), 본문·첨부는 등록처럼 받아 그 항목의 금고에 둔다.
+  그 메일에 온 회신도 이 항목의 받을 곳으로 센다 — 점수는 원 메일과 더한 메일마다 따로 매겨 가장 높은 것(`match.js headsOf`·`scoreOf`), 더한 메일의 대화 id·제목 점수는 **그 메일을 보낸 뒤**에 받은 것에만 준다.
+  더한 뒤 곧바로 한 번 새로고침하고, 항목의 `synced` 를 풀어 원 메일을 보낸 때부터 다시 훑는다. 메일 보안 알림도 더한 메일의 제목과 닿으면 본문을 받아 본다(`block.js mayMatch`).
+  - **따로 등록된 메일**이면(캡처의 정정 안내) `따로 등록됨 · 옮깁니다` — 그 등록의 회신(수락·거부 그대로, 받을 곳에 없는 사람의 것은 대상 아님)·본문·첨부를 이 항목으로 옮기고 따로 등록된 항목과 그 금고는 지운다.
+    자문으로 등록된 메일·이미 다른 항목에 더한 메일은 고를 수 없다. 더한 메일은 보낸 메일 등록에서 `다른 항목에 더함` 으로 잠기고 `sync.register` 도 건너뛴다.
+  - **위원별 자문 묶음 카드**에서 누르면 묶음의 위원별 메일 모두가 대상이고, 고른 메일의 받는 사람(제외하지 않은 받을 곳 주소)에 든 위원의 메일에만 더한다 — 한 위원에게 간 정정 안내면 그 위원 것만,
+    여럿에게 간 독촉이면 위원마다. 받는 사람에 위원이 없으면 `건너뜀 · 받는 사람에 이 자문의 위원이 없습니다`. 위원 한 사람의 상세에서 누르면 그 위원 것에만.
+  - **받을 곳이 아닌 받는 사람**은 받을 곳으로 세우지 않고(그 사람의 답은 대상 아님으로 저장만) 알림 줄에 `받을 곳이 아닌 받는 사람 n명은 세지 않습니다` 로 알린다 — 기다려야 하면 `받을 곳 추가`(그때 와 있던 답을 소급해 잇는다).
+  - **떼기**(두 번 눌러 확인)는 더한 메일 목록에서만 뺀다 — 이미 이어진 회신은 이 항목에 남고, 옮겨 온 따로 등록은 되살리지 않는다.
+- **고치기**(`panel.js openEdit` → `sync.editExpect`) — 받을 곳마다 이름 | 주소 칸(도메인 줄은 주소마다 칸), 바꾼 칸만 저장한다. 묶음 카드에서 열면 위원마다 한 줄, 한 통짜리면 상세를 열고 `받을 곳 추가` 칸도 둔다.
+  - **주소**는 그 줄에서 바꾼다(지금까지는 `제외` + `추가` 두 번 — `match.js editExpect`): 주소 줄은 키가 `addr:새 주소`, 도메인 줄은 같은 회사 주소면 키 그대로 주소만, 다른 도메인이면 그 도메인 키(주소가 여럿인 줄은 그 주소만 새 줄로).
+    옛 주소는 `fixedFrom` 으로 남아 줄에 `고침` 칩과 `고침 전 …` 으로 보이고, 고친 때(`addedAt`) 전의 반송은 새 주소의 것이 아니다. 키가 바뀌면 손으로 정한 상태·제외를 풀어 다시 기다리고, 옛 주소의 메일 보안 알림·배달 실패는 그 줄에서 떼며,
+    사람의 회신과 받을 곳 키로 적은 기록(받을 것의 판정·사람 표시, 자문 서류 확인의 위원 주소)은 새 줄로 옮긴다. 고친 주소에서 대상 아님으로 와 있던 답은 잇고, 저장 뒤 곧바로 새로고침해 그 주소의 회신을 그 줄에 잇는다.
+    자문이면 고친 주소가 옛 주소의 문건을 잇고(받는 사람 `to` 에 넣되 더한 때로 실제로 보낸 주소와 가른다), 자문 카드와 이을 때는 옛 주소를 제외한 것으로 본다(`consult.js liveAssignments`), 위원 성명은 고침 전 주소로도 찾는다.
+    주소 꼴이 아니거나 같은 메일의 다른 받을 곳에 있는 주소는 저장하지 않는다.
+  - **이름**을 바꾸면 `named` — 자문 카드에서 찾은 성명보다 먼저 보인다. 비우면 받는 사람 이름·주소로 되돌린다.
+  - **받을 것** — 일반 메일은 `받을 것 고치기` 가 상세의 받을 것 칸(위 **받을 것**)을 다시 연다. 자문 메일은 "받을 서류는 자문(공문 탭의 자문 카드)에서 고칩니다" 로 안내만 한다(메일 탭에서 고치지 않는다).
+- 메일을 새로 보내거나 다시 보내지 않는다(이미 보낸 메일을 더할 뿐). 활동 로그에는 수(더함·옮김·건너뜀·고친 곳)와 메일 id 만 남기고 주소는 남기지 않는다.
 
 ## MCP 도구와 서버 소스에서 확인한 것 (2026-10-15, `E:\dev\KR_MS365_mcp` 읽기만)
 
@@ -187,7 +216,7 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 3. **점수(scoreOf)** — **보낸 때보다 먼저 받은 메일은 무조건 0**(같은 대화라도 앞선 글이지 답이 아니다 — 내가 `Re:` 로 답한 메일을 등록하면 상대가 먼저 보낸 메일이 같은
    conversationId 로 잡혀 곧바로 완료가 됐다, 2026-10-15 실제 메일함 실측. 두 시각 다 Exchange 가 찍은 것이라 여유는 두지 않는다). 그 다음 3: conversationId 같음 또는
    In-Reply-To/References 에 보낸 메일의 internetMessageId. 2: 머리표(`RE:`·`FW:`·`회신:`·`[외부]`·`[EXTERNAL]` …, 국내 웹메일의 콜론 없는 `[RE]`·`[FW]` 도)를 뗀 제목이 같고 보낸 사람이 받을 곳에 있음.
-   1: 받을 곳에 있고 나에게 왔고 제목에 보낸 제목이 들어 있음. 0: 버림.
+   1: 받을 곳에 있고 나에게 왔고 제목에 보낸 제목이 들어 있음. 0: 버림. 더한 메일(`followups`)이 있으면 3·2·1 을 메일마다 그 메일을 보낸 때로 매겨 가장 높은 것(`headsOf`).
 4. **잇기(matchAll)** — 메일 하나는 항목 하나에만(점수 높은 것, 같으면 그 전에 보낸 가장 늦은 항목). 이미 어느 항목에든 이은 id 는 건너뛴다(닫은 항목 것도).
    점수 ≥ 2 인 `reply` → 셈(`counted`, 받을 곳이 없으면 "대상 아님"), 점수 1 → `candidate`, `auto`·`ndr` → 저장만(사람이 `수락` 으로 바꿀 수 있다).
    새로 이어진 회신은 모두 `review: 'pending'`(확인 필요). 설정 `requireAccept` 를 켜면(`matchAll` 의 `autoCount:false`) 사람의 답도 세지 않고 수락을 기다린다.
@@ -198,6 +227,7 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
    **추가**(2026-12-16, `match.js addExpect`)는 주소 하나를 받을 곳으로 더한다 — 틀려서 반송된 주소는 제외로 남기고 맞는 주소로 기다릴 때. 항목의 `to` 에도 들어가고 더한 때 `addedAt` 이 실제로
    보낸 주소와 가른다(상세의 받는 사람에는 안 보이고, 그 전에 온 배달 실패는 이 주소의 것으로 보지 않는다). 자문이면 제외한 같은 도메인 위원의 문건(없으면 이 메일의 문건 모두)을 맡고, `synced` 를 풀어 다음 새로고침이 보낸 때부터 다시 찾는다.
    제외한 곳의 메일 보안 알림은 세지 않고(`block.js heldOpen`), 자문 카드와 이을 때도 제외한 위원은 보지 않는다(`consult.js liveAssignments`).
+   **주소 고치기**(2026-12-17, `match.js editExpect`)는 제외+추가 대신 그 줄을 그 자리에서 새 주소로 바꾼다 — 위 **메일 더하기 · 고치기**.
    **수락/거부(setReview)** — 2026-10-15 사용자 지정 "받은거 accept 할지 거부할지". `accepted` 는 센다(키가 없으면 보낸 사람으로 찾고, 후보는 `reply` 로), `rejected` 는 세지 않되
    키는 남긴다(어디서 온 답이었는지) — 그 받을 곳의 유일한 센 회신이었으면 수동 아닌 받을 곳은 다시 `open`. 둘 다 `manual`·`reviewedAt`. 거부한 메일 id 는 이미 이은 것이라 다음 갱신이
    다시 잇지 않고, 그 사람이 다시 보내면 새 회신으로 선다. `연결`(linkReply)도 수락이다. `pending` 으로 되돌리는 길은 없다(수락↔거부로만 바꾼다).
@@ -225,6 +255,8 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 - **장부** `chrome.storage.local["mailtrackBook"]` — `{ v:2, me, settings:{ mcpUrl, userEmail, sentDays, windowDays, ownByAddress, useHeaders, autoRefreshMin, requireAccept }, items, syncedUntil, lastSync }`.
   항목은 보낸 메일 하나(받을 곳·회신 메타·첨부 메타·양식·상태·닫음). 회신에는 `review`(pending·accepted·rejected)·`reviewedAt` — 없는 옛 회신은 `pending` 으로 선다.
   일반 메일의 받을 것은 `asks: { list:[{id, kind, label, check}], savedAt, source, review?, marks? }`(더한 칸 — 없으면 칸이 없다, `model.js normalizeAsks`).
+  뒤에 보낸 메일은 `followups: [{ id, conversationId, internetMessageId, subject, subjectKey, sentAt, webLink, to, attachments, addedAt, bodyStored? }]`(더한 칸, `normalizeFollowup`),
+  받을 곳의 `fixedFrom`(주소를 고친 곳의 옛 주소)·`named`(사람이 정한 이름)도 더한 칸이다. 더한 메일의 본문·첨부는 그 항목의 금고에(메일 id 로), ZIP 은 `00_더한 메일 n_날짜` 폴더와 `메일ID.json` 의 `followups`.
   패널을 열 때마다 통째로 읽으니 바이트는 넣지 않는다. 고치기는 `book.update` 의 줄에 서서 하나씩.
 - **금고** IndexedDB `krsMailtrack` v1 — `bodies`(키 `항목\u0001메일`), `files`(키 `항목\u0001메일\u0001첨부`), 둘 다 index `itemId`. 증빙 보관함의 `krsWorkspace`(v1)와 **따로** —
   같은 DB 에 스토어를 더하면 그쪽이 VersionError 로 깨진다. 등록을 지우면 그 항목의 본문·첨부도 지운다.
@@ -278,13 +310,13 @@ node mailtrack/test/<파일>.test.mjs        # 하나만
 | 파일 | 무엇 |
 |---|---|
 | `mcp.test.mjs` | 어댑터 — 가짜 Streamable HTTP 서버(`fixtures/mcpfake.mjs`, Graph 꼴 원본 `fixtures/graph.mjs`)로 도구 이름·인자·정규화·첨부 짝짓기·큰 파일 missing·auth/notool/offline |
-| `model.test.mjs` · `match.test.mjs` | 받을 곳·N/M·조회 창·출처 · 분류·점수·잇기·수동 덮어쓰기 |
+| `model.test.mjs` · `match.test.mjs` | 받을 곳·N/M·조회 창·출처 · 분류·점수·잇기·수동 덮어쓰기 · 더한 메일의 점수(그 메일을 보낸 뒤만)·옮겨 온 회신·떼기·주소 고치기(그 줄에서 · 도메인 줄 나누기 · 자문 문건 잇기)·관련 정도 |
 | `asks.test.mjs` | 받을 것 — 장부 꼴(`normalizeAsks`·자문에는 붙지 않음·`sinceOf`)·인용 떼기·가리기·id·받을 곳마다 세기·판정과 사람 표시·`stageOf` 상태·일반 문서 글 읽기·제안과 판정(근거 없는 받음은 확인 필요)·sync 의 저장·표시·등록의 메일마다 실패 |
 | `block.test.mjs` | 메일 보안 알림 — 가리기(스팸 리포트 빼고)·제목 꼬리·본문 표(HTML)와 글 본문·풀기·본문을 받아 볼 알림 고르기, 푼 알림은 점수 2 로 잇되 세지 않는다, 원 메일이 오면 풀림(heldOpen)·옛 장부 다시 맞춤·수락/거부/연결 안 받음(sync.test 에는 갱신 한 바퀴) |
-| `sync.test.mjs` | 등록(한 세션·주의/오류 나누기)·갱신(창·새로 이어진 것만·던지지 않음)·수동 조작·지우기·서버에 저장·병합 호출 — 기록은 금고 정리 실패만 |
+| `sync.test.mjs` | 등록(한 세션·주의/오류 나누기)·갱신(창·새로 이어진 것만·던지지 않음)·수동 조작·지우기·서버에 저장·병합 호출 · 메일 더하기(본문 받기·더한 메일의 회신 세기·따로 등록 옮기기·묶음은 받는 사람의 위원에게만)·받을 곳 고치기 — 기록은 금고 정리 실패만 |
 | `store.test.mjs` | 장부의 줄 세우기·onChange, 금고(메모리·가짜 IndexedDB) |
 | `xlsx.test.mjs` · `docx.test.mjs` | 병합 — 검사용 Office 바이트(`fixtures/office.mjs`)와 패키지 검사(`checkPackage`) |
-| `panel.test.mjs` | 화면 — 흉내 sync 로 칩·자문 위원 줄(이름·상태·서류 n/m, 상세와 같은 글자)·등록 대화(한 건이면 상세+받을 것 정하기, 여러 건이면 목록 강조, 실패한 줄은 까닭)·받을 것(정하기·제안·저장·n/m·저절로 확인·받음 표시·자문은 보기)·목록·상세·병합(지원하지 않는 형식 줄)·zip(요약·메일ID.json 의 메일 ID·첨부 ID·경로·본문.txt 머리)·설정·오류 |
+| `panel.test.mjs` | 화면 — 흉내 sync 로 칩·자문 위원 줄(이름·상태·서류 n/m, 상세와 같은 글자)·등록 대화(한 건이면 상세+받을 것 정하기, 여러 건이면 목록 강조, 실패한 줄은 까닭)·받을 것(정하기·제안·저장·n/m·저절로 확인·받음 표시·자문은 보기)·목록·상세·병합(지원하지 않는 형식 줄)·zip(요약·메일ID.json 의 메일 ID·첨부 ID·경로·본문.txt 머리)·설정·오류 · 메일 더하기·고치기(카드 띠와 제목 옆 아이콘, 더하기 칸·관련 차례·옮김, 묶음, 고치기 칸·막는 주소, 떼기) |
 | `index.test.mjs` | 조립 — import·만들기·`wire()` 만으로는 chrome·indexedDB·fetch 를 건드리지 않음, 진짜 모듈 + 가짜 MCP 서버로 등록 → 갱신 → 병합(진짜 xlsx) → 서버에 저장, 한 일마다 기록 한 줄 |
 
 `test/wiring.test.mjs` 는 jsdom(indexedDB·네트워크 없음)에서 `sidepanel.js` 를 통째로 import 한다 — 이 폴더의 어느 파일도 import·생성 시점에 chrome·indexedDB·fetch·DecompressionStream 을 건드리면 안 된다.
