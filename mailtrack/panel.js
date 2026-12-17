@@ -2,7 +2,9 @@
 // "받을 곳" 으로 세우고, 받은 메일에서 회신을 찾아 이어 N/M 으로 센다. 찾기·잇기·저장·병합은 sync(mailtrack/sync.js)가 하고 여기는 그것을 화면에 잇기만 한다.
 //
 //   머리(연결 칩 · 새로고침 · 등록 + · 마지막 갱신 · 진행 중/완료) → 등록 대화(보낸 메일 고르기) → 목록(메일마다 N/M 배지와 받을 곳 칩)
-//   → 상세(보낸 메일 머리·그 첨부·회신 현황이 한 카드, 완료는 회신 현황 옆 · 받을 곳 표 · 회신(수락·거부) · 양식 병합 · 모두 zip · 등록 지우기) → 메일 설정(접힌 칸)
+//   → 상세(보낸 메일 머리·그 첨부·회신 현황이 한 카드, 완료는 회신 현황 옆 · 받을 것(askview.js) · 받을 곳 표 · 회신(수락·거부) · 양식 병합 · 모두 zip · 등록 지우기) → 메일 설정(접힌 칸)
+//   받을 것 — 일반 메일은 회신으로 받을 파일·확인할 내용을 정하고(Claude 제안 → 고치기 → 저장) 받을 곳마다 받을 것 n/m 으로 센다. 자문은 자문에서 정한 서류를 보기로만(2026-12-17).
+//   선택 등록 뒤에는 새 항목이 보이게 — 한 건이면 그 상세(+ 받을 것 정하기), 여러 건이면 목록에서 '새로 등록' 강조(2026-12-17 사용자 지정: "메일을 등록 했는데 무슨 반응이 없네").
 //   보낸 메일 머리 바로 아래에 그 첨부, 그 다음에 수신처별 회신 — 2026-10-16 사용자 지정 "보낸메일, 보낸 메일 첨부가 있어야 하고 그 다음 수신처별 회신".
 //   첨부는 회신 현황(진행률) 위, 같은 카드 안에 두고 보낸 메일·받은 회신 머리에 보낸/받은 아이콘 — 2026-10-17 사용자 지정 "첨부파일은 회신 현황 위로 빼고 … 보낸/받은 아이콘을 붙여줘".
 //   MCP 주소·내 메일 주소·연결 확인은 connRoot(패널 설정의 연결 갈래 — 2026-10-16 사용자 지정 "연결에는 mcp 서버 내용")가 있으면 거기에 그린다(connTemplate).
@@ -18,17 +20,22 @@
 // 메일 본문(HTML)은 태그를 떼어 글자로만 보인다 — 메일에서 온 HTML 을 innerHTML 에 넣지 않고, 메일에서 온 글은 모두 escape 하거나 textContent 로 넣는다.
 
 import { buildZip } from '../src/zip.js';
+import { askPeople, askSummary } from './asks.js';
+import { createAskView } from './askview.js';
 import { heldOpen } from './block.js';
 import { consultCounts, consultPeople, consultStates, consultSummary, consultText, liveAssignments } from './consult.js';
 import { mergeOpinions } from './consultbundle.js';
 import { opinionPeople } from './consultopinions.js';
 import { createConsultView } from './consultview.js';
+import { hasAsks } from './model.js';
 import { heldNotices, shownStates as statesOf } from './status.js';
 
 /** 지우기 버튼은 두 번 누른다 — 처음 누르면 이만큼 동안 "한 번 더 누르면 지웁니다" 로 바뀌고, 그 안에 다시 누르면 지운다(rndpanel.js 와 같은 방식). */
 const CONFIRM_MS = 3000;
 /** 머리의 "마지막 갱신 n분 전" 을 이만큼마다 다시 쓴다 — 탭이 보일 때만. */
 const TICK_MS = 30_000;
+/** 방금 등록한 메일을 목록에서 '새로 등록' 으로 강조해 두는 시간. */
+const FRESH_MS = 8000;
 /** 등록 대화·설정의 보낸 메일 기간(일). */
 const DAY_CHOICES = [7, 14, 30, 60];
 /** mcp/outlook.js 의 MCP_URL_DEFAULT 와 같은 값 — 그 파일을 import 하지 않으려고 따로 둔다(병렬 작업·wiring 안전). */
@@ -39,13 +46,15 @@ const EXPECT_STATES = ['open', 'done', 'excluded'];
 const STATE_TEXT = { open: '기다림', done: '완료', excluded: '제외' };
 /** 자문 위원의 회신 뒤 서류 검사 단계(consult.js consultStates) — 회신만 와서는 완료가 아니다(2026-12-16 사용자 지정: "수신만 했는데 완료라고 하면 안되지.. 검사하고 확인해야지"). */
 const DOC_TEXT = { checking: '검사 중', ready: '검사 전', failed: '검사 실패', review: '확인 필요', missing: '서류 부족' };
+/** 일반 메일의 받을 것(asks.js)이 덜 온 곳 — 자문의 서류 부족 자리(2026-12-17, fable·astra 와 정함). */
+const ASK_MISSING_TEXT = '받을 것 부족';
 /** 메일 보안이 붙잡은 메일이 있는 받을 곳의 상태(2026-12-16 사용자 지정: "인증이 필요한건 인증이라고 표기해줘"). */
 const HELD_TEXT = '인증';
 /** 붙잡힌 것이 위원 쪽 서버의 배달 실패 통지인 받을 곳 — 인증 대신 이 글자(과제 공유 파일 ../src/consultshare.js 의 bounced 와 같은 말). */
 const BOUNCE_TEXT = '배달 실패';
-const shownText = (state) => (state === 'held' ? HELD_TEXT : STATE_TEXT[state] || DOC_TEXT[state] || STATE_TEXT.open);
+const shownText = (state, consult = true) => (state === 'held' ? HELD_TEXT : !consult && state === 'missing' ? ASK_MISSING_TEXT : STATE_TEXT[state] || DOC_TEXT[state] || STATE_TEXT.open);
 /** 받을 곳의 상태 글자 — 목록 칩과 상세의 상태 칸이 같은 말을 하도록 둘 다 이것을 쓴다(2026-12-17). notice 는 그 곳을 붙잡은 알림. */
-const stateWord = (state, notice = null) => (state === 'held' && notice?.kind === 'ndr' ? BOUNCE_TEXT : shownText(state));
+const stateWord = (state, notice = null, consult = true) => (state === 'held' && notice?.kind === 'ndr' ? BOUNCE_TEXT : shownText(state, consult));
 /** 회신한 받을 곳의 수 — 자문은 위원 수라고 붙인다(2026-12-17 사용자 지정: "회신 4/8 이라고 되어 있고" — 무엇의 수인지). 목록 배지와 상세 머리가 같이 쓴다. */
 const ratioText = (consult, responded, expected) => (consult ? `위원 ${responded}/${expected} 회신` : `${responded}/${expected}`);
 /** 회신의 확인 상태(model.js REVIEW_STATES 와 같은 값 — import 하지 않는다) — 칩 글과 풀이. */
@@ -74,14 +83,16 @@ const UNSUPPORTED = { xlsx: /\.(xls|xlsm|xlsb|xltx|xltm)$/i, docx: /\.(doc|docm|
  *   flash?: (btn:HTMLElement, text:string, ms?:number) => void,
  *   download?: (file:{ name:string, bytes:Uint8Array, mime:string }) => Promise<void>,
  *   openTab?: (url:string) => any, copyText?: (text:string) => Promise<boolean>, now?: () => number, confirmMs?: number,
- *   askConsultReceipt?: Function, readConsultText?: Function, consultBundle?: { buildPdf?: Function, toPdf?: Function, expert?: Function } }} deps
+ *   askConsultReceipt?: Function, readConsultText?: Function, consultBundle?: { buildPdf?: Function, toPdf?: Function, expert?: Function },
+ *   askMailAsks?: Function, askMailReceipt?: Function }} deps
  *   root 은 sidepanel.html 의 <section id="mail" class="mail hidden"> — 화면 조각은 전부 이 안에 만든다(id·class 는 mt 접두).
  *   sync 는 mailtrack/sync.js createSync 의 것(검사에서는 흉내). download 는 {name, bytes, mime} 하나를 받는다.
  *   connRoot 은 (있으면) MCP 주소·내 메일 주소·연결 확인을 그릴 다른 칸 — 패널 설정의 연결 갈래(sidepanel.html #connOutlook). 없으면 메일 설정 칸 맨 위에 그린다.
+ *   askMailAsks·askMailReceipt 는 일반 메일의 받을 것 제안·회신 확인(Claude CLI 만 — src/mailasks.js). 없으면 받을 것은 손으로 적고 손으로 표시한다.
  */
 export function createMailPanel({
   root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload, removeDownloads = defaultRemoveDownloads, clearConsultFiles = null,
-  askConsultReceipt, readConsultText, consultBundle = null,
+  askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null,
   openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS,
 } = {}) {
   if (!sync) throw new Error('createMailPanel: sync 가 필요합니다');
@@ -102,7 +113,7 @@ export function createMailPanel({
     state: q('mtState'), auth: q('mtAuth'), refresh: q('mtRefresh'), register: q('mtRegister'), summary: q('mtSummary'), stamp: q('mtStamp'), msg: q('mtMsg'),
     reg: q('mtReg'), regDays: q('mtRegDays'), regQ: q('mtRegQ'), regList: q('mtRegList'), regMsg: q('mtRegMsg'), regGo: q('mtRegGo'), regCancel: q('mtRegCancel'),
     listBox: q('mtListBox'), list: q('mtList'), empty: q('mtEmpty'), pending: q('mtPending'),
-    detail: q('mtDetail'), back: q('mtBack'), header: q('mtHeader'), status: q('mtStatus'), progress: q('mtProgress'), expect: q('mtExpect'), expectRows: q('mtConsultList'), expectAdd: q('mtExpectAdd'), expectAddr: q('mtExpectAddr'),
+    detail: q('mtDetail'), back: q('mtBack'), asks: q('mtAsks'), header: q('mtHeader'), status: q('mtStatus'), progress: q('mtProgress'), expect: q('mtExpect'), expectRows: q('mtConsultList'), expectAdd: q('mtExpectAdd'), expectAddr: q('mtExpectAddr'),
     sent: q('mtSent'), sentBody: q('mtSentBody'), sentText: q('mtSentText'), sentAtts: q('mtSentAtts'),
     replies: q('mtReplies'), replyCount: q('mtReplyCount'),
     merge: q('mtMerge'), mergeTpl: q('mtMergeTpl'), mergeFiles: q('mtMergeFiles'), mergeHdrRow: q('mtMergeHdrRow'), mergeHdr: q('mtMergeHdr'),
@@ -126,7 +137,10 @@ export function createMailPanel({
     // 병합 — 고른 양식(첨부 id), 사람이 끈 회신 첨부(`${messageId}\u0001${attachmentId}` — 새로 온 것은 켜진 채로 선다), 도는 중인가.
     mergeTpl: '', mergeOff: new Set(), merging: false,
     // 등록 대화 — 열렸는가, 불러온 보낸 메일(SentHead[]), 고른 id, 거르기 글, 불러오는 차례(늦게 온 옛 응답은 버린다), 등록 중인가.
-    reg: { open: false, list: [], picked: new Set(), q: '', seq: 0, loading: false, busy: false },
+    // outcome 은 이번 등록의 메일마다 결과(added·skipped·failed + 까닭 why — 줄에 칩으로).
+    reg: { open: false, list: [], picked: new Set(), q: '', seq: 0, loading: false, busy: false, outcome: new Map() },
+    // 방금 등록한 메일(목록에서 잠깐 '새로 등록' 으로 강조 — 2026-12-17 사용자 지정: "메일을 등록 했는데 무슨 반응이 없네")와 그 강조를 끄는 타이머.
+    fresh: new Set(), freshTimer: null,
   };
 
   /* ---------------------------------------------------------- 장부 읽기 */
@@ -136,7 +150,8 @@ export function createMailPanel({
   const settingsOf = () => ({ ...SETTINGS_FALLBACK, ...(st.book?.settings || {}) });
   /** 사람이 완료를 눌러 파일을 지우고 추적을 끝낸 메일(complete). */
   const isFinished = (it) => it.closed && !!it.cleanedAt;
-  const isComplete = (it) => isFinished(it) || (statusOf(it).done && (!it.consult || consultSummary(it).done));
+  // 받을 것을 정한 일반 메일은 받을 곳이 다 회신해도 받을 것까지 다 와야 완료다(자문 서류와 같다).
+  const isComplete = (it) => isFinished(it) || (statusOf(it).done && (!it.consult || consultSummary(it).done) && (!hasAsks(it) || askSummary(it).done));
   const isOpen = (it) => !it.closed && !isComplete(it);
   /**
    * 목록의 단위 — 위원별로 따로 보낸 자문 메일(같은 consult.batch — 공문 탭 메일의 '위원별로', 2026-12-15 사용자 지정: "이거 자문위원별로 따로따로 메일 보낼 수 있게 해줘" ·
@@ -156,10 +171,17 @@ export function createMailPanel({
     return out;
   }
   const port = () => portOf(settingsOf().mcpUrl);
+  // Claude CLI 는 한 번에 한 메일만 — 자문 서류 확인과 받을 것 제안·확인이 같은 차례를 쓴다.
+  const cliLock = { active: '' };
   const consult = createConsultView({
     root: q('mtConsult'), list: el.expectRows, esc, fmtTime, sync, now, log, ask: askConsultReceipt, readText: readConsultText,
     download: (file, itemId) => keepDownload(itemId, file), openTab: (url) => openTab(url), bundle: consultBundle, icon,
-    items, current: () => itemOf(st.itemId), changed: () => { absorb(null); paint(); },
+    items, current: () => itemOf(st.itemId), changed: () => { absorb(null); paint(); }, lock: cliLock,
+  });
+  // 일반 메일의 받을 것 — 정하기(Claude 제안 → 고치기 → 저장)와 회신 확인, 자문 메일은 자문에서 정한 서류를 보기로(2026-12-17).
+  const asks = createAskView({
+    root: el.asks, list: el.expectRows, esc, fmtTime, sync, now, log, readText: readConsultText, ask: askMailReceipt, suggest: askMailAsks, htmlToText,
+    items, current: () => itemOf(st.itemId), changed: () => { absorb(null); paint(); }, nameOf: (it, e) => nameOf(it, e), lock: cliLock,
   });
 
   /**
@@ -357,12 +379,16 @@ export function createMailPanel({
     await refresh({ force: false, why: '열 때' });
   }
 
-  /** 받은 메일에서 회신을 찾는다(sync.refresh). 겹쳐 누르면 도는 것을 같이 기다린다. */
-  function refresh({ force = false, why = '' } = {}) {
+  /**
+   * 받은 메일에서 회신을 찾는다(sync.refresh). 겹쳐 누르면 도는 것을 같이 기다린다. lead 는 알림 줄 맨 앞에 남길 말(등록 뒤 — "등록했습니다: 제목") — 갱신 결과가
+   * 그 말을 덮지 않게 그 뒤에 잇는다.
+   */
+  function refresh({ force = false, why = '', lead = '' } = {}) {
     if (st.refreshRun) return st.refreshRun;
+    const led = (text) => (lead ? `${lead} · ${text}` : text);
     st.refreshRun = (async () => {
       setRefreshing(true);
-      setMsg('받은 메일에서 회신을 찾는 중…');
+      setMsg(led('받은 메일에서 회신을 찾는 중…'));
       try {
         const r = await sync.refresh({ force });
         absorb(null);
@@ -372,18 +398,18 @@ export function createMailPanel({
           const info = errInfo(raw);
           connFromError(info);
           const text = `새로고침 실패: ${msgOf(info)}`;
-          setMsg(text, 'error');
+          setMsg(led(text), 'error');
           log('mail', false, text, { kind: info.kind || 'error' });
         } else if (r?.idle) {
           // 열린 항목이 없으면 sync 는 조회하지 않는다(계획 4절 6).
-          setMsg('기다리는 메일이 없어 찾지 않았습니다.');
+          setMsg(led('기다리는 메일이 없어 찾지 않았습니다.'));
           // 조회하지 않았으니 서버가 살아났는지도 모른다 — 칩이 꺼짐·오류로 남아 있으면 다시 확인한다(연결 확인 단추가 설정 화면으로 간 뒤에도 메일 탭에서 되살리는 길).
           if (!['ok', 'checking'].includes(st.conn.state)) await runProbe();
         } else {
           const text = `받은 메일 ${num(r?.fetched)}건 · 새로 이어진 회신 ${num(r?.linked)}건`;
           // warnings — 큰 첨부를 서버가 주지 않았다 따위(갱신은 됐다).
           const warnings = arr(r?.warnings).map(errText);
-          setMsg(`${why ? `${text}(${why})` : text}${warnings.length ? ` — 주의: ${warnings.join(' · ')}` : ''}`);
+          setMsg(led(`${why && !lead ? `${text}(${why})` : text}${warnings.length ? ` — 주의: ${warnings.join(' · ')}` : ''}`));
           log('mail', true, `메일 회신 갱신: ${text}`, { fetched: num(r?.fetched), linked: num(r?.linked), force, ...(warnings.length ? { warnings } : {}) });
           // 갱신이 됐으면 서버는 살아 있다 — 꺼짐·로그인 필요로 남아 있던 칩을 되돌린다.
           if (['offline', 'auth', 'error', 'idle'].includes(st.conn.state)) {
@@ -419,7 +445,9 @@ export function createMailPanel({
     else paintList();
     lookupExperts();
     // 회신 첨부가 들어온 위원은 바로 서류를 검사한다(2026-12-16 사용자 지정: "검사는 수신하면 바로 진행하도록 해줘") — 검사할 것이 없으면 아무것도 하지 않는다.
+    // 받을 것을 정한 일반 메일도 회신이 오면 바로 확인한다(같은 Claude CLI 차례).
     consult.auto();
+    asks.auto();
   }
 
   function paintList() {
@@ -486,7 +514,8 @@ export function createMailPanel({
 
   function itemCard(it) {
     const s = statusOf(it);
-    const docs = it.consult && consultSummary(it);
+    // 자문은 자문 서류 n/m, 받을 것을 정한 일반 메일은 받을 것 n/m(asks.js).
+    const docs = it.consult ? consultSummary(it) : hasAsks(it) ? askSummary(it) : null;
     const done = isComplete(it);
     const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">${ratioText(!!it.consult, s.responded, s.expected)}</span>`;
     // 자문은 위원 줄(이름 | 상태 | 서류 n/m — 카드 자체가 단추라 줄은 글자), 일반 메일은 받을 곳 칩(이름 · 상태).
@@ -496,9 +525,11 @@ export function createMailPanel({
     const replies = repliesOf(it).length;
     const pending = pendingOf(it);
     // 지우기 단추는 줄 단추의 형제(단추 안에 단추는 못 둔다) — 줄 오른쪽 아래에 겹쳐 놓고, 두 번 눌러 확인한다(removeItem).
-    return `<li class="mt-row"><button type="button" class="mt-item${done ? ' done' : ''}${it.closed ? ' closed' : ''}" data-id="${esc(it.id)}" title="${esc(it.subject || '')}">`
+    // 방금 등록한 메일은 '새로 등록' 칩과 테두리로 잠깐 강조한다(2026-12-17 사용자 지정: "메일을 등록 했는데 무슨 반응이 없네").
+    const fresh = st.fresh.has(it.id);
+    return `<li class="mt-row${fresh ? ' mt-new' : ''}"><button type="button" class="mt-item${done ? ' done' : ''}${it.closed ? ' closed' : ''}" data-id="${esc(it.id)}" title="${esc(it.subject || '')}">`
       + `<span class="mt-item-top"><span class="mt-subj">${esc(it.subject || '(제목 없음)')}</span>${badge}</span>`
-      + `<span class="mt-item-meta">${it.closed && !isFinished(it) ? '닫음 · ' : ''}${esc(fmtDay(it.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${replies}통${pending ? ` · <span class="mt-pending">확인 필요 ${pending}</span>` : ''}${heldText(heldOf(it))}</span>`
+      + `<span class="mt-item-meta">${fresh ? '<span class="mt-chip new">새로 등록</span> ' : ''}${it.closed && !isFinished(it) ? '닫음 · ' : ''}${esc(fmtDay(it.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${replies}통${pending ? ` · <span class="mt-pending">확인 필요 ${pending}</span>` : ''}${heldText(heldOf(it))}</span>`
       + (docs ? `<span class="mt-item-meta mt-consult-count">${docs.text}</span>` : '')
       + (keys ? `<span class="${it.consult ? 'mt-people' : 'mt-keys'}">${keys}</span>` : '')
       + '</button>'
@@ -508,7 +539,9 @@ export function createMailPanel({
 
   /** 받을 곳 키 → 아직 풀리지 않은 메일 보안 알림 · 보이는 상태(status.js — 자문·메일 내역 공유와 같은 판정). */
   const heldByKey = (it) => heldNotices(it, items());
-  const shownStates = (it, held = heldByKey(it)) => statesOf(it, held, it.consult ? consult.states(it) : null);
+  /** 회신 뒤 단계(검사 중·검사 전·확인 필요·부족·완료) — 자문은 자문 서류, 받을 것을 정한 일반 메일은 받을 것으로(asks.js). 없으면 null(회신 상태 그대로). */
+  const docStatesOf = (it) => (it.consult ? consult.states(it) : hasAsks(it) ? asks.states(it) : null);
+  const shownStates = (it, held = heldByKey(it)) => statesOf(it, held, docStatesOf(it));
 
   /**
    * 받을 곳마다 보이는 것 — 목록(칩·위원 줄)과 상세(받을 곳 표)가 이것 하나로 그려 같은 말·같은 수를 한다(2026-12-17 사용자 지정: "전체 수신현황을 볼 수 있으면 좋겠는대 …
@@ -517,26 +550,31 @@ export function createMailPanel({
    * docs 는 자문 위원이 받은 서류 수/받을 서류 수(consult.js consultPeople — 상세의 자문 서류 n/m 과 같은 수), name 은 성명(소속) 또는 장부의 이름.
    */
   function keyViews(it, held = heldByKey(it)) {
-    const docStates = it.consult ? consult.states(it) : null;
+    const docStates = docStatesOf(it);
     const shown = statesOf(it, held, docStates);
-    const people = new Map(consultPeople(it).map((p) => [p.address, p]));
+    const isConsult = !!it.consult;
+    // 받을 곳마다 받은 수/받을 수 — 자문은 위원 주소로(consult.js), 일반 메일의 받을 것은 받을 곳 키로(asks.js).
+    const byAddr = new Map(consultPeople(it).map((p) => [p.address, p]));
+    const byKey = new Map(askPeople(it).map((p) => [p.key, p]));
     return new Map((it.expect || []).map((e) => {
       const state = shown.get(e.key) || stateOf(e);
       const notice = state === 'held' ? held.get(e.key) || null : null;
       const under = state === 'held' ? docStates?.get(e.key) || stateOf(e) : '';
-      const word = stateWord(state, notice);
-      const p = people.get(lowerAddr(e.addresses?.[0]));
+      const word = stateWord(state, notice, isConsult);
+      const underWord = under ? shownText(under, isConsult) : '';
+      const p = isConsult ? byAddr.get(lowerAddr(e.addresses?.[0])) : byKey.get(e.key);
       return [e.key, {
-        state, notice, bounced: notice?.kind === 'ndr', word, under, text: under ? `${word} · ${shownText(under)}` : word,
+        state, notice, bounced: notice?.kind === 'ndr', word, under, underWord, text: under ? `${word} · ${underWord}` : word,
         docs: p ? { received: p.received, total: p.rows.length } : null, name: nameOf(it, e),
       }];
     }));
   }
 
-  /** 받을 곳 칩(일반 메일) — 이름 · 상태 글자. 색만으로 가르지 않는다. 이름이 길면 이름만 줄이고 상태는 늘 보인다. */
+  /** 받을 곳 칩(일반 메일) — 이름 · 상태 글자(받을 것을 정했으면 · 받은 수/받을 수). 색만으로 가르지 않는다. 이름이 길면 이름만 줄이고 상태는 늘 보인다. */
   function keyChip(e, v) {
-    const tip = [v.name, v.text, (e.addresses || []).join(', ')].filter(Boolean).join(' · ');
-    return `<span class="mt-key ${v.state}${v.bounced ? ' bounced' : ''}" title="${esc(tip)}"><span class="mt-key-name">${esc(v.name)}</span><span class="mt-key-state"> · ${esc(v.text)}</span></span>`;
+    const docs = v.docs ? ` · ${v.docs.received}/${v.docs.total}` : '';
+    const tip = [v.name, v.text, v.docs && `받을 것 ${v.docs.received}/${v.docs.total}`, (e.addresses || []).join(', ')].filter(Boolean).join(' · ');
+    return `<span class="mt-key ${v.state}${v.bounced ? ' bounced' : ''}" title="${esc(tip)}"><span class="mt-key-name">${esc(v.name)}</span><span class="mt-key-state"> · ${esc(v.text)}${docs}</span></span>`;
   }
 
   /**
@@ -557,6 +595,7 @@ export function createMailPanel({
   function openDetail(id) {
     if (!itemOf(id)) return;
     closeReg();
+    if (st.itemId !== id) asks.reset();
     st.view = 'detail';
     st.itemId = id;
     st.metaOpen = false;
@@ -577,6 +616,7 @@ export function createMailPanel({
     const id = st.itemId;
     st.view = 'list';
     st.itemId = null;
+    asks.reset();
     disarm(el.remove);
     paint();
     [...el.list.querySelectorAll('.mt-item[data-id], [data-open]')].find((b) => (b.dataset.id || b.dataset.open) === id)?.focus();
@@ -624,6 +664,8 @@ export function createMailPanel({
     q('mtExpectRule').classList.toggle('hidden', !!it.consult);
     el.expectAdd.classList.toggle('hidden', !!it.closed);
     const docs = consult.paint(it);
+    // 받을 것 칸(일반 메일은 정하기·고치기, 자문은 자문에서 정한 서류 보기)과 받을 곳마다의 받을 것 접힘(받을 곳 키로).
+    const askDocs = asks.paint(it);
     const views = keyViews(it);
     const btn = (state, text, tip) => `<button type="button" class="small ghost" data-act="expect" data-state="${state}" title="${tip}">${text}</button>`;
     const undo = btn('auto', '되돌리기', '손으로 정한 상태를 풀고 회신대로 셉니다');
@@ -636,7 +678,7 @@ export function createMailPanel({
       const noticeUrl = safeUrl(notice?.webLink);
       const label = v.name;
       const addresses = e.addresses || [];
-      const documents = docs.get(addresses[0]?.trim().toLowerCase());
+      const documents = it.consult ? docs.get(addresses[0]?.trim().toLowerCase()) : askDocs.get(e.key);
       // 이름 대신 주소가 온 경우와 받는 사람이 직접 회신한 경우 모두 주소는 한 번만 쓴다(자문 위원의 성명을 찾았으면 주소는 이름 옆에).
       const shown = label.trim().toLowerCase();
       const sender = state === 'done' && e.by?.toLowerCase() !== shown ? e.by : '';
@@ -656,7 +698,7 @@ export function createMailPanel({
         + (e.manual ? '<span class="mt-manual" title="손으로 정한 상태 — 저절로 갱신해도 되돌리지 않습니다">수동</span>' : '') + '</th>'
         // 상태 칸 — 목록과 같은 글자(인증·배달 실패면 그 밑의 회신·서류 상태도: "인증 · 기다림"). 배달 실패 통지는 따로 칩을 두지 않고 이 칸이 말한다.
         + `<td class="mt-state-cell"${docState !== state ? ` data-docs="${docState}"` : ''}${bounced ? ' data-notice="ndr"' : ''}${notice ? ` title="${esc(`${fmtTime(notice.receivedAt)} · ${notice.subject || '(제목 없음)'} — ${bounced ? `${BOUNCE_TIP}. ` : ''}${HELD_TIP}`)}"` : ''}>`
-        + `<span class="mt-expect-state">${esc(v.word)}</span>${v.under ? `<span class="mt-expect-under"> · ${esc(shownText(v.under))}</span>` : ''}</td>`
+        + `<span class="mt-expect-state">${esc(v.word)}</span>${v.under ? `<span class="mt-expect-under"> · ${esc(v.underWord)}</span>` : ''}</td>`
         + `<td class="mt-exp-extra"><div class="mt-btns">${btns.join('')}</div>${extra}</td></tr>`;
     });
     el.expectRows.innerHTML = rows.join('') || '<tr><td colspan="3" class="hint">받을 곳이 없습니다 — 받는 사람이 나뿐인 메일입니다(참조는 세지 않습니다)</td></tr>';
@@ -1186,7 +1228,7 @@ export function createMailPanel({
     if (!unit.length) return;
     const left = unit.reduce((n, it) => { const shown = shownStates(it); return n + (it.expect || []).filter((e) => !['done', 'excluded'].includes(shown.get(e.key))).length; }, 0);
     if (!confirmTwice(btn, `${left ? `미완료 ${left}곳 · ` : ''}한 번 더 누르면 파일을 지웁니다`)) return;
-    if (st.merging || unit.some((it) => consult.busy(it.id))) {
+    if (st.merging || unit.some((it) => consult.busy(it.id) || asks.busy(it.id))) {
       setMsg('서류 확인이나 합치기가 끝난 뒤 완료를 눌러 주세요.', 'error');
       return;
     }
@@ -1212,6 +1254,7 @@ export function createMailPanel({
         const r = await sync.complete(it.id, { downloads: got.left });
         sum.files += num(r?.files);
         sum.bundles += consult.forget(it.id);
+        asks.forget(it.id);
         if (st.cache?.itemId === it.id) st.cache = null;
         absorb(null);
       }
@@ -1292,6 +1335,7 @@ export function createMailPanel({
     st.reg.open = true;
     st.reg.list = [];
     st.reg.picked = new Set();
+    st.reg.outcome = new Map();
     st.reg.q = '';
     el.regQ.value = '';
     el.reg.classList.remove('hidden');
@@ -1307,6 +1351,7 @@ export function createMailPanel({
     st.reg.seq++;
     st.reg.list = [];
     st.reg.picked = new Set();
+    st.reg.outcome = new Map();
     el.reg.classList.add('hidden');
     el.reg.setAttribute('aria-busy', 'false');
     el.register.setAttribute('aria-expanded', 'false');
@@ -1346,13 +1391,19 @@ export function createMailPanel({
     const rows = st.reg.list.filter((m) => !needle || `${m.subject || ''}\n${recipients(m)}\n${m.preview || ''}`.toLowerCase().includes(needle));
     el.regList.innerHTML = rows.map((m) => {
       const done = !!m.registered || have.has(m.id);
-      return `<li class="mt-reg-row${done ? ' registered' : ''}"><label>`
+      // 이번 등록의 결과 — 건너뛴 것·실패한 것은 메일마다 까닭을 보인다(2026-12-17). 실패한 줄은 다시 고를 수 있다.
+      const out = st.reg.outcome.get(m.id);
+      const chip = out?.state === 'skipped' ? `<span class="mt-chip reg" title="${esc(out.why)}">건너뜀 · ${esc(out.why)}</span>`
+        : done ? `<span class="mt-chip reg${out?.state === 'added' ? ' added' : ''}">${out?.state === 'added' ? '방금 등록됨' : '등록됨'}</span>`
+          : out?.state === 'failed' ? '<span class="mt-chip reg-fail">등록 실패</span>' : '';
+      return `<li class="mt-reg-row${done ? ' registered' : ''}${out?.state === 'failed' ? ' failed' : ''}"><label>`
         + `<input type="checkbox" value="${esc(m.id)}"${done ? ' disabled' : ''}${!done && st.reg.picked.has(m.id) ? ' checked' : ''} />`
         + '<span class="mt-reg-text"><span class="mt-reg-main">'
         + `<span class="mt-reg-subj">${esc(m.subject || '(제목 없음)')}</span>`
         + `<span class="mt-reg-date">${esc(fmtTime(m.receivedAt || m.sentAt))}</span>`
-        + (done ? '<span class="mt-chip reg">등록됨</span>' : '')
+        + chip
         + '</span>'
+        + (out?.state === 'failed' ? `<span class="mt-reg-why" role="note">${esc(out.why)}</span>` : '')
         + (recipients(m) ? `<span class="mt-reg-prev">${esc(recipients(m))}</span>` : '')
         + (m.preview ? `<span class="mt-reg-prev">${esc(clip(m.preview, 140))}</span>` : '')
         + '</span></label></li>';
@@ -1378,6 +1429,12 @@ export function createMailPanel({
     return result;
   }
 
+  /**
+   * 선택 등록 — sync.register 의 결과를 메일마다(등록됨 · 건너뜀 · 실패와 까닭) 등록 목록 줄에 보이고, 새로 등록한 것이 화면에서 분명히 보이게 한다
+   * (2026-12-17 사용자 지정: "메일을 등록 했는데 무슨 반응이 없네"). 모두 되면 등록 칸을 닫고 — 한 건이면 그 메일 상세를 열어(자문이 아니면 받을 것 정하기를 펼치고
+   * Claude 제안을 곧바로 받는다 — fable·astra 와 정함), 여러 건이면 목록에서 새 카드를 '새로 등록' 으로 강조하고 첫 카드로 옮긴다.
+   * 건너뛰거나 실패한 것이 있으면 등록 칸을 열어 둔 채 줄마다 까닭을 보이고, 된 것은 목록에서 강조만 한다. 그 뒤 곧바로 한 번 새로고침한다.
+   */
   async function doRegister() {
     const ids = [...st.reg.picked];
     if (!ids.length || st.reg.busy) return;
@@ -1385,42 +1442,85 @@ export function createMailPanel({
     el.reg.setAttribute('aria-busy', 'true');
     paintRegGo();
     setRegMsg(`${ids.length}건 등록하는 중… 본문·첨부를 받아 둡니다.`);
-    let fresh = 0;
+    let fresh = [];
+    let lead = '';
     try {
-      // sync.register 는 던지지 않는다 — 통째 실패는 errors 와 error:{kind,message,authUrl?} 로 온다(칩도 그에 맞춘다).
+      // sync.register 는 던지지 않는다 — 통째 실패는 errors 와 error:{kind,message,authUrl?} 로, 메일마다의 실패는 failed:[{id,message}] 로 온다(칩도 그에 맞춘다).
       const r = (await sync.register(ids)) || {};
       const added = arr(r.added);
-      fresh = added.length;
-      const skipped = arr(r.skipped);
+      const skipped = arr(r.skipped).map(String);
       const errors = arr(r.errors).map(errText);
-      // warnings — 등록은 됐지만 알릴 것(서버가 바이트를 주지 않은 큰 첨부 따위). 오류가 아니라 결과 줄 아래 흐린 한 줄로 보인다.
+      // warnings — 등록은 됐지만 알릴 것(서버가 바이트를 주지 않은 큰 첨부 따위). 오류가 아니라 흐린 한 줄로 보인다.
       const warnings = arr(r.warnings).map(errText);
       if (r.error) connFromError(errInfo(r.error));
       absorb(null);
       st.cache = null;
-      const addedIds = new Set(added.map((a) => (a && typeof a === 'object' ? a.id : a)));
-      st.reg.list = st.reg.list.map((m) => (addedIds.has(m.id) ? { ...m, registered: true } : m));
+      const addedIds = added.map((a) => (a && typeof a === 'object' ? a.id : a)).filter(Boolean).map(String);
+      const addedSet = new Set(addedIds);
+      const failedBy = new Map(arr(r.failed).filter((f) => f && f.id).map((f) => [String(f.id), errText(f.message)]));
+      st.reg.outcome = new Map(ids.map((id) => [id,
+        addedSet.has(id) ? { state: 'added' }
+          : skipped.includes(id) ? { state: 'skipped', why: '이미 등록된 메일' }
+            : { state: 'failed', why: failedBy.get(id) || errors[0] || '등록되지 않았습니다' }]));
+      st.reg.list = st.reg.list.map((m) => (addedSet.has(m.id) ? { ...m, registered: true } : m));
       st.reg.picked = new Set();
+      const failedN = [...st.reg.outcome.values()].filter((o) => o.state === 'failed').length;
       const text = `등록 ${added.length} · 건너뜀 ${skipped.length}${errors.length ? ` · 오류 ${errors.length}: ${errors[0]}` : ''}`;
-      setRegMsg(text, errors.length ? 'error' : '');
-      if (warnings.length) {
-        const note = doc.createElement('span');
-        note.className = 'mt-note';
-        note.textContent = `주의: ${warnings.join(' · ')}`;
-        el.regMsg.append(note);
+      log('mail', !errors.length, `메일 등록: ${text}`, { added: [...addedSet], skipped: skipped.length, errors, ...(warnings.length ? { warnings } : {}) });
+      fresh = addedIds.filter((id) => itemOf(id));
+      const first = itemOf(fresh[0]);
+      lead = fresh.length ? `등록했습니다: ${first?.subject || '(제목 없음)'}${fresh.length > 1 ? ` 외 ${fresh.length - 1}건` : ''}${warnings.length ? ` — 주의: ${warnings.join(' · ')}` : ''}` : '';
+      if (fresh.length && !skipped.length && !failedN && !errors.length) {
+        closeReg();
+        if (fresh.length === 1) {
+          openDetail(fresh[0]);
+          // 자문이 아닌 메일은 곧바로 받을 것 정하기로 — Claude 제안은 등록 직후 이 한 번만 저절로(다시 열 때는 사람이 누른다).
+          if (!first.consult && !hasAsks(first)) asks.edit(first.id, { suggest: true });
+        } else {
+          markFresh(fresh);
+        }
+        setMsg(lead);
+      } else {
+        setRegMsg(text, errors.length || failedN ? 'error' : '');
+        if (warnings.length) {
+          const note = doc.createElement('span');
+          note.className = 'mt-note';
+          note.textContent = `주의: ${warnings.join(' · ')}`;
+          el.regMsg.append(note);
+        }
+        // 등록 칸의 까닭을 읽어야 하니 목록으로 옮기지는 않는다.
+        if (fresh.length) {
+          markFresh(fresh, { scroll: false });
+          setMsg(lead);
+        } else paint();
       }
-      log('mail', !errors.length, `메일 등록: ${text}`, { added: [...addedIds], skipped: skipped.length, errors, ...(warnings.length ? { warnings } : {}) });
-      paint();
     } catch (e) {
       const info = fail('메일 등록', e);
       setRegMsg(`등록하지 못했습니다: ${msgOf(info)}`, 'error');
     } finally {
       st.reg.busy = false;
       el.reg.setAttribute('aria-busy', String(st.reg.loading));
-      paintRegList();
+      if (st.reg.open) paintRegList();
     }
-    // 새로 등록했으면 곧바로 한 번 찾는다 — 등록 전에 이미 와 있던 회신이 바로 이어지게.
-    if (fresh) await refresh({ force: false, why: '등록 뒤' });
+    // 새로 등록했으면 곧바로 한 번 찾는다 — 등록 전에 이미 와 있던 회신이 바로 이어지게. 알림 줄의 "등록했습니다" 는 남긴다(lead).
+    if (fresh.length) await refresh({ force: false, why: '등록 뒤', lead });
+  }
+
+  /**
+   * 방금 등록한 메일을 목록에서 '새로 등록' 으로 강조하고 첫 카드를 보이는 곳으로 옮긴다. 강조는 잠깐(FRESH_MS) 뒤에 저절로 꺼진다.
+   */
+  function markFresh(ids, { scroll = true } = {}) {
+    st.fresh = new Set(ids);
+    clearTimeout(st.freshTimer);
+    st.freshTimer = setTimeout(() => {
+      st.fresh = new Set();
+      st.freshTimer = null;
+      if (st.shown && st.view === 'list') paintList();
+    }, FRESH_MS);
+    st.freshTimer?.unref?.();
+    if (st.view === 'detail') back();
+    else paint();
+    if (scroll) el.list.querySelector('.mt-row.mt-new')?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   }
 
   /* ---------------------------------------------------------- 설정 */
@@ -1760,6 +1860,11 @@ const TEMPLATE = `
       <progress id="mtProgress" class="mt-progress" value="0" max="1" aria-label="수신처 회신 진행률"></progress>
     </div>
   </div>
+  <section id="mtAsks" class="mt-sec card mt-asks" aria-label="받을 것">
+    <div class="mt-sec-head"><h3 class="mt-h" id="mtAsksTitle">받을 것</h3><span id="mtAsksTools" class="mt-asks-tools"></span></div>
+    <div id="mtAsksBody" class="mt-asks-body"></div>
+    <p id="mtAsksMsg" class="status mt-asks-msg" role="status" aria-live="polite"></p>
+  </section>
   <section class="mt-sec card" aria-label="수신처별 회신">
     <div class="mt-sec-head" id="mtExpectRule"><h3 class="mt-h">수신처별 회신</h3><span class="mt-section-note">도메인·주소 기준</span></div>
     <div id="mtConsult" class="hidden">

@@ -322,6 +322,36 @@ console.log('무엇을 남기나 (가짜 claude)');
     assert.doesNotMatch(JSON.stringify([entries, failure]), /민감한 값|문서 단서 테스트|received/);
     assert.deepEqual(entries.map(e => e.ok), [true, false]);
   });
+  await ta('메일 탭의 받을 것 제안·회신 확인(mailAsk·mailReceipt)도 자문 서류처럼 — 도구·세션·디버그 기록을 끄고 한 번만 묻고, 입력·결과·오류 원문은 기록에 남기지 않는다', async () => {
+    const { runClaude } = await import('../native/host.mjs');
+    const answers = { mailAsk: { asks: [{ kind: 'file', label: '사업자등록증 사본', check: null }] }, mailReceipt: { checks: [{ slot: 1, state: 'received', source: 2 }] } };
+    for (const name of ['mailAsk', 'mailReceipt']) {
+      const msg = { task: name, input: '회신 본문 원문 테스트' };
+      const entries = [];
+      let calls = 0;
+      const run = (task, input, files) => runClaude(task, input, files, {
+        call: async ({ args, stdin, noDebug }) => {
+          calls++;
+          assert.equal(noDebug, true, name);
+          assert.ok(args.includes('--safe-mode') && args.includes('--no-session-persistence') && args.includes('--strict-mcp-config'), name);
+          assert.equal(args[args.indexOf('--tools') + 1], '', name);
+          assert.ok(stdin.includes(msg.input) && !args.join(' ').includes(msg.input), name);
+          if (calls > 1) throw Object.assign(new Error('민감한 값'), { detail: { stderr: msg.input } });
+          return { data: { ...answers[name], raw: '민감한 값' } };
+        },
+      });
+      const deps = { log: (e) => entries.push(e), run };
+      assert.deepEqual((await handle(msg, deps)).data, answers[name], name);
+      const failure = await handle(msg, deps);
+      assert.equal(failure.ok, false, name);
+      assert.match(failure.error, /^Claude CLI로 .*못했습니다/, name);
+      assert.equal((await handle({ ...msg, files: [{}] }, deps)).ok, false, `${name}: 첨부 파일은 받지 않는다`);
+      assert.equal((await handle({ ...msg, input: '가'.repeat(20_001) }, deps)).ok, false, `${name}: 입력 한도`);
+      assert.equal(calls, 2, `${name}: 실패해도 다른 길로 다시 부르지 않는다`);
+      assert.doesNotMatch(JSON.stringify([entries, failure]), /민감한 값|회신 본문 원문|사업자등록증|received/, name);
+      assert.deepEqual(entries.map((e) => e.ok), [true, false], name);
+    }
+  });
   await ta('검토 위치 대조의 본문과 판정 및 오류 상세는 호출 기록에 남기지 않는다', async () => {
     const msg = { task: 'consultLocation', input: '테스트 자료 원문' };
     const logs = [];
@@ -347,7 +377,7 @@ console.log('작업마다의 한도(src/tasktune.js) — R&D 스냅샷 뽑기·Y
   await ta('표에 없는 작업은 기본값 그대로 — low·16000·2만 자·60초/120초(이름이 객체의 내장 속성이어도)', async () => {
     assert.deepEqual(DEFAULT_TUNE, { effort: 'low', maxTokens: 16000, inputMax: 20_000, timeoutMs: 60_000, timeoutFilesMs: 120_000 });
     for (const name of ['search.room', 'attend', 'receipt', 'gongmun.edu', 'constructor', '__proto__']) assert.deepEqual(tuneOf(name), DEFAULT_TUNE, name);
-    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt', 'consultLocation']);
+    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt', 'consultLocation', 'mailAsk', 'mailReceipt']);
     assert.equal(tuneOf('consultOpinion').inputMax, 80_000);
     // stream 은 API 길(src/ai.js)만 본다 — 다리는 쓰지 않는다. 기본값에는 키가 없다(다른 작업의 본문에 stream 이 들지 않게).
     assert.deepEqual(tuneOf('rnd.revise'), { effort: 'medium', maxTokens: 32000, inputMax: 150_000, timeoutMs: 600_000, timeoutFilesMs: 600_000, stream: true });

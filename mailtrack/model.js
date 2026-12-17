@@ -18,7 +18,8 @@
 //   (꼴의 원본은 계획서 3.2 — 병렬 작업의 계약이라 이름을 바꾸지 않는다. lastSync.kind 는 덧붙인 것: 마지막 실패의 갈래(auth·offline…)를 패널이 다시 열었을 때도 말하려고.
 //    review·reviewedAt 도 덧붙인 것(2026-10-15 사용자 지정 "받은거 accept 할지 거부할지") — 사람이 회신을 보고 수락(센다)·거부(세지 않고 그 받을 곳은 다시 기다림)한다.
 //    via 도 덧붙인 것(2026-10-16) — 'block' 이면 메일 보안(block@krs.co.kr)이 붙잡아 둔 메일의 인증 요청 알림을 원 메일로 푼 회신(block.js). 없으면 칸이 없다.
-//    via 'block' 은 세지 않는다(2026-12-16 사용자 지정 "보완메일은 인증 필요하다는 알림 정도만") — 화면에는 알림으로만 선다.)
+//    via 'block' 은 세지 않는다(2026-12-16 사용자 지정 "보완메일은 인증 필요하다는 알림 정도만") — 화면에는 알림으로만 선다.
+//    asks 도 덧붙인 것(2026-12-17) — 자문이 아닌 메일에서 회신으로 받을 파일·확인할 내용(normalizeAsks). 없으면 칸이 없다.)
 
 /** 장부의 chrome.storage 키 — store/book.js 의 BOOK_KEY 와 같은 값(서로 import 하지 않는다). */
 export const BOOK_KEY = 'mailtrackBook';
@@ -225,6 +226,44 @@ function recount(expect, replies) {
 /** 메일 탭에서 다운로드 폴더에 저장한 기록 — chrome.downloads 의 id 와 저장한 때. */
 const downloadsOf = (list) => arr(list).map((d) => ({ id: obj(d).id, at: num(obj(d).at) })).filter((d) => Number.isInteger(d.id) && d.id >= 0);
 
+/**
+ * 받을 것(asks) — 자문이 아닌 메일에서 회신으로 받을 파일(file)과 회신에서 확인할 내용(content)(2026-12-17 사용자 지정: "메일을 선택하고 메일을 읽고 받아야 하는 파일과 내용과
+ * 어떤 내용을 수신시 … 수신내용을 확인해야 하는 UI가 없는거 같아"). 받을 곳마다 같은 목록이다(fable·astra 와 정함 — 사람마다 다르게는 나중에).
+ *   asks = { list: [{ id, kind:'file'|'content', label, check }], savedAt, source:'claude'|'manual',
+ *            review?: { people: [{ key, stamp, checks:[{ id, state, name?, note? }], checkedAt, warnings }] },   // 판정(asks.js checkAsks) — 받을 곳 키마다
+ *            marks?: { '<받을 곳 키>\u0001<항목 id>': 'received'|'missing' } }                                   // 사람이 덮어쓴 것(다시 검사해도 그대로)
+ * 자문 메일은 이것을 쓰지 않는다 — 받을 서류는 자문(공문 탭의 자문 카드)에서 정해 consult.assignments 로 온다(같은 날 "자문인 경우 자문에서 그 내용을 지정해서").
+ */
+export const ASK_KINDS = ['file', 'content'];
+export const ASK_MAX = 20;
+const ASK_MARKS = ['received', 'missing'];
+const oneLine = (x, max) => str(x).replace(/\s+/g, ' ').trim().slice(0, max);
+/** 받을 것의 꼴 — 이름이 빈 줄·겹친 id 는 버리고, 남는 것이 없으면 null(받을 것 없음). */
+export function normalizeAsks(raw) {
+  const o = obj(raw);
+  const seen = new Set();
+  const list = [];
+  for (const x of arr(o.list)) {
+    const a = obj(x);
+    const id = str(a.id).trim();
+    const label = oneLine(a.label, 120);
+    if (!label || !/^[\w-]{1,40}$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    list.push({ id, kind: ASK_KINDS.includes(a.kind) ? a.kind : 'file', label, check: oneLine(a.check, 200) });
+    if (list.length >= ASK_MAX) break;
+  }
+  if (!list.length) return null;
+  const marks = Object.fromEntries(Object.entries(obj(o.marks)).filter(([k, v]) => k.includes('\u0001') && ASK_MARKS.includes(v)));
+  const people = arr(obj(o.review).people).filter((p) => p && typeof p === 'object' && !Array.isArray(p) && str(p.key));
+  return {
+    list, savedAt: str(o.savedAt), source: o.source === 'claude' ? 'claude' : 'manual',
+    ...(people.length ? { review: { people } } : {}),
+    ...(Object.keys(marks).length ? { marks } : {}),
+  };
+}
+/** 받을 것을 정해 둔 일반 메일인가(자문 메일은 아니다). */
+export const hasAsks = (item) => !!item && !item.consult && Array.isArray(item.asks?.list) && item.asks.list.length > 0;
+
 /** 항목 하나의 꼴(없는 칸은 기본값, status 는 다시 셈). id 가 없으면 null. subjectKey 는 늘 다시 만든다 — 제목 규칙이 바뀌어도 장부가 따라오게. */
 export function normalizeItem(raw) {
   const o = obj(raw);
@@ -236,6 +275,7 @@ export function normalizeItem(raw) {
   const replies = uniqBy(arr(o.replies).map(normalizeReply).filter(Boolean), 'id');
   const expect = uniqBy(arr(o.expect).map(normalizeExpect).filter(Boolean), 'key');
   const heldCounted = arr(o.replies).some((r) => obj(r).via === 'block' && obj(r).counted === true);
+  const asks = Array.isArray(consult.assignments) ? null : normalizeAsks(o.asks);
   return withStatus({
     id, conversationId: str(o.conversationId), internetMessageId: str(o.internetMessageId), subject, subjectKey: normalizeSubject(subject),
     sentAt: str(o.sentAt), registeredAt: str(o.registeredAt), webLink: str(o.webLink),
@@ -255,6 +295,7 @@ export function normalizeItem(raw) {
       ...(batchOf(consult.batch) ? { batch: batchOf(consult.batch) } : {}),
       ...(consult.review && typeof consult.review === 'object' && !Array.isArray(consult.review) ? { review: consult.review } : {}),
     } } : {}),
+    ...(asks ? { asks } : {}),
   });
 }
 
@@ -353,8 +394,8 @@ export function sinceOf(book, now, { all = false } = {}) {
   const until = timeOf(b.syncedUntil);
   let min = Infinity;
   for (const it of arr(b.items)) {
-    // 자문은 의견서와 지급 서류를 여러 번에 나눠 보낼 수 있어 첫 회신 후에도 추적 종료 전까지 살핀다.
-    if (!it || it.closed || (!all && !it.consult && statusOf(it).done)) continue;
+    // 자문은 의견서와 지급 서류를 여러 번에 나눠 보낼 수 있어 첫 회신 후에도 추적 종료 전까지 살핀다. 받을 것을 정한 메일도 같다(파일을 나중에 따로 보낸다).
+    if (!it || it.closed || (!all && !it.consult && !hasAsks(it) && statusOf(it).done)) continue;
     const base = !all && it.synced && Number.isFinite(until) ? until : timeOf(it.sentAt);
     min = Math.min(min, Number.isFinite(base) ? base : -Infinity);
   }

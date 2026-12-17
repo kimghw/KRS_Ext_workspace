@@ -98,7 +98,7 @@ await ta('show() — 장부가 비어 있어도 서버를 확인하고(연결됨
   assert.deepEqual(logs, []);
 });
 
-await ta('등록 — 보낸 메일을 골라 등록하면 장부·금고에 들고, 큰 첨부는 오류가 아니라 주의 한 줄, 기록은 등록 한 줄 · 갱신 한 줄', async () => {
+await ta('등록 — 보낸 메일을 골라 등록하면 장부·금고에 들고 그 메일 상세가 열린다(받을 것 정하기 — 2026-12-17), 큰 첨부는 오류가 아니라 주의, 기록은 등록 한 줄 · 갱신 한 줄', async () => {
   $('mtRegister').click();
   await until(() => $('mtReg').getAttribute('aria-busy') === 'false' && $('mtRegList').querySelector('.mt-reg-row'), '보낸 메일 목록');
   const row = [...$('mtRegList').querySelectorAll('.mt-reg-row')].find((li) => li.textContent.includes(G.SUBJECT));
@@ -107,10 +107,12 @@ await ta('등록 — 보낸 메일을 골라 등록하면 장부·금고에 들�
   box.checked = true;
   fire(box, 'change');
   $('mtRegGo').click();
-  await until(() => $('mtRegMsg').querySelector('.mt-note') && !$('mtRefresh').disabled && !mail.state().refreshRun, '등록과 등록 뒤 갱신');
-  assert.equal($('mtRegMsg').firstChild.textContent, '등록 1 · 건너뜀 0');
-  assert.doesNotMatch($('mtRegMsg').className, /error/);
-  assert.match($('mtRegMsg').querySelector('.mt-note').textContent, /^주의: 큰 첨부 1개는 .*서버에 저장.*안내문\.docx$/);
+  await until(() => !$('mtDetail').classList.contains('hidden') && !$('mtRefresh').disabled && !mail.state().refreshRun, '등록과 등록 뒤 갱신');
+  assert.ok($('mtReg').classList.contains('hidden'), '한 건이 되면 등록 칸을 닫는다');
+  assert.equal($('mtHeader').querySelector('.mt-title').textContent, G.SUBJECT);
+  assert.ok($('mtAsks').classList.contains('editing'), '자문이 아니면 받을 것 정하기가 펼쳐진다');
+  assert.doesNotMatch($('mtMsg').className, /error/);
+  assert.match($('mtMsg').textContent, /^등록했습니다: .* — 주의: 큰 첨부 1개는 .*서버에 저장.*안내문\.docx · 받은 메일 \d+건 · 새로 이어진 회신 3건$/);
 
   const book = mem.mailtrackBook;
   assert.equal(book.me, G.ME, '보낸 메일의 보낸 주소가 곧 나(소문자)');
@@ -126,13 +128,13 @@ await ta('등록 — 보낸 메일을 골라 등록하면 장부·금고에 들�
   assert.equal(reg[0].ok, true, '큰 첨부 주의는 실패가 아니다');
   assert.equal(logsOf(/갱신/).length, 1, '등록 뒤 갱신도 한 줄');
   assert.ok(logs.every((l) => l.kind === 'mail'));
-  assert.match($('mtMsg').textContent, /^받은 메일 \d+건 · 새로 이어진 회신 3건\(등록 뒤\)/);
   // 한 세션 안에서 상세 → 첨부 목록 → 바이트, 갱신은 받은 메일 → 이어진 것만 첨부 목록·바이트.
   assert.deepEqual(fake.names(), [
     'mail_query_url', 'mail_query_if_emaidID', 'mail_query_if_emaidID', 'mail_attachment_meta', 'mail_attachment_download',
     'test_handler', 'mail_attachment_meta', 'mail_attachment_download',
   ]);
   assert.equal(fake.open, 0, '연 세션은 모두 닫았다');
+  $('mtBack').click();
 });
 
 await ta('상세 — 받을 곳 2/3, 회신 셋(자동 회신 포함), 양식 병합은 진짜 xlsx 로 합쳐 내려받고 출처 열이 붙는다', async () => {

@@ -105,7 +105,8 @@ test('발송한 자문 메일을 메일 탭에 한 번 등록하고 같은 도�
   const cards = $('mtList').querySelectorAll('.mt-item');
   assert.equal(cards.length, 1);
   assert.equal(cards[0].querySelector('.mt-subj').textContent, subject);
-  assert.equal(cards[0].querySelector('.mt-badge').textContent, '회신 0/2');
+  // 배지는 무엇의 수인지 붙인다 — 회신한 위원 수(2026-12-17 사용자 지정: "회신 4/8 이라고 되어 있고").
+  assert.equal(cards[0].querySelector('.mt-badge').textContent, '위원 0/2 회신');
   assert.equal(cards[0].querySelector('.mt-consult-count').textContent, '자문 서류 0/13');
   cards[0].click();
   const lists = $('mtConsultList').querySelectorAll('details');

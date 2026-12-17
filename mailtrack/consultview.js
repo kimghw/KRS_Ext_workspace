@@ -13,13 +13,14 @@ const readable = p => p.attachments.some(a => !a.gone);
  * bundle 은 자문 서류 합본(consultbundle.js)에 꽂을 것 — { buildPdf, toPdf(워드 → PDF), expert(주소 → { name, org }) }. download 는 패널의 내려받기({ name, bytes, mime }),
  * openTab 은 새 탭 열기(url). bundle·download 가 없으면 합본 단추를 그리지 않는다.
  */
-export function createConsultView({ root, list, esc, fmtTime, sync, items, current, changed, log, readText, ask, now, download = null, openTab = null, bundle = null, icon = () => '' }) {
+export function createConsultView({ root, list, esc, fmtTime, sync, items, current, changed, log, readText, ask, now, download = null, openTab = null, bundle = null, icon = () => '', lock = { active: '' } }) {
   const go = root.querySelector('#mtConsultGo');
   const hint = root.querySelector('#mtConsultHint');
   const message = root.querySelector('#mtConsultMsg');
   // Claude CLI 는 한 번에 한 메일만 부른다(active). running 은 이번 차례에 검사할 위원, tried 는 이미 검사를 시작한 회신(같은 회신으로 저절로 되풀이하지 않는다 —
   // 실패해도. 새 회신·거부로 stamp 가 바뀌면 다시), failed 는 그 회신으로 검사가 실패한 위원, notices 는 메일마다의 알림 줄.
-  let active = '', lastId = null, queued = false;
+  // lock.active 는 지금 Claude CLI 를 부르는 메일 id — 일반 메일의 받을 것 확인(askview.js)과 같은 것을 써서 두 호출이 겹치지 않게 한다.
+  let lastId = null, queued = false;
   const running = new Set(), tried = new Set(), failed = new Set(), notices = new Map();
   // 합본을 만드는 중인 위원(메일 id + 주소), 만든 합본(위원 → { stamp, files: [{ name, bytes, url, parts }] } — 같은 회신이면 다시 만들지 않고 연다).
   const bundling = new Set(), made = new Map();
@@ -28,13 +29,13 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   function paintStatus(item, people = consultPeople(item)) {
     const canCheck = people.some(readable);
     hint.classList.toggle('hidden', !canCheck);
-    go.disabled = !!active || !canCheck;
-    go.textContent = active === item.id ? '확인 중…' : 'Claude로 서류 확인';
-    for (const b of list.querySelectorAll('[data-check]')) b.disabled = !!active;
-    root.setAttribute('aria-busy', String(active === item.id));
+    go.disabled = !!lock.active || !canCheck;
+    go.textContent = lock.active === item.id ? '확인 중…' : 'Claude로 서류 확인';
+    for (const b of list.querySelectorAll('[data-check]')) b.disabled = !!lock.active;
+    root.setAttribute('aria-busy', String(lock.active === item.id));
     const notice = notices.get(item.id);
     const changedCount = people.filter(p => p.stale).length;
-    const showNotice = notice && canCheck && (active === item.id || notice.failed || !changedCount);
+    const showNotice = notice && canCheck && (lock.active === item.id || notice.failed || !changedCount);
     message.textContent = showNotice ? notice.text : changedCount ? '회신이 변경된 위원 ' + changedCount + '명의 서류를 다시 확인하세요.'
       : canCheck ? '' : item.cleanedAt ? '완료할 때 받은 파일을 지웠습니다. 서류 확인 기록만 남아 있습니다.' : people.length ? '새로고침으로 회신 첨부를 받은 뒤 확인할 수 있습니다.' : '확인할 수신자가 없습니다.';
     message.classList.toggle('error', !!(showNotice && notice.failed));
@@ -55,7 +56,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
         + `<span class="mt-chip ${row.state}">${labels[row.state]}</span></li>`).join('');
       const warnings = (p.result?.warnings || []).map(w => `<li>${esc(w)}</li>`).join('');
       const button = people.length > 1 && readable(p)
-        ? `<button class="small ghost" type="button" data-check="${i}"${active ? ' disabled' : ''}>이 위원만 확인</button>` : '';
+        ? `<button class="small ghost" type="button" data-check="${i}"${lock.active ? ' disabled' : ''}>이 위원만 확인</button>` : '';
       const caption = running.has(who(item.id, p)) ? '검사 중…' : p.result ? fmtTime(p.result.checkedAt) + ' 확인'
         : p.unavailable ? '첨부 목록 확인 필요' : failed.has(keyOf(item.id, p)) ? '검사 실패' : button ? labels.ready : '';
       // 합본 보기 — 자문의견서·개인 서류를 각각 PDF 한 파일로 합쳐 바로 연다(2026-12-16 사용자 지정: "총 2개 파일로 양식읜 전문가자문의견서_김거똥_한양대, 그리고 전문가개인정보_김거화_한양대"
@@ -87,10 +88,10 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   /** 메일 id 의 위원(주소들, 없으면 첨부가 있는 모두)을 검사한다. auto 는 회신이 들어와 저절로 도는 차례. */
   async function run(id, pick = null, auto = false) {
     const item = items().find(it => it.id === id);
-    if (!item?.consult || active) return;
+    if (!item?.consult || lock.active) return;
     const people = consultPeople(item).filter(p => readable(p) && (!pick || pick.includes(p.address)));
     if (!people.length) return;
-    active = id;
+    lock.active = id;
     for (const p of people) running.add(who(id, p));
     const progress = text => {
       notices.set(id, { text });
@@ -137,7 +138,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
       }
       notices.set(id, { text: '저장한 회신 첨부를 읽지 못했습니다. 새로고침 후 다시 시도하세요.', failed: true });
     } finally {
-      active = '';
+      lock.active = '';
       for (const p of people) running.delete(who(id, p));
       const notice = notices.get(id);
       log('mail', !notice?.failed, auto ? '자문 서류 자동 확인' : '자문 서류 확인', { checked, failed: people.length - checked });
@@ -155,7 +156,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     queued = true;
     setTimeout(() => {
       queued = false;
-      if (active) return;
+      if (lock.active) return;
       for (const it of items()) {
         if (!it?.consult || it.closed) continue;
         const due = consultPeople(it).filter(p => readable(p) && !p.result && !tried.has(keyOf(it.id, p)));
@@ -227,7 +228,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   }
 
   /** 이 메일의 서류를 검사하거나 합본을 만드는 중인가 — 그동안은 완료(파일 지우기)를 받지 않는다. */
-  const busy = id => active === id || [...bundling].some(k => k.startsWith(id + '\u0001'));
+  const busy = id => lock.active === id || [...bundling].some(k => k.startsWith(id + '\u0001'));
 
   /** 이 메일에서 만든 합본을 버린다(완료). 버린 파일 수를 돌려준다. */
   function forget(id) {

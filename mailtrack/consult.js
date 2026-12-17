@@ -74,16 +74,21 @@ export function consultSummary(item) {
  */
 export function consultStates(item, { checking = () => false, failed = () => false } = {}) {
   const people = new Map(consultPeople(item).map(p => [p.address, p]));
-  return new Map((item?.expect || []).map(e => {
-    const state = e.state === 'done' || e.state === 'excluded' ? e.state : 'open';
-    const p = people.get(lower(e.addresses?.[0]));
-    if (state !== 'done' || e.manual || !p) return [e.key, state];
-    if (checking(p)) return [e.key, 'checking'];
-    if (p.received === p.rows.length) return [e.key, 'done'];
-    const rows = p.rows.map(row => row.state);
-    return [e.key, rows.includes('ready') ? (failed(p) ? 'failed' : 'ready')
-      : rows.includes('review') || rows.includes('unreadable') ? 'review' : 'missing'];
-  }));
+  return new Map((item?.expect || []).map(e => [e.key, stageOf(e, people.get(lower(e.addresses?.[0])), { checking, failed })]));
+}
+
+/**
+ * 받을 곳 하나의 표시 상태 — 회신이 온 곳(done)은 받을 것(rows)을 다 받아야 완료이고, 그 전에는 검사의 단계. 자문 서류(consultStates)와
+ * 일반 메일의 받을 것(asks.js askStates)이 같은 판정을 쓴다. p 는 그 곳의 사람({ rows:[{state}], received }), 없으면 회신 상태 그대로.
+ */
+export function stageOf(e, p, { checking = () => false, failed = () => false } = {}) {
+  const state = e?.state === 'done' || e?.state === 'excluded' ? e.state : 'open';
+  if (state !== 'done' || e.manual || !p) return state;
+  if (checking(p)) return 'checking';
+  if (p.received === p.rows.length) return 'done';
+  const rows = p.rows.map(row => row.state);
+  return rows.includes('ready') ? (failed(p) ? 'failed' : 'ready')
+    : rows.includes('review') || rows.includes('unreadable') ? 'review' : 'missing';
 }
 
 // 원래 파일명에는 위원 성명 등이 들어갈 수 있다. CLI에는 종류·자문 번호와 일치하는 주제만 알린다.

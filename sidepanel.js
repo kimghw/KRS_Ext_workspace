@@ -35,6 +35,7 @@ import { createGongmunPanel } from './gongmunpanel.js';
 import { createRndPanel } from './rndpanel.js';
 import { createMailPanel } from './mailtrack/index.js';
 import { askConsultReceipt, readConsultText, consultBundleDeps } from './src/consultreceipt.js';
+import { askMailAsks, askMailReceipt } from './src/mailasks.js';
 import { createRndGen } from './rndgen/index.js';
 import { createGitSync } from './gitsync.js';
 import { createDwrBox } from './dwrbox.js';
@@ -2098,11 +2099,12 @@ const rndgen = createRndGen({
  * 메일 탭(2026-10-15 사용자 지정: "별도 폴더에 작성 … 지금 프로젝트와 가능한 분리해서") — 내가 보낸 메일의 회신을 받는 사람 조직마다 센다.
  * 화면·장부·금고·Outlook MCP(:5001)는 모두 mailtrack/ 안에 있고, 여기서는 탭을 오갈 때 보이고 숨기기만 한다(mailtrack/index.js).
  * MCP 주소·내 메일 주소·연결 확인은 설정 화면의 연결 갈래(#connOutlook)에 그린다(connRoot) — 나머지 메일 설정은 메일 탭에 남는다.
+ * 일반 메일의 받을 것 제안·회신 확인(askMailAsks·askMailReceipt — 2026-12-17)은 자문 서류 확인처럼 로컬 Claude CLI 로만(src/mailasks.js).
  */
 const mail = createMailPanel({
   root: $('mail'), $, escapeHtml, logEvent, connRoot: $('connOutlook'),
   flash: (btn, text, ms) => flash(btn, text, ms), copyText: (text) => copyText(text),
-  askConsultReceipt, readConsultText, consultBundle: consultBundleDeps,
+  askConsultReceipt, readConsultText, consultBundle: consultBundleDeps, askMailAsks, askMailReceipt,
   clearConsultFiles: (done, open) => gongmun.clearConsultFiles(done, open),
 });
 

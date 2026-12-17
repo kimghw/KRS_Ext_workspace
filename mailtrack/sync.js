@@ -10,7 +10,7 @@
 // 등록·갱신 하나는 outlook.run(api => …) 안에서 MCP 세션 하나로 여러 도구를 부른다(세션을 열고 닫는 왕복을 줄이고 서버에 세션이 쌓이지 않게).
 // refresh 는 던지지 않는다 — 오류는 장부의 lastSync 와 돌려주는 { ok:false, error:{ kind, message, authUrl? } } 로 말한다(패널이 kind 'auth' 면 "Microsoft 로그인 필요").
 
-import { normalizeBook, normalizeConsultRequest, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
+import { normalizeBook, normalizeConsultRequest, normalizeAsks, hasAsks, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
 import { matchAll, applyReplies, rescore, setExpect, addExpect, linkReply, unlinkReply, setCounted, setReview } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
@@ -236,7 +236,8 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       const me = b.me;
       // 닫지 않은 항목 모두에 대 본다(완료 뒤 온 회신도 붙게). 이미 이은 id 는 닫힌 항목 것까지 건너뛴다.
       const items = b.items.filter((it) => !it.closed);
-      const scanned = new Set(items.filter((it) => force || it.consult || !it.status.done).map((it) => it.id));
+      // 받을 것을 정한 메일도 자문처럼 끝내기 전까지 훑는다(파일을 나중에 따로 보낸다 — model.js sinceOf 와 같은 조건).
+      const scanned = new Set(items.filter((it) => force || it.consult || hasAsks(it) || !it.status.done).map((it) => it.id));
       const known = new Set(b.items.flatMap((it) => it.replies.map((r) => r.id)));
       const fallback = inboxFallback();
       const got = await outlook.run(async (api) => {
@@ -360,16 +361,42 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     saveConsultReview: (itemId, review) => updateItem(itemId, (it) => it.consult ? { ...it, consult: { ...it.consult, review } } : it),
 
     /**
+     * 받을 것(일반 메일 — 회신으로 받을 파일·확인할 내용)을 정한다. 빈 목록이면 받을 것을 지운다. 자문 메일은 받지 않는다(받을 서류는 자문 카드가 정본 — 그대로 돌려준다).
+     * 목록에서 빠진 항목의 사람 표시(marks)는 지운다(같은 id 가 다시 쓰여 옛 표시가 붙지 않게). 판정(review)은 남기되 목록이 바뀌면 stamp 가 달라 보이지 않는다. → 고친 항목 | null
+     */
+    saveAsks: (itemId, list, { source = 'manual' } = {}) => updateItem(itemId, (it) => {
+      if (it.consult) return it;
+      const asks = normalizeAsks({ ...(it.asks || {}), list, source, savedAt: isoTime(now()) });
+      if (!asks) { const { asks: _gone, ...rest } = it; return rest; }
+      const ids = new Set(asks.list.map((a) => a.id));
+      const marks = Object.fromEntries(Object.entries(asks.marks || {}).filter(([k]) => ids.has(k.split('\u0001')[1])));
+      const { marks: _old, ...kept } = asks;
+      return { ...it, asks: { ...kept, ...(Object.keys(marks).length ? { marks } : {}) } };
+    }),
+    /** 받을 것의 판정만 남긴다(asks.js checkAsks — 받을 곳마다). 받을 것이 없으면 그대로. → 고친 항목 | null */
+    saveAskReview: (itemId, review) => updateItem(itemId, (it) => (hasAsks(it) ? { ...it, asks: { ...it.asks, review } } : it)),
+    /** 받을 곳 하나의 받을 것 한 줄을 사람이 덮어쓴다 — state 'received'·'missing', null 이면 풀어 판정대로. → 고친 항목 | null */
+    markAsk: (itemId, key, askId, state) => updateItem(itemId, (it) => {
+      if (!hasAsks(it) || !it.asks.list.some((a) => a.id === askId) || !(it.expect || []).some((e) => e.key === key)) return it;
+      const marks = { ...(it.asks.marks || {}) };
+      if (state === 'received' || state === 'missing') marks[`${key}\u0001${askId}`] = state;
+      else delete marks[`${key}\u0001${askId}`];
+      const { marks: _old, ...rest } = it.asks;
+      return { ...it, asks: { ...rest, ...(Object.keys(marks).length ? { marks } : {}) } };
+    }),
+
+    /**
      * 보낸 메일들을 등록한다 — 상세(To·CC·대화 id·본문) → 첨부 목록 → 첨부 바이트(한 세션), 본문·첨부는 금고에, 항목은 장부에. 이미 등록한 id 는 skipped.
      * 처음 등록이면 보낸 메일의 보낸 주소가 곧 나(book.me — 확장은 내 주소를 모른다). 던지지 않는다 — 통째 실패면 errors 와 error:{kind,message,authUrl?}.
      * warnings 는 등록은 됐지만 알릴 것(서버가 바이트를 주지 않은 큰 첨부 — "서버에 저장" 으로 받는다). 기록은 패널이 남긴다.
      */
     async register(ids, request = null, lookup = null) {
-      const out = { added: [], skipped: [], errors: [], warnings: [] };
+      // failed 는 메일마다의 실패 — { id, message }(등록 대화가 줄마다 까닭을 보인다). 통째 실패면 고른 메일 모두.
+      const out = { added: [], skipped: [], errors: [], warnings: [], failed: [] };
+      const todo = [];
       try {
         const b = await load();
         const have = new Set(b.items.map((it) => it.id));
-        const todo = [];
         for (const id of uniq(ids)) (have.has(id) ? out.skipped : todo).push(id);
         if (!request && !todo.length) return out;
         if (request && !hasRequest(b, request)) return out;
@@ -400,7 +427,11 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         for (const id of todo) {
           if (have.has(id)) continue;
           const full = detBy.get(id);
-          if (!full) { out.errors.push(`보낸 메일을 찾지 못했습니다: ${id}`); continue; }
+          if (!full) {
+            out.errors.push(`보낸 메일을 찾지 못했습니다: ${id}`);
+            out.failed.push({ id, message: '보낸 편지함에서 이 메일을 찾지 못했습니다(지웠거나 임시 보관 메일)' });
+            continue;
+          }
           const meta = metaBy.get(id) || null;
           const item = newItem(full, meta, { me, now: t, ownByAddress: b.settings.ownByAddress });
           const body = full.body && full.body.content != null ? full.body : meta?.body;
@@ -429,6 +460,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         forget(err);
         out.errors.push(err.message);
         out.error = err;
+        if (!request) out.failed = todo.map((id) => ({ id, message: err.message }));
       }
       return out;
     },

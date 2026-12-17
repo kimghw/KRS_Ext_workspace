@@ -41,6 +41,13 @@ const cliEnv = () => ({ ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
 
 // 작업과 지시문은 입력 명세(input.yaml → src/inputspec.js)와 공문 레시피(gongmun.<갈래> → src/gmrecipe.js)에서 온다. 확장의 API 길(src/ai.js)과 같은 지시문이고,
 // 이 길에는 구조화 출력이 없으므로 JSON 만 내라는 말을 덧붙인다. 돌려준 답은 확장이 같은 명세로 검증한다. tune 은 작업마다의 한도(src/tasktune.js).
+// 회신·메일 원문의 단서를 받는 작업 — 도구 없는 단일 호출만, 디버그 기록 없이, 입력·결과·오류 원문은 호출 기록에 남기지 않는다(자문 서류 확인과
+// 메일 탭 일반 메일의 받을 것 제안·확인 — 2026-12-17, fable·astra 와 정함). 값은 실패했을 때 돌려줄 말.
+const PRIVATE_TASKS = new Map([
+  ['consultReceipt', 'Claude CLI로 서류를 확인하지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.'],
+  ['mailAsk', 'Claude CLI로 받을 것을 제안받지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.'],
+  ['mailReceipt', 'Claude CLI로 회신을 확인하지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.'],
+]);
 const TASKS = Object.fromEntries(Object.keys(SPEC_TASKS).map((name) =>
   [name, { system: systemPrompt(name, { jsonOnly: true }), tune: tuneOf(name) }]));
 
@@ -283,8 +290,8 @@ export function envelopeOf(out) {
  * 그 길은 사용자의 MCP 서버·훅을 띄우느라 시동이 길고, 그것들이 늦으면 같이 기다린다).
  */
 export async function runClaude(task, input, files = [], { lean = false, call = spawnClaude } = {}) {
-  // 자문 회신은 도구 없는 단일 호출만 허용한다. 실패해도 설정·훅을 불러오는 경로로 재시도하지 않는다.
-  if (task === TASKS.consultReceipt) {
+  // 자문 회신·메일 회신(PRIVATE_TASKS)은 도구 없는 단일 호출만 허용한다. 실패해도 설정·훅을 불러오는 경로로 재시도하지 않는다.
+  if ([...PRIVATE_TASKS.keys()].some((name) => task === TASKS[name])) {
     return call({ ...cliCall(task, input, [], { direct: true }), noDebug: true });
   }
   let first = null;
@@ -538,9 +545,9 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
     return { ok: false, error: '입력이 비어 있습니다.' };
   }
 
-  // 수신 서류는 패널에서 먼저 읽는다. 원본 파일은 받지 않고 입력·응답·오류 원문 모두 로그에서 제외한다.
-  if (msg.task === 'consultReceipt') {
-    if (msg.files?.length || input.length > task.tune.inputMax) return { ok: false, error: '자문 서류의 판독 정보를 확인하세요.' };
+  // 수신 서류·메일 회신은 패널에서 먼저 읽는다. 원본 파일은 받지 않고 입력·응답·오류 원문 모두 로그에서 제외한다.
+  if (PRIVATE_TASKS.has(msg.task)) {
+    if (msg.files?.length || input.length > task.tune.inputMax) return { ok: false, error: msg.task === 'consultReceipt' ? '자문 서류의 판독 정보를 확인하세요.' : '메일 자료가 입력 한도를 넘었습니다.' };
     const started = Date.now();
     try {
       const result = await run(task, input, []);
@@ -548,7 +555,7 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
       log({ task: msg.task, model: MODEL, ok: true, ms: Date.now() - started, costUsd: result.costUsd });
       return { ok: true, data, costUsd: result.costUsd };
     } catch {
-      const error = 'Claude CLI로 서류를 확인하지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.';
+      const error = PRIVATE_TASKS.get(msg.task);
       log({ task: msg.task, model: MODEL, ok: false, ms: Date.now() - started, error });
       return { ok: false, error };
     }

@@ -393,6 +393,48 @@
 .mail .mt-docs .missing { color: var(--danger); }
 .mail .mt-check-warnings { margin: 6px 0 0; padding-left: 16px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
+/* 받을 것(askview.js) — 일반 메일은 회신으로 받을 파일·확인할 내용을 정하고 받을 곳마다 센다, 자문은 자문에서 정한 서류를 보기로(2026-12-17). */
+.mail .mt-asks-tools { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.mail .mt-asks-tools button { min-height: 30px; padding: 4px 9px; }
+.mail .mt-asks-note { margin: 0 0 8px; font-size: 12px; line-height: 1.6; }
+.mail .mt-asks-msg { margin: 8px 0 0; font-size: 12px; }
+.mail .mt-asks-msg:empty { display: none; }
+.mail .mt-asks-msg.error { color: var(--danger); }
+.mail .mt-asks-list, .mail .mt-asks-people { list-style: none; margin: 0; padding: 2px 9px; border-radius: 9px; background: var(--surface-soft); }
+.mail .mt-asks-list li, .mail .mt-asks-people li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 5px 0; font-size: 13px; overflow-wrap: anywhere; }
+.mail .mt-asks-list li + li, .mail .mt-asks-people li + li { border-top: 1px solid var(--line); }
+.mail .mt-ask-label { flex: 1 1 10em; min-width: 0; color: var(--fg); font-weight: 600; }
+.mail .mt-ask-check { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+.mail .mt-asks-foot { margin: 6px 0 0; font-size: 12px; }
+.mail .mt-asks-common { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 12px; color: var(--fg); overflow-wrap: anywhere; }
+.mail .mt-asks-who { flex: none; min-width: 7em; color: var(--fg); font-weight: 600; }
+.mail .mt-asks-what { flex: 1 1 12em; min-width: 0; color: var(--muted); font-size: 12px; }
+.mail .mt-chip.file { border-color: color-mix(in srgb, var(--pick) 25%, var(--line)); color: var(--pick); }
+.mail .mt-chip.content { border-color: color-mix(in srgb, var(--unknown) 45%, var(--line)); color: color-mix(in srgb, var(--unknown) 65%, var(--fg)); }
+.mail .mt-asks.editing { border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); }
+.mail .mt-asks-mail { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+.mail .mt-asks-mail-head { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.mail .mt-asks-text { max-height: 180px; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
+.mail .mt-asks-atts { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; padding: 0; }
+.mail .mt-asks-atts .mt-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; background: var(--surface); }
+.mail .mt-asks-rows { list-style: none; display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; padding: 0; }
+.mail .mt-ask-row { display: grid; grid-template-columns: 5.2em minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 6px; border: 1px solid var(--line); border-radius: 10px; }
+.mail .mt-ask-row input { min-width: 0; min-height: 32px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 13px; }
+.mail .mt-ask-row input[data-f="check"] { grid-column: 2 / 3; font-size: 12px; }
+.mail .mt-ask-row select { min-height: 32px; padding: 4px 6px; }
+.mail .mt-ask-row button { min-height: 28px; padding: 3px 7px; }
+.mail .mt-asks-add { margin-bottom: 8px; }
+.mail .mt-ask-state { display: inline-flex; flex: none; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; }
+.mail .mt-ask-state button { min-height: 24px; padding: 1px 6px; font-size: 12px; }
+.mail .mt-ask-docs li > span:first-child { min-width: 0; }
+/* 등록 — 메일마다 결과(방금 등록됨 · 건너뜀 · 등록 실패와 까닭), 목록의 '새로 등록' 강조 */
+.mail .mt-chip.reg.added { border-color: var(--free-line); background: color-mix(in srgb, var(--free) 55%, var(--surface)); color: var(--fg); }
+.mail .mt-chip.reg-fail { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); color: var(--danger); }
+.mail .mt-reg-row.failed label { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
+.mail .mt-reg-why { display: block; margin-top: 4px; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
+.mail .mt-row.mt-new .mt-item { border-color: var(--pick); box-shadow: 0 0 0 2px color-mix(in srgb, var(--pick) 25%, transparent); }
+.mail .mt-chip.new { border-color: var(--pick); background: var(--pick-soft); color: var(--pick); font-weight: 650; }
+
 @media (max-width: 330px) {
   .mail #mtConsult .mt-h > span { display: none; }
 }

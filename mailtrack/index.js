@@ -31,6 +31,8 @@ import { createOutlook } from './mcp/outlook.js';
  * @param {Function} [deps.askConsultReceipt] 자문 회신 단서 → Claude CLI의 검증된 서류 판정
  * @param {Function} [deps.readConsultText] 이 PC에서 PDF·이미지 글자 읽기
  * @param {{ buildPdf?: Function, toPdf?: Function, expert?: Function }} [deps.consultBundle] 자문 서류 합본(consultbundle.js) — PDF 묶기·워드 → PDF(이 PC 의 Word)·위원의 성명·소속
+ * @param {Function} [deps.askMailAsks] 일반 메일의 받을 것 제안(보낸 메일 → Claude CLI, input.yaml mailAsk — ../src/mailasks.js)
+ * @param {Function} [deps.askMailReceipt] 일반 메일의 회신 확인(받을 곳 한 곳의 회신 단서 → Claude CLI, input.yaml mailReceipt)
  * @returns {{ wire: () => void, show: () => Promise<void>, hide: () => void, reload: () => Promise<any>, loadSettings: () => Promise<void>, registerConsult: (payload: object) => Promise<object>, consultOpinions: (order: Function, opts?: object) => Promise<object>, state: () => object }}
  */
 export function createMailPanel(deps = {}) {

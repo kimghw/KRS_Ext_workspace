@@ -547,9 +547,15 @@ await ta('등록이 통째로 실패하면(sync.register 는 던지지 않고 er
   assert.equal(callsOf(s, 'refresh').length, refreshes, '하나도 등록하지 못했으면 찾지 않는다');
   assert.ok(logs.some((l) => !l.ok && l.text === '메일 등록: 등록 0 · 건너뜀 0 · 오류 1: Microsoft 로그인이 필요합니다'));
   assert.ok(!regInput('n2').checked, '고른 것은 비운다');
+  assert.ok(!hidden('mtReg'), '실패하면 등록 칸은 열어 둔다');
+  // 메일마다 까닭 — 그 줄에 '등록 실패' 와 까닭 한 줄, 다시 고를 수 있다(2026-12-17).
+  const row = regInput('n2').closest('li');
+  assert.equal(row.querySelector('.mt-chip.reg-fail').textContent, '등록 실패');
+  assert.equal(row.querySelector('.mt-reg-why').textContent, 'Microsoft 로그인이 필요합니다');
+  assert.ok(!regInput('n2').disabled);
   s.regOut = null;
 });
-await ta('고른 것만 sync.register 로 — 거르기를 해도 고른 것은 남고, 등록 중에는 aria-busy, 끝나면 결과 줄과 "등록됨", 곧바로 한 번 새로고침', async () => {
+await ta('고른 것만 sync.register 로 — 거르기를 해도 고른 것은 남고, 등록 중에는 aria-busy, 여러 건이 다 되면 등록 칸을 닫고 목록에서 "새로 등록" 으로 강조, 곧바로 한 번 새로고침(2026-12-17)', async () => {
   const refreshes = callsOf(s, 'refresh').length;
   check(regInput('n1'), true);
   check(regInput('n3'), true);
@@ -565,35 +571,78 @@ await ta('고른 것만 sync.register 로 — 거르기를 해도 고른 것은 
   assert.ok($('mtRegGo').disabled);
   s.regGate = null;
   g.open();
-  await until(() => $('mtReg').getAttribute('aria-busy') === 'false' && /^등록 2/.test($('mtRegMsg').textContent), '등록 결과');
+  await until(() => hidden('mtReg'), '등록 뒤 등록 칸이 닫힌다');
   assert.deepEqual(callsOf(s, 'register').at(-1), ['register', ['n1', 'n3']]);
-  assert.equal($('mtRegMsg').textContent, '등록 2 · 건너뜀 0');
-  assert.ok(regInput('n1').disabled && regInput('n3').disabled && !regInput('n2').disabled);
+  assert.equal($('mtRegister').getAttribute('aria-expanded'), 'false');
+  assert.ok(!hidden('mtListBox') && hidden('mtDetail'), '여러 건이면 목록에서 보인다');
   assert.equal($('mtList').querySelectorAll('.mt-item').length, 4);
+  assert.deepEqual([...$('mtList').querySelectorAll('.mt-row.mt-new .mt-item')].map((b) => b.dataset.id).sort(), ['n1', 'n3'], '새로 등록한 카드만 강조');
+  assert.equal(card('n1').querySelector('.mt-chip.new').textContent, '새로 등록');
+  assert.ok(!card('A').querySelector('.mt-chip.new'));
   assert.equal($('mtSummary').textContent, '진행 중 3 · 완료 1 · 확인 필요 5 · 보안 인증 필요 1');
   assert.ok(logs.some((l) => l.ok && l.text === '메일 등록: 등록 2 · 건너뜀 0'));
-  // 등록 전에 이미 와 있던 회신이 바로 이어지게 — 그리고 칩도 연결됨으로 돌아온다.
+  // 등록 전에 이미 와 있던 회신이 바로 이어지게 — 알림 줄은 "등록했습니다" 를 남긴 채 갱신 결과를 잇고, 칩도 연결됨으로 돌아온다.
   await until(() => callsOf(s, 'refresh').length === refreshes + 1 && !$('mtRefresh').disabled, '등록 뒤 새로고침');
   assert.deepEqual(callsOf(s, 'refresh').at(-1), ['refresh', { force: false }]);
-  assert.equal($('mtMsg').textContent, '받은 메일 4건 · 새로 이어진 회신 1건(등록 뒤)');
+  assert.equal($('mtMsg').textContent, '등록했습니다: 새 견적 요청 외 1건 · 받은 메일 4건 · 새로 이어진 회신 1건');
   assert.equal($('mtState').dataset.state, 'ok');
+  assert.ok(card('n3').closest('.mt-row').classList.contains('mt-new'), '갱신으로 다시 그려도 강조는 잠깐 남는다');
 });
-await ta('등록의 주의(warnings — 서버가 주지 않은 큰 첨부)는 오류가 아니다: 결과 줄은 붉지 않고 그 아래 흐린 한 줄, 기록은 성공 한 줄', async () => {
+await ta('한 건이 되면 등록 칸을 닫고 그 메일 상세를 연다 — 자문이 아니면 받을 것 정하기가 펼쳐진다(Claude 가 없으면 직접 적으라는 말). 주의(warnings — 서버가 주지 않은 큰 첨부)는 오류가 아니다: 알림 줄에 함께, 기록은 성공 한 줄', async () => {
   const warn = '큰 첨부 1개는 서버가 바이트를 주지 않았습니다 — "서버에 저장" 으로 받으세요: 안내.pdf';
   s.regWarn = [warn];
+  $('mtRegister').click();
+  await until(() => !hidden('mtReg') && $('mtReg').getAttribute('aria-busy') === 'false' && regInput('n2'), '등록 칸');
+  assert.ok(regInput('n1').disabled && regInput('n3').disabled, '이미 등록한 것은 "등록됨"');
   const before = logs.filter((l) => /^메일 등록/.test(l.text)).length;
   const refreshes = callsOf(s, 'refresh').length;
   check(regInput('n2'), true);
   $('mtRegGo').click();
-  await until(() => $('mtReg').getAttribute('aria-busy') === 'false' && $('mtRegMsg').querySelector('.mt-note'), '등록 결과');
-  assert.equal($('mtRegMsg').firstChild.textContent, '등록 1 · 건너뜀 0');
-  assert.doesNotMatch($('mtRegMsg').className, /error/);
-  assert.equal($('mtRegMsg').querySelector('.mt-note').textContent, `주의: ${warn}`);
+  await until(() => !hidden('mtDetail') && hidden('mtReg'), '상세가 열린다');
+  assert.equal($('mtHeader').querySelector('.mt-title').textContent, '회의록 공유');
+  assert.ok($('mtAsks').classList.contains('editing'), '받을 것 정하기가 펼쳐진다');
+  assert.ok($('mtAsks').querySelector('[data-act="ask-save"]') && $('mtAsks').querySelector('[data-act="ask-add"][data-kind="file"]'));
+  assert.ok(!$('mtAsks').querySelector('[data-act="ask-suggest"]'), 'Claude 가 없으면 제안 단추도 없다');
+  assert.match($('mtAsksMsg').textContent, /Claude 를 쓸 수 없어 .*직접 적어 주세요/);
   const regLogs = logs.filter((l) => /^메일 등록/.test(l.text));
   assert.equal(regLogs.length, before + 1, '한 번 등록에 기록 한 줄');
   assert.deepEqual([regLogs.at(-1).ok, regLogs.at(-1).text, regLogs.at(-1).data.warnings], [true, '메일 등록: 등록 1 · 건너뜀 0', [warn]]);
   await until(() => callsOf(s, 'refresh').length === refreshes + 1 && !$('mtRefresh').disabled, '등록 뒤 새로고침');
+  assert.equal($('mtMsg').textContent, `등록했습니다: 회의록 공유 — 주의: ${warn} · 받은 메일 4건 · 새로 이어진 회신 1건`);
+  assert.doesNotMatch($('mtMsg').className, /error/);
+  assert.ok($('mtAsks').classList.contains('editing'), '갱신으로 다시 그려도 적는 칸은 그대로');
   s.regWarn = null;
+  $('mtAsks').querySelector('[data-act="ask-cancel"]').click();
+  assert.ok(!$('mtAsks').classList.contains('editing'));
+  $('mtBack').click();
+});
+await ta('일부만 되면 등록 칸을 열어 둔 채 메일마다 까닭(방금 등록됨 · 등록 실패와 까닭) — 된 것은 목록에서 강조, 실패한 줄은 다시 고를 수 있다', async () => {
+  s.sent.push({ id: 'n4', subject: '견적서 요청', from: { name: '나', address: ME }, receivedAt: at('2026-10-14'), preview: '' },
+    { id: 'n5', subject: '지운 메일', from: { name: '나', address: ME }, receivedAt: at('2026-10-14'), preview: '' });
+  $('mtRegister').click();
+  await until(() => !hidden('mtReg') && $('mtReg').getAttribute('aria-busy') === 'false' && regInput('n5'), '등록 칸');
+  const it4 = restat(baseItem('n4', '견적서 요청', at('2026-10-14'), { to: [{ name: '', address: 'n@new.com' }], expect: [exp('new.com', 'open', ['n@new.com'])] }));
+  book.items.push(it4);
+  const why = '보낸 편지함에서 이 메일을 찾지 못했습니다(지웠거나 임시 보관 메일)';
+  s.regOut = { added: [it4], skipped: [], errors: ['보낸 메일을 찾지 못했습니다: n5'], warnings: [], failed: [{ id: 'n5', message: why }] };
+  check(regInput('n4'), true);
+  check(regInput('n5'), true);
+  $('mtRegGo').click();
+  await until(() => $('mtReg').getAttribute('aria-busy') === 'false' && /^등록 1/.test($('mtRegMsg').textContent), '등록 결과');
+  assert.ok(!hidden('mtReg'), '실패가 있으면 등록 칸은 열어 둔다');
+  assert.equal($('mtRegMsg').textContent, '등록 1 · 건너뜀 0 · 오류 1: 보낸 메일을 찾지 못했습니다: n5');
+  assert.match($('mtRegMsg').className, /error/);
+  assert.equal(regInput('n4').closest('li').querySelector('.mt-chip.reg').textContent, '방금 등록됨');
+  assert.ok(regInput('n4').disabled);
+  assert.equal(regInput('n5').closest('li').querySelector('.mt-chip.reg-fail').textContent, '등록 실패');
+  assert.equal(regInput('n5').closest('li').querySelector('.mt-reg-why').textContent, why);
+  assert.ok(!regInput('n5').disabled && !regInput('n5').checked, '실패한 줄은 다시 고를 수 있다');
+  assert.ok(card('n4').closest('.mt-row').classList.contains('mt-new'), '된 것은 목록에서 강조');
+  await until(() => !$('mtRefresh').disabled && /^등록했습니다: 견적서 요청 · 받은 메일/.test($('mtMsg').textContent), '등록 뒤 새로고침');
+  s.regOut = null;
+  s.sent = s.sent.filter((m) => !['n4', 'n5'].includes(m.id));
+  book.items = book.items.filter((x) => x.id !== 'n4');
+  panel.state().fresh.clear();
 });
 t('닫기', () => {
   $('mtRegCancel').click();
@@ -617,7 +666,8 @@ t('목록을 누르면 상세 — 머리(제목·받는 사람·참조) · 상�
   const cards = [...$('mtDetail').children].filter((n) => n.classList.contains('card'));
   assert.deepEqual([...cards[0].querySelectorAll('#mtHeader, #mtSentAtts, #mtProgress')].map((n) => n.id), ['mtHeader', 'mtSentAtts', 'mtProgress'],
     '첫 카드는 보낸 메일 머리 → 첨부 → 회신 현황(첨부는 회신 현황 위, 2026-10-17 사용자 지정)');
-  assert.ok(cards[0].contains($('mtSent')) && cards[1].contains($('mtExpect')), '보낸 메일 → 수신처별 회신 차례(2026-10-16 사용자 지정)');
+  assert.ok(cards[0].contains($('mtSent')) && cards[2].contains($('mtExpect')), '보낸 메일 → 수신처별 회신 차례(2026-10-16 사용자 지정)');
+  assert.equal(cards[1], $('mtAsks'), '그 사이에 받을 것 — 내가 무엇을 받으려 했는지(2026-12-17)');
   assert.ok($('mtSent').querySelector('.mt-sent-top .mt-header-label .mt-dir-icon svg') && $('mtSent').querySelector('.mt-sent-top #mtSentBody'), '보낸 메일 머리 줄에 보낸 아이콘과 본문 보기');
   assert.ok($('mtReplies').closest('.card').querySelector('.mt-h .mt-dir-icon.in svg'), '받은 회신 제목에 받은 아이콘');
   assert.equal($('mtHeader').querySelector('.mt-title').textContent, '견적 양식 회신 부탁');
@@ -780,7 +830,7 @@ await ta('회신 본문은 글자로만 — <script> · <img onerror> 가 요소
   replyBtn('r4', 'body').click();
   await until(() => bodyOf('r4').textContent === '<script>plain</script> 그대로 글자');
   noMarkup();
-  assert.equal(callsOf(s, 'bodies').length, 1, '본문은 한 번 읽어 둔다');
+  assert.equal(callsOf(s, 'bodies').filter((c) => c[1] === 'A').length, 1, '본문은 한 번 읽어 둔다(n2 는 받을 것 정하기가 읽은 것)');
   replyBtn('r4', 'body').click();
   assert.ok(bodyOf('r4').classList.contains('hidden'));
 });
@@ -1456,6 +1506,165 @@ await ta('내려받은 기록은 항목에 남기고, 완료할 때 이 확장�
     assert.deepEqual(fs.calls.find((c) => c[0] === 'complete')[2].map((r) => r.id), [5]);
     p.hide();
   } finally { globalThis.chrome = before; }
+});
+
+await ta('받을 것(일반 메일) — 보낸 본문·첨부를 보며 Claude 제안 → 고치기 → 저장, 받을 곳마다 받을 것 n/m 과 줄마다 상태·받음/안 옴, 회신이 오면 저절로 확인. 자문 메일은 자문에서 정한 서류를 보기로만(2026-12-17)', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const { normalizeAsks } = await import('../model.js');
+  const d = window.document;
+  const g = (id) => d.getElementById(id);
+  const fire = (node, type) => node.dispatchEvent(new window.Event(type, { bubbles: true }));
+  const G = restat(baseItem('G', '자료 요청', at('2026-12-16'), {
+    to: [{ name: '', address: 'a@foo.com' }, { name: '', address: 'c@bar.com' }],
+    expect: [exp('foo.com', 'done', ['a@foo.com'], { by: 'a@foo.com', doneAt: at('2026-12-17') }), exp('bar.com', 'open', ['c@bar.com'])],
+    replies: [reply('g1', { name: '김', address: 'a@foo.com' }, { key: 'foo.com', counted: true, hasAttachments: true, receivedAt: at('2026-12-17'),
+      attachments: [{ ...att('ga', '사업자등록증.pdf'), stored: true, missing: false }] })],
+    attachments: [{ ...att('gt', '요청서.docx'), stored: true, missing: false }],
+  }));
+  const C = restat(baseItem('C', '[서면 자문 요청] 선적 전 점검 외 1건', at('2026-12-16'), {
+    to: [{ name: '', address: 'kim@uni.ac.kr' }], expect: [exp('addr:kim@uni.ac.kr', 'open', ['kim@uni.ac.kr'])],
+    consult: { requestedAt: 1, assignments: [{ address: 'kim@uni.ac.kr', topics: ['선적 전 점검', '화재 예방'] }] },
+  }));
+  const b = makeBook();
+  b.items = [G, C];
+  const fs = fakeSync(b);
+  const itemOf = (id) => b.items.find((x) => x.id === id);
+  Object.assign(fs, {
+    async bodies(id) {
+      fs.calls.push(['bodies', id]);
+      return id === 'G' ? [{ itemId: 'G', messageId: 'G', contentType: 'html', content: '<p>사업자등록증 사본과 참석 여부를 알려 주세요.</p>' },
+        { itemId: 'G', messageId: 'g1', contentType: 'text', content: '보내 드립니다. 참석합니다.\n-----Original Message-----\n참석 여부를 알려 주세요' }] : [];
+    },
+    async files(id) { fs.calls.push(['files', id]); return id === 'G' ? [{ itemId: 'G', messageId: 'g1', attachmentId: 'ga', name: '사업자등록증.pdf', bytes: new Uint8Array([37, 80, 68, 70]) }] : []; },
+    async saveAsks(id, list, { source } = {}) {
+      fs.calls.push(['saveAsks', id, list, source]);
+      const it = itemOf(id);
+      it.asks = normalizeAsks({ ...(it.asks || {}), list, source, savedAt: '2026-12-18T00:00:00Z' });
+      return it;
+    },
+    async saveAskReview(id, review) { fs.calls.push(['saveAskReview', id]); itemOf(id).asks.review = review; return itemOf(id); },
+    async markAsk(id, key, askId, state) {
+      fs.calls.push(['markAsk', id, key, askId, state]);
+      const it = itemOf(id);
+      const marks = { ...(it.asks.marks || {}) };
+      if (state) marks[`${key}\u0001${askId}`] = state; else delete marks[`${key}\u0001${askId}`];
+      it.asks = { ...it.asks, marks };
+      return it;
+    },
+  });
+  const suggested = [];
+  const judged = [];
+  const logs = [];
+  const p = createMailPanel({
+    root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: (kind, ok, text) => logs.push({ ok, text }), flash: () => {}, now: () => clock,
+    readConsultText: async ({ name }) => (name === '사업자등록증.pdf' ? '사업자등록증 2026-12-01 발급' : ''),
+    askMailAsks: async (input) => { suggested.push(JSON.parse(input)); return { asks: [{ kind: 'file', label: '사업자등록증 사본', check: '최근 발급' }, { kind: 'content', label: '참석 여부' }] }; },
+    askMailReceipt: async (input) => { judged.push(JSON.parse(input)); return { checks: [{ slot: 1, state: 'received', source: 2 }, { slot: 2, state: 'received', source: 1 }] }; },
+  });
+  p.wire();
+  await p.show();
+  // 받을 것을 정하지 않은 일반 메일 — 상세에 '받을 것 정하기' 와 안내, 받을 곳 표에는 받을 것 접힘이 없다.
+  g('mtList').querySelector('.mt-item[data-id="G"]').click();
+  assert.equal(g('mtAsksTitle').textContent, '받을 것');
+  const tool = (act) => g('mtAsks').querySelector(`[data-act="${act}"]`);
+  assert.equal(tool('ask-edit').textContent, '받을 것 정하기');
+  assert.match(g('mtAsksBody').textContent, /회신으로 받을 파일과 확인할 내용을 정하면 받을 곳마다 받을 것 n\/m 으로 셉니다/);
+  assert.ok(!g('mtConsultList').querySelector('details[data-ask-who]'));
+  // 정하기 — 보낸 메일 본문(글자로만)과 첨부 이름을 보며 적는다. 단추로 열면 Claude 제안은 사람이 누를 때만.
+  tool('ask-edit').click();
+  assert.ok(g('mtAsks').classList.contains('editing'));
+  await until(() => g('mtAsks').querySelector('.mt-asks-text').textContent === '사업자등록증 사본과 참석 여부를 알려 주세요.', '보낸 메일 본문');
+  assert.equal(g('mtAsks').querySelector('.mt-asks-text').children.length, 0, '본문은 글자로만');
+  assert.deepEqual([...g('mtAsks').querySelectorAll('.mt-asks-atts li')].map((li) => li.textContent), ['요청서.docx']);
+  assert.equal(suggested.length, 0);
+  tool('ask-suggest').click();
+  await until(() => g('mtAsks').querySelectorAll('.mt-ask-row').length === 2, 'Claude 제안');
+  assert.deepEqual(suggested[0], { subject: '자료 요청', body: '사업자등록증 사본과 참석 여부를 알려 주세요.', attachments: ['요청서.docx'] });
+  assert.match(g('mtAsksMsg').textContent, /Claude 가 2개를 제안했습니다/);
+  const rows = () => [...g('mtAsks').querySelectorAll('.mt-ask-row')];
+  assert.deepEqual(rows().map((r) => [r.dataset.id, r.querySelector('select').value, r.querySelector('[data-f="label"]').value, r.querySelector('[data-f="check"]').value]),
+    [['k1', 'file', '사업자등록증 사본', '최근 발급'], ['k2', 'content', '참석 여부', '']]);
+  // 고치기 — 이름을 바꾸고, 줄을 더했다 지운다(적는 동안 다시 그리지 않는다).
+  const label2 = rows()[1].querySelector('[data-f="label"]');
+  label2.value = '참석 여부와 인원';
+  fire(label2, 'input');
+  assert.equal(rows()[1].querySelector('[data-f="label"]'), label2, '적는 칸은 그대로(자리를 잃지 않는다)');
+  tool('ask-add').click();
+  assert.equal(rows().length, 3);
+  assert.equal(rows()[2].dataset.id, 'k3');
+  rows()[2].querySelector('[data-act="ask-del"]').click();
+  assert.equal(rows().length, 2);
+  tool('ask-save').click();
+  await until(() => !g('mtAsks').classList.contains('editing'), '저장');
+  assert.deepEqual(fs.calls.filter((c) => c[0] === 'saveAsks'), [['saveAsks', 'G', [
+    { id: 'k1', kind: 'file', label: '사업자등록증 사본', check: '최근 발급' }, { id: 'k2', kind: 'content', label: '참석 여부와 인원', check: '' }], 'claude']]);
+  assert.deepEqual([...g('mtAsks').querySelectorAll('.mt-asks-list li')].map((li) => li.textContent), ['파일사업자등록증 사본확인: 최근 발급', '내용참석 여부와 인원']);
+  assert.match(g('mtAsks').querySelector('.mt-asks-foot').textContent, /받을 곳마다 같게 · Claude 제안에서 정함/);
+  // 회신이 온 foo.com 은 저절로 확인한다 — 본문(인용 뗌)과 첨부 글을 보내고, 둘 다 받았으면 완료. bar.com 은 회신 대기.
+  await until(() => fs.calls.some((c) => c[0] === 'saveAskReview') && !g('mtAsks').getAttribute('aria-busy')?.includes('true') && !/확인하는 중/.test(g('mtAsksMsg').textContent), '저절로 확인');
+  assert.equal(judged.length, 1);
+  assert.deepEqual(judged[0].documents.map((x) => [x.id, x.name, x.text]), [[1, '회신 본문', '보내 드립니다. 참석합니다.'], [2, '사업자등록증.pdf', '사업자등록증 2026-12-01 발급']]);
+  const expRow = (key) => [...g('mtConsultList').querySelectorAll('tr.mt-exp')].find((r) => r.dataset.key === key);
+  await until(() => expRow('foo.com').querySelector('.mt-state-cell').textContent === '완료', '받을 것을 다 받은 곳은 완료');
+  const fold = (key) => expRow(key).querySelector('details[data-ask-who]');
+  assert.equal(fold('foo.com').querySelector('.mt-badge').textContent, '2/2');
+  assert.deepEqual([...fold('foo.com').querySelectorAll('.mt-ask-docs li')].map((li) => li.querySelector('.mt-ask-state .mt-chip').textContent), ['수신', '수신']);
+  assert.match(fold('foo.com').querySelector('.mt-ask-docs li').textContent, /사업자등록증\.pdf/);
+  assert.equal(expRow('bar.com').querySelector('.mt-state-cell').textContent, '기다림');
+  assert.equal(fold('bar.com').querySelector('.mt-badge').textContent, '0/2');
+  assert.match(g('mtAsksMsg').textContent, /받을 것 확인 1곳/);
+  assert.ok(logs.some((l) => l.ok && l.text === '받을 것 자동 확인'));
+  // 사람 표시 — 회신이 없어도 받음으로 칠 수 있고, 되돌리기로 푼다.
+  fold('bar.com').querySelector('[data-ask-mark="received"][data-ask="k1"]').click();
+  await until(() => fs.calls.some((c) => c[0] === 'markAsk') && fold('bar.com').querySelector('.mt-badge').textContent === '1/2', '받음 표시');
+  assert.deepEqual(fs.calls.find((c) => c[0] === 'markAsk'), ['markAsk', 'G', 'bar.com', 'k1', 'received']);
+  const k1 = fold('bar.com').querySelector('li[data-ask="k1"]');
+  assert.ok(k1.querySelector('.mt-manual') && k1.querySelector('[data-ask-mark=""]'), '손으로 정한 것 — 되돌리기');
+  // 목록 — 받을 곳 칩에 받은 수, 카드에 받을 것 n/m.
+  g('mtBack').click();
+  const card = g('mtList').querySelector('.mt-item[data-id="G"]');
+  assert.deepEqual([...card.querySelectorAll('.mt-key')].map((k) => k.textContent), ['foo.com · 완료 · 2/2', 'bar.com · 기다림 · 1/2']);
+  assert.equal(card.querySelector('.mt-consult-count').textContent, '받을 것 3/4');
+  // 자문 메일 — 같은 자리에 자문에서 정한 서류를 보기로만(고치는 곳은 자문 카드).
+  g('mtList').querySelector('.mt-item[data-id="C"]').click();
+  assert.equal(g('mtAsksTitle').textContent, '받을 것 · 자문에서 정함');
+  assert.equal(g('mtAsksTools').children.length, 0, '자문 메일에는 정하기·고치기가 없다');
+  assert.match(g('mtAsksBody').textContent, /고치는 곳은 자문 카드/);
+  assert.match(g('mtAsksBody').querySelector('.mt-asks-common').textContent, /위원마다 신분증 사본 · 통장 사본 · 개인정보 이용 동의서 · 이력서/);
+  assert.deepEqual([...g('mtAsksBody').querySelectorAll('.mt-asks-people li')].map((li) => li.textContent), ['kim@uni.ac.kr자문의견서 1 · 선적 전 점검 · 자문의견서 2 · 화재 예방']);
+  p.hide();
+});
+
+await ta('한 건 등록 직후에는 받을 것 정하기가 펼쳐지고 Claude 제안을 저절로 한 번 받는다 — 다시 열 때는 사람이 누른다(fable·astra 와 정함)', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const g = (id) => window.document.getElementById(id);
+  const fs = fakeSync(makeBook());
+  const suggested = [];
+  const p = createMailPanel({
+    root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock,
+    askMailAsks: async (input) => { suggested.push(JSON.parse(input)); return { asks: [{ kind: 'file', label: '견적서', check: '부가세 포함' }] }; },
+  });
+  p.wire();
+  await p.show();
+  g('mtRegister').click();
+  await until(() => g('mtReg').getAttribute('aria-busy') === 'false' && g('mtRegList').querySelector('input[value="n1"]'), '등록 칸');
+  const box = g('mtRegList').querySelector('input[value="n1"]');
+  box.checked = true;
+  box.dispatchEvent(new window.Event('change', { bubbles: true }));
+  g('mtRegGo').click();
+  await until(() => !g('mtDetail').classList.contains('hidden') && g('mtAsks').querySelectorAll('.mt-ask-row').length === 1 && !g('mtRefresh').disabled, '상세 + 제안');
+  assert.equal(suggested.length, 1, '등록 직후 한 번');
+  assert.equal(suggested[0].subject, '새 견적 요청');
+  assert.equal(g('mtAsks').querySelector('.mt-ask-row [data-f="label"]').value, '견적서');
+  assert.match(g('mtAsksMsg').textContent, /Claude 가 1개를 제안했습니다/);
+  // 취소하고 다시 열면 저절로 부르지 않는다.
+  g('mtAsks').querySelector('[data-act="ask-cancel"]').click();
+  g('mtAsks').querySelector('[data-act="ask-edit"]').click();
+  await wait(20);
+  assert.equal(suggested.length, 1);
+  p.hide();
 });
 
 console.log(`\n${pass} passed`);
