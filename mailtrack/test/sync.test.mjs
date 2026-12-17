@@ -517,6 +517,22 @@ await ta('probe — 실패는 던지지 않고 { ok:false, error, kind }', async
   assert.deepEqual([p.ok, p.kind, p.error.message, p.tools], [false, 'offline', '꺼짐', []]);
 });
 
+await ta('refresh — 옛 규칙으로 후보가 된 "[RE]원 제목" 회신은 다시 받지 않아도 다음 갱신이 회신으로 올려 센다(match.js rescore)', async () => {
+  const ctx = await registered({ outlook: { inbox: [...INBOX, inboxMail('c1', 'park@bar.org', { subject: '2026 실적 자료 요청 관련 질문', conversationId: 'x' })], metas: R_METAS, files: R_FILES } });
+  await ctx.sync.refresh();
+  // 고치기 전 규칙이 남긴 꼴 — 제목이 "[RE]원 제목" 인데 후보로 저장돼 있다
+  const old = ctx.book.state.items[0].replies.find((x) => x.id === 'c1');
+  assert.equal(old.kind, 'candidate');
+  old.subject = '[RE]2026 실적 자료 요청';
+  ctx.outlook.reset();
+  await ctx.sync.refresh();
+  const it = ctx.sync.book().items[0];
+  const r = it.replies.find((x) => x.id === 'c1');
+  assert.deepEqual([r.kind, r.score, r.counted, r.key, r.review], ['reply', 2, true, 'bar.org', 'pending']);
+  assert.deepEqual([it.expect.find((e) => e.key === 'bar.org').state, it.status.responded], ['done', 2]);
+  assert.equal(ctx.outlook.calls.filter((c) => c[0] === 'attachmentMeta').length, 0, '이은 메일은 다시 받지 않는다');
+});
+
 console.log('수동 조작·지우기');
 await ta('expect·link·unlink·counted — 장부를 고치고 고친 항목을 돌려준다(상태 다시 셈), 없는 항목은 null', async () => {
   const ctx = await registered({ outlook: { inbox: [...INBOX, inboxMail('c1', 'park@bar.org', { subject: '2026 실적 자료 요청 관련 질문', conversationId: 'x' })], metas: R_METAS, files: R_FILES } });

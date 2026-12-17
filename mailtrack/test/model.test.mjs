@@ -117,6 +117,14 @@ t('normalizeSubject — RE:/FW:/회신:/전달:/[외부] 머리표를 반복해 
   assert.equal(normalizeSubject(undefined), '');
   assert.equal(normalizeSubject('ABC  def'), normalizeSubject('abc def'));
 });
+t('normalizeSubject — 국내 웹메일의 괄호 머리표([RE]·[FW]·[회신], 콜론 없이)도 뗀다(2026-12-17 자문 위원 회신)', () => {
+  assert.equal(normalizeSubject('[RE][서면 자문 요청] 주제 가 외 3건'), '[서면 자문 요청] 주제 가 외 3건');
+  assert.equal(normalizeSubject('[RE]Re: [RE]분류표 자문요청'), '분류표 자문요청');
+  assert.equal(normalizeSubject('[FW] [외부] [Re]: 자료'), '자료');
+  assert.equal(normalizeSubject('[ 회신 ] 견적'), '견적');
+  assert.equal(normalizeSubject('[서면 자문 요청] 괄호 말머리'), '[서면 자문 요청] 괄호 말머리', '머리표가 아닌 괄호는 남긴다');
+  assert.equal(normalizeSubject('[REPORT] 낱말'), '[report] 낱말');
+});
 
 console.log('받는 사람 → 기대 키');
 t('expectOf — 외부는 도메인 하나가 키 하나(여러 명은 addresses), 내 도메인은 주소마다, 첫 등장 차례', () => {

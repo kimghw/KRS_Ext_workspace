@@ -11,7 +11,7 @@
 // refresh 는 던지지 않는다 — 오류는 장부의 lastSync 와 돌려주는 { ok:false, error:{ kind, message, authUrl? } } 로 말한다(패널이 kind 'auth' 면 "Microsoft 로그인 필요").
 
 import { normalizeBook, normalizeConsultRequest, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
-import { matchAll, applyReplies, setExpect, addExpect, linkReply, unlinkReply, setCounted, setReview } from './match.js';
+import { matchAll, applyReplies, rescore, setExpect, addExpect, linkReply, unlinkReply, setCounted, setReview } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
 
@@ -277,6 +277,8 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         ...cur,
         items: cur.items.map((it) => {
           let x = byItem.has(it.id) ? applyReplies(it, byItem.get(it.id)) : it;
+          // 이은 메일은 다시 잇지 않으므로 장부에 남은 후보를 지금 규칙으로 다시 견준다(제목 머리표 규칙이 바뀐 뒤의 "[RE][원 제목]" 후보 — match.js rescore).
+          if (!x.closed) x = rescore(x, { me, autoCount: !cur.settings.requireAccept });
           if (scanned.has(it.id) && !x.synced) x = { ...x, synced: true, ...(x.consult ? { heldScan: true } : {}) };
           return x;
         }),

@@ -201,6 +201,25 @@ export function applyReplies(item, replies) {
 }
 
 /**
+ * 이미 이은 후보(점수 1)를 지금 규칙으로 다시 견준다 — 한 번 이은 메일은 다시 잇지 않으므로(matchAll 의 taken) 제목 규칙이 바뀌면 장부의 후보가 그대로 남는다
+ * (2026-12-17: "[RE][원 제목]" 꼴 회신이 후보로만 남아 자문 위원이 기다림이었다). 이제 점수 2 이상인 후보는 새로 이은 회신처럼 올린다 — 확인 필요(pending)이고
+ * autoCount 면 센다. 사람이 손댄 것(manual·수락·거부)·메일 보안 알림은 그대로. 올린 것이 없으면 같은 item.
+ */
+export function rescore(item, { me = '', autoCount = true } = {}) {
+  const fresh = [];
+  const replies = (Array.isArray(item?.replies) ? item.replies : []).map((r) => {
+    if (r?.kind !== 'candidate' || r.manual || r.review !== 'pending' || r.via === 'block') return r;
+    const score = scoreOf(r, item, { me });
+    if (score < 2) return r;
+    const key = r.key || keyOf(r, item);
+    const next = { ...r, kind: 'reply', score, key, counted: autoCount !== false && key !== null };
+    fresh.push(next);
+    return next;
+  });
+  return fresh.length ? settle({ ...item, replies }, fresh) : item;
+}
+
+/**
  * 기대 키 하나를 사람이 정한다(manual:true — 이후 갱신이 되돌리지 않는다). done 이면 by/doneAt 은 그 키의 센 회신에서, 없으면 opts.now.
  * 계약 밖 덧붙임: state 'auto' 는 수동 표시를 풀고 회신대로 다시 맞춘다("포함" 이나 "되돌리기" 를 자동으로 돌리고 싶을 때).
  */

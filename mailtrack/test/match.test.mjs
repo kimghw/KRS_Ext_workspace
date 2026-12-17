@@ -2,9 +2,9 @@
 // 갈래별 세기·회신 더하기(중복·수동 표시)·수동 조작(키 상태·연결·떼기·세기). 순수 함수만 — 네트워크 없음.
 import assert from 'node:assert/strict';
 
-import { AUTO_SUBJECT, NDR_SUBJECT, SYSTEM_FROM, classify, keyOf, scoreOf, matchAll, applyReplies, setExpect, addExpect, linkReply, unlinkReply, setCounted, setReview } from '../match.js';
+import { AUTO_SUBJECT, NDR_SUBJECT, SYSTEM_FROM, classify, keyOf, scoreOf, matchAll, applyReplies, rescore, setExpect, addExpect, linkReply, unlinkReply, setCounted, setReview } from '../match.js';
 import { newItem, normalizeItem } from '../model.js';
-import { liveAssignments } from '../consult.js';
+import { liveAssignments, consultPeople, consultStates } from '../consult.js';
 import { heldOpen } from '../block.js';
 
 let pass = 0;
@@ -350,6 +350,43 @@ t('linkReply — 사람이 이은 회신은 수락(reviewedAt 은 now)', () => {
   assert.equal(it.replies[0].review, 'pending');
   it = linkReply(it, 'c', 'bar.org', { now: Date.parse('2026-10-15T05:00:00Z') });
   assert.deepEqual([it.replies[0].review, it.replies[0].reviewedAt, it.replies[0].counted, it.expect[2].state], ['accepted', '2026-10-15T05:00:00Z', true, 'done']);
+});
+
+console.log('괄호 머리표 회신 — "[RE][원 제목]"(2026-12-17)');
+/** 위원 한 명에게 따로 보낸 자문 메일(위원별 묶음의 한 통). */
+const consultItem = () => normalizeItem({
+  ...mkItem('cs1', { subject: '[서면 자문 요청] 주제 가 외 1건', to: [A('park@inst.re.kr')] }), synced: true,
+  expect: [{ key: 'addr:park@inst.re.kr', addresses: ['park@inst.re.kr'], state: 'open' }],
+  consult: { requestedAt: 1, assignments: [{ address: 'park@inst.re.kr', topics: ['가', '나'] }] },
+});
+/** 상대 웹메일이 대화를 새로 열고 제목 앞에 콜론 없는 [RE] 를 붙인 회신(ZIP 하나). */
+const bracketReply = (id = 'kr1', extra = {}) => mail(id, 'park@inst.re.kr', { subject: '[RE][서면 자문 요청] 주제 가 외 1건', conversationId: 'conv-새-대화', hasAttachments: true, ...extra });
+const ZIP = { id: 'z1', name: '위원.zip', contentType: 'application/zip', size: 10, isInline: false, stored: true };
+t('matchAll — "[RE][원 제목]" 회신은 대화 id 가 달라도 같은 제목(점수 2)이라 세고, 그 위원은 서류 검사 대상(검사 전)', () => {
+  const it = consultItem();
+  const { linked } = matchAll([bracketReply()], [it], { me: ME });
+  assert.deepEqual(linked.map((l) => [l.reply.kind, l.reply.score, l.reply.counted, l.reply.key]), [['reply', 2, true, 'addr:park@inst.re.kr']]);
+  const x = applyReplies(it, linked.map((l) => ({ ...l.reply, attachments: [ZIP] })));
+  assert.equal(x.expect[0].state, 'done');
+  assert.deepEqual(consultPeople(x).map((p) => [p.address, p.received, p.rows.length, p.rows.every((r) => r.state === 'ready')]), [['park@inst.re.kr', 0, 6, true]]);
+  assert.equal(consultStates(x).get('addr:park@inst.re.kr'), 'ready', '회신만으로 완료가 아니라 검사 전');
+});
+t('rescore — 옛 규칙으로 후보가 된 것(손대지 않은 것)만 회신으로 올려 센다; 수락을 기다리는 설정이면 세지 않는다', () => {
+  const stored = { ...bracketReply(), kind: 'candidate', score: 1, counted: false, key: 'addr:park@inst.re.kr', manual: false, review: 'pending', attachments: [ZIP] };
+  const it = applyReplies(consultItem(), [stored]);
+  assert.deepEqual([it.replies[0].kind, it.expect[0].state, consultPeople(it)[0].rows[0].state], ['candidate', 'open', 'waiting'], '고치기 전 장부: 기다림·회신 대기');
+  const x = rescore(it, { me: ME });
+  assert.deepEqual([x.replies[0].kind, x.replies[0].score, x.replies[0].counted, x.replies[0].review, x.expect[0].state, x.expect[0].by], ['reply', 2, true, 'pending', 'done', 'park@inst.re.kr']);
+  assert.equal(consultStates(x).get('addr:park@inst.re.kr'), 'ready');
+  const wait = rescore(it, { me: ME, autoCount: false });
+  assert.deepEqual([wait.replies[0].kind, wait.replies[0].counted, wait.expect[0].state], ['reply', false, 'open']);
+  assert.equal(rescore(x, { me: ME }), x, '올릴 것이 없으면 같은 항목');
+  for (const hand of [{ manual: true }, { review: 'rejected' }, { via: 'block' }]) {
+    const y = applyReplies(consultItem(), [{ ...stored, ...hand }]);
+    assert.equal(rescore(y, { me: ME }), y, `손댄 것·알림은 그대로: ${JSON.stringify(hand)}`);
+  }
+  const loose = applyReplies(consultItem(), [{ ...stored, subject: '[RE][서면 자문 요청] 주제 가 외 1건 — 질문' }]);
+  assert.equal(rescore(loose, { me: ME }), loose, '제목이 같지 않은 후보는 그대로');
 });
 
 console.log(`\n${pass} passed`);

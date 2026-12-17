@@ -74,7 +74,8 @@ export function domainOf(address) {
 
 // 제목 머리표 — 회신·전달 표시(RE:·FW:·회신:·전달:… 와 RE[2]: 꼴)와 메일 게이트웨이가 붙이는 [외부]·[EXTERNAL]·[SPAM] 꼴.
 // 한 번에 하나씩 반복해 뗀다("RE: [외부] FW: 제목" 처럼 섞여 쌓인다). 전각 콜론(：)도 Outlook 한국어판에서 보인다.
-const SUBJECT_HEAD = /^\s*(?:(?:re|fw|fwd|aw|wg|sv|답장|회신|전달)\s*(?:\[\d+\])?\s*[:：]|\[\s*(?:외부|외부\s*메일|external|ext|spam|스팸)\s*\]|\(\s*(?:외부|external)\s*\))\s*/i;
+// 국내 웹메일(기관·대학)은 회신·전달을 콜론 없이 괄호로 붙인다 — "[RE][원 제목]"·"[RE]Re: [RE]원 제목"·"[FW] 원 제목"(2026-12-17 자문 위원 회신이 이 꼴이라 후보로만 이어졌다).
+const SUBJECT_HEAD = /^\s*(?:(?:re|fw|fwd|aw|wg|sv|답장|회신|전달)\s*(?:\[\d+\])?\s*[:：]|\[\s*(?:re|fw|fwd|답장|회신|전달)\s*\]\s*[:：]?|\[\s*(?:외부|외부\s*메일|external|ext|spam|스팸)\s*\]|\(\s*(?:외부|external)\s*\))\s*/i;
 /** 견주기용 제목 — 머리표를 반복해 떼고 공백을 접고 소문자. 회신 제목이 보낸 제목과 같은지(점수 2)·포함하는지(점수 1) 보는 데 쓴다. */
 export function normalizeSubject(s) {
   let x = str(s).replace(/\s+/g, ' ').trim();
