@@ -1520,6 +1520,7 @@ await ta('받을 곳 머리의 메일 아이콘 — 그 곳의 가장 최근 회
     expect: [
       exp('addr:kim@a.org', 'done', ['kim@a.org'], { by: 'kim@a.org', doneAt: at('2026-10-11') }), exp('addr:lee@b.org', 'open', ['lee@b.org']), exp('addr:park@c.org', 'open', ['park@c.org']),
       exp('addr:new@d.org', 'open', ['new@d.org'], { addedAt: at('2026-10-12') }), exp('addr:oh@e.org', 'open', ['oh@e.org'], { addedAt: at('2026-10-12') }),
+      exp('addr:han@f.org', 'done', ['han@f.org'], { by: 'han@f.org' }), exp('addr:yoo@g.org', 'done', ['yoo@g.org'], { by: 'yoo@g.org' }),
     ],
     followups: [{ id: 'F1', subject: '자료 요청(추가 안내)', sentAt: at('2026-10-13'), webLink: link('F1'), to: [{ name: '', address: 'new@d.org' }], cc: [], attachments: [] }],
     replies: [
@@ -1528,6 +1529,12 @@ await ta('받을 곳 머리의 메일 아이콘 — 그 곳의 가장 최근 회
       reply('k3', { name: '', address: 'kim@a.org' }, { key: 'addr:kim@a.org', receivedAt: at('2026-10-15'), webLink: link('k3'), kind: 'auto' }),
       reply('l1', { name: '', address: 'lee@b.org' }, { key: 'addr:lee@b.org', receivedAt: at('2026-10-14'), webLink: link('l1'), via: 'block', conversationId: 'nl1', subject: '자료 송부' }),
       reply('l2', { name: '', address: 'lee@b.org' }, { key: 'addr:lee@b.org', receivedAt: at('2026-10-14'), webLink: link('l2'), kind: 'candidate', score: 1 }),
+      // han 은 회신 두 통 모두 링크가 있고, yoo 는 가장 최근 회신에 링크가 없으며, park 은 회신이 왔는데 링크가 없다(astra 지적 — "아직 받은 회신이 없습니다" 가 아니다).
+      reply('h1', { name: '', address: 'han@f.org' }, { key: 'addr:han@f.org', receivedAt: at('2026-10-11'), webLink: link('h1') }),
+      reply('h2', { name: '', address: 'han@f.org' }, { key: 'addr:han@f.org', receivedAt: at('2026-10-12'), webLink: link('h2'), subject: 'RE: 자료 요청 — 둘째' }),
+      reply('y1', { name: '', address: 'yoo@g.org' }, { key: 'addr:yoo@g.org', receivedAt: at('2026-10-11'), webLink: link('y1'), subject: 'RE: 자료 요청 — 첫째' }),
+      reply('y2', { name: '', address: 'yoo@g.org' }, { key: 'addr:yoo@g.org', receivedAt: at('2026-10-12'), webLink: '' }),
+      reply('p1', { name: '', address: 'park@c.org' }, { key: 'addr:park@c.org', receivedAt: at('2026-10-12'), webLink: '' }),
     ],
   }));
   const b = makeBook();
@@ -1542,14 +1549,19 @@ await ta('받을 곳 머리의 메일 아이콘 — 그 곳의 가장 최근 회
   assert.deepEqual(G.expect.map((e) => (icon(e.key) ? [icon(e.key).dataset.act, icon(e.key).dataset.url.split('=').pop(), icon(e.key).getAttribute('aria-label')] : null)), [
     ['web', 'k2', 'Outlook에서 kim@a.org의 회신 열기'],            // 가장 최근 회신(뒤에 온 자동 회신은 회신이 아니다)
     ['web', 'G', 'Outlook에서 lee@b.org에게 보낸 메일 열기'],        // 메일 보안 알림·후보는 회신이 아니다 → 보낸 메일
-    ['web', 'G', 'Outlook에서 park@c.org에게 보낸 메일 열기'],       // 회신이 없으면 보낸 메일
+    ['web', 'G', 'Outlook에서 park@c.org에게 보낸 메일 열기'],       // 회신에 Outlook 링크가 없으면 보낸 메일
     ['web', 'F1', 'Outlook에서 new@d.org에게 보낸 메일 열기'],       // 보낸 뒤에 더한 받을 곳 — 그 주소에 보낸 더한 메일
     null,                                                          // 그 곳에 간 메일도 회신도 없으면 아이콘을 두지 않는다
+    ['web', 'h2', 'Outlook에서 han@f.org의 회신 열기'],
+    ['web', 'y1', 'Outlook에서 yoo@g.org의 회신 열기'],             // 가장 최근 회신에 링크가 없으면 링크가 있는 가장 최근 것
   ]);
   assert.ok(icon('addr:kim@a.org').querySelector('svg'), '글자 단추가 아니라 아이콘');
   assert.equal(icon('addr:kim@a.org').textContent, '');
   assert.match(icon('addr:kim@a.org').title, /^Outlook에서 kim@a\.org의 회신 열기 — 2026-10-1\d \d\d:\d\d · RE: 자료 요청 — 덧붙임\n회신 2통 중 가장 최근 것 — 다른 회신은 아래 받은 회신에서 엽니다$/);
-  assert.match(icon('addr:park@c.org').title, /^Outlook에서 park@c\.org에게 보낸 메일 열기 — 아직 받은 회신이 없습니다\n2026-10-1\d \d\d:\d\d · 자료 요청$/);
+  assert.match(icon('addr:park@c.org').title, /^Outlook에서 park@c\.org에게 보낸 메일 열기 — 받은 회신 1통에 Outlook 링크가 없어 보낸 메일을 엽니다\n2026-10-1\d \d\d:\d\d · 자료 요청$/, '회신이 왔으면 없다고 하지 않는다');
+  assert.match(icon('addr:lee@b.org').title, / — 아직 받은 회신이 없습니다\n/, '메일 보안 알림·후보는 회신이 아니다');
+  assert.match(icon('addr:han@f.org').title, /· RE: 자료 요청 — 둘째\n회신 2통 중 가장 최근 것 — /);
+  assert.match(icon('addr:yoo@g.org').title, /· RE: 자료 요청 — 첫째\n회신 2통 중 Outlook 링크가 있는 가장 최근 것 — /);
   const ic = icon('addr:kim@a.org');
   assert.ok(ic.type === 'button' && !ic.disabled && ic.tabIndex === 0, '키보드로도(Tab·Enter)');
   assert.equal(row('addr:lee@b.org').querySelector('.mt-state-cell button.mt-state-open').dataset.url, link('l1'), '인증 배지는 그대로 알림 메일');

@@ -755,24 +755,30 @@ export function createMailPanel({
    */
   function placeMail(it, e) {
     const late = (at) => (a, b) => String(b[at] || '').localeCompare(String(a[at] || ''));
-    const replies = repliesOf(it).filter((r) => r.key === e.key && !['auto', 'ndr', 'candidate'].includes(r.kind) && safeUrl(r.webLink)).sort(late('receivedAt'));
-    if (replies.length) return { url: safeUrl(replies[0].webLink), reply: replies[0], count: replies.length };
+    // count 는 그 곳의 회신 수(링크가 없는 것도), latest 는 연 것이 정말 가장 최근 회신인지 — 안내가 회신 유무와 링크 유무를 가려 말하게(fable·astra 협의 — astra 지적).
+    const real = repliesOf(it).filter((r) => r.key === e.key && !['auto', 'ndr', 'candidate'].includes(r.kind)).sort(late('receivedAt'));
+    const linked = real.filter((r) => safeUrl(r.webLink));
+    if (linked.length) return { url: safeUrl(linked[0].webLink), reply: linked[0], count: real.length, latest: linked[0] === real[0] };
     const addrs = new Set((e.addresses || []).map(lowerAddr));
     const sent = [...(e.addedAt && !e.fixedFrom ? [] : [it]), ...arr(it.followups).filter((f) => arr(f.to).some((a) => addrs.has(lowerAddr(a?.address))))]
       .filter((m) => safeUrl(m.webLink)).sort(late('sentAt'));
-    return sent.length ? { url: safeUrl(sent[0].webLink), sent: sent[0] } : null;
+    return sent.length ? { url: safeUrl(sent[0].webLink), sent: sent[0], count: real.length } : null;
   }
 
-  /** 받을 곳 머리의 메일 아이콘(placeMail) — 무엇을 여는지 aria-label·title 에 적는다. 회신이 여러 통이면 가장 최근 것(다른 회신은 받은 회신 카드에서). */
+  /**
+   * 받을 곳 머리의 메일 아이콘(placeMail) — 무엇을 여는지 aria-label·title 에 적는다. 회신이 여러 통이면 가장 최근 것 하나(다른 회신은 받은 회신 카드에서 — fable·astra 와 정함).
+   * 회신은 왔는데 Outlook 링크가 없으면 "아직 받은 회신이 없습니다" 가 아니라 링크가 없어 보낸 메일을 연다고 말한다.
+   */
   function mailIcon(it, e, name) {
     const m = placeMail(it, e);
     if (!m) return '';
     const label = m.reply ? `Outlook에서 ${name}의 회신 열기` : `Outlook에서 ${name}에게 보낸 메일 열기`;
     const mail = m.reply || m.sent;
     const about = `${fmtTime(m.reply ? mail.receivedAt : mail.sentAt)} · ${mail.subject || '(제목 없음)'}`;
+    const which = m.latest ? '가장 최근 것' : 'Outlook 링크가 있는 가장 최근 것';
     const tip = m.reply
-      ? `${label} — ${about}${m.count > 1 ? `\n회신 ${m.count}통 중 가장 최근 것 — 다른 회신은 아래 받은 회신에서 엽니다` : ''}`
-      : `${label} — 아직 받은 회신이 없습니다\n${about}`;
+      ? `${label} — ${about}${m.count > 1 ? `\n회신 ${m.count}통 중 ${which} — 다른 회신은 아래 받은 회신에서 엽니다` : ''}`
+      : `${label} — ${m.count ? `받은 회신 ${m.count}통에 Outlook 링크가 없어 보낸 메일을 엽니다` : '아직 받은 회신이 없습니다'}\n${about}`;
     return `<button type="button" class="mt-mail-open" data-act="web" data-url="${esc(m.url)}" aria-label="${esc(label)}" title="${esc(tip)}">${icon('mail')}</button>`;
   }
 
