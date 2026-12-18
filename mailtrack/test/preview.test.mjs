@@ -184,15 +184,20 @@ const zip = () => buildZip([
   { name: '안내.html', data: enc('<script>alert(1)</script>') },
 ]);
 
-async function mailWith(t) {
+/** resend 면 뒤의 회신 둘 — 의견서 1 을 같은 이름·다른 내용으로(서명본), 이력서를 같은 이름·같은 바이트로 다시 보냈다. */
+async function mailWith(t, { resend = false } = {}) {
   const { window } = new JSDOM('<section id="mail"></section>');
   const $ = (id) => window.document.getElementById(id);
   const raw = normalizeBook({ settings: { autoRefreshMin: 0 }, items: [{
     id: 'sent', subject: '자문 요청', to: [address],
     consult: { requestedAt: 1, assignments: [{ address, topics }] },
     expect: [{ key: 'addr:' + address, addresses: [address], state: 'done', label: '박혜리' }],
-    replies: [{ id: 'one', key: 'addr:' + address, from: { name: '박혜리', address }, kind: 'reply', counted: true, hasAttachments: true,
-      attachments: [{ id: 'A', name: OP1, stored: true }, { id: 'B', name: '회신서류.zip', stored: true }] }],
+    replies: [{ id: 'one', key: 'addr:' + address, from: { name: '박혜리', address }, kind: 'reply', counted: true, hasAttachments: true, receivedAt: '2026-12-17T01:00:00Z',
+      attachments: [{ id: 'A', name: OP1, stored: true }, { id: 'B', name: '회신서류.zip', stored: true }] },
+    ...(resend ? [
+      { id: 'two', key: 'addr:' + address, from: { name: '박혜리', address }, kind: 'reply', counted: true, hasAttachments: true, receivedAt: '2026-12-17T05:00:00Z', attachments: [{ id: 'C', name: OP1, stored: true }] },
+      { id: 'three', key: 'addr:' + address, from: { name: '박혜리', address }, kind: 'reply', counted: true, hasAttachments: true, receivedAt: '2026-12-17T03:00:00Z', attachments: [{ id: 'D', name: CV, stored: true }] },
+    ] : [])],
   }] });
   // 서류 검사가 끝난 모양 — 신분증·통장은 한 파일, 의견서 2 는 ZIP 안의 Word(PDF 짝이 있다).
   const [p] = consultPeople(raw.items[0]);
@@ -207,6 +212,10 @@ async function mailWith(t) {
   const vault = createVault(vaultBackend);
   await vault.putFile({ itemId: 'sent', messageId: 'one', attachmentId: 'A', name: OP1, bytes: enc('%PDF 자문1') });
   await vault.putFile({ itemId: 'sent', messageId: 'one', attachmentId: 'B', name: '회신서류.zip', bytes: zip() });
+  if (resend) {
+    await vault.putFile({ itemId: 'sent', messageId: 'two', attachmentId: 'C', name: OP1, bytes: enc('%PDF 자문1 서명본') });
+    await vault.putFile({ itemId: 'sent', messageId: 'three', attachmentId: 'D', name: CV, bytes: enc('%PDF 이력서') });
+  }
   const pdf = fakePdf(1);
   const downloads = [], opened = [];
   const mail = createMailPanel({
@@ -307,4 +316,24 @@ test('받은 회신 첨부의 눈 아이콘 — PDF 는 그 파일, ZIP 은 안�
   await until(() => !shown() && urls.revoked.has(tabUrl), '완료');
   assert.ok(urls.made.every((m) => urls.revoked.has(m.url)));
   assert.equal(window.document.querySelectorAll('.mt-preview:not(.hidden)').length, 0);
+});
+
+test('같은 이름을 여러 회신에서 받았으면 — 내용이 다르면 판마다 늦게 받은 것부터 받은 때와 함께(줄 하나·전체 모두), 같은 바이트면 하나만(ZIP 안과 밖에 같은 파일이 와도)', async (t) => {
+  const { row, box, pdf } = await mailWith(t, { resend: true });
+  row().querySelector('.mt-docs [data-preview="0:0"]').click();
+  await until(() => pdf.calls.length === 2, '두 판');
+  assert.deepEqual(pdf.calls.map((c) => c.text), ['%PDF 자문1 서명본', '%PDF 자문1'], '늦게 받은 서명본이 먼저');
+  const notes = [...box().querySelectorAll('.mt-pv-sheet > .mt-pv-note')].map((n) => n.textContent);
+  assert.equal(notes.length, 2);
+  assert.match(notes[0], /^같은 이름의 파일을 회신 2통에서 받았습니다 — 가장 늦게 받은 것(.+)$/);
+  assert.match(notes[1], /^같은 이름으로 앞서 받은 것(.+)$/);
+  // 이력서는 같은 바이트로 다시 왔다(처음 것은 ZIP 안, 다시 온 것은 ZIP 밖) — 하나만.
+  row().querySelector('.mt-docs [data-preview="0:5"]').click();
+  await until(() => pdf.calls.length === 3, '이력서');
+  assert.equal(box().querySelectorAll('.mt-pv-sheet').length, 1);
+  // 전체 — 의견서 1 의 두 판이 그 자리에, 이력서는 한 번.
+  row().querySelector('summary [data-preview-all="0"]').click();
+  await until(() => pdf.calls.length === 3 + 5 && box().querySelector('.mt-pv-doc'), '전체');
+  assert.deepEqual([...box().querySelectorAll('.mt-pv-group')].map((h) => h.textContent), ['자문의견서 · 3', '개인 서류 · 3', '그 밖의 첨부 · 1']);
+  assert.deepEqual(pdf.calls.slice(3).map((c) => c.text), ['%PDF 자문1 서명본', '%PDF 자문1', '%PDF 자문2', '%PDF 이력서', '%PDF 신분증통장']);
 });

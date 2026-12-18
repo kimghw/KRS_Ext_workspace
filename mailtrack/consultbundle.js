@@ -79,21 +79,21 @@ async function unpack(person, files) {
   const list = [];
   for (const a of person.attachments || []) {
     const raw = files.find((f) => f.messageId === a.messageId && f.attachmentId === a.id)?.bytes;
-    if (raw) list.push({ name: a.name || '첨부', bytes: raw });
+    if (raw) list.push({ name: a.name || '첨부', bytes: raw, src: a.messageId });
   }
   return unpackFiles(list);
 }
 
 /**
  * 파일들을 풀어 둔 목록으로 — ZIP 은 두 겹까지 풀고(맥 찌꺼기는 뺀다, 깨진 ZIP 은 파일 하나로 남긴다), 바이트가 없는 것은 건너뛴다.
- * 합본·미리보기(preview.js — 회신 첨부의 ZIP)가 같은 셈을 쓴다. path 는 'ZIP 이름(확장자 뺌)/안의 경로'.
- * @param {{ name: string, bytes: Uint8Array|ArrayBuffer }[]} list
- * @returns {Promise<{ path: string, name: string, bytes: Uint8Array, ext: string }[]>}
+ * 합본·미리보기(preview.js — 회신 첨부의 ZIP)가 같은 셈을 쓴다. path 는 'ZIP 이름(확장자 뺌)/안의 경로', src 는 받은 곳(위원의 첨부면 회신 id — ZIP 안의 파일도 그 ZIP 의 것).
+ * @param {{ name: string, bytes: Uint8Array|ArrayBuffer, src?: string }[]} list
+ * @returns {Promise<{ path: string, name: string, bytes: Uint8Array, ext: string, src?: string }[]>}
  */
 export async function unpackFiles(list) {
   const out = [];
   let budget = 64 * MiB, archives = 8;
-  async function visit(path, bytes, depth) {
+  async function visit(path, bytes, depth, src) {
     if (!bytes?.length) return;
     if (extOf(path) === 'zip' && depth < 2 && archives-- > 0) {
       let parts = null;
@@ -103,20 +103,21 @@ export async function unpackFiles(list) {
       if (parts?.size) {
         for (const [p, data] of parts) {
           budget -= data.byteLength;
-          await visit(`${stemOf(path)}/${p}`, data, depth + 1);
+          await visit(`${stemOf(path)}/${p}`, data, depth + 1, src);
         }
         return;
       }
     }
-    out.push({ path, name: leaf(path), bytes, ext: extOf(path) });
+    out.push({ path, name: leaf(path), bytes, ext: extOf(path), ...(src ? { src } : {}) });
   }
-  for (const f of list || []) if (f?.bytes) await visit(f.name || '첨부', asBytes(f.bytes), 0);
+  for (const f of list || []) if (f?.bytes) await visit(f.name || '첨부', asBytes(f.bytes), 0, f.src);
   return out;
 }
 
 /**
  * 두 묶음으로 가른다 — 같은 폴더·같은 이름(확장자만 다른) 파일은 한 서류로 본다(DOCX·PDF 짝).
- * @returns {Promise<{ opinion: object[], personal: object[], ignored: string[], rest: object[] }>} 서류마다 { name, pdf?, image?, word?, other? } — 합칠 때는 pdf → image → word(PDF 로 바꿔서) 차례.
+ * @returns {Promise<{ opinion: object[], personal: object[], ignored: string[], rest: object[] }>} 서류마다 { name, files, pdf?, image?, word?, other? } — 합칠 때는 pdf → image → word(PDF 로 바꿔서) 차례.
+ *   files 는 그 서류로 묶인 파일 모두(다른 회신에서 같은 이름으로 다시 받은 것도 — 합본은 앞의 것, 미리보기는 모두).
  *   rest 는 ignored 의 파일 그대로(미리보기의 '그 밖의 첨부')
  */
 export async function sortFiles(person, files) {
@@ -142,7 +143,7 @@ export async function sortFiles(person, files) {
     if (!place) { skip(doc); continue; }
     const pick = (test) => doc.files.find((f) => test(f.ext));
     const entry = {
-      name: doc.name, place,
+      name: doc.name, place, files: doc.files,
       pdf: pick((e) => e === 'pdf'), image: pick((e) => IMAGE.has(e)), word: WORD.map((w) => pick((e) => e === w)).find(Boolean),
       number: Number(/자문\s*(\d+)/.exec(doc.name)?.[1]) || 0,
     };
@@ -162,33 +163,68 @@ export async function sortFiles(person, files) {
   return { opinion, personal, ignored, rest };
 }
 
+/** 바이트가 같은가 — 같은 파일을 다시 보낸 회신은 한 번만 보인다. */
+const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const distinct = (list) => list.filter((f, i) => !list.slice(0, i).some((g) => sameBytes(asBytes(g.bytes), asBytes(f.bytes))));
+
+/**
+ * 같은 이름의 판(여러 회신에서 같은 이름으로 받은 다른 파일 — 고쳐 다시 보낸 서명본 따위)을 늦게 받은 것부터. received(src) → { at, text } 는 그 회신의 받은 때.
+ * 둘 이상이면 파일마다 한 줄(note)을 붙인다 — 서류 검사·합본은 이름으로 한 파일만 짚으므로 미리보기에서 다른 판을 놓치지 않게(astra 지적, 2026-12-18).
+ */
+export function newestFirst(list, received = () => null) {
+  const at = (f) => Number(received(f.src)?.at) || 0;
+  const sorted = [...list].sort((a, b) => at(b) - at(a));
+  if (sorted.length < 2) return sorted;
+  return sorted.map((f, i) => {
+    const text = received(f.src)?.text || '';
+    const line = (i === 0 ? `같은 이름의 파일을 회신 ${sorted.length}통에서 받았습니다 — 가장 늦게 받은 것` : '같은 이름으로 앞서 받은 것') + (text ? `(${text})` : '');
+    return { ...f, note: f.note ? `${f.note} · ${line}` : line };
+  });
+}
+
 /**
  * 자문 서류 줄의 파일 — 서류 검사가 남긴 이름(checks[].name, evidence.js docLabel 꼴)과 같은 파일을 위원의 회신 첨부(ZIP 안까지)에서 찾는다.
  * 한 파일이 여러 서류에 걸치면(신분증·통장 사본이 한 파일) 같은 파일이 나온다. Word 면 같은 폴더·같은 이름의 PDF 짝(통합본의 'Word + PDF')도 함께 — 미리보기는 PDF 로 보인다.
- * @returns {Promise<{ file: { path, name, bytes, ext }, twin: object|null }|null>} 못 찾으면 null
+ * 여러 회신에서 같은 이름으로 받은 다른 파일이면 versions 에 모두(바이트가 같으면 하나) — 판마다 그 회신의 PDF 짝.
+ * @returns {Promise<{ file: { path, name, bytes, ext, src? }, twin: object|null, versions: { file: object, twin: object|null }[] }|null>} file·twin 은 첫 판. 못 찾으면 null
  */
 export async function fileOfRow(person, files, label) {
   if (!label) return null;
   const all = await unpack(person, files);
-  const file = all.find((f) => docLabel(f.path) === label);
-  if (!file) return null;
-  const same = (f) => f !== file && dirOf(f.path) === dirOf(file.path) && compact(stemOf(f.name)) === compact(stemOf(file.name));
-  return { file, twin: WORD.includes(file.ext) ? all.find((f) => f.ext === 'pdf' && same(f)) || null : null };
+  const hits = distinct(all.filter((f) => docLabel(f.path) === label));
+  if (!hits.length) return null;
+  const twinOf = (file) => (WORD.includes(file.ext)
+    ? all.find((f) => f !== file && f.ext === 'pdf' && f.src === file.src && dirOf(f.path) === dirOf(file.path) && compact(stemOf(f.name)) === compact(stemOf(file.name))) || null
+    : null);
+  const versions = hits.map((file) => ({ file, twin: twinOf(file) }));
+  return { file: versions[0].file, twin: versions[0].twin, versions };
 }
 
 /**
  * 위원의 받은 서류 전체를 합본 차례로 — 합본 미리보기(consultview.js)가 쓴다. 파일을 만들지 않고 이 PC 의 Word 도 부르지 않는다.
  * 서류마다 한 파일(PDF 짝이 있으면 PDF, 다음 그림, 워드, 합칠 수 없는 형식), 묶음은 자문의견서(배정 건 차례) · 개인 서류(이력서 → 동의서 → 신분증 → 통장) ·
  * 그 밖의 첨부(이름으로 서류를 가리지 못한 것 — 미리보기가 볼 수 없는 형식이면 그렇다고 적는다).
- * @returns {Promise<{ groups: { label: string, files: { name: string, bytes: Uint8Array, path: string }[] }[] }>}
+ * 같은 서류를 다른 회신에서 같은 이름으로 다시 받았으면(바이트가 다르면) 그 판들도 그 자리에 늦게 받은 것부터 잇는다(newestFirst — received(src) → { at, text }).
+ * 바이트가 같은 파일은 어디에 왔든(ZIP 안과 밖 — sortFiles 는 폴더가 다르면 다른 서류로 본다) 처음 한 번만.
+ * @returns {Promise<{ groups: { label: string, files: { name: string, bytes: Uint8Array, path: string, note?: string }[] }[] }>}
  */
-export async function previewGroups(person, files) {
+export async function previewGroups(person, files, { received } = {}) {
   const sorted = await sortFiles(person, files);
   const one = (e) => e.pdf || e.image || e.word || e.other;
+  const versions = (e) => {
+    const chosen = one(e);
+    return newestFirst(distinct([chosen, ...(e.files || []).filter((f) => f !== chosen && f.ext === chosen.ext && f.src !== chosen.src)]), received);
+  };
+  const seen = [];
+  const once = (f) => {
+    if (seen.some((g) => sameBytes(asBytes(g.bytes), asBytes(f.bytes)))) return false;
+    seen.push(f);
+    return true;
+  };
   const groups = [
-    { label: '자문의견서', files: sorted.opinion.map(one) },
-    { label: '개인 서류', files: sorted.personal.map(one) },
-    { label: '그 밖의 첨부', files: sorted.rest },
+    { label: '자문의견서', files: sorted.opinion.flatMap(versions).filter(once) },
+    { label: '개인 서류', files: sorted.personal.flatMap(versions).filter(once) },
+    { label: '그 밖의 첨부', files: sorted.rest.filter(once) },
   ];
   return { groups: groups.filter((g) => g.files.length) };
 }

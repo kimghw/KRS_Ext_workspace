@@ -1,7 +1,7 @@
 // 메일 상세의 자문 서류 확인. 회신 첨부가 들어오면 바로 검사하고(2026-12-16 사용자 지정: "검사는 수신하면 바로 진행하도록 해줘"),
 // 단추(Claude로 서류 확인 · 이 위원만 확인)는 다시 검사할 때 쓴다. 검사를 시작한 시점의 첨부만 위원별로 읽는다.
 import { checkConsult, consultPeople, consultStates } from './consult.js';
-import { buildBundles, fileOfRow, previewGroups } from './consultbundle.js';
+import { buildBundles, fileOfRow, newestFirst, previewGroups } from './consultbundle.js';
 
 const labels = { received: '수신', review: '확인 필요', unreadable: '판독 불가', missing: '미수신', ready: '검사 전', waiting: '회신 대기' };
 const who = (id, p) => id + '\u0001' + p.address;
@@ -244,11 +244,18 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     return String(shown || '').includes('@') || !shown ? person.address.split('@')[0] : shown;
   }
 
+  /** 회신 id → 받은 때({ at, text }) — 같은 이름의 판을 늦게 받은 것부터 세우고 받은 때를 적는다. */
+  const receivedOf = item => src => {
+    const r = (item.replies || []).find(x => x.id === src);
+    return r ? { at: Date.parse(r.receivedAt) || 0, text: r.receivedAt ? fmtTime(r.receivedAt) : '' } : null;
+  };
+
   /** 다시 그려졌으면 같은 자리의 단추를 찾아 초점을 돌린다. */
   const refind = (button, selector) => () => (button?.isConnected ? button : list.querySelector(selector));
 
   /**
    * 서류 줄의 파일 하나를 미리 본다 — 검사가 짚은 이름(row.name)의 파일을 회신 첨부(ZIP 안까지)에서 찾아 그 파일만. Word 에 같은 이름의 PDF 짝이 있으면 PDF 로 보인다.
+   * 여러 회신에서 같은 이름으로 받은 다른 파일이면 모두를 늦게 받은 것부터(newestFirst).
    */
   function previewRow(id, address, k, button) {
     const item = items().find(it => it.id === id);
@@ -262,8 +269,8 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
       load: async () => {
         const found = await fileOfRow(person, await sync.files(id), row.name);
         if (!found) return { notes: ['받아 둔 회신 첨부에서 이 파일을 찾지 못했습니다 — 새로고침한 뒤 다시 누르세요.'] };
-        const { file, twin } = found;
-        return { groups: [{ files: [twin ? { ...twin, note: '같은 이름의 PDF 를 보입니다 — Word 원본은 글·표·그림만 볼 수 있습니다.' } : file] }] };
+        const shown = found.versions.map(({ file, twin }) => (twin ? { ...twin, note: '같은 이름의 PDF 를 보입니다 — Word 원본은 글·표·그림만 볼 수 있습니다.' } : file));
+        return { groups: [{ files: newestFirst(shown, receivedOf(item)) }] };
       },
     });
   }
@@ -278,7 +285,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     preview.open({
       owner: id, title: personName(item, person) + ' — 받은 서류 전체', sub: '합본 차례 · 저장하지 않고 이 패널에서만 봅니다',
       trigger: refind(button, `[data-preview-all="${i}"]`),
-      load: async () => previewGroups(person, await sync.files(id)),
+      load: async () => previewGroups(person, await sync.files(id), { received: receivedOf(item) }),
     });
   }
 
