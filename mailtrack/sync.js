@@ -14,7 +14,7 @@ import { normalizeBook, normalizeConsultRequest, normalizeAsks, hasAsks, mailIds
 import { matchAll, applyReplies, rescore, setExpect, addExpect, attachMail, detachMail, editExpect, keyOf, linkReply, unlinkReply, setCounted, setReview } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
-import { LINK_RULES, LINK_PER_REPLY, LINK_PER_RUN, LINK_MAX_BYTES, bodyLinks, linkWants, pickLinks, linkId, linkUrl, safeFileName, zipNames } from './links.js';
+import { LINK_RULES, LINK_PER_REPLY, LINK_PER_RUN, LINK_MAX_BYTES, bodyLinks, hasWants, linkWants, pickLinks, linkId, linkUrl, safeFileName, zipNames } from './links.js';
 
 const str =(x) => (typeof x === 'string' ? x : x == null ? '' : String(x));
 const uniq = (list) => [...new Set((Array.isArray(list) ? list : [list]).map(str).filter(Boolean))];
@@ -165,20 +165,24 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     }
   }
 
-  /** 링크를 볼 회신인가 — 받을 곳에 이은 사람의 회신(거부·메일 보안 알림·자동 회신·배달 실패·후보 빼고). 서류 검사(consult.js)·받을 것(asks.js)이 세는 회신과 같다. */
-  const linkSource = (r) => r && r.kind === 'reply' && !!r.key && r.review !== 'rejected' && r.via !== 'block';
+  /**
+   * 링크를 볼 회신인가 — 받을 곳에 이은 사람의 회신 가운데 **수락한 것**만(작업 지시 '받을 곳에 이어진 회신(수락한 것)' — fable·astra 와 정함 2026-12-18:
+   * 확인 필요로 남은 회신의 링크로는 바깥에 닿지 않는다). 거부·메일 보안 알림·자동 회신·배달 실패·후보는 아니다. 수락하면 화면이 곧바로 그 회신을 훑게 한다(panel.js — fetchLinks).
+   */
+  const linkSource = (r) => r && r.kind === 'reply' && !!r.key && r.review === 'accepted' && r.via !== 'block';
 
   /**
    * 회신 본문의 링크를 받는다(links.js — 2026-12-18 사용자 지정: "하이퍼링크가 있으면 이름에 그런 내용이라면 다운로드 받아서 수신으로 처리 하도록 해줘").
    * 아직 훑지 않은 회신(linkScan 이 지금 판이 아닌 것 — 갱신이 새로 이은 회신과 이 기능 전에 받아 둔 회신)의 받아 둔 본문에서 그 사람이 쓴 부분의 링크를 뽑아, 그 곳에 받을 것
-   * (자문 서류·받을 것·양식)과 이름이 닿거나 대용량 첨부로 보이는 것만 받는다. 내가 보낸 메일에 있던 주소·이미 받은 주소는 받지 않는다.
+   * (자문 서류·받을 것·양식)과 이름이 닿는 것만 받는다(links.js pickLinks — 약한 말은 파일 이름이 있을 때만). 이름이 닿지 않는 대용량 첨부·공유 링크는 받지 않고 linkFails 에
+   * 'unnamed' 로 적어 사람이 '받기' 로 받게 한다(held). 내가 보낸 메일에 있던 주소·이미 받은 주소는 받지 않는다.
    * 받은 파일은 그 회신의 첨부(id 'link:…', link:{ url, text })로 금고에 — 그래서 서류 검사·받을 것 판정·합본·ZIP 이 메일 첨부처럼 쓴다. 못 받은 것은 linkFails 에 까닭 코드와.
    * 사이트 접근 권한이 없어 못 받은 것은 다음 갱신에 다시 본다(권한을 그새 얻었으면 받고, 아니면 조용히 그대로).
    * pick 이 있으면 그 회신(replyId)의 그 주소들만 다시 받는다(사람이 누른 '다시 받기'). 닫은 항목·완료한 항목은 보지 않는다. 던지지 않는다(금고 읽기 실패는 errors).
-   * → { saved, failed, errors }
+   * → { saved, failed, held, errors }
    */
   async function scanLinks({ itemId = null, replyId = null, urls = null } = {}) {
-    const out = { saved: 0, failed: 0, errors: [] };
+    const out = { saved: 0, failed: 0, held: 0, errors: [] };
     if (typeof linkFetch !== 'function') return out;
     const forced = !!replyId;
     let left = forced ? LINK_PER_REPLY : LINK_PER_RUN;
@@ -198,7 +202,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         else {
           // 받을 것이 아직 없거나(일반 메일은 받을 것을 나중에 정하기도 한다) 본문을 받아 두지 못했으면 훑었다고 적지 않고 다음 갱신에 다시 본다(장부만 보는 일이라 싸다).
           const wants = linkWants(it, r.key);
-          if (!wants.length || !r.bodyStored) continue;
+          if (!hasWants(wants) || !r.bodyStored) continue;
           if (!bodies) {
             try { bodies = arr(await vault.bodies(it.id)); } catch (e) { out.errors.push(`받아 둔 본문을 읽지 못했습니다: ${explain(e).message}`); break; }
           }
@@ -209,11 +213,19 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
           const have = r.attachments.filter((a) => a.link).map((a) => a.link.url);
           picks = pickLinks(bodyLinks(body.content, body.contentType), wants, { skip: new Set([...sent, ...have]) });
         }
+        // 이름이 닿지 않는 대용량 첨부(why 'share')는 받지 않고 '받지 않음' 줄로(사람이 누른 '받기' 는 urls 로 와서 받는다).
+        const held = picks.filter((p) => p.why === 'share');
+        const take = picks.filter((p) => p.why !== 'share');
         // 한 번에 받을 수를 넘으면 이 회신은 다음 갱신에(훑었다고 적지 않는다).
-        if (picks.length > left) continue;
-        left -= picks.length;
+        if (take.length > left) continue;
+        left -= take.length;
         const rec = { add: [], fails: [], tried: new Set() };
-        for (const p of picks) {
+        for (const p of held) {
+          rec.tried.add(p.url);
+          rec.fails.push({ url: p.url, text: p.text || '', name: p.name || '', why: 'unnamed', at: isoTime(now()) });
+          out.held++;
+        }
+        for (const p of take) {
           rec.tried.add(p.url);
           let got;
           try { got = await linkFetch(p.url, { text: p.text || '' }); } catch { got = { ok: false, why: 'network' }; }
@@ -406,12 +418,13 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         links = await run;
         errors.push(...links.errors);
         if (links.failed) errors.push(`회신 본문의 링크 ${links.failed}개를 받지 못했습니다 — 서류 줄의 '링크 열기'로 받아 '파일 넣기'로 넣으세요`);
+        if (links.held) errors.push(`이름 없는 대용량 첨부 링크 ${links.held}개는 받지 않았습니다 — 서류 줄의 '받기'로 받으세요`);
       } catch (e) {
         errors.push(`링크 받기 실패: ${explain(e).message}`);
       }
       // 기록(활동 로그)은 패널이 남긴다 — 여기서도 남기면 한 갱신이 두 줄이 된다.
       const r = { ok: true, fetched: got.fetched, linked: got.linked.length, unmatched: got.unmatched, at: t0 };
-      if (links && (links.saved || links.failed)) r.links = { saved: links.saved, failed: links.failed };
+      if (links && (links.saved || links.failed || links.held)) r.links = { saved: links.saved, failed: links.failed, held: links.held };
       if (errors.length) r.warnings = errors;
       return r;
     } catch (e) {
@@ -743,8 +756,8 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     close: (itemId, on = true) => updateItem(itemId, (it) => ({ ...it, closed: !!on })),
 
     /**
-     * 회신 하나의 링크를 다시 받는다(사람이 누른 '다시 받기' — 사이트 접근 권한은 패널이 먼저 묻는다). urls 가 있으면 받지 못한 그 링크들만, 없으면 그 회신의 본문을 다시 훑는다.
-     * 던지지 않는다. → { saved, failed, errors, item, why? }(why — 또 받지 못했으면 그 까닭 코드)
+     * 회신 하나의 링크를 받는다 — urls 가 있으면 받지 못한·받지 않은 그 링크들만(사람이 누른 '다시 받기'·'받기' — 그 사이트의 접근 권한은 패널이 먼저 묻는다),
+     * 없으면 그 회신의 본문을 훑는다(수락·연결한 직후 — panel.js linksAfterAccept, 묻지 않는다). 수락한 회신만. 던지지 않는다. → { saved, failed, held, errors, item, why? }(why — 또 받지 못했으면 그 까닭 코드)
      */
     async fetchLinks(itemId, replyId, urls = null) {
       await running;

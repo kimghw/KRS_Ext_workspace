@@ -1239,12 +1239,16 @@ export function createMailPanel({
         const state = b.dataset.state;
         if (state !== 'accepted' && state !== 'rejected') break;
         const on = state === 'accepted';
-        act(b, on ? '회신 수락' : '회신 거부', () => sync.review(it.id, rid, state), on ? '회신을 수락했습니다 — 받을 곳을 완료로 셉니다' : '회신을 거부했습니다 — 받을 곳은 다시 기다립니다');
+        act(b, on ? '회신 수락' : '회신 거부', () => sync.review(it.id, rid, state), on ? '회신을 수락했습니다 — 받을 곳을 완료로 셉니다' : '회신을 거부했습니다 — 받을 곳은 다시 기다립니다')
+          .then((ret) => { if (on && ret) linksAfterAccept(it.id, rid); });
         break;
       }
       case 'link': {
         const key = card.querySelector('.mt-link-key')?.value;
-        if (key) act(b, '회신 연결', () => sync.link(it.id, rid, key), `회신을 ${labelOfKey(it, key)} 에 이어 수락했습니다`);
+        if (key) {
+          act(b, '회신 연결', () => sync.link(it.id, rid, key), `회신을 ${labelOfKey(it, key)} 에 이어 수락했습니다`)
+            .then((ret) => { if (ret) linksAfterAccept(it.id, rid); });
+        }
         break;
       }
       case 'body': toggleReplyBody(rid); break;
@@ -1333,6 +1337,24 @@ export function createMailPanel({
     } finally {
       if (input.isConnected) { input.disabled = false; input.value = ''; }
     }
+  }
+
+  /**
+   * 회신을 수락(연결)한 직후 그 회신 본문의 링크를 받는다 — 링크는 수락한 회신에서만 받으므로(sync.js linkSource, fable·astra 와 정함 2026-12-18) 다음 새로고침을 기다리지 않게.
+   * 묻지 않는다(이미 권한이 있는 사이트만 — 없으면 '권한 없음' 줄). 기다리지 않고 끝나면 다시 그린다. 받을 링크가 없으면 아무 말도 하지 않는다.
+   */
+  function linksAfterAccept(itemId, replyId) {
+    if (typeof sync.fetchLinks !== 'function') return;
+    Promise.resolve(sync.fetchLinks(itemId, replyId)).then((r) => {
+      const saved = num(r?.saved), failed = num(r?.failed), held = num(r?.held);
+      if (!saved && !failed && !held) return;
+      st.cache = null;
+      absorb(null);
+      paint();
+      setMsg([saved ? `링크에서 받은 파일 ${saved}개` : '', failed ? `받지 못한 링크 ${failed}개` : '', held ? `받지 않은 대용량 첨부 링크 ${held}개` : ''].filter(Boolean).join(' · ')
+        + ' — 수락한 회신의 본문 링크', failed || held ? 'error' : '');
+      log('mail', !failed, '수락한 회신의 본문 링크', { saved, failed, held });
+    }).catch((e) => fail('본문 링크 받기', e));
   }
 
   function onLinkClick(e) {

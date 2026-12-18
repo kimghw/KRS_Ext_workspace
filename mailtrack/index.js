@@ -20,27 +20,27 @@ import { createVault } from './store/vault.js';
 import { createOutlook } from './mcp/outlook.js';
 import { fetchLink, originPattern } from './links.js';
 
-const ALL_SITES = { origins: ['<all_urls>'] };
-
 /**
- * 회신 본문의 링크를 받을 때 쓰는 사이트 접근 권한(2026-12-18) — manifest 의 optional_host_permissions `<all_urls>`(캡처·메일 가져오기와 같은 권한, 한 번 허용하면 남는다).
- * has: 그 링크의 사이트에 이미 닿는가(묻지 않는다 — 갱신이 저절로 받을 때). ask: 없으면 묻는다(사람이 '다시 받기'를 누를 때만 — 사용자 동작 안이어야 한다).
- * 권한 API 가 없는 곳(검사·jsdom)에서는 닿는다고 본다 — fetch 가 정한다. 부를 때 chrome 을 본다(import·생성 때는 보지 않는다).
+ * 회신 본문의 링크를 받을 때 쓰는 사이트 접근 권한(2026-12-18) — manifest 의 optional_host_permissions `<all_urls>`(캡처·메일 가져오기와 같은 선택 권한) 안에서 **그 사이트만**.
+ * has: 그 링크의 사이트에 이미 닿는가(묻지 않는다 — 갱신이 저절로 받을 때. 캡처로 모든 사이트를 허용한 PC 면 닿는다).
+ * ask: 없으면 그 사이트('https://host/*')만 묻는다(사람이 '다시 받기'·'받기'를 누를 때만 — 사용자 동작 안이어야 한다). fable·astra 와 정함: 넘겨 주기(리디렉션)는
+ * 따라가지 않으므로(links.js fetchLink) 그 사이트 하나면 된다 — 모든 사이트를 묻지 않는다.
+ * 권한 API 가 없는 곳(검사·jsdom)에서는 닿는다고 본다 — fetch 가 정한다. 부를 때 chrome 을 본다(import·생성 때는 보지 않는다). api 는 검사용 바꿔 끼우기.
  */
-function siteAccess() {
-  const api = () => globalThis.chrome?.permissions;
+export function siteAccess(api = () => globalThis.chrome?.permissions) {
   const has = async (url) => {
     const p = api();
     if (!p?.contains) return true;
     const origin = originPattern(url);
-    try { return !!origin && (await p.contains({ origins: [origin] }) || await p.contains(ALL_SITES)); } catch { return false; }
+    try { return !!origin && !!(await p.contains({ origins: [origin] })); } catch { return false; }
   };
   const ask = async (url) => {
     const p = api();
     if (!p?.request) return true;
+    const origin = originPattern(url);
+    if (!origin) return false;
     if (await has(url)) return true;
-    // 대용량 첨부는 다른 사이트로 넘겨 주는 일이 잦아(예: 드라이브 → 내려받기 서버) 그 사이트 하나가 아니라 모든 사이트를 묻는다 — 캡처·메일 가져오기(src/pagecap.js·mailgrab.js)와 같은 권한.
-    try { return !!(await p.request(ALL_SITES)); } catch { return false; }
+    try { return !!(await p.request({ origins: [origin] })); } catch { return false; }
   };
   return { has, ask };
 }

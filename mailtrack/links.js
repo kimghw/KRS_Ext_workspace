@@ -1,10 +1,11 @@
-// 회신 본문의 하이퍼링크 — 받을 서류·받을 것과 이름이 닿거나 대용량 첨부·파일 공유 링크로 보이면 내려받아 그 회신의 첨부처럼 금고에 두고 서류 검사·받을 것 판정에 넣는다
+// 회신 본문의 하이퍼링크 — 받을 서류·받을 것과 이름이 닿으면 내려받아 그 회신의 첨부처럼 금고에 두고 서류 검사·받을 것 판정에 넣는다
 // (2026-12-18 사용자 지정: "하이퍼링크가 있으면 이름에 그런 내용이라면 다운로드 받아서 수신으로 처리 하도록 해줘").
 //
 //   bodyLinks   받아 둔 본문(HTML·글) → 그 사람이 쓴 부분의 링크 [{ url, text }] — 인용한 원문(내가 보낸 메일)은 뗀다. 주소는 http·https 만, Outlook 안전 링크는 푼다.
 //   linkWants   그 곳에 받을 것의 이름 — 자문이면 맡은 건 제목과 서류 이름(의견서·신분증·통장·동의서·이력서 …), 일반 메일이면 받을 것(파일)의 이름과 보낸 양식 이름.
-//   pickLinks   이름이 닿는 링크(링크 글자·주소의 파일 이름) + 이름 없는 대용량 첨부·파일 공유 링크. 서명·홈페이지·SNS·수신 거부 따위는 버린다.
-//   fetchLink   내려받기 — fetch·권한 확인(allowed)은 인자로 받는다(이 파일은 chrome·fetch 를 모른다). 쿠키를 보내지 않고(credentials:'omit') 받은 파일은 열지 않는다.
+//   pickLinks   이름이 닿는 링크(강한 말은 글자만, 약한 말은 확장자 있는 파일 이름이 있을 때만) — 저절로 받는다. 이름 없는 대용량 첨부·파일 공유 링크는 'share'
+//               (저절로 받지 않고 '받지 않음' 줄로 사람에게). 서명·홈페이지·SNS·수신 거부 따위는 버린다. 기준은 fable·astra 와 정함(2026-12-18).
+//   fetchLink   내려받기 — fetch·권한 확인(allowed)은 인자로 받는다(이 파일은 chrome·fetch 를 모른다). 쿠키를 보내지 않고(credentials:'omit') 넘겨 주기(리디렉션)는 따라가지 않으며 받은 파일은 열지 않는다.
 //   linkFailLine 받지 못한 링크 한 줄(서류 줄·받을 것 줄·받은 회신 카드가 같이 쓴다) — 까닭 · 링크 열기 · 다시 받기 · 파일 넣기.
 //
 // import 할 때는 아무것도 부르지 않는다(test/wiring.test.mjs 가 jsdom 에서 sidepanel.js 를 통째로 import). 링크 주소·메일 주소는 활동 로그에 넘기지 않는다(부르는 쪽 몫).
@@ -34,6 +35,9 @@ export const LINK_WHY = Object.freeze({
   http: '서버 오류',
   blocked: '열 수 없는 주소',
   save: '금고에 담지 못함',
+  // fable·astra 와 정함(2026-12-18): 이름이 닿지 않는 대용량 첨부는 저절로 받지 않고, 다른 주소로 넘겨 주는 링크는 따라가지 않는다.
+  unnamed: '이름 없는 대용량 첨부 — 받기를 누르면 받습니다',
+  redirect: '다른 주소로 넘겨 주는 링크 — 링크 열기로 받으세요',
 });
 export const linkWhyText = (why) => LINK_WHY[why] || LINK_WHY.network;
 
@@ -149,34 +153,44 @@ export function bodyLinks(content, contentType = 'html') {
 
 /* ---------------------------------------------------------- 받을 것의 이름 · 고르기 */
 
-// 자문 서류의 이름(consult.js common·consultbundle.js PERSONAL_NAME 과 같은 말) — 링크 글자·파일 이름에 있으면 그 서류일 수 있다.
-const CONSULT_WORDS = ['의견서', '자문', '서류', '신분증', '주민등록', '면허증', '여권', '외국인등록', '통장', '계좌', '동의서', '개인정보', '이력서', '경력', 'passport', 'resume'];
+// 자문 서류의 이름(consult.js common·consultbundle.js PERSONAL_NAME 과 같은 말) — 링크 글자·파일 이름에 있으면 그 서류일 수 있다(fable·astra 와 정함, 2026-12-18).
+// 강한 말은 글자만 닿아도 받고, 약한 말(서명·소속 링크에도 흔히 나오는 말)은 링크에 확장자 있는 파일 이름이 있을 때만 받는다 — '자문 서류_백준식.pdf' 는 받고 '자문위원 프로필' 은 받지 않는다.
+const CONSULT_STRONG = ['의견서', '신분증', '주민등록', '면허증', '여권', '외국인등록', '통장', '동의서', '이력서', 'passport', 'resume'];
+const CONSULT_WEAK = ['자문', '서류', '경력', '개인정보', '계좌'];
 // 받을 것·양식 이름을 낱말로 나눌 때 버리는 흔한 말 — 이것만 닿아서는 그 파일이라 볼 수 없다.
 const GENERIC = new Set(['사본', '파일', '자료', '문서', '양식', '제출', '송부', '첨부', '요청', '관련', '기타', '최종', '수정', '확인', '내용', '회신', '안내', '서식', '원본', 'pdf', 'docx', 'xlsx', 'hwp', 'zip']);
+/** 이름 하나 → 통째(all — 강한 말)와 쪼갠 조각(parts — 약한 말). */
 const words = (label) => {
   const all = compact(label);
-  const parts = str(label).normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).map(compact).filter((w) => w.length >= 2 && !GENERIC.has(w));
-  return [...(all.length >= 2 && !GENERIC.has(all) ? [all] : []), ...parts];
+  const parts = str(label).normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).map(compact).filter((w) => w.length >= 2 && !GENERIC.has(w) && w !== all);
+  return { all: all.length >= 2 && !GENERIC.has(all) ? [all] : [], parts };
 };
 
 /**
  * 받을 곳 하나(key)에 받을 것의 이름 — 링크를 고르는 낱말(compact). 자문 메일이면 그 위원이 맡은 건 제목과 자문 서류 이름, 일반 메일이면 받을 것(파일)의 이름과
- * 내가 보낸 양식(xlsx·docx — 회신이 채워 보낸다)의 이름. 받을 것이 하나도 없는 메일은 빈 목록(링크를 받지 않는다).
+ * 내가 보낸 양식(xlsx·docx — 회신이 채워 보낸다)의 이름. strong 은 글자만 닿아도(서류 이름·건 제목·받을 것·양식 이름 통째), weak 는 링크에 파일 이름이 있을 때만
+ * (자문·서류·경력·개인정보·계좌와 이름을 쪼갠 조각). 받을 것이 하나도 없는 메일은 둘 다 빈 목록(링크를 받지 않는다).
+ * @returns {{ strong: string[], weak: string[] }}
  */
 export function linkWants(item, key) {
-  const out = new Set();
+  const strong = new Set(), weak = new Set();
+  const add = ({ all, parts }) => { for (const w of all) strong.add(w); for (const w of parts) weak.add(w); };
   if (item?.consult) {
     const e = arr(item.expect).find((x) => x.key === key);
     const address = lower(e?.addresses?.[0]);
     const entry = arr(item.consult.assignments).find((a) => lower(a.address) === address);
-    for (const t of arr(entry?.topics)) for (const w of words(t)) out.add(w);
-    for (const w of CONSULT_WORDS) out.add(compact(w));
+    for (const t of arr(entry?.topics)) add(words(t));
+    for (const w of CONSULT_STRONG) strong.add(compact(w));
+    for (const w of CONSULT_WEAK) weak.add(compact(w));
   } else {
-    for (const a of arr(item?.asks?.list)) if (a?.kind === 'file') for (const w of words(a.label)) out.add(w);
-    for (const t of arr(item?.templates)) for (const w of words(str(t.name).replace(/\.[^.]+$/, ''))) out.add(w);
+    for (const a of arr(item?.asks?.list)) if (a?.kind === 'file') add(words(a.label));
+    for (const t of arr(item?.templates)) add(words(str(t.name).replace(/\.[^.]+$/, '')));
   }
-  return [...out].filter(Boolean);
+  for (const w of strong) weak.delete(w);
+  return { strong: [...strong].filter(Boolean), weak: [...weak].filter(Boolean) };
 }
+/** 받을 것의 이름이 하나라도 있는가(없으면 링크를 보지 않는다). */
+export const hasWants = (wants) => !!(arr(wants?.strong).length || arr(wants?.weak).length);
 
 const FILE_EXT = /\.(?:pdf|docx?|docm|hwpx?|xlsx?|xlsm|pptx?|zip|7z|rar|jpe?g|png|gif|bmp|tiff?|webp|heic|txt|csv|rtf|odt)$/i;
 // 대용량 첨부·파일 공유 — 사이트 · 링크 글자 · 주소 꼴.
@@ -201,14 +215,18 @@ export function urlFileName(url) {
 }
 
 /**
- * 받을 링크를 고른다 — ① 링크 글자·주소의 파일 이름이 받을 것의 이름과 닿는 것(why 'name'), ② 이름은 없지만 대용량 첨부·파일 공유로 보이는 것(why 'share' — 받아 보고
- * 서류 검사가 가린다). 받지 않는 링크(NEVER)·사이트 첫 화면(경로 없음)·이미 받은 주소(skip)는 버린다. 이름이 닿는 것이 먼저, 회신마다 LINK_PER_REPLY 개까지.
- * wants 가 비었으면(받을 것이 없는 메일) 아무것도 고르지 않는다.
+ * 받을 링크를 고른다 — ① 링크 글자·주소의 파일 이름이 받을 것의 이름과 닿는 것(why 'name' — 저절로 받는다): 강한 말은 글자만 닿아도, 약한 말은 확장자 있는 파일 이름이
+ * 있을 때만. ② 이름은 닿지 않지만 대용량 첨부·파일 공유로 보이는 것(why 'share' — 저절로 받지 않고 '받지 않음' 줄로 사람에게, fable·astra 와 정함 2026-12-18).
+ * 받지 않는 링크(NEVER)·사이트 첫 화면(경로 없음)·이미 받은 주소(skip)는 버린다. 이름이 닿는 것이 먼저, 회신마다 LINK_PER_REPLY 개까지.
+ * wants 가 비었으면(받을 것이 없는 메일) 아무것도 고르지 않는다. wants 가 배열이면 모두 강한 말로 본다.
+ * @param {{ strong: string[], weak: string[] }|string[]} wants
  * @returns {{ url: string, text: string, name: string, why: 'name'|'share' }[]}
  */
 export function pickLinks(links, wants, { skip = new Set(), max = LINK_PER_REPLY } = {}) {
-  const want = arr(wants).filter((w) => w && w.length >= 2);
-  if (!want.length) return [];
+  const ok = (w) => w && w.length >= 2;
+  const strong = (Array.isArray(wants) ? wants : arr(wants?.strong)).filter(ok);
+  const weak = (Array.isArray(wants) ? [] : arr(wants?.weak)).filter(ok);
+  if (!strong.length && !weak.length) return [];
   const named = [], shared = [];
   for (const l of arr(links)) {
     const url = linkUrl(l?.url);
@@ -223,7 +241,8 @@ export function pickLinks(links, wants, { skip = new Set(), max = LINK_PER_REPLY
     const hay = compact(`${text} ${name}`);
     const root = (u.pathname === '/' || !u.pathname) && !u.search;
     const share = SHARE_HOST.test(u.hostname) || SHARE_TEXT.test(text) || SHARE_PATH.test(u.pathname + u.search);
-    if (!root && want.some((w) => hay.includes(w))) named.push({ url, text, name, why: 'name' });
+    const hit = strong.some((w) => hay.includes(w)) || (!!name && weak.some((w) => hay.includes(w)));
+    if (!root && hit) named.push({ url, text, name, why: 'name' });
     else if (!root && share && (SHARE_HOST.test(u.hostname) || SHARE_TEXT.test(text) || !!name)) shared.push({ url, text, name, why: 'share' });
   }
   return [...named, ...shared].slice(0, Math.max(0, max));
@@ -291,7 +310,8 @@ async function readCapped(res, max) {
 const drop = (res) => { try { res.body?.cancel?.(); } catch { /* 이미 닫힘 */ } };
 
 /**
- * 링크 하나를 내려받는다 — 던지지 않는다. 쿠키·자격을 보내지 않고(credentials 'omit' — 링크가 그 사람으로 무엇을 하지 않게), 리퍼러를 싣지 않는다.
+ * 링크 하나를 내려받는다 — 던지지 않는다. 쿠키·자격을 보내지 않고(credentials 'omit' — 링크가 그 사람으로 무엇을 하지 않게), 리퍼러를 싣지 않는다. 다른 주소로 넘겨 주면
+ * 따라가지 않고 why 'redirect'(권한을 받은 그 사이트 밖·내부 주소로 요청이 나가지 않게).
  * 받은 것이 웹 페이지(로그인·내려받기 화면)면 파일이 아니다. 받은 파일은 열지 않는다(이름·바이트만 돌려준다).
  * @param {string} url
  * @param {{ fetch: typeof fetch, allowed?: (url: string) => Promise<boolean>, text?: string, maxBytes?: number, timeoutMs?: number }} opts
@@ -312,11 +332,13 @@ export async function fetchLink(url, { fetch: get, allowed = null, text = '', ma
   try {
     let res;
     try {
-      res = await get(safe, { method: 'GET', credentials: 'omit', redirect: 'follow', referrerPolicy: 'no-referrer', cache: 'no-store', ...(ctl ? { signal: ctl.signal } : {}) });
+      // 넘겨 주기(리디렉션)는 따라가지 않는다 — 권한을 받은 그 사이트 밖(다른 서버·내부 주소)으로 요청이 나가지 않게(fable·astra 와 정함 2026-12-18).
+      res = await get(safe, { method: 'GET', credentials: 'omit', redirect: 'manual', referrerPolicy: 'no-referrer', cache: 'no-store', ...(ctl ? { signal: ctl.signal } : {}) });
     } catch {
       return { ok: false, why: ctl?.signal.aborted ? 'timeout' : 'network' };
     }
-    // 넘겨 준 곳이 내부 주소면 받은 것을 쓰지 않는다.
+    // 브라우저는 넘겨 주는 응답을 opaqueredirect(status 0)로, Node 는 3xx 그대로 준다.
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) { drop(res); return { ok: false, why: 'redirect' }; }
     if (res.url && !linkUrl(res.url)) { drop(res); return { ok: false, why: 'blocked' }; }
     if (res.status === 401 || res.status === 403 || res.status === 407) { drop(res); return { ok: false, why: 'login', status: res.status }; }
     if (res.status === 404 || res.status === 410) { drop(res); return { ok: false, why: 'expired', status: res.status }; }
@@ -384,22 +406,25 @@ export function linkNameTest(attachments) {
   return (name) => { const k = nameKey(name); return !!k && link.has(k) && !mail.has(k); };
 }
 
-/** 받지 못한 링크 한 줄의 글 — "링크 — 받지 못함(까닭)". */
-export const linkFailText = (f) => `링크 — 받지 못함(${linkWhyText(f?.why)})`;
+/** 받지 못한 링크 한 줄의 글 — "링크 — 받지 못함(까닭)", 저절로 받지 않은 이름 없는 대용량 첨부는 "링크 — 받지 않음(…)". */
+export const linkFailText = (f) => `링크 — ${f?.why === 'unnamed' ? '받지 않음' : '받지 못함'}(${linkWhyText(f?.why)})`;
 
 /**
- * 받지 못한 링크 한 줄(<li>) — 까닭 · 링크 글자(없으면 사이트) · 링크 열기(새 탭에서 사람이 받는다) · 다시 받기(사이트 접근 권한을 묻고 다시) · 파일 넣기(사람이 받은 파일을
- * 그 회신의 첨부로). 메일에서 온 글·주소는 escape 한다. 단추는 data-link-act — panel.js 가 받는다.
+ * 받지 못한 링크 한 줄(<li>) — 까닭 · 링크 글자(없으면 사이트) · 링크 열기(새 탭에서 사람이 받는다) · 다시 받기(그 사이트의 접근 권한을 묻고 다시 — 이름 없는 대용량 첨부는
+ * '받기', 넘겨 주는 링크는 다시 받아도 같으니 두지 않는다) · 파일 넣기(사람이 받은 파일을 그 회신의 첨부로). 메일에서 온 글·주소는 escape 한다. 단추는 data-link-act — panel.js 가 받는다.
  */
 export function linkFailLine(esc, f, { busy = false } = {}) {
   const what = oneLine(f?.name || f?.text, 120) || hostOf(f?.url) || '링크';
   const data = `data-reply="${esc(f?.replyId || '')}" data-url="${esc(f?.url || '')}"`;
+  const unnamed = f?.why === 'unnamed';
+  const get = f?.why === 'redirect' ? ''
+    : `<button type="button" class="small ghost" data-link-act="get" ${data}${busy ? ' disabled' : ''} title="${unnamed ? '그 사이트의 접근 권한을 묻고 받아 봅니다 — 서류 검사가 무슨 서류인지 가립니다' : '그 사이트의 접근 권한을 묻고 다시 받아 봅니다'}">${busy ? '받는 중…' : unnamed ? '받기' : '다시 받기'}</button>`;
   const put = `파일 넣기<input type="file" class="mt-link-file" data-link-put ${data} aria-label="${esc(`${what} — 받은 파일 넣기`)}">`;
   return `<li class="mt-link-fail" ${data}><span class="mt-link-what"><span class="mt-link-why">${esc(linkFailText(f))}</span>`
     + `<small title="${esc(f?.url || '')}">${esc(what)} · ${esc(hostOf(f?.url))}</small></span>`
     + '<span class="mt-link-acts">'
     + `<button type="button" class="small ghost" data-link-act="open" ${data} title="링크를 새 탭에서 엽니다 — 받은 파일은 '파일 넣기'로 이 회신에 넣으세요">링크 열기</button>`
-    + `<button type="button" class="small ghost" data-link-act="get" ${data}${busy ? ' disabled' : ''} title="사이트 접근 권한을 묻고 다시 받아 봅니다">${busy ? '받는 중…' : '다시 받기'}</button>`
+    + get
     + `<label class="small ghost mt-link-put" title="링크를 열어 받은 파일을 넣으면 이 회신의 첨부처럼 서류 검사에 들어갑니다">${put}</label>`
     + '</span></li>';
 }
