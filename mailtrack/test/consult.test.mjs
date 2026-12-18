@@ -64,7 +64,9 @@ test('위원별 여러 회신을 한 번에 읽는다. 발송 양식·거부·�
   assert.equal(consultSummary(item).done, true);
   item.replies.push(reply('more', '추가 회신.zip'));
   assert.ok(consultPeople(item)[0].stale);
-  assert.equal(consultSummary(item).done, false);
+  // 회신이 더 와도(나눠 보내기) 앞서 수신으로 본 서류는 그 파일이 남아 있으면 다시 검사하기 전에도 수신 그대로다(2026-12-18).
+  assert.equal(consultSummary(item).done, true);
+  assert.equal(consultPeople(item)[0].rows[0].at, undefined, '받은 때를 모르는 회신이면 붙이지 않는다');
 });
 
 test('다른 문항 수의 자문의견서는 각자 모든 문항에 답한 경우에만 수신 처리한다', async () => {
@@ -119,7 +121,8 @@ test('파일 이름이 신분증 사본이면 읽지 못해도 수신, 읽지 �
     checks: Array.from({ length: 8 }, (_, i) => ({ slot: i + 1, state: i < 6 ? 'received' : 'missing', source: [1, 2, 3, 4, 5, 7, 0, 0][i] })),
   }) });
   assert.deepEqual(result.checks.slice(4), [
-    { state: 'unreadable', name: '신분증.pdf' }, { state: 'received', name: '통장.jpg' }, { state: 'review' }, { state: 'review' },
+    { state: 'unreadable', name: '신분증.pdf' }, { state: 'received', name: '통장.jpg' },
+    { state: 'review', note: '읽지 못한 첨부가 있어 미수신으로 단정하지 않음' }, { state: 'review', note: '읽지 못한 첨부가 있어 미수신으로 단정하지 않음' },
   ]);
   const item = sample().items[0];
   item.consult.review = { people: [result] };
@@ -273,17 +276,18 @@ test('회신 첨부가 오면 바로 검사 → 서류가 모두 수신이어야
   $('mtReplies').querySelector('[data-reply="one"] [data-state="rejected"]').click();
   await until(() => idle() && attempts === 4 && shown(address) === '검사 실패');
   assert.ok($('mtConsultList').textContent.includes('재확인 필요'));
-  assert.equal($('mtConsultList').querySelectorAll('.received').length, 0);
+  // 거부한 회신('one')의 의견서는 빠지고, 남은 회신('two')에서 앞서 수신으로 본 공통 서류 넷은 다시 검사가 실패해도 수신 그대로다(2026-12-18 — 나눠 받기).
+  assert.equal($('mtConsultList').querySelectorAll('.received').length, 4);
   await quiet();
   assert.equal(attempts, 4, '실패한 회신을 저절로 되풀이하지 않는다');
   assert.ok(logs.some(l => l[2] === '자문 서류 자동 확인'));
   assert.doesNotMatch(JSON.stringify(logs), /가상인|example\.org|신분증/);
   $('mtBack').click();
-  assert.match($('mtList').textContent, /자문 서류 0\/12/);
+  assert.match($('mtList').textContent, /자문 서류 4\/12/);
   assert.equal($('mtList').querySelector('.mt-person.done'), null, '목록의 위원 줄도 회신만으로는 완료가 아니다');
   // 위원마다 상세와 같은 상태 글자와 서류 수(합이 자문 서류 0/12) — 2026-12-17
   assert.deepEqual([...$('mtList').querySelectorAll('.mt-person')].map(x => [...x.children].map(c => c.textContent)),
-    [[address, '검사 실패', '서류 0/8'], [second, '서류 부족', '서류 0/4']]);
+    [[address, '검사 실패', '서류 4/8'], [second, '서류 부족', '서류 0/4']]);
 });
 
 test('consultStates — 회신만 오면 검사 전, 검사해 모두 수신이어야 완료. 기다림·제외·손으로 정한 완료는 회신 상태 그대로', () => {

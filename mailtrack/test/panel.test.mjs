@@ -378,7 +378,8 @@ await ta('show() — 장부를 읽어 그리고, 서버를 확인하는 동안 �
   assert.equal(callsOf(s, 'load').length, 1);
   assert.equal($('mtState').dataset.state, 'checking');
   assert.equal($('mtState').textContent, '확인 중…');
-  assert.equal($('mtSummary').textContent, '진행 중 1 · 완료 1 · 확인 필요 5 · 보안 인증 필요 1', '수락·거부하지 않은 회신 수(수락한 r1 은 빼고) · 풀리지 않은 메일 보안 알림(r7 — r8 은 r1 로 풀림)');
+  // 확인 필요 n 은 받을 곳 줄과 같은 셈(2026-12-18) — 판정(askMailReply)을 꽂지 않은 패널은 센 회신(r4)을 확인 필요로 세우지 않고, 받을 곳에 없는 사람의 회신(r6)은 연결 필요.
+  assert.equal($('mtSummary').textContent, '진행 중 1 · 완료 1 · 연결 필요 1 · 보안 인증 필요 1', '정하지 않은 회신 가운데 받을 곳이 없는 것(r6 — 자동 회신 r5·배달 실패 r3 은 규칙으로 거부할 것이라 빼고) · 풀리지 않은 메일 보안 알림(r7 — r8 은 r1 로 풀림)');
   assert.equal($('mtStamp').textContent, '아직 갱신하지 않았습니다');
   assert.ok(panel.state().tick, '보이는 동안 "n분 전" 을 고치는 타이머');
   s.probeGate = null;
@@ -486,7 +487,7 @@ t('받을 곳 칩은 이름 · 상태 글자(색만으로 가르지 않는다 �
   assert.deepEqual(chips, [['foo.com · 완료', 'done'], ['bar.com · 인증 · 기다림', 'held'], ['baz.com · 완료', 'done'], ['kim@krs.co.kr · 완료', 'done'], ['qux.com · 기다림', 'open'], ['zed.com · 제외', 'excluded']]);
   assert.equal(card('A').querySelector('.mt-key.held .mt-key-name').textContent, 'bar.com', '이름만 줄이고 상태는 따로');
   assert.equal(card('A').querySelector('.mt-people'), null, '일반 메일은 칩 — 위원 줄은 자문만');
-  assert.match(card('A').querySelector('.mt-item-meta').textContent, /^2026-10-1\d 보냄 · 첨부 4 · 회신 6통 · 확인 필요 5 · 보안 인증 필요 1$/, '메일 보안 알림은 회신 수에 넣지 않는다');
+  assert.match(card('A').querySelector('.mt-item-meta').textContent, /^2026-10-1\d 보냄 · 첨부 4 · 회신 6통 · 연결 필요 1 · 보안 인증 필요 1$/, '메일 보안 알림은 회신 수에 넣지 않는다');
   assert.doesNotMatch(card('B').querySelector('.mt-item-meta').textContent, /확인 필요/, '확인할 회신이 없으면 적지 않는다');
 });
 t('목록 칩의 인증 글자를 누르면 Outlook 에서 알림 메일 — 카드는 열리지 않고, 카드의 다른 곳·제목 단추는 지금처럼 상세(2026-12-18)', () => {
@@ -610,7 +611,7 @@ await ta('고른 것만 sync.register 로 — 거르기를 해도 고른 것은 
   assert.deepEqual([...$('mtList').querySelectorAll('.mt-row.mt-new .mt-item')].map((b) => b.dataset.id).sort(), ['n1', 'n3'], '새로 등록한 카드만 강조');
   assert.equal(card('n1').querySelector('.mt-chip.new').textContent, '새로 등록');
   assert.ok(!card('A').querySelector('.mt-chip.new'));
-  assert.equal($('mtSummary').textContent, '진행 중 3 · 완료 1 · 확인 필요 5 · 보안 인증 필요 1');
+  assert.equal($('mtSummary').textContent, '진행 중 3 · 완료 1 · 연결 필요 1 · 보안 인증 필요 1');
   assert.ok(logs.some((l) => l.ok && l.text === '메일 등록: 등록 2 · 건너뜀 0'));
   // 등록 전에 이미 와 있던 회신이 바로 이어지게 — 알림 줄은 "등록했습니다" 를 남긴 채 갱신 결과를 잇고, 칩도 연결됨으로 돌아온다.
   await until(() => callsOf(s, 'refresh').length === refreshes + 1 && !$('mtRefresh').disabled, '등록 뒤 새로고침');
@@ -849,7 +850,7 @@ await ta('수락/거부 → sync.review(itemId, replyId, state) — 거부하면
   assert.deepEqual(callsOf(s, 'review'), [['review', 'A', 'r1', 'rejected'], ['review', 'A', 'r1', 'accepted'], ['review', 'A', 'r5', 'accepted'], ['review', 'A', 'r5', 'rejected']]);
   assert.ok(logs.some((l) => l.ok && l.text === '회신을 거부했습니다 — 받을 곳은 다시 기다립니다'));
   assert.ok(logs.some((l) => l.ok && l.text === '회신을 수락했습니다 — 받을 곳을 완료로 셉니다'));
-  assert.match($('mtSummary').textContent, / · 확인 필요 4 · 보안 인증 필요 1$/, '머리의 확인 필요도 줄어든다(r1 수락 · r5 거부)');
+  assert.match($('mtSummary').textContent, / · 연결 필요 1 · 보안 인증 필요 1$/, '사람이 정한 회신(r1 수락 · r5 거부)은 세지 않고, 받을 곳이 없는 r6 만 남는다');
   assert.equal(callsOf(s, 'counted').length, 0, '옛 세기/빼기는 부르지 않는다');
 });
 await ta('후보·대상 아님은 받을 곳을 골라 연결 → sync.link(itemId, replyId, key)', async () => {
@@ -1326,7 +1327,10 @@ await ta('위원별로 따로 보낸 자문 메일(같은 consult.batch)은 카�
   // 위원마다 한 줄 — 이름 | 상태 | 서류 n/m(합이 머리의 자문 서류 0/11), 줄을 누르면 그 위원의 메일(이름이 단추 — 2026-12-18 부터 줄은 단추가 아니다)
   const cells = (x) => ['name', 'state', 'docs'].map((c) => x.querySelector(`.mt-person-${c}`).textContent);
   assert.deepEqual([...group.querySelectorAll('.mt-person[data-open]')].map((x) => [...cells(x), x.dataset.open, x.querySelector('button.mt-person-open').dataset.open]),
-    [['kim@a.org', '기다림', '서류 0/6', 'P1', 'P1'], ['lee@b.org', '기다림', '서류 0/5', 'P2', 'P2']]);
+    [['kim@a.org', '기다림', '서류 0/6', 'P1', 'P1'], ['lee@b.org', '확인 필요', '서류 0/5', 'P2', 'P2']]);
+  // 둘째 줄의 확인 필요 1 은 위원 줄의 확인 필요(lee — 세지 않은 채 정하지 않은 회신 q1)와 같은 셈이다(2026-12-18 — keyViews 하나로).
+  assert.equal(group.querySelectorAll('.mt-person.review').length, 1);
+  assert.match(group.querySelector('.mt-person.review').title, /정하지 않은 회신 1통 — 수락하거나 거부해 주세요/);
   assert.equal(group.querySelector('.mt-key'), null, '자문 묶음은 칩 대신 위원 줄');
   assert.match(g('mtSummary').textContent, /진행 중 2 · 완료 1/, '묶음은 하나로 센다');
   // 위원 칩 → 그 위원의 메일 상세, 돌아오면 그 칩에 초점
@@ -2341,7 +2345,8 @@ await ta('받은 회신 — 회신마다 접고 편다: 처음엔 확인 필요�
   assert.equal(row(`addr:${BAIK.address}`).querySelector('.mt-mine-n').textContent, '내 회신 2통 · 2026-10-13');
   assert.match(row(`addr:${BAIK.address}`).querySelector('.mt-mine-n').title, /세지 않고[\s\S]*마지막: 2026-10-13 \d\d:\d\d · RE: \[서면 자문 요청\] 서류 더 부탁드립니다$/);
   assert.equal(row('addr:kim@a.org').querySelector('.mt-mine-n'), null, '보낸 것이 없는 곳에는 없다');
-  assert.deepEqual([row(`addr:${BAIK.address}`).querySelector('.mt-expect-state').textContent, row('addr:kim@a.org').querySelector('.mt-expect-state').textContent], ['완료', '기다림']);
+  // 두 곳 다 정하지 않은 회신(b2 · o1 — 판정을 꽂지 않은 패널에서 세지 않은 것)이 있어 확인 필요로 선다(2026-12-18 회신 판정). 보낸 회신은 이 칸을 바꾸지 않는다.
+  assert.deepEqual([row(`addr:${BAIK.address}`).querySelector('.mt-expect-state').textContent, row('addr:kim@a.org').querySelector('.mt-expect-state').textContent], ['확인 필요', '확인 필요']);
   assert.equal(g('mtStatus').textContent, '1/2 · 진행 중');
 
   // 다른 메일을 다녀와도 사람이 정한 접힘은 그대로(패널이 살아 있는 동안).

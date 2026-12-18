@@ -322,10 +322,13 @@ console.log('무엇을 남기나 (가짜 claude)');
     assert.doesNotMatch(JSON.stringify([entries, failure]), /민감한 값|문서 단서 테스트|received/);
     assert.deepEqual(entries.map(e => e.ok), [true, false]);
   });
-  await ta('메일 탭의 받을 것 제안·회신 확인(mailAsk·mailReceipt)도 자문 서류처럼 — 도구·세션·디버그 기록을 끄고 한 번만 묻고, 입력·결과·오류 원문은 기록에 남기지 않는다', async () => {
+  await ta('메일 탭의 받을 것 제안·회신 확인·회신 판정(mailAsk·mailReceipt·mailReply)도 자문 서류처럼 — 도구·세션·디버그 기록을 끄고 한 번만 묻고, 입력·결과·오류 원문은 기록에 남기지 않는다', async () => {
     const { runClaude } = await import('../native/host.mjs');
-    const answers = { mailAsk: { asks: [{ kind: 'file', label: '사업자등록증 사본', check: null }] }, mailReceipt: { checks: [{ slot: 1, state: 'received', source: 2 }] } };
-    for (const name of ['mailAsk', 'mailReceipt']) {
+    const answers = {
+      mailAsk: { asks: [{ kind: 'file', label: '사업자등록증 사본', check: null }] }, mailReceipt: { checks: [{ slot: 1, state: 'received', source: 2 }] },
+      mailReply: { decision: 'accept', reason: 'partial', covers: [{ slot: 2 }] },
+    };
+    for (const name of ['mailAsk', 'mailReceipt', 'mailReply']) {
       const msg = { task: name, input: '회신 본문 원문 테스트' };
       const entries = [];
       let calls = 0;
@@ -377,7 +380,7 @@ console.log('작업마다의 한도(src/tasktune.js) — R&D 스냅샷 뽑기·Y
   await ta('표에 없는 작업은 기본값 그대로 — low·16000·2만 자·60초/120초(이름이 객체의 내장 속성이어도)', async () => {
     assert.deepEqual(DEFAULT_TUNE, { effort: 'low', maxTokens: 16000, inputMax: 20_000, timeoutMs: 60_000, timeoutFilesMs: 120_000 });
     for (const name of ['search.room', 'attend', 'receipt', 'gongmun.edu', 'constructor', '__proto__']) assert.deepEqual(tuneOf(name), DEFAULT_TUNE, name);
-    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt', 'consultLocation', 'mailAsk', 'mailReceipt']);
+    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt', 'consultLocation', 'mailAsk', 'mailReceipt', 'mailReply']);
     assert.equal(tuneOf('consultOpinion').inputMax, 80_000);
     // stream 은 API 길(src/ai.js)만 본다 — 다리는 쓰지 않는다. 기본값에는 키가 없다(다른 작업의 본문에 stream 이 들지 않게).
     assert.deepEqual(tuneOf('rnd.revise'), { effort: 'medium', maxTokens: 32000, inputMax: 150_000, timeoutMs: 600_000, timeoutFilesMs: 600_000, stream: true });

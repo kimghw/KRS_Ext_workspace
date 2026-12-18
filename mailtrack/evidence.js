@@ -134,7 +134,7 @@ function summarize(raw, title = '', checked = null, form = {}) {
  * unread는 바이트는 받았는데 글자를 읽지 못한 첨부(판독 불가)다 — 바이트를 받지 못한 첨부에는 없다.
  * @param {{name:string, bytes:Uint8Array|null}[]} files
  * @param {(file:{name:string, bytes:Uint8Array}) => Promise<string>} readText 로컬 PDF 글자·OCR
- * @returns {Promise<{documents:{name:string, text:string, unread?:true}[], warnings:string[]}>}
+ * @returns {Promise<{documents:{name:string, text:string, unread?:true, from:number}[], warnings:string[]}>}
  */
 export async function collectEvidence(files, readText) {
   const documents = [], warnings = new Set();
@@ -179,7 +179,8 @@ export async function collectEvidence(files, readText) {
     }
     return lines.filter(Boolean).join('\n');
   }
-  async function visit(file, depth) {
+  // from 은 그 문서가 나온 첨부(files 의 차례) — ZIP 안의 것은 그 ZIP 의 차례. 서류 확인이 어느 회신의 첨부인지 적는 데만 쓴다(Claude 에는 보내지 않는다).
+  async function visit(file, depth, from) {
     if (documents.length >= MAX_DOCS) {
       warnings.add('첨부는 수신자별로 24개까지 확인합니다.');
       return;
@@ -193,7 +194,7 @@ export async function collectEvidence(files, readText) {
       if (bytes.length && bytes.length <= 25 * MiB) {
         if (/\.zip$/i.test(filename) && depth < 2 && archives-- > 0) {
           const parts = await unpack(bytes, false);
-          for (const [path, data] of parts) await visit({ name: path, bytes: data }, depth + 1);
+          for (const [path, data] of parts) await visit({ name: path, bytes: data }, depth + 1, from);
           if (parts.size) return;
         } else if (/\.(docx|hwpx)$/i.test(filename)) text = await officeText(bytes, name);
         else if (/\.pdf$/i.test(filename) || IMAGE.test(filename)) text = await scan(filename, bytes);
@@ -201,8 +202,8 @@ export async function collectEvidence(files, readText) {
       }
     } catch { /* 암호·손상·글자 추출 오류. 원문이나 예외 메시지를 밖으로 내보내지 않는다. */ }
     if (!text) warnings.add(name + ' — 내용을 확인하지 못했습니다.');
-    documents.push({ name, text: text.slice(0, 500), ...(!text && size ? { unread: true } : {}) });
+    documents.push({ name, text: text.slice(0, 500), ...(!text && size ? { unread: true } : {}), from });
   }
-  for (const file of files || []) await visit(file, 0);
+  for (const [i, file] of (files || []).entries()) await visit(file, 0, i);
   return { documents, warnings: [...warnings] };
 }

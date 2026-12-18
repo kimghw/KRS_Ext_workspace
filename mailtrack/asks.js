@@ -33,7 +33,7 @@ export const redact = (s) => String(s ?? '')
   .replace(/[^\s<>()"',;]+@[^\s<>()"',;]+/g, '***')
   .replace(/\d(?:[./_()-]*\d){5,}/g, (m) => (DATE.test(m) ? m : '***'));
 /** 첨부 이름 — 경로를 떼고 제어 글자·꺾쇠를 빈칸으로, 가리고 120자. */
-const nameOf = (name) => redact(String(name || '').split(/[\\/]/).pop().normalize('NFKC').replace(/[\u0000-\u001f​-‏‪-‮⁦-⁩<>]/g, ' ')).trim().slice(0, 120);
+export const attachName = (name) => redact(String(name || '').split(/[\\/]/).pop().normalize('NFKC').replace(/[\u0000-\u001f​-‏‪-‮⁦-⁩<>]/g, ' ')).trim().slice(0, 120);
 const squash = (s) => String(s || '').replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').replace(/[ \t ]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
 
 // 회신이 인용한 원문의 머리 — 이 줄부터 아래는 내가 보낸 글이다(그 속의 요청 문구가 "받음" 의 근거가 되지 않게).
@@ -168,7 +168,7 @@ export async function readDocs(files, readText) {
       return;
     }
     const filename = String(file?.name || '').split(/[\\/]/).pop();
-    const name = nameOf(filename) || '첨부';
+    const name = attachName(filename) || '첨부';
     let text = '';
     let size = 0;
     try {
@@ -206,7 +206,7 @@ export async function suggestAsks({ subject = '', body = '', attachments = [] } 
   const input = JSON.stringify({
     subject: redact(oneLine(subject, 200)),
     body: redact(ownText(body).slice(0, SUGGEST_BODY_MAX)),
-    attachments: (attachments || []).filter((a) => !a?.isInline).map((a) => nameOf(a?.name)).filter(Boolean).slice(0, 20),
+    attachments: (attachments || []).filter((a) => !a?.isInline).map((a) => attachName(a?.name)).filter(Boolean).slice(0, 20),
   });
   const answer = await ask(input);
   // 받을 것이 없는 메일이면 빈 목록(또는 칸 없음 — 관문이 빈 칸을 null 로 둔다).

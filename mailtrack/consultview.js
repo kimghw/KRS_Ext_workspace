@@ -50,8 +50,8 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     const people = consultPeople(item);
     paintStatus(item, people);
     return new Map(people.map((p, i) => {
-      // 파일 이름 뒤에 확인 필요의 까닭(의견서의 서명 없음·작성일 없음·미응답 n문항 …).
-      const sub = row => [row.name, row.note].filter(Boolean).join(' · ');
+      // 파일 이름 뒤에 그 서류가 온 회신의 받은 때(여러 통으로 나눠 받았을 때 — 2026-12-18)와 확인 필요의 까닭(의견서의 서명 없음·작성일 없음·미응답 n문항 …).
+      const sub = row => [row.name, row.at ? fmtTime(row.at) + ' 회신' : '', row.note].filter(Boolean).join(' · ');
       const rows = p.rows.map(row => `<li><span>${esc(row.label)}${sub(row) ? `<small>${esc(sub(row))}</small>` : ''}</span>`
         + `<span class="mt-chip ${row.state}">${labels[row.state]}</span></li>`).join('');
       const warnings = (p.result?.warnings || []).map(w => `<li>${esc(w)}</li>`).join('');
@@ -111,7 +111,9 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
           tried.add(keyOf(id, person));
           progress(`위원 ${i + 1}/${people.length} · 서류를 확인하고 있습니다…`);
           try {
-            const result = await checkConsult(person, files, { readText, ask, now });
+            // 앞선 결과 — 그때 수신이던 서류는 이번에 찾지 못해도 그 파일이 남아 있으면 수신 그대로(consult.js carried, 나눠 받기).
+            const prior = (latest().consult.review?.people || []).find(p => p?.address === person.address) || null;
+            const result = await checkConsult(person, files, { readText, ask, now, prior });
             if (!unchanged()) continue;
             const previous = latest().consult.review?.people || [];
             const saved = await sync.saveConsultReview(id, { people: [...previous.filter(p => p.address !== person.address), result] });

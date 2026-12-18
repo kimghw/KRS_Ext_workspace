@@ -22,6 +22,8 @@ export const TASK_TUNE = Object.freeze({
   // 메일 탭의 일반 메일 — 보낸 메일 한 통에서 받을 것 제안, 받을 곳 한 곳의 회신으로 받을 것 확인(mailtrack/asks.js 가 입력을 2만 자 안으로 자른다).
   mailAsk: Object.freeze({ inputMax: 20_000, timeoutMs: 90_000 }),
   mailReceipt: Object.freeze({ inputMax: 20_000, timeoutMs: 120_000 }),
+  // 회신 한 통의 수락·거부(mailtrack/judge.js 가 입력을 2만 자 안으로 자른다 — 답은 판정 코드뿐이라 짧다).
+  mailReply: Object.freeze({ inputMax: 20_000, timeoutMs: 90_000 }),
 });
 
 /**
