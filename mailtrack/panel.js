@@ -2497,7 +2497,7 @@ const TEMPLATE = `
     <div class="mt-sec-head" id="mtExpectRule"><h3 class="mt-h">수신처별 회신</h3><span class="mt-section-note">도메인·주소 기준</span></div>
     <div id="mtConsult" class="hidden">
       <div class="mt-sec-head"><h3 class="mt-h" title="받는 사람 주소 기준"><span>수신처별 </span>회신 · 자문 서류</h3><button type="button" id="mtConsultGo" class="primary small" aria-describedby="mtConsultHint">Claude로 서류 확인</button></div>
-      <p class="hint" id="mtConsultHint">첨부와 ZIP은 이 PC에서 읽고, 자문 주제와 서류별 작성 단서만 Claude CLI로 보냅니다.</p>
+      <p class="hint" id="mtConsultHint">첨부와 ZIP은 이 PC에서 읽고, 자문 주제와 서류별 작성 단서만 Claude CLI로 보냅니다. 회신의 수락·거부는 회신 제목·본문 앞부분(주소·긴 숫자는 가림)과 첨부 이름으로 Claude CLI가 정합니다.</p>
       <p class="status" id="mtConsultMsg" role="status"></p>
     </div>
     <table id="mtExpect" class="mt-expect" aria-label="수신처별 회신 상태">
