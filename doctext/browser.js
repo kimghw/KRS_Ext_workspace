@@ -87,9 +87,9 @@ async function pngBytes(canvas) {
 
 // ---- PDF (pdf.js) ------------------------------------------------------------------------------------------------------------
 
-/** PDF 를 연다(pdf.js). 다 쓰면 close 로 닫는다 — 닫지 않으면 워커가 남는다. */
+/** PDF 를 연다(pdf.js). 다 쓰면 close 로 닫는다 — 닫지 않으면 워커가 남는다. OPS 는 pdf.js 의 그리기 연산 번호(pdfLayout 이 쓴다). */
 async function openPdf(bytes) {
-  const { getDocument, GlobalWorkerOptions } = await import('../vendor/doctext/pdfjs/pdf.min.mjs');
+  const { getDocument, GlobalWorkerOptions, OPS } = await import('../vendor/doctext/pdfjs/pdf.min.mjs');
   GlobalWorkerOptions.workerSrc = `${VENDOR_URL}pdfjs/pdf.worker.min.mjs`;
   // pdf.js 는 받은 바이트를 가져가 버린다(워커로 옮긴다) — 베낀 것을 준다(스캔본이면 같은 바이트로 한 번 더 연다).
   const task = getDocument({
@@ -103,7 +103,64 @@ async function openPdf(bytes) {
     isEvalSupported: false,
     verbosity: 0,
   });
-  return { doc: await task.promise, close: () => task.destroy().catch(() => {}) };
+  return { doc: await task.promise, close: () => task.destroy().catch(() => {}), OPS };
+}
+
+/** 자리를 잴 쪽 수 — 자문의견서의 서명란은 점수 요약 쪽(별지 앞)에 있어 글자 뽑기(PDF_MAX_PAGES)보다 넉넉히 본다. */
+const LAYOUT_PAGES = 40;
+
+/**
+ * PDF 쪽마다 글자 조각과 그림이 놓인 자리(PDF 좌표 — 왼쪽 아래가 0, 단위 pt). 자문의견서의 서명란에 서명(그린 그림·친 글자)이 있는지 이 PC 에서 잰다
+ * (src/consultreceipt.js signatureMark — 2026-12-18 fable·astra 와 정함: 서명 그림은 밖으로 보내지 않는다). 그림의 바이트는 돌려주지 않는다.
+ * open 은 검사에서 바꿔 끼운다({ doc, close, OPS } — node 의 pdf.js legacy 빌드).
+ * @returns {Promise<{texts:{str:string,x:number,y:number,w:number,h:number}[], images:{x:number,y:number,w:number,h:number}[]}[]>}
+ */
+export async function pdfLayout(bytes, { open = openPdf } = {}) {
+  const { doc, close, OPS } = await open(bytes);
+  try {
+    const pages = [];
+    for (let i = 1; i <= Math.min(doc.numPages, LAYOUT_PAGES); i++) {
+      const page = await doc.getPage(i);
+      pages.push(pageLayout(await page.getTextContent(), await page.getOperatorList(), OPS));
+    }
+    return pages;
+  } finally {
+    await close();
+  }
+}
+
+/** pdf.js Util.transform — m 다음에 n 을 적용한 행렬. */
+const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+
+/**
+ * 한 쪽의 글자 조각(getTextContent)과 그리기 연산(getOperatorList) → 글자·그림의 자리. 그림은 단위 정사각형이 지금 행렬(save·restore·transform·폼 XObject)로
+ * 놓인 자리의 상자다. 순수 함수 — 검사가 가짜 연산 목록으로 부른다.
+ */
+export function pageLayout({ items = [] } = {}, { fnArray = [], argsArray = [] } = {}, OPS = {}) {
+  const texts = items.filter((it) => it && typeof it.str === 'string' && it.str.trim() && Array.isArray(it.transform))
+    .map((it) => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: Math.abs(it.width || 0), h: Math.abs(it.height || it.transform[3] || 0) }));
+  const images = [];
+  const paints = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageMaskXObject, OPS.paintJpegXObject].filter((x) => x !== undefined));
+  const stack = [];
+  let ctm = [1, 0, 0, 1, 0, 0];
+  for (let i = 0; i < fnArray.length; i++) {
+    const fn = fnArray[i];
+    const args = argsArray[i] || [];
+    if (fn === OPS.save) stack.push(ctm);
+    else if (fn === OPS.restore) ctm = stack.pop() || ctm;
+    else if (fn === OPS.transform && args.length >= 6) ctm = mul(ctm, args.slice(0, 6).map(Number));
+    else if (fn === OPS.paintFormXObjectBegin) {
+      stack.push(ctm);
+      if (Array.isArray(args[0]) && args[0].length >= 6) ctm = mul(ctm, args[0].slice(0, 6).map(Number));
+    } else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+    else if (paints.has(fn)) {
+      const corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) => [ctm[0] * u + ctm[2] * v + ctm[4], ctm[1] * u + ctm[3] * v + ctm[5]]);
+      const xs = corners.map((c) => c[0]);
+      const ys = corners.map((c) => c[1]);
+      images.push({ x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) });
+    }
+  }
+  return { texts, images };
 }
 
 /**

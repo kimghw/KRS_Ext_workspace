@@ -238,7 +238,14 @@ Outlook에서 직접 보낸 뒤 **메일 보내기 완료**를 누르면 `regist
 
 회신 첨부가 들어오면 **바로** 위원별로 검사한다(2026-12-16 사용자 지정: "검사는 수신하면 바로 진행하도록 해줘") — 패널이 그릴 때마다 `consultview.js` 의 `auto` 가 첨부가 있는데 결과가 없는 위원(새 회신·거부로 stamp 가 바뀐 위원 포함)을 찾아 한 메일씩 차례로 검사한다. 닫은 메일은 건너뛰고, 같은 회신(stamp)은 이 패널이 열려 있는 동안 저절로는 한 번만 검사한다(실패해도 되풀이하지 않고 `검사 실패` 로 둔다). **Claude로 서류 확인**·**이 위원만 확인**은 다시 검사할 때 쓴다. DOCX·HWPX·TXT·PDF·사진 및 ZIP 안의 서류를 로컬에서 읽는다. 위원당 24개 문서와 두 단계 ZIP, 누적 해제 용량 48 MiB가 한도다.
 자문의견서는 **서명 유무·작성일·평가 점수(모든 문항 응답)** 세 가지만 이 PC에서 본다(2026-12-16 사용자 지정: "서명유무, 날짜, 평가 점수만 확인해줘") —
-DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 칸(서명은 글자나 그린 그림)을, PDF는 응답 문구와 작성일을 글에서 읽는다. PDF는 그린 서명이 글자로 나오지 않아 `서명 확인 불가` 다.
+DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 칸(서명은 글자나 그린 그림)을, PDF는 응답 문구와 작성일을 글에서 읽는다.
+PDF 의 서명은 **이 PC 에서 서명란을 재어** 본다(2026-12-18 fable·astra 와 정함 — 서명 그림은 Claude 에 보내지 않는다). 공문 탭의 자문의견서 양식이 만든 PDF(`…_평가결과.pdf` —
+`recipes/gongmun/…/consult/opinion/review.js` reportPdf)는 점수 요약 쪽에 `자문위원 성명 | 이름 | 서명 | 칸(201×51pt)` 줄이 있고, 그린 서명은 칸 안의 그림, 친 서명은 칸 안의 글자다.
+`src/consultreceipt.js` `readConsultText` 가 `sign` 을 달라는 부름(evidence.js — PDF 만)에 `{ text, sign }` 으로 답한다 — `doctext/browser.js` `pdfLayout`(pdf.js 의 글자 조각 좌표와
+그림 그리기 연산의 자리)으로 그 줄의 `서명` 오른쪽 칸(가로 240pt · 위아래 30pt)에 그림(긴 변 16pt 넘음 — 글꼴에 없는 글자를 그린 작은 그림은 빼고)이나 `(인)` 이 아닌 글자가 있으면
+`서명 있음`, 없으면 `서명 없음`(`signatureMark`). 값은 글과 따로 넘겨 PDF 본문에 같은 글을 넣어 속일 수 없다. 그 줄을 찾지 못한 PDF(스캔본·다른 양식)와 재다가 실패한 것은
+지금처럼 `서명 확인 불가 — 서명란을 찾지 못함(스캔본·다른 양식)` 으로 남는다. 이 규칙으로 판정 판(`RULES`)을 3 으로 올려, 전에 검사한 위원은 다음에 그릴 때 한 번 다시 검사된다.
+스캔본·다른 양식의 서명 쪽 그림을 Claude CLI 에 보내는 길은 사용자가 정할 일이라 만들지 않았다.
 문서 속성의 제목이 배정 건과 맞는 의견서는 Claude 의 답과 상관없이 셋이 다 있으면 수신, 아니면 확인 필요이고 빠진 것(`서명 없음`·`작성일 없음`·`미응답 n문항` …)을 파일 이름 뒤에 적는다.
 같은 건이 DOCX·PDF로 함께 오면 셋이 다 확인되는 쪽을 쓴다. 제목으로 건을 알 수 없는 의견서만 Claude 가 짚은 파일을 같은 셋으로 본다. 지급 서류는 이름·번호 등 값 대신 기재 여부를 추린다.
 파일 이름에 신분증 종류(신분증·주민등록증·면허증·여권·외국인등록증)와 `사본` 이 있는 PDF·그림은 글자를 읽지 못해도 신분증 수신이다(2026-12-16 사용자 지정: "파일이름에 사본이라고 써있으면 그냥 주민등록증으로 처리 하자").
@@ -251,7 +258,8 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 서류는 그 위원의 **거부하지 않은 회신을 모두 합쳐** 센다(`consultPeople`). 검사 결과는 줄마다 어느 회신의 어느 첨부인지(`origins` — 회신 id · 첨부 id, Claude 에는 보내지 않는다)를 남기고,
 회신이 더 와서 다시 검사하기 전에도, 다시 검사한 결과가 그 서류를 찾지 못해도 앞서 수신이던 서류는 **그 파일이 남아 있으면 수신 그대로**다(`carried` — 거부한 회신의 것은 빠진다).
 같은 서류가 두 통에 오면 **뒤에 온 회신의 것**을 쓴다(의견서·신분증 사본 — 같은 통 안에서는 셋이 다 확인되는 쪽). 회신이 둘 이상이면 서류 줄 밑 파일 이름 뒤에 그 회신의 받은 때(`2026-12-18 09:12 회신`)를 붙인다.
-합본도 거부하지 않은 모든 회신의 첨부로 만들고, 같은 이름의 파일은 뒤에 온 것을 쓴다. 제목을 바꿔 **새 메일**로 보낸 서류는 아직 잇지 않는다(다른 일의 메일과 섞이지 않게 — 협의 중).
+합본도 거부하지 않은 모든 회신의 첨부로 만들고, 같은 이름의 파일은 뒤에 온 것을 쓴다. 제목을 바꿔 **새 메일**로 보낸 서류는 잇지 않는다(다른 일의 메일과 섞이지 않게 — fable·astra 와 정함, `consultreg.test` 의 '다른 요청').
+후보로 이은 메일(점수 1 — 보낸 제목을 품은 다른 제목, 메일 보안이 붙잡았던 원 메일)은 판정에 `separate` 표시와 함께 간다.
 
 ### 회신 판정 — 확인 필요는 회신을 열어 Claude 가 정한다
 
@@ -261,7 +269,7 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 - **규칙**: 자동 회신·배달 실패는 묻지 않고 이 PC 에서 거부(`자동 판정 — 거부: 자동 응답·부재 안내`). 받을 곳에 없는 사람의 회신(대상 아님)은 정하지 않는다(사람이 연결 — `연결 필요 n`).
 - **보내는 것**: 그 곳에 바란 것(자문이면 위원의 받을 서류 이름 — 서류 확인과 같은 이름, 일반 메일이면 받을 것, 둘 다 없으면 보낸 메일의 제목·본문 앞 3000자), 회신의 제목·본문 앞 4000자(인용한 원문은 떼고 주소·긴 숫자는 가림)·첨부 **이름**, 같은 곳에서 먼저 수락한 회신 수. 첨부의 내용은 보내지 않는다. CLI 만(본문이 가므로 API 키 길은 쓰지 않는다) — 다리는 도구 없는 단일 호출, 입력·결과·오류 원문을 기록에 남기지 않는다.
 - **답**: `decision`(accept·reject·unsure)·`reason`(asked·partial·answer / auto·unrelated·empty / unclear)·`covers`(담은 것의 번호). 화면·장부의 까닭은 이 코드로 고른 우리 글이다(모델의 글은 넣지 않는다). 둘이 맞지 않으면 받지 않는다.
-- **기준**(fable·astra 협의 전의 잠정): 바란 것을 하나라도 담으면 수락(일부만이면 `partial` — 서류 확인이 나머지를 `서류 부족` 으로 센다), 자동 응답·관계없는 메일·인사·"나중에 보내겠습니다" 는 거부, 근거가 모자라면 정하지 않음.
+- **기준**(fable·astra 와 정함 — 2026-12-18): 바란 것을 하나라도 담으면 수락(일부만이면 `partial` — 서류 확인이 나머지를 `서류 부족` 으로 센다), 자동 응답·관계없는 메일·인사·"나중에 보내겠습니다" 는 거부, 근거가 모자라면 정하지 않음.
 - **보이는 것**: 카드에 `Claude 판정 — 수락: 바란 것 가운데 일부를 담은 회신(이력서·개인정보 이용 동의서) — 수락·거부로 바꿀 수 있습니다`, 칩 `수락 · Claude`(규칙이면 `· 자동`). 사람이 바꾸면 사람의 칩이 서고 판정은 칩 title 에 남는다.
 - **정하지 못하면**(CLI 없음·오류·한도·답을 읽지 못함·unsure): 확인 필요로 남고 카드에 `Claude 판정 — 정하지 못함: Claude CLI 가 답하지 못했습니다 — …`, 그 받을 곳은 `확인 필요`(정하는 동안은 `검사 중`)이고 title 에 `정하지 않은 회신 n통 — 까닭`.
 - **requireAccept**: 켜져 있으면 판정은 제안으로만 적는다(`Claude 판정 — 수락: … — 설정에서 수락해야 세도록 해 두어 제안만 했습니다`) — 확인 필요 그대로.
@@ -378,6 +386,7 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 | `sidepanel.js` | `import { createMailPanel } from './mailtrack/index.js'`, `el.tabMail`, `isMail`·`isPanelTab`, `const mail = createMailPanel({...})`, `load()` 의 `mail.reload()`, `applyMode` 의 탭·제목·`mail.show/hide`, `mail.wire()`, 복원할 모드 목록의 `'mail'` |
 | `sidepanel.js` · `gongmunpanel.js` · `gmmailbox.js` · `src/gmmail.js` | 발송 성공 또는 **메일 보내기 완료** 시 `registerConsultMail`로 위원별 배정을 전달한다(위원별로 보냈으면 한 통마다, 묶음 표시 `batch` 와 함께). 공문 탭은 장부에 직접 쓰지 않는다. |
 | `src/consultreceipt.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` | `sidepanel.js`가 `readConsultText`와 `askConsultReceipt`를 주입한다. 로컬 OCR과 Claude CLI 전용 판독 작업이다. |
+| `src/consultreceipt.js` · `doctext/browser.js` · `test/consultreceipt.test.mjs` | 자문의견서 PDF 의 서명란 재기(2026-12-18) — `readConsultText({ name, bytes, sign: true })` → `{ text, sign }`(`signatureMark`), 자리는 `pdfLayout`·`pageLayout`(pdf.js 글자 좌표·그림 연산). 메일 탭은 `evidence.js` 가 그 값을 `form.sign` 으로 받는다 |
 | `gongmunpanel.js` · `src/gmmail.js` · `sidepanel.js` · `test/gmconsultcards.test.mjs` | 완료할 때 자문 카드의 파일 지우기 — `clearConsultFiles(done, open)`(배정으로 카드를 찾음, 2026-12-16) |
 | `src/consultreceipt.js` · `src/wordpdf.js` · `native/topdf.mjs` · `native/topdf.ps1` · `native/host.mjs` · `sidepanel.js` · `test/consultbundle.test.mjs` | 자문 서류 합본에 `consultBundle: consultBundleDeps`(PDF 묶기 `src/pdf.js buildPdf` · 워드 → PDF `wordToPdf`(다리 작업 `topdf`·`stashRead`) · 위원 성명·소속 `consultExpert`)를 주입한다. 모두 쓸 때 불러온다. |
 | `sidepanel.js` · `gongmunpanel.js` · `src/gmmail.js` · `test/gmconsultcards.test.mjs` | 자문 후 공문의 첨부(2026-12-17) — `consultOpinions(order, { fresh, merge, progress })`: 공문 탭이 위원 주소·맡은 문건 → 위원 차례(`expertOf`)를 주면 `consultopinions.js` 가 장부에서 의견서가 왔는지 찾고, merge 면 `consultbundle.js mergeOpinions` 가 PDF 한 파일로 합친다(개인 서류는 넣지 않는다) |

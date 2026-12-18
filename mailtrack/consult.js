@@ -7,8 +7,9 @@ const answers = ['received', 'missing', 'review'];
 const states = [...answers, 'unreadable'];
 const lower = s => String(s || '').trim().toLowerCase();
 // 판정 규칙의 판 — 올리면 이전 규칙의 결과는 보이지 않고 회신 첨부를 저절로 다시 검사한다
-// (2: 2026-12-16 의견서는 서명·작성일·점수로, 신분증 사본은 파일 이름으로, 읽지 못한 첨부는 판독 불가).
-const RULES = 2;
+// (2: 2026-12-16 의견서는 서명·작성일·점수로, 신분증 사본은 파일 이름으로, 읽지 못한 첨부는 판독 불가.
+//  3: 2026-12-18 PDF 의견서의 서명은 이 PC 에서 서명란을 재어 본다 — 서명 확인 불가로 남았던 위원을 한 번 다시 검사한다).
+const RULES = 3;
 
 const timeOf = x => { const t = Date.parse(String(x || '')); return Number.isFinite(t) ? t : 0; };
 
@@ -143,6 +144,9 @@ function supported(text, slot, count) {
 const PERSONAL = /^(?:전문가 이력서|개인정보 동의서|신분증|통장 사본)(?: · |$)/;
 const opinionLine = text => String(text || '').split('\n').find(line => line && !PERSONAL.test(line)) || '';
 
+/** 서명란을 찾지 못한 의견서의 까닭 — 자문의견서 양식이 만든 PDF·DOCX 는 이 PC 에서 서명란을 재고(2026-12-18), 스캔본·다른 양식만 여기에 남는다. */
+const SIGN_UNKNOWN = '서명 확인 불가 — 서명란을 찾지 못함(스캔본·다른 양식)';
+
 /**
  * 자문의견서는 서명 유무·작성일·평가 점수(모든 문항 응답) 세 가지만 본다(2026-12-16 사용자 지정: "서명유무, 날짜, 평가 점수만 확인해줘").
  * 빠진 것을 돌려준다 — 비었으면 수신.
@@ -153,7 +157,7 @@ function opinionGaps(line) {
   if (!score) gaps.push('평가 점수 확인 불가');
   else if (+score[1] < +score[2]) gaps.push(+score[1] ? '미응답 ' + (score[2] - score[1]) + '문항' : '평가 점수 없음');
   if (!/ · 작성일 기재(?= · |$)/.test(line)) gaps.push(/ · 작성일 없음/.test(line) ? '작성일 없음' : '작성일 확인 불가');
-  if (!/ · 서명 있음(?= · |$)/.test(line)) gaps.push(/ · 서명 없음/.test(line) ? '서명 없음' : '서명 확인 불가');
+  if (!/ · 서명 있음(?= · |$)/.test(line)) gaps.push(/ · 서명 없음/.test(line) ? '서명 없음' : SIGN_UNKNOWN);
   return gaps;
 }
 

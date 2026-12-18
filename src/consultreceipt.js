@@ -3,8 +3,51 @@ import { OCR_MIN_CONF, usable } from '../doctext/core.js';
 import { askClaude } from './llm.js';
 import { DRAFT_KEY } from './gongmun.js';
 
-export async function readConsultText({ name, bytes }, engines) {
-  const { pdfText, pdfPageImages, ocrImages } = engines || await import('../doctext/browser.js');
+/**
+ * 자문 회신 첨부 하나의 글자(PDF 글자 층 · 사본 쪽 OCR). sign 을 달라고 하면(mailtrack/evidence.js — PDF 만) { text, sign } 으로 — sign 은 자문의견서 서명란에
+ * 서명이 있는가(true·false, 서명란을 찾지 못하면 null — signatureMark). 서명 값·그림은 돌려주지 않고 글에도 섞지 않는다(PDF 본문에 같은 글을 넣어 속일 수 없게 값으로 따로).
+ */
+export async function readConsultText({ name, bytes, sign = false }, engines) {
+  const eng = engines || await import('../doctext/browser.js');
+  const text = await readText(name, bytes, eng);
+  if (!sign) return text;
+  if (!/\.pdf$/i.test(name) || typeof eng.pdfLayout !== 'function') return { text, sign: null };
+  return { text, sign: await Promise.resolve().then(() => eng.pdfLayout(bytes)).then(signatureMark).catch(() => null) };
+}
+
+const compact = s => String(s || '').replace(/\s+/g, '');
+/** 서명 칸에 든 것으로 치지 않는 글자 — 서명란의 안내(인)·(서명)만 있으면 빈 칸이다(DOCX 의 evidence.js formFields 와 같은 셈). */
+const signText = s => /\p{L}/u.test(compact(s).replace(/\(?(?:인|서명|印)\)?/g, ''));
+/** 그린 서명으로 치는 그림의 긴 변의 아래 한도(pt) — 글꼴에 없는 글자를 그림으로 그린 것(글자 크기 정사각형, 서명 칸에서는 12pt 안팎)은 빼고, 서명 그림(칸 201×51 안 189×43 에 맞춘 것)은 넘는다. */
+const INK_MIN = 16;
+
+/**
+ * 자문의견서 PDF(공문 탭의 자문의견서 양식이 만든 것 — recipes/gongmun/…/consult/opinion/review.js reportPdf)의 서명란에 서명이 있는가.
+ * 점수 요약 쪽의 '자문위원 성명 | 이름 | 서명 | 칸' 줄에서 '서명' 이름표 오른쪽 칸(가로 240pt · 위아래 30pt 안)에 그림(한 변 INK_MIN 넘음)이나 (인)이 아닌 글자가 있으면 true,
+ * 없으면 false. 그 줄을 찾지 못한 PDF(스캔본·다른 양식)는 null — 지금처럼 '서명 확인 불가' 로 남는다(2026-12-18 fable·astra 와 정함 — 이 PC 에서 재고 그림은 보내지 않는다).
+ * @param {{texts:{str:string,x:number,y:number,w:number,h:number}[], images:{x:number,y:number,w:number,h:number}[]}[]} pages doctext/browser.js pdfLayout
+ * @returns {boolean|null}
+ */
+export function signatureMark(pages) {
+  for (const page of Array.isArray(pages) ? pages : []) {
+    const texts = Array.isArray(page?.texts) ? page.texts : [];
+    const images = Array.isArray(page?.images) ? page.images : [];
+    for (const label of texts.filter(t => compact(t.str) === '서명')) {
+      const row = t => Math.abs(t.y - label.y) <= Math.max(4, (label.h || 10) * 0.6);
+      // 같은 줄의 왼쪽 조각을 이어 '자문위원 성명' 이 있어야 우리 양식이다 — pdf.js 는 빈칸에서 조각을 나눈다('자문위원' · '성명', node 의 pdf.js 로 잼).
+      const before = texts.filter(t => t !== label && row(t) && t.x < label.x).sort((a, b) => a.x - b.x).map(t => compact(t.str)).join('');
+      if (!before.includes('자문위원성명')) continue;
+      const left = label.x + (label.w || 0);
+      const inside = (x, y, w, h) => x + w / 2 > left && x + w / 2 < left + 240 && Math.abs(y + h / 2 - label.y) <= 30;
+      const ink = images.some(i => Math.max(i.w, i.h) >= INK_MIN && inside(i.x, i.y, i.w, i.h));
+      const typed = texts.some(t => t !== label && inside(t.x, t.y, t.w || 0, 0) && signText(t.str));
+      return ink || typed;
+    }
+  }
+  return null;
+}
+
+async function readText(name, bytes, { pdfText, pdfPageImages, ocrImages }) {
   let images = [bytes];
   let text = '';
   if (/\.pdf$/i.test(name)) {

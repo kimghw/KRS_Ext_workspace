@@ -99,7 +99,7 @@ test('자문의견서는 서명·작성일·평가 점수만 이 PC에서 본다
   assert.deepEqual(result.checks.slice(0, 4), [
     { state: 'review', name: '자문1.docx', note: '서명 없음' },
     { state: 'review', name: '자문2.docx', note: '평가 점수 없음 · 작성일 없음' },
-    { state: 'review', name: '자문3.pdf', note: '서명 확인 불가' },
+    { state: 'review', name: '자문3.pdf', note: '서명 확인 불가 — 서명란을 찾지 못함(스캔본·다른 양식)' },
     { state: 'received', name: '자문4.docx' },
   ], '같은 건이 PDF·DOCX로 오면 세 가지가 다 확인되는 것');
   assert.ok(result.checks.slice(4).every(c => c.state === 'received'));
