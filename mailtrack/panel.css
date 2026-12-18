@@ -421,6 +421,19 @@
 .mail .mt-docs .review, .mail .mt-docs .unreadable { border-color: var(--unknown); color: var(--fg); }
 .mail .mt-docs .missing { color: var(--danger); }
 .mail .mt-check-warnings { margin: 6px 0 0; padding-left: 16px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+/* 회신 본문의 링크(links.js — 2026-12-18): 링크에서 받은 첨부의 '링크' 칩, 받지 못한 링크 줄(접힌 칸 밖 · 받은 회신 카드) — 까닭 · 링크 열기 · 다시 받기 · 파일 넣기. */
+.mail .mt-chip.link { border-style: dashed; border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); color: var(--pick); }
+.mail .mt-link-fails { list-style: none; border: 1px dashed color-mix(in srgb, var(--unknown) 60%, var(--line)); background: color-mix(in srgb, var(--unknown) 8%, var(--surface)); }
+.mail .mt-link-fail { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; justify-content: space-between; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.mail .mt-atts .mt-link-fail { padding: 8px 10px; border: 1px dashed color-mix(in srgb, var(--unknown) 60%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--unknown) 8%, var(--surface)); }
+.mail .mt-link-what { min-width: 0; }
+.mail .mt-link-why { font-weight: 600; }
+.mail .mt-link-what small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+.mail .mt-link-acts { display: flex; flex: none; flex-wrap: wrap; gap: 4px; }
+.mail .mt-link-acts button, .mail .mt-link-put { min-height: 26px; padding: 3px 8px; font-size: 12px; }
+.mail .mt-link-put { position: relative; display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--pick); cursor: pointer; }
+.mail .mt-link-put:focus-within { outline: 2px solid var(--pick); outline-offset: 1px; }
+.mail .mt-link-file { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 
 /* 받을 것(askview.js) — 일반 메일은 회신으로 받을 파일·확인할 내용을 정하고 받을 곳마다 센다, 자문은 자문에서 정한 서류를 보기로(2026-12-17). */
 .mail .mt-asks-tools { display: inline-flex; flex-wrap: wrap; gap: 6px; }

@@ -14,8 +14,9 @@ import { normalizeBook, normalizeConsultRequest, normalizeAsks, hasAsks, mailIds
 import { matchAll, applyReplies, rescore, setExpect, addExpect, attachMail, detachMail, editExpect, keyOf, linkReply, unlinkReply, setCounted, setReview } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
+import { LINK_RULES, LINK_PER_REPLY, LINK_PER_RUN, LINK_MAX_BYTES, bodyLinks, linkWants, pickLinks, linkId, linkUrl, safeFileName, zipNames } from './links.js';
 
-const str = (x) => (typeof x === 'string' ? x : x == null ? '' : String(x));
+const str =(x) => (typeof x === 'string' ? x : x == null ? '' : String(x));
 const uniq = (list) => [...new Set((Array.isArray(list) ? list : [list]).map(str).filter(Boolean))];
 
 const arr = (x) => (Array.isArray(x) ? x : []);
@@ -77,11 +78,14 @@ function pairFiles(atts, files) {
  * @param {() => number} [deps.now]
  * @param {(ok: boolean, text: string, data?: object) => void} [deps.log] 기록 한 줄(index.js 가 logEvent('mail', …) 로 잇는다). 등록·갱신·서버에 저장·병합은
  *   패널이 결과를 받아 제 말로 기록하므로 여기서는 남기지 않는다(한 일이 두 줄이 되지 않게) — 패널이 모르는 것(지우기 뒤 금고 정리 실패)만 이 줄로.
+ * @param {(url: string, hint: { text: string }) => Promise<object>} [deps.linkFetch] 회신 본문의 링크 하나를 내려받는다(links.js fetchLink 꼴의 결과 — index.js 가
+ *   fetch 와 사이트 접근 권한 확인을 꽂는다). 없으면 링크를 받지 않는다.
  */
-export function createSync({ outlook, book, vault, merge = null, now = () => Date.now(), log = () => {} } = {}) {
+export function createSync({ outlook, book, vault, merge = null, now = () => Date.now(), log = () => {}, linkFetch = null } = {}) {
   let last = normalizeBook(null);   // 마지막으로 읽거나 쓴 장부 — 패널이 동기로 그린다
   let probed = null;                // 마지막 probe 결과(도구 목록) — 갱신이 test_handler/mail_fetch_filter 를 고른다
   let running = null;               // 도는 갱신(겹쳐 부르면 같은 것을 돌려준다)
+  let linking = Promise.resolve();  // 사람이 누른 링크 받기의 줄 — 완료(파일 지우기)가 기다린다
   const registering = new Map();    // 발송 직후의 조회와 메일 탭 갱신이 겹치면 같은 등록을 기다린다.
 
   const say = (ok, text, data) => { try { log(ok, text, data); } catch { /* 기록 실패는 일을 막지 않는다 */ } };
@@ -159,6 +163,108 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       errors.push(`첨부 받기 실패: ${explain(e).message}`);
       return { files: [], missing: [], failed: new Set(want) };
     }
+  }
+
+  /** 링크를 볼 회신인가 — 받을 곳에 이은 사람의 회신(거부·메일 보안 알림·자동 회신·배달 실패·후보 빼고). 서류 검사(consult.js)·받을 것(asks.js)이 세는 회신과 같다. */
+  const linkSource = (r) => r && r.kind === 'reply' && !!r.key && r.review !== 'rejected' && r.via !== 'block';
+
+  /**
+   * 회신 본문의 링크를 받는다(links.js — 2026-12-18 사용자 지정: "하이퍼링크가 있으면 이름에 그런 내용이라면 다운로드 받아서 수신으로 처리 하도록 해줘").
+   * 아직 훑지 않은 회신(linkScan 이 지금 판이 아닌 것 — 갱신이 새로 이은 회신과 이 기능 전에 받아 둔 회신)의 받아 둔 본문에서 그 사람이 쓴 부분의 링크를 뽑아, 그 곳에 받을 것
+   * (자문 서류·받을 것·양식)과 이름이 닿거나 대용량 첨부로 보이는 것만 받는다. 내가 보낸 메일에 있던 주소·이미 받은 주소는 받지 않는다.
+   * 받은 파일은 그 회신의 첨부(id 'link:…', link:{ url, text })로 금고에 — 그래서 서류 검사·받을 것 판정·합본·ZIP 이 메일 첨부처럼 쓴다. 못 받은 것은 linkFails 에 까닭 코드와.
+   * 사이트 접근 권한이 없어 못 받은 것은 다음 갱신에 다시 본다(권한을 그새 얻었으면 받고, 아니면 조용히 그대로).
+   * pick 이 있으면 그 회신(replyId)의 그 주소들만 다시 받는다(사람이 누른 '다시 받기'). 닫은 항목·완료한 항목은 보지 않는다. 던지지 않는다(금고 읽기 실패는 errors).
+   * → { saved, failed, errors }
+   */
+  async function scanLinks({ itemId = null, replyId = null, urls = null } = {}) {
+    const out = { saved: 0, failed: 0, errors: [] };
+    if (typeof linkFetch !== 'function') return out;
+    const forced = !!replyId;
+    let left = forced ? LINK_PER_REPLY : LINK_PER_RUN;
+    const updates = new Map();   // itemId → Map(replyId → { add, fails, tried })
+    for (const it of last.items) {
+      if (it.closed || it.cleanedAt || (itemId && it.id !== itemId)) continue;
+      const retry = (r) => arr(r.linkFails).filter((f) => f.why === 'permission');
+      const reps = it.replies.filter((r) => linkSource(r) && (forced ? r.id === replyId : r.linkScan !== LINK_RULES || retry(r).length > 0));
+      if (!reps.length) continue;
+      let bodies = null;
+      const per = new Map();
+      for (const r of reps) {
+        let picks;
+        let quiet = false;   // 다시 본 권한 없음이 또 권한 없음이면 세지 않는다
+        if (forced && arr(urls).length) picks = arr(r.linkFails).filter((f) => urls.includes(f.url));
+        else if (!forced && r.linkScan === LINK_RULES) { picks = retry(r); quiet = true; }
+        else {
+          // 받을 것이 아직 없거나(일반 메일은 받을 것을 나중에 정하기도 한다) 본문을 받아 두지 못했으면 훑었다고 적지 않고 다음 갱신에 다시 본다(장부만 보는 일이라 싸다).
+          const wants = linkWants(it, r.key);
+          if (!wants.length || !r.bodyStored) continue;
+          if (!bodies) {
+            try { bodies = arr(await vault.bodies(it.id)); } catch (e) { out.errors.push(`받아 둔 본문을 읽지 못했습니다: ${explain(e).message}`); break; }
+          }
+          const body = bodies.find((x) => x.messageId === r.id);
+          if (!body) continue;   // 본문이 금고에 없으면 다음 갱신에
+          const mine = new Set(mailIdsOf(it));
+          const sent = bodies.filter((x) => mine.has(x.messageId)).flatMap((x) => bodyLinks(x.content, x.contentType).map((l) => l.url));
+          const have = r.attachments.filter((a) => a.link).map((a) => a.link.url);
+          picks = pickLinks(bodyLinks(body.content, body.contentType), wants, { skip: new Set([...sent, ...have]) });
+        }
+        // 한 번에 받을 수를 넘으면 이 회신은 다음 갱신에(훑었다고 적지 않는다).
+        if (picks.length > left) continue;
+        left -= picks.length;
+        const rec = { add: [], fails: [], tried: new Set() };
+        for (const p of picks) {
+          rec.tried.add(p.url);
+          let got;
+          try { got = await linkFetch(p.url, { text: p.text || '' }); } catch { got = { ok: false, why: 'network' }; }
+          if (got?.ok && got.bytes?.byteLength) {
+            const bytes = got.bytes instanceof Uint8Array ? got.bytes : new Uint8Array(got.bytes);
+            const id = linkId(p.url);
+            const name = safeFileName(got.name || p.name);
+            try {
+              await vault.putFile({ itemId: it.id, messageId: r.id, attachmentId: id, name, contentType: str(got.contentType), size: bytes.byteLength, bytes });
+              const files = await zipNames(bytes, name);
+              rec.add.push({ id, name, contentType: str(got.contentType), size: bytes.byteLength, isInline: false, stored: true, missing: false, link: { url: p.url, text: p.text || '', ...(files.length ? { files } : {}) } });
+              out.saved++;
+              continue;
+            } catch {
+              got = { ok: false, why: 'save' };
+            }
+          }
+          const why = str(got?.why) || 'network';
+          rec.fails.push({ url: p.url, text: p.text || '', name: p.name || '', why, at: isoTime(now()) });
+          if (!(quiet && why === 'permission')) out.failed++;
+        }
+        per.set(r.id, rec);
+      }
+      if (per.size) updates.set(it.id, per);
+    }
+    if (!updates.size) return out;
+    await commit((cur) => ({
+      ...cur,
+      items: cur.items.map((it) => {
+        const per = updates.get(it.id);
+        if (!per || it.cleanedAt) return it;
+        return {
+          ...it,
+          replies: it.replies.map((r) => {
+            const u = per.get(r.id);
+            if (!u) return r;
+            const ids = new Set(u.add.map((a) => a.id));
+            const fails = [...arr(r.linkFails).filter((f) => !u.tried.has(f.url)), ...u.fails];
+            const { linkFails: _old, ...rest } = r;
+            return { ...rest, attachments: [...r.attachments.filter((a) => !ids.has(a.id)), ...u.add], ...(fails.length ? { linkFails: fails } : {}), linkScan: LINK_RULES };
+          }),
+        };
+      }),
+    }));
+    // 받는 사이에 지웠거나 완료(파일 지우기)한 항목에 넣은 것은 치운다.
+    for (const id of updates.keys()) {
+      const it = last.items.find((x) => x.id === id);
+      if (it && !it.cleanedAt) continue;
+      try { await vault.removeItem(id); } catch { /* 남은 조각은 다음 지우기에 */ }
+    }
+    return out;
   }
 
   // 직접 발송과 '메일 보내기 완료'가 같은 메일을 가리키면 기존 항목 또는 발송 당시의 배정을 쓴다.
@@ -291,8 +397,21 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         if (last.items.some((it) => it.id === itemId)) continue;
         try { await vault.removeItem(itemId); } catch { /* 남은 조각은 다음 지우기에 */ }
       }
+      // 회신 본문의 링크 — 받을 서류와 이름이 닿는 파일을 받아 그 회신의 첨부로(links.js). 실패는 갱신을 막지 않고 주의로만.
+      let links = null;
+      try {
+        // 사람이 누른 링크 받기와 겹치지 않게 같은 줄에 선다.
+        const run = linking.then(() => scanLinks());
+        linking = run.catch(() => {});
+        links = await run;
+        errors.push(...links.errors);
+        if (links.failed) errors.push(`회신 본문의 링크 ${links.failed}개를 받지 못했습니다 — 서류 줄의 '링크 열기'로 받아 '파일 넣기'로 넣으세요`);
+      } catch (e) {
+        errors.push(`링크 받기 실패: ${explain(e).message}`);
+      }
       // 기록(활동 로그)은 패널이 남긴다 — 여기서도 남기면 한 갱신이 두 줄이 된다.
       const r = { ok: true, fetched: got.fetched, linked: got.linked.length, unmatched: got.unmatched, at: t0 };
+      if (links && (links.saved || links.failed)) r.links = { saved: links.saved, failed: links.failed };
       if (errors.length) r.warnings = errors;
       return r;
     } catch (e) {
@@ -623,6 +742,52 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     /** (계약 밖 덧붙임) 추적 끝내기/다시 열기 — 닫은 항목은 갱신 조회와 잇기에서 빠진다. → 고친 항목 | null */
     close: (itemId, on = true) => updateItem(itemId, (it) => ({ ...it, closed: !!on })),
 
+    /**
+     * 회신 하나의 링크를 다시 받는다(사람이 누른 '다시 받기' — 사이트 접근 권한은 패널이 먼저 묻는다). urls 가 있으면 받지 못한 그 링크들만, 없으면 그 회신의 본문을 다시 훑는다.
+     * 던지지 않는다. → { saved, failed, errors, item, why? }(why — 또 받지 못했으면 그 까닭 코드)
+     */
+    async fetchLinks(itemId, replyId, urls = null) {
+      await running;
+      const run = linking.then(() => scanLinks({ itemId, replyId, urls: urls ? arr(urls).map(str) : null }));
+      linking = run.catch(() => {});
+      let r;
+      try { r = await run; } catch (e) { r = { saved: 0, failed: 0, errors: [explain(e).message] }; }
+      const item = last.items.find((it) => it.id === itemId) || null;
+      const left = arr(item?.replies.find((x) => x.id === replyId)?.linkFails).filter((f) => !urls || urls.includes(f.url));
+      return { ...r, item, ...(r.failed && left.length ? { why: left[0].why } : {}) };
+    },
+
+    /**
+     * 사람이 링크를 열어 받은 파일을 그 회신의 첨부로 넣는다('파일 넣기' — 링크에서 받지 못했을 때). 이름·바이트만 금고에 두고 열지 않는다. 그 링크의 받지 못함 표시는 지운다.
+     * → 고친 항목. 회신이 없거나 빈·너무 큰 파일이면 던진다(kind 'notfound'·'args').
+     */
+    async putLinkFile(itemId, replyId, { url = '', name = '', bytes, contentType = '' } = {}) {
+      await running;
+      await linking;
+      const b = await load();
+      const it = b.items.find((x) => x.id === itemId);
+      if (!it || it.cleanedAt || !it.replies.some((r) => r.id === replyId)) throw fail('notfound', '회신을 찾지 못했습니다');
+      const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+      if (!data.byteLength) throw fail('args', '빈 파일입니다');
+      if (data.byteLength > LINK_MAX_BYTES) throw fail('args', `파일이 너무 큽니다(${LINK_MAX_BYTES / (1024 * 1024)}MB 넘음)`);
+      const link = linkUrl(url);
+      const fname = safeFileName(name);
+      const id = linkId(`${link}\u0001${fname}`);
+      await vault.putFile({ itemId, messageId: replyId, attachmentId: id, name: fname, contentType: str(contentType), size: data.byteLength, bytes: data });
+      const files = await zipNames(data, fname);
+      const att = { id, name: fname, contentType: str(contentType), size: data.byteLength, isInline: false, stored: true, missing: false,
+        ...(link ? { link: { url: link, text: '', manual: true, ...(files.length ? { files } : {}) } } : {}) };
+      return updateItem(itemId, (x) => ({
+        ...x,
+        replies: x.replies.map((r) => {
+          if (r.id !== replyId) return r;
+          const fails = arr(r.linkFails).filter((f) => f.url !== link);
+          const { linkFails: _old, ...rest } = r;
+          return { ...rest, attachments: [...r.attachments.filter((a) => a.id !== id), att], ...(fails.length ? { linkFails: fails } : {}) };
+        }),
+      }));
+    },
+
     /** 다운로드 폴더에 저장한 것을 적어 둔다 — 완료할 때 지운다. → 고친 항목 | null */
     addDownload: (itemId, rec) => updateItem(itemId, (it) => ({ ...it, downloads: [...(it.downloads || []), rec] })),
 
@@ -632,6 +797,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
      */
     async complete(itemId, { downloads = [] } = {}) {
       await running;
+      await linking;   // 사람이 누른 링크 받기가 끝난 뒤에 지운다(링크에서 받은 파일도 금고에 있다 — 함께 지운다)
       const was = last.items.find((it) => it.id === itemId)?.closed === true;
       if (!await updateItem(itemId, (it) => ({ ...it, closed: true }))) throw fail('notfound', '등록한 메일을 찾지 못했습니다');
       let n;
