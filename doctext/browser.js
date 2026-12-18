@@ -170,6 +170,40 @@ export async function pdfPageImages(bytes) {
   }
 }
 
+/**
+ * PDF 를 쪽마다 그림(JPEG Blob)으로 그려 하나씩 넘긴다 — 메일 탭의 미리보기(mailtrack/preview.js)가 패널 위 덮개에 쪽 그림으로 보인다(2026-12-18).
+ * 쪽 너비를 width 픽셀로(덮개 너비 × devicePixelRatio 쯤), 앞에서 maxPages 쪽까지. 캔버스는 쪽마다 그림으로 바꾸고 놓는다 — 여러 쪽을 캔버스로 들고 있지 않게.
+ * signal 이 멈추면(덮개를 닫음) 다음 쪽을 그리지 않는다. intent 는 print(pdfPageImages 와 같은 까닭 — 화면에 없는 동안 멈추지 않게).
+ * @param {Uint8Array} bytes
+ * @param {{ width?: number, maxPages?: number, signal?: AbortSignal, onPage?: (image: Blob, index: number, total: number) => void }} [opts]
+ * @returns {Promise<{ total: number, shown: number }>} total 은 문서의 쪽 수, shown 은 넘긴 쪽 수
+ */
+export async function pdfPreviewPages(bytes, { width = 1000, maxPages = 30, signal, onPage } = {}) {
+  const { doc, close } = await openPdf(bytes);
+  try {
+    let shown = 0;
+    for (let i = 1; i <= Math.min(doc.numPages, maxPages) && !signal?.aborted; i++) {
+      const page = await doc.getPage(i);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(4, Math.max(0.5, width / base.width)) });
+      const { canvas, ctx } = whiteCanvas(viewport.width, viewport.height);
+      await page.render({ canvasContext: ctx, canvas, viewport, intent: 'print' }).promise;
+      const image = canvas.convertToBlob
+        ? await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.92 })
+        : await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('쪽을 그림으로 만들지 못함'))), 'image/jpeg', 0.92));
+      canvas.width = 0;
+      canvas.height = 0;
+      page.cleanup?.();
+      if (signal?.aborted) break;
+      onPage?.(image, i - 1, doc.numPages);
+      shown++;
+    }
+    return { total: doc.numPages, shown };
+  } finally {
+    await close();
+  }
+}
+
 // ---- OCR (tesseract.js) ------------------------------------------------------------------------------------------------------
 
 /**

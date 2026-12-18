@@ -1,7 +1,7 @@
 // 메일 상세의 자문 서류 확인. 회신 첨부가 들어오면 바로 검사하고(2026-12-16 사용자 지정: "검사는 수신하면 바로 진행하도록 해줘"),
 // 단추(Claude로 서류 확인 · 이 위원만 확인)는 다시 검사할 때 쓴다. 검사를 시작한 시점의 첨부만 위원별로 읽는다.
 import { checkConsult, consultPeople, consultStates } from './consult.js';
-import { buildBundles } from './consultbundle.js';
+import { buildBundles, fileOfRow, previewGroups } from './consultbundle.js';
 
 const labels = { received: '수신', review: '확인 필요', unreadable: '판독 불가', missing: '미수신', ready: '검사 전', waiting: '회신 대기' };
 const who = (id, p) => id + '\u0001' + p.address;
@@ -12,8 +12,10 @@ const readable = p => p.attachments.some(a => !a.gone);
 /**
  * bundle 은 자문 서류 합본(consultbundle.js)에 꽂을 것 — { buildPdf, toPdf(워드 → PDF), expert(주소 → { name, org }) }. download 는 패널의 내려받기({ name, bytes, mime }),
  * openTab 은 새 탭 열기(url). bundle·download 가 없으면 합본 단추를 그리지 않는다.
+ * preview 는 미리보기 덮개(preview.js createPreview) — 있으면 서류 줄의 파일 이름이 그 파일의 미리보기, 요약 줄의 눈 아이콘이 받은 서류 전체의 미리보기다.
+ * nameOf(item, 받을 곳) 은 덮개 제목에 쓸 위원의 보이는 이름(panel.js nameOf — 성명(소속)).
  */
-export function createConsultView({ root, list, esc, fmtTime, sync, items, current, changed, log, readText, ask, now, download = null, openTab = null, bundle = null, icon = () => '', lock = { active: '' } }) {
+export function createConsultView({ root, list, esc, fmtTime, sync, items, current, changed, log, readText, ask, now, download = null, openTab = null, bundle = null, icon = () => '', lock = { active: '' }, preview = null, nameOf = null }) {
   const go = root.querySelector('#mtConsultGo');
   const hint = root.querySelector('#mtConsultHint');
   const message = root.querySelector('#mtConsultMsg');
@@ -50,9 +52,14 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     const people = consultPeople(item);
     paintStatus(item, people);
     return new Map(people.map((p, i) => {
-      // 파일 이름 뒤에 확인 필요의 까닭(의견서의 서명 없음·작성일 없음·미응답 n문항 …).
-      const sub = row => [row.name, row.note].filter(Boolean).join(' · ');
-      const rows = p.rows.map(row => `<li><span>${esc(row.label)}${sub(row) ? `<small>${esc(sub(row))}</small>` : ''}</span>`
+      // 파일 이름 뒤에 확인 필요의 까닭(의견서의 서명 없음·작성일 없음·미응답 n문항 …). 받아 둔 첨부가 있으면 파일 이름(눈 아이콘과 함께)이 그 파일의 미리보기 단추다
+      // (2026-12-18 사용자 지정: "미리보기 기능을 넣어줘, 전체 합본 미리보기 각각 파일 미리 보기.") — 한 파일이 여러 서류에 걸치면 같은 파일을 연다.
+      const viewable = !!preview && readable(p);
+      const fileOf = (row, k) => viewable
+        ? `<button type="button" class="mt-doc-file" data-preview="${i}:${k}" aria-label="${esc(row.name)} 미리보기" title="미리보기 — 저장하지 않고 이 패널에서 봅니다">${icon('eye')}<span>${esc(row.name)}</span></button>`
+        : esc(row.name);
+      const sub = (row, k) => row.name || row.note ? `<small>${row.name ? fileOf(row, k) : ''}${row.name && row.note ? ' · ' : ''}${esc(row.note || '')}</small>` : '';
+      const rows = p.rows.map((row, k) => `<li><span>${esc(row.label)}${sub(row, k)}</span>`
         + `<span class="mt-chip ${row.state}">${labels[row.state]}</span></li>`).join('');
       const warnings = (p.result?.warnings || []).map(w => `<li>${esc(w)}</li>`).join('');
       const button = people.length > 1 && readable(p)
@@ -65,13 +72,16 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
       const merge = bundle && typeof download === 'function' && readable(p)
         ? `<button type="button" class="small ghost mt-bundle" data-bundle="${i}"${merging ? ' disabled' : ''} title="자문의견서와 개인 서류(이력서·동의서·신분증·통장)를 각각 PDF 한 파일로 합쳐 새 탭에 엽니다">`
           + `${icon('file')}<span>${merging ? '합치는 중…' : '합본 보기'}</span></button>` : '';
+      // 받은 서류 전체 미리보기 — 합본 차례로 패널 위 덮개에서 훑어본다. 합본 PDF 를 만들지 않고 Word 도 부르지 않는다(합본 보기와 따로). 접힌 칸 밖 요약 줄, 아이콘만.
+      const viewAll = viewable
+        ? `<button type="button" class="small ghost mt-preview-all" data-preview-all="${i}" aria-label="받은 서류 전체 미리보기" title="받은 서류 전체 미리보기 — 합본 차례(자문의견서 → 이력서·동의서·신분증·통장)로 이 패널에서 훑어봅니다. 파일을 만들거나 저장하지 않습니다">${icon('eye')}</button>` : '';
       // 만든 합본 — 접힌 칸 밖, 위원 줄에 파일마다 보기·받기.
       const done = made.get(who(item.id, p));
       const filesList = done?.stamp === p.stamp && done.files.length ? '<ul class="mt-bundle-files">' + done.files.map((f, j) => `<li><span class="mt-bundle-name">${esc(f.name)}<small>서류 ${f.parts.length}개</small></span>`
         + `<span class="mt-bundle-acts"><button type="button" class="small ghost" data-view="${i}:${j}">보기</button><button type="button" class="small ghost" data-save="${i}:${j}">받기</button></span></li>`).join('') + '</ul>' : '';
       const details = `<details data-who="${esc(p.address)}"${opened.has(p.address) ? ' open' : ''}><summary><span class="mt-doc-label">자문 서류</span>`
         + `<span class="mt-badge${p.received === p.rows.length ? ' done' : ''}">${p.received}/${p.rows.length}</span>`
-        + (p.stale ? '<span class="mt-stale">재확인 필요</span>' : '') + merge + '</summary>'
+        + (p.stale ? '<span class="mt-stale">재확인 필요</span>' : '') + viewAll + merge + '</summary>'
         + (caption ? `<div class="mt-check-meta">${esc(caption)}${button}</div>` : '')
         + `<ul class="mt-docs">${rows}</ul>`
         + (warnings ? `<ul class="mt-check-warnings">${warnings}</ul>` : '') + '</details>' + filesList;
@@ -227,6 +237,51 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     else save();
   }
 
+  /** 위원의 보이는 이름 — 패널의 nameOf(성명(소속)), 없으면 받는 사람 이름(주소면 @ 앞). */
+  function personName(item, person) {
+    const e = (item.expect || []).find(x => String(x.addresses?.[0] || '').trim().toLowerCase() === person.address);
+    const shown = e && typeof nameOf === 'function' ? nameOf(item, e) : person.label;
+    return String(shown || '').includes('@') || !shown ? person.address.split('@')[0] : shown;
+  }
+
+  /** 다시 그려졌으면 같은 자리의 단추를 찾아 초점을 돌린다. */
+  const refind = (button, selector) => () => (button?.isConnected ? button : list.querySelector(selector));
+
+  /**
+   * 서류 줄의 파일 하나를 미리 본다 — 검사가 짚은 이름(row.name)의 파일을 회신 첨부(ZIP 안까지)에서 찾아 그 파일만. Word 에 같은 이름의 PDF 짝이 있으면 PDF 로 보인다.
+   */
+  function previewRow(id, address, k, button) {
+    const item = items().find(it => it.id === id);
+    const people = item?.consult ? consultPeople(item) : [];
+    const i = people.findIndex(p => p.address === address);
+    const person = people[i];
+    const row = person?.rows[k];
+    if (!preview || !row?.name || !readable(person)) return;
+    preview.open({
+      owner: id, title: row.name, sub: personName(item, person) + ' · ' + row.label, trigger: refind(button, `[data-preview="${i}:${k}"]`),
+      load: async () => {
+        const found = await fileOfRow(person, await sync.files(id), row.name);
+        if (!found) return { notes: ['받아 둔 회신 첨부에서 이 파일을 찾지 못했습니다 — 새로고침한 뒤 다시 누르세요.'] };
+        const { file, twin } = found;
+        return { groups: [{ files: [twin ? { ...twin, note: '같은 이름의 PDF 를 보입니다 — Word 원본은 글·표·그림만 볼 수 있습니다.' } : file] }] };
+      },
+    });
+  }
+
+  /** 위원의 받은 서류 전체를 합본 차례로 미리 본다(consultbundle.js previewGroups) — 파일을 만들거나 저장하지 않는다. */
+  function previewAll(id, address, button) {
+    const item = items().find(it => it.id === id);
+    const people = item?.consult ? consultPeople(item) : [];
+    const i = people.findIndex(p => p.address === address);
+    const person = people[i];
+    if (!preview || !person || !readable(person)) return;
+    preview.open({
+      owner: id, title: personName(item, person) + ' — 받은 서류 전체', sub: '합본 차례 · 저장하지 않고 이 패널에서만 봅니다',
+      trigger: refind(button, `[data-preview-all="${i}"]`),
+      load: async () => previewGroups(person, await sync.files(id)),
+    });
+  }
+
   /** 이 메일의 서류를 검사하거나 합본을 만드는 중인가 — 그동안은 완료(파일 지우기)를 받지 않는다. */
   const busy = id => lock.active === id || [...bundling].some(k => k.startsWith(id + '\u0001'));
 
@@ -248,6 +303,22 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     if (it) run(it.id);
   });
   list.addEventListener('click', event => {
+    const look = event.target.closest('[data-preview], [data-preview-all]');
+    if (look) {
+      // 요약 줄의 아이콘은 서류 목록을 펼치거나 접지 않는다.
+      event.preventDefault();
+      const it = current();
+      if (!it) return;
+      if (look.dataset.previewAll != null) {
+        const person = consultPeople(it)[Number(look.dataset.previewAll)];
+        if (person) previewAll(it.id, person.address, look);
+      } else {
+        const [i, k] = look.dataset.preview.split(':').map(Number);
+        const person = consultPeople(it)[i];
+        if (person) previewRow(it.id, person.address, k, look);
+      }
+      return;
+    }
     const pick = event.target.closest('[data-view], [data-save]');
     if (pick) {
       const it = current();

@@ -44,7 +44,8 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
 | `consultreg.js` · `sync.js` | `registerConsult`로 보낸 편지함에서 확인한 자문 메일을 등록한다. `cancelPendingConsult`는 대기 중인 자동 등록만 취소한다. |
 | `consultview.js` · `consult.js` · `evidence.js` | 자문 메일의 위원별 서류 확인, 첨부 판독과 결과 검증. `saveConsultReview`로 장부에 결과를 저장한다. 회신 뒤 단계 판정(`stageOf`)은 일반 메일의 받을 것과 같이 쓴다. Claude CLI 차례(`lock`)도 받을 것과 같이 쓴다. |
 | `asks.js` · `askview.js` | 일반 메일의 **받을 것**(아래 **받을 것**) — `askPeople`·`askStates`·`askCounts`·`askSummary`·`ownText`(인용 떼기)·`redact`·`readDocs`(일반 문서 글 앞부분)·`suggestAsks`·`checkAsks`, 화면은 `createAskView`(정하기·제안·저장·회신 확인·받음/안 옴) |
-| `consultbundle.js` | 자문 서류 합본 — 위원의 회신 첨부를 `전문가자문의견서_성명_소속.pdf` · `전문가개인정보_성명_소속.pdf` 두 PDF 로(`buildBundles`·`sortFiles`·`placeOf`·`shortOrg`·`bundleName`). 아래 **자문 서류 합본** |
+| `consultbundle.js` | 자문 서류 합본 — 위원의 회신 첨부를 `전문가자문의견서_성명_소속.pdf` · `전문가개인정보_성명_소속.pdf` 두 PDF 로(`buildBundles`·`sortFiles`·`placeOf`·`shortOrg`·`bundleName`). 아래 **자문 서류 합본**. 미리보기가 쓰는 `unpackFiles`(ZIP 두 겹)·`fileOfRow`(서류 줄의 파일)·`previewGroups`(받은 서류 전체를 합본 차례로) |
+| `preview.js` | 미리보기 덮개 — `createPreview({ host, icon, openTab, renderPdf })` → `open({ owner, title, sub, trigger, load })`·`close`·`forget(owner)`, 갈래 `kindOf`·`canPreview`, Word·hwpx 의 글·표·그림 `docBlocks`. 아래 **자문 서류 미리보기** |
 | `panel.js` · `panel.css` | 화면(모든 id·class 는 `mt` 접두). 메일 본문 HTML 은 태그를 떼어 **글자로만**(`htmlToText` → textContent), 메일에서 온 글은 전부 escape. 내려받기는 `chrome.downloads`(없으면 `<a download>`) |
 | `sync.js` | `probe`·`listSent`·`register`(메일마다 실패는 `failed:[{id,message}]`)·`refresh`·`remove`·`expect`·`link`·`unlink`·`review`(수락/거부)·`counted`(= review 의 옛 이름)·`close`·`bodies`·`files`·`fetchServerCopy`·`mergeFiles`·`settings`·`book`·`load`, 받을 것 `saveAsks`·`saveAskReview`·`markAsk`, 메일 더하기·고치기 `addMail`·`detachMail`·`editExpect`·`addExpect` |
 | `model.js` | `normalizeBook`·`expectOf`·`newItem`·`statusOf`·`sinceOf`·`sourceOf`·`templateKind`·`normalizeSubject`·`domainOf`, `REVIEW_STATES`(pending·accepted·rejected), 받을 것 `normalizeAsks`·`hasAsks`·`ASK_KINDS`, 더한 메일 `normalizeFollowup`·`mailIdsOf`, 내가 뒤에 보낸 회신 `normalizeSentReply`(항목의 `sentReplies`·`sentScan`) |
@@ -231,7 +232,21 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 - **형식은 언제나 PDF**(2026-12-16 사용자 지정: "최종은 PDF로 출력해서 주도록 해줘,") — 서류마다 PDF 가 있으면 PDF(통합본의 'Word + PDF'), 다음은 그림, 워드로만 온 서류(docx·doc·rtf·odt)는 이 PC 의 Word 로 PDF 로 바꿔(`deps.toPdf` = `src/wordpdf.js wordToPdf` → 다리 `stash` → `topdf`(`native/topdf.mjs` · `topdf.ps1`, 두 묶음 것을 Word 한 번으로) → `stashRead`(1MB 아래 조각) → `unstash`) 묶는다(`deps.buildPdf` = `src/pdf.js`). 바꾸지 못하면 워드 합본으로 대신하지 않고 까닭을 알린다.
 - **이름** — `전문가자문의견서_성명_소속.pdf` · `전문가개인정보_성명_소속.pdf`. 성명·소속은 자문 카드의 위원(`deps.expert` = `src/consultreceipt.js consultExpert` — `gongmunDraft` 의 위원·자문 건 표를 받는 주소로), 소속은 기관 이름만(`○○대학교` → `○○대`, `shortOrg`). 카드에 없으면 받는 사람 이름까지만.
 - 한글(hwp·hwpx)·엑셀·HEIC 는 합치지 못해 건너뛴 목록으로 알린다.
+- 합본을 만들지 않고 훑어보기만 하려면 **미리보기**(아래) — Word 를 부르지 않는다.
 - Word 는 `topdf.ps1` 이 이 차례로 얻는다: ① 이미 열린 Word 를 빌림(그 사람의 문서는 건드리지 않고 Word 도 끄지 않음) ② 자동화로 띄움 — 문서 목록을 정말 돌려주는지까지 봄 ③ 보통 실행(`winword /q /n`, 최소화)하고 붙음. ②·③으로 띄운 Word 는 끝나면 닫는다. 2026-12-16 이 PC 실측: 자동화 길이 망가져 있다(셸·9333 크롬의 다리 `0x80080005`·`0x8000FFFF`, 사용자 크롬의 다리는 Word 를 얻었지만 `Documents` 가 null — "You cannot call a method on a null-valued expression"). 워드로 바꾸지 못하면 그 위원의 합본은 만들지 않고 까닭을 알린다.
+
+### 자문 서류 미리보기
+
+받아 둔 파일을 **다운로드 폴더에 저장하지 않고** 패널 위 덮개(`preview.js`, `.mt-preview` — 패널 전체를 덮는 대화 상자, 닫기 아이콘·Esc 로 닫고 연 단추로 초점이 돌아온다)에서 본다(2026-12-18 사용자 지정: "미리보기 기능을 넣어줘, 전체 합본 미리보기 각각 파일 미리 보기.").
+
+- **파일 하나** — 자문 서류 줄의 파일 이름(서류 검사가 짚은 이름, 눈 아이콘과 함께)이 단추다(`data-preview="위원:줄"`). 위원의 회신 첨부를 ZIP 안까지 풀어 이름(`evidence.js docLabel` 꼴)이 같은 파일 하나만 연다(`consultbundle.js fileOfRow`) — 신분증·통장 사본처럼 한 파일이 여러 서류에 걸치면 같은 파일. Word 에 같은 폴더·같은 이름의 PDF 짝(통합본의 'Word + PDF')이 있으면 PDF 로 보이고 그렇다고 한 줄 적는다. 검사 전이라 이름이 없는 줄은 단추가 없다(받은 서류 전체로 본다).
+- **받은 서류 전체(합본 미리보기)** — 요약 줄(접힌 칸 밖)의 눈 아이콘(`data-preview-all`, 합본 보기 앞)은 서류 목록을 펼치거나 접지 않고, 그 위원의 받은 서류를 합본과 같은 차례로 한 덮개에 잇는다(`previewGroups` — `sortFiles` 그대로): 자문의견서(배정 건 차례) · 개인 서류(이력서 → 동의서 → 신분증 → 통장) · 그 밖의 첨부(이름으로 서류를 가리지 못한 것). 서류마다 한 파일(PDF 짝이 있으면 PDF, 다음 그림, Word, 한글 …). 맨 위에 파일 목록(누르면 그 파일로). **합본 보기**(PDF 를 만들어 새 탭·받기)는 그대로 따로 둔다 — 미리보기는 PDF 를 만들지 않고 이 PC 의 Word 도 부르지 않는다.
+- **받은 회신·보낸 메일 첨부** — 받아 둔 첨부 중 볼 수 있는 형식이면 내려받기 앞에 눈 아이콘(`panel.js attRow` 의 `data-act="preview"`). ZIP 은 안의 파일을 차례로(두 겹까지, `unpackFiles` — 합본과 같은 셈).
+- **보이는 꼴** — PDF 는 쪽 그림(`renderPdf` = `doctext/browser.js pdfPreviewPages`, pdf.js · 쪽마다 JPEG, 파일마다 앞 30쪽 · 덮개 너비 × 화면 배율), 그림(png·jpeg·gif·webp·bmp)은 그대로, Word(docx·docm)·한글(hwpx)은 글·표·그림(`docBlocks` — 단락·표·내용 컨트롤·체크 상자 기호·삽입 그림, 지운 글·필드 코드·EMF/WMF 는 뺌, 글 30만 자·그림 40개까지), txt·csv 는 글. hwp·엑셀·파워포인트·HTML 따위는 "미리 볼 수 없는 형식(.hwp) — 내려받아 여세요". PDF 엔진이 없거나(꾸러미 `vendor/doctext` 없음) 실패하면 까닭 한 줄.
+- **새 탭에서 크게** — PDF·그림 파일 머리의 아이콘이 그 파일을 새 탭(브라우저의 PDF·그림 보기)에 연다. 31쪽부터와 확대는 여기서.
+- **안전** — 받은 파일을 실행하지 않는다. 파일 이름·글은 textContent 로만 넣고, blob URL 은 PDF 와 위의 그림 형식에만 만든다(SVG·HTML 은 확장 출처에서 돌 수 있어 만들지 않는다).
+- **풀어 주기** — 덮개를 닫으면 덮개에 쓴 blob URL 을 모두 풀고 그리던 PDF 를 멈춘다. 새 탭으로 넘긴 것은 탭이 읽을 틈을 두고 60초 뒤에 푼다. **완료**·등록 지우기는 그 메일의 덮개를 닫고 새 탭으로 넘긴 것까지 곧바로 푼다(`preview.forget`). 탭을 숨기거나 목록으로 돌아가도 닫는다.
+- 정한 것과 까닭(fable·astra 협의 전 이 세션의 판단): 패널을 벗어나지 않는 덮개를 먼저(사용자가 "미리보기" 라 함), 크게 볼 것은 파일마다 새 탭 · Word 는 변환 없이 글·표·그림(이 PC 의 Word 변환은 실패할 수 있다 — 2026-12-16 실측) · 합본 미리보기는 합본 보기와 따로(합본 보기는 제출용 PDF 이름으로 만들고 받기까지) · 받은 회신 첨부에도 둔다(같은 덮개라 더 드는 것이 없다).
 
 ## 받을 곳·회신·완료 규칙
 
@@ -331,6 +346,7 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 | `sidepanel.js` · `gongmunpanel.js` · `gmmailbox.js` · `src/gmmail.js` | 발송 성공 또는 **메일 보내기 완료** 시 `registerConsultMail`로 위원별 배정을 전달한다(위원별로 보냈으면 한 통마다, 묶음 표시 `batch` 와 함께). 공문 탭은 장부에 직접 쓰지 않는다. |
 | `src/consultreceipt.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` | `sidepanel.js`가 `readConsultText`와 `askConsultReceipt`를 주입한다. 로컬 OCR과 Claude CLI 전용 판독 작업이다. |
 | `gongmunpanel.js` · `src/gmmail.js` · `sidepanel.js` · `test/gmconsultcards.test.mjs` | 완료할 때 자문 카드의 파일 지우기 — `clearConsultFiles(done, open)`(배정으로 카드를 찾음, 2026-12-16) |
+| `sidepanel.js` · `doctext/browser.js` | 미리보기의 PDF 쪽 그림 — `renderPdf: (bytes, opts) => import('./doctext/browser.js').then((m) => m.pdfPreviewPages(bytes, opts))`(누를 때 불러온다, 2026-12-18). `pdfPreviewPages` 는 `openPdf`(pdf.js) 그대로 쪽마다 JPEG Blob 을 넘긴다 |
 | `src/consultreceipt.js` · `src/wordpdf.js` · `native/topdf.mjs` · `native/topdf.ps1` · `native/host.mjs` · `sidepanel.js` · `test/consultbundle.test.mjs` | 자문 서류 합본에 `consultBundle: consultBundleDeps`(PDF 묶기 `src/pdf.js buildPdf` · 워드 → PDF `wordToPdf`(다리 작업 `topdf`·`stashRead`) · 위원 성명·소속 `consultExpert`)를 주입한다. 모두 쓸 때 불러온다. |
 | `sidepanel.js` · `gongmunpanel.js` · `src/gmmail.js` · `test/gmconsultcards.test.mjs` | 자문 후 공문의 첨부(2026-12-17) — `consultOpinions(order, { fresh, merge, progress })`: 공문 탭이 위원 주소·맡은 문건 → 위원 차례(`expertOf`)를 주면 `consultopinions.js` 가 장부에서 의견서가 왔는지 찾고, merge 면 `consultbundle.js mergeOpinions` 가 PDF 한 파일로 합친다(개인 서류는 넣지 않는다) |
 | `actions/spec/gongmun/mail.yaml` · `actions/spec.js` · `test/consultmailflow.test.mjs` · `test/gmmail.test.mjs` · `test/host.test.mjs` | 자문 메일 발송 후 자동 등록과 CLI 검사 명세·연결 테스트 |
@@ -358,6 +374,7 @@ node mailtrack/test/<파일>.test.mjs        # 하나만
 | `store.test.mjs` | 장부의 줄 세우기·onChange, 금고(메모리·가짜 IndexedDB) |
 | `xlsx.test.mjs` · `docx.test.mjs` | 병합 — 검사용 Office 바이트(`fixtures/office.mjs`)와 패키지 검사(`checkPackage`) |
 | `panel.test.mjs` | 화면 — 흉내 sync 로 칩·자문 위원 줄(이름·상태·서류 n/m, 상세와 같은 글자)·등록 대화(한 건이면 상세+받을 것 정하기, 여러 건이면 목록 강조, 실패한 줄은 까닭)·받을 것(정하기·제안·저장·n/m·저절로 확인·받음 표시·자문은 보기)·목록·상세·병합(지원하지 않는 형식 줄)·zip(요약·메일ID.json 의 메일 ID·첨부 ID·경로·본문.txt 머리)·설정·오류 · 메일 더하기·고치기(카드 띠와 제목 옆 아이콘, 더하기 칸·관련 차례·옮김, 묶음, 고치기 칸·막는 주소, 떼기) · 목록의 인증 글자(칩·위원 줄 — 알림 메일을 열고 카드는 열지 않음, 제목·이름 단추와 카드·줄 어디를 눌러도 상세) · 받을 곳 머리의 메일 아이콘(최근 회신 → 보낸 메일 → 더한 메일, 없으면 없음) · 받은 회신 접고 펴기(처음 모양·접혀도 수락·거부·Outlook에서 열기·머리 줄로 펴기·기억) · 보낸 회신(시간 차례·칸 이름·받을 곳 줄의 내 회신 n통·세지 않음) |
+| `preview.test.mjs` | 미리보기 — 갈래·Word/hwpx 의 글·표·그림(탭 멈춤·지운 글 뺌, 체크 상자, EMF 뺌)·덮개(쪽 그림·그림·글·볼 수 없는 형식, 이름·글은 글자로만, Esc·초점, 닫으면 blob URL 풀기, 새 탭으로 넘긴 것은 forget 이, 엔진 없음·실패, 늦게 온 것 버림) · 메일 탭에서: 서류 줄의 파일(그 바이트 · 한 파일에 걸친 두 서류 · ZIP 안 Word 는 PDF 짝 · Word 뿐이면 글 · 저장 안 함) · 합본 미리보기(펼치지 않음 · 합본 차례 · 합본·Word 안 부름) · 회신 첨부(PDF · ZIP 안) · 완료하면 모두 풀기 |
 | `index.test.mjs` | 조립 — import·만들기·`wire()` 만으로는 chrome·indexedDB·fetch 를 건드리지 않음, 진짜 모듈 + 가짜 MCP 서버로 등록 → 갱신 → 병합(진짜 xlsx) → 서버에 저장, 한 일마다 기록 한 줄 |
 
 `test/wiring.test.mjs` 는 jsdom(indexedDB·네트워크 없음)에서 `sidepanel.js` 를 통째로 import 한다 — 이 폴더의 어느 파일도 import·생성 시점에 chrome·indexedDB·fetch·DecompressionStream 을 건드리면 안 된다.

@@ -76,6 +76,21 @@ export function bundleName(kind, { name = '', org = '' } = {}) {
 
 /** 위원의 회신 첨부를 파일 목록으로 — ZIP 은 두 겹까지 풀고(맥 찌꺼기는 뺀다), 바이트가 없는 첨부는 건너뛴다. */
 async function unpack(person, files) {
+  const list = [];
+  for (const a of person.attachments || []) {
+    const raw = files.find((f) => f.messageId === a.messageId && f.attachmentId === a.id)?.bytes;
+    if (raw) list.push({ name: a.name || '첨부', bytes: raw });
+  }
+  return unpackFiles(list);
+}
+
+/**
+ * 파일들을 풀어 둔 목록으로 — ZIP 은 두 겹까지 풀고(맥 찌꺼기는 뺀다, 깨진 ZIP 은 파일 하나로 남긴다), 바이트가 없는 것은 건너뛴다.
+ * 합본·미리보기(preview.js — 회신 첨부의 ZIP)가 같은 셈을 쓴다. path 는 'ZIP 이름(확장자 뺌)/안의 경로'.
+ * @param {{ name: string, bytes: Uint8Array|ArrayBuffer }[]} list
+ * @returns {Promise<{ path: string, name: string, bytes: Uint8Array, ext: string }[]>}
+ */
+export async function unpackFiles(list) {
   const out = [];
   let budget = 64 * MiB, archives = 8;
   async function visit(path, bytes, depth) {
@@ -95,16 +110,14 @@ async function unpack(person, files) {
     }
     out.push({ path, name: leaf(path), bytes, ext: extOf(path) });
   }
-  for (const a of person.attachments || []) {
-    const raw = files.find((f) => f.messageId === a.messageId && f.attachmentId === a.id)?.bytes;
-    if (raw) await visit(a.name || '첨부', asBytes(raw), 0);
-  }
+  for (const f of list || []) if (f?.bytes) await visit(f.name || '첨부', asBytes(f.bytes), 0);
   return out;
 }
 
 /**
  * 두 묶음으로 가른다 — 같은 폴더·같은 이름(확장자만 다른) 파일은 한 서류로 본다(DOCX·PDF 짝).
- * @returns {Promise<{ opinion: object[], personal: object[], ignored: string[] }>} 서류마다 { name, pdf?, image?, word?, other? } — 합칠 때는 pdf → image → word(PDF 로 바꿔서) 차례
+ * @returns {Promise<{ opinion: object[], personal: object[], ignored: string[], rest: object[] }>} 서류마다 { name, pdf?, image?, word?, other? } — 합칠 때는 pdf → image → word(PDF 로 바꿔서) 차례.
+ *   rest 는 ignored 의 파일 그대로(미리보기의 '그 밖의 첨부')
  */
 export async function sortFiles(person, files) {
   const topics = person.topics || [];
@@ -116,7 +129,8 @@ export async function sortFiles(person, files) {
     if (!docs.has(key)) docs.set(key, { name: f.name, files: [] });
     docs.get(key).files.push(f);
   }
-  const opinion = [], personal = [], ignored = [];
+  const opinion = [], personal = [], ignored = [], rest = [];
+  const skip = (doc) => { ignored.push(...doc.files.map((f) => f.name)); rest.push(...doc.files); };
   for (const doc of docs.values()) {
     // 검사가 짚은 파일이면 그 자리, 아니면 이름으로.
     let place = null;
@@ -125,7 +139,7 @@ export async function sortFiles(person, files) {
       if (slot >= 0) { place = slot < count ? { bundle: 'opinion', topic: slot } : { bundle: 'personal', group: SLOT_GROUP[slot - count] }; break; }
     }
     place ||= doc.files.map((f) => placeOf(f.name, topics)).find(Boolean) || null;
-    if (!place) { ignored.push(...doc.files.map((f) => f.name)); continue; }
+    if (!place) { skip(doc); continue; }
     const pick = (test) => doc.files.find((f) => test(f.ext));
     const entry = {
       name: doc.name, place,
@@ -135,7 +149,7 @@ export async function sortFiles(person, files) {
     if (!entry.pdf && !entry.image && !entry.word) {
       // 서류인데 합칠 수 없는 형식(한글·엑셀 …)만 건너뛴 것으로 알린다. 보낸 HTML·글 파일 따위는 서류가 아니다.
       entry.other = doc.files.find((f) => OFFICE.has(f.ext));
-      if (!entry.other) { ignored.push(...doc.files.map((f) => f.name)); continue; }
+      if (!entry.other) { skip(doc); continue; }
     }
     (place.bundle === 'opinion' ? opinion : personal).push(entry);
   }
@@ -145,7 +159,38 @@ export async function sortFiles(person, files) {
   };
   opinion.sort(by((e) => (e.place.topic >= 0 ? e.place.topic : 999), (e) => e.number || 999));
   personal.sort(by((e) => e.place.group));
-  return { opinion, personal, ignored };
+  return { opinion, personal, ignored, rest };
+}
+
+/**
+ * 자문 서류 줄의 파일 — 서류 검사가 남긴 이름(checks[].name, evidence.js docLabel 꼴)과 같은 파일을 위원의 회신 첨부(ZIP 안까지)에서 찾는다.
+ * 한 파일이 여러 서류에 걸치면(신분증·통장 사본이 한 파일) 같은 파일이 나온다. Word 면 같은 폴더·같은 이름의 PDF 짝(통합본의 'Word + PDF')도 함께 — 미리보기는 PDF 로 보인다.
+ * @returns {Promise<{ file: { path, name, bytes, ext }, twin: object|null }|null>} 못 찾으면 null
+ */
+export async function fileOfRow(person, files, label) {
+  if (!label) return null;
+  const all = await unpack(person, files);
+  const file = all.find((f) => docLabel(f.path) === label);
+  if (!file) return null;
+  const same = (f) => f !== file && dirOf(f.path) === dirOf(file.path) && compact(stemOf(f.name)) === compact(stemOf(file.name));
+  return { file, twin: WORD.includes(file.ext) ? all.find((f) => f.ext === 'pdf' && same(f)) || null : null };
+}
+
+/**
+ * 위원의 받은 서류 전체를 합본 차례로 — 합본 미리보기(consultview.js)가 쓴다. 파일을 만들지 않고 이 PC 의 Word 도 부르지 않는다.
+ * 서류마다 한 파일(PDF 짝이 있으면 PDF, 다음 그림, 워드, 합칠 수 없는 형식), 묶음은 자문의견서(배정 건 차례) · 개인 서류(이력서 → 동의서 → 신분증 → 통장) ·
+ * 그 밖의 첨부(이름으로 서류를 가리지 못한 것 — 미리보기가 볼 수 없는 형식이면 그렇다고 적는다).
+ * @returns {Promise<{ groups: { label: string, files: { name: string, bytes: Uint8Array, path: string }[] }[] }>}
+ */
+export async function previewGroups(person, files) {
+  const sorted = await sortFiles(person, files);
+  const one = (e) => e.pdf || e.image || e.word || e.other;
+  const groups = [
+    { label: '자문의견서', files: sorted.opinion.map(one) },
+    { label: '개인 서류', files: sorted.personal.map(one) },
+    { label: '그 밖의 첨부', files: sorted.rest },
+  ];
+  return { groups: groups.filter((g) => g.files.length) };
 }
 
 // 다리는 한 번에 40개까지 바꾼다(native/topdf.mjs).
