@@ -327,11 +327,11 @@
 .mail .mt-reply.rejected { opacity: .72; }
 .mail .mt-reply.rejected .mt-reply-subj { color: var(--muted); }
 .mail .mt-check.mt-rejected .mt-att-name { color: var(--faint); text-decoration: line-through; }
-.mail .mt-reply-top { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 2px 9px; font-size: 13px; }
+.mail .mt-reply-top { display: grid; grid-template-columns: 22px 32px minmax(0, 1fr); align-items: center; gap: 2px 9px; font-size: 13px; }
 .mail .mt-avatar { grid-row: 1 / 3; display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid color-mix(in srgb, var(--pick) 13%, var(--line)); border-radius: 10px; background: var(--pick-soft); color: var(--pick); font-size: 13px; font-weight: 700; }
 .mail .mt-sender { min-width: 0; }
 .mail .mt-from { display: block; color: var(--fg); font-size: 14px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
-.mail .mt-date { grid-column: 2; color: var(--muted); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+.mail .mt-date { grid-column: 3; color: var(--muted); font-size: 12px; line-height: 1.5; white-space: nowrap; }
 .mail .mt-reply-labels { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .mail .mt-reply-subj { margin-top: 8px; color: var(--fg); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .mail .mt-reply-meta { margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -342,6 +342,34 @@
 .mail .mt-reply-acts button[data-act="review"][data-state="rejected"] { border: 1px solid var(--line); background: transparent; color: var(--muted); }
 .mail .mt-reply-acts select { max-width: 100%; min-width: 0; }
 .mail .mt-reply .mt-atts { margin-top: 10px; }
+/* 회신마다 접고 펴기(2026-12-18 사용자 지정: "받은 메일도 접었다 폈다 하면 좋을거 같아") — 접기 단추는 카드 머리 맨 앞. 접힌 카드는 한 줄:
+   짧은 이름 · 받은 때 · 칩 · 첨부 n, 그 옆에 수락·거부·Outlook에서 열기(접혀도 그 줄에 보인다 — 접힌 곳 뒤에 단추를 숨기지 않는다). */
+.mail .mt-reply [hidden] { display: none !important; }
+.mail .mt-reply-fold { grid-row: 1 / 3; display: grid; place-items: center; width: 22px; height: 22px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.mail .mt-reply-fold svg { width: 14px; height: 14px; stroke-width: 2; transition: transform .15s ease; }
+.mail .mt-reply:not(.folded) .mt-reply-fold svg { transform: rotate(90deg); }
+.mail .mt-reply-fold:hover { background: var(--surface-soft); color: var(--fg); }
+.mail .mt-reply-fold:focus-visible { outline: 2px solid var(--pick); outline-offset: 1px; }
+.mail .mt-reply.folded { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-top: 9px; }
+.mail .mt-reply.folded:first-child { padding-top: 1px; }
+.mail .mt-reply.folded .mt-reply-top { display: flex; flex: 1 1 210px; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; cursor: pointer; }
+.mail .mt-reply.folded .mt-avatar, .mail .mt-reply.folded .mt-from, .mail .mt-reply.folded .mt-reply-meta { display: none; }
+.mail .mt-reply.folded .mt-sender { flex: 0 1 auto; }
+.mail .mt-reply.folded .mt-reply-labels { margin-top: 0; }
+.mail .mt-reply.folded .mt-reply-acts { margin-top: 0; margin-left: auto; }
+.mail .mt-reply.folded .mt-reply-acts button, .mail .mt-reply.folded .mt-reply-acts select { min-height: 28px; padding: 3px 8px; }
+.mail .mt-from-short { display: inline-flex; align-items: center; gap: 6px; color: var(--fg); font-size: 13px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
+.mail .mt-from-short .mt-dir-icon { vertical-align: 0; }
+.mail .mt-att-n { align-self: center; color: var(--muted); font-size: 12px; white-space: nowrap; }
+/* 내가 뒤에 보낸 회신(2026-12-18 사용자 지정: "내가 추가로 회신한 내용이 있는지 확인할 수 있게 해줘") — 받은 회신 사이에 시간 차례로, 보낸 아이콘. 세지 않는다. */
+.mail .mt-reply.mine .mt-avatar { border-style: dashed; }
+.mail .mt-reply.mine .mt-avatar svg { width: 16px; height: 16px; stroke-width: 1.9; }
+.mail .mt-chip.mine { border-style: dashed; border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); background: var(--pick-soft); color: var(--pick); }
+.mail .mt-mine-att { margin: 8px 0 0; }
+.mail .mt-mine-n { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.mail .mt-expect :is(.mt-addrs, .mt-fixed-from, .mt-who) + .mt-mine-n::before { content: ' · '; }
+.mail .mt-exp:has(details:not([open])) .mt-mine-n { flex: none; }
+.mail .mt-sec-head .count.mine { padding: 0 6px; margin-left: 4px; white-space: nowrap; }
 
 /* 병합과 관리. */
 .mail .mt-merge[aria-busy="true"] .mt-merge-files { opacity: .6; pointer-events: none; }

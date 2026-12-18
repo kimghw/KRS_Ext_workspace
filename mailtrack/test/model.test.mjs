@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import {
   BOOK_KEY, BOOK_VERSION, DEFAULTS, normalizeBook, domainOf, normalizeSubject, expectOf, templateKind, newItem, statusOf, withStatus, sinceOf, sourceOf,
-  isoTime, downloadable, attachmentsOf, normalizeItem,
+  isoTime, downloadable, attachmentsOf, normalizeItem, normalizeSentReply,
 } from '../model.js';
 
 let pass = 0;
@@ -268,6 +268,21 @@ t('sourceOf — org 는 도메인 키, 주소 키·키 없음은 보낸 주소�
   assert.equal(sourceOf({ from: A('x@sub.bar.org'), key: null }).org, 'sub.bar.org');
   assert.deepEqual(sourceOf({ from: A('/o=ex/cn=kim') }), { org: '/o=ex/cn=kim', name: '', address: '/o=ex/cn=kim', date: '' });
   assert.deepEqual(sourceOf(undefined), { org: '', name: '', address: '', date: '' });
+});
+
+console.log('내가 뒤에 보낸 회신(2026-12-18)');
+t('normalizeSentReply·normalizeItem — 장부에 더한 칸(sentReplies·sentScan): 꼴 맞추기, 원 메일·더한 메일과 겹친 것·id 없는 것은 빼고 보낸 차례, 없으면 칸이 없다', () => {
+  assert.equal(normalizeSentReply({ subject: 'x' }), null);
+  assert.deepEqual(normalizeSentReply({ id: 'm', subject: 'RE: x', receivedAt: '2026-10-11T00:00:00Z', to: [A('Kim@Foo.com', '김')], webLink: 'https://o/m', hasAttachments: true, body: { content: '본문은 장부에 두지 않는다' } }),
+    { id: 'm', conversationId: '', subject: 'RE: x', sentAt: '2026-10-11T00:00:00Z', webLink: 'https://o/m', to: [A('kim@foo.com', '김')], cc: [], hasAttachments: true });
+  const it = normalizeItem({
+    id: 'i', subject: 'x', sentAt: '2026-10-10T00:00:00Z', followups: [{ id: 'f', sentAt: '2026-10-10T05:00:00Z' }], sentScan: true,
+    sentReplies: [{ id: 'b', sentAt: '2026-10-12T00:00:00Z' }, { id: 'i' }, { id: 'f' }, { id: 'a', sentAt: '2026-10-11T00:00:00Z', bodyStored: true }, { id: 'a' }, { subject: 'id 없음' }],
+  });
+  assert.deepEqual(it.sentReplies.map((s) => [s.id, s.bodyStored === true]), [['a', true], ['b', false]]);
+  assert.equal(it.sentScan, true);
+  const bare = normalizeItem({ id: 'j', subject: 'y', sentReplies: [] });
+  assert.equal('sentReplies' in bare || 'sentScan' in bare, false, '옛 장부·빈 목록은 칸이 없다');
 });
 
 console.log(`\n${pass} passed`);

@@ -214,6 +214,20 @@ export function createOutlook({ url = MCP_URL_DEFAULT, userEmail = '', open = KR
       return want.map((id) => got.get(id)).filter(Boolean);
     },
 
+    /* 내가 뒤에 보낸 메일 찾기(갱신 — 2026-12-18 사용자 지정: "내가 추가로 회신한 내용이 있는지 확인할 수 있게 해줘") — 보낸 편지함(mail_query_url)에서 since 이후의 id 를 받고,
+     * skip(이미 아는 id) 을 뺀 것만 상세(mail_query_if_emaidID — 받는 사람·대화 id·본문·webLink)로 채운다. 임시보관은 빼고 오래된 것부터 MailFull.
+     * mail_query_url 은 제목·받는 사람을 주지 않아(머리 주석) 어느 항목의 것인지 가르려면 상세가 있어야 한다. 서버 top 한도까지만 본다 */
+    async fetchSent(c, { since, top = 200, skip = [] } = {}) {
+      const from = isoOf(since);
+      if (!from) throw err('args', 'fetchSent: since(조회 시작 시각)가 없습니다 — 없으면 보낸 편지함 전체를 읽게 됩니다');
+      const j = await call(c, TOOLS.sent, { url: SENT_URL, filter_params: { received_date_from: from }, top });
+      const known = new Set(uniq(skip));
+      const ids = uniq([].concat(j.value || []).filter((m) => m && m.id).map((m) => m.id)).filter((id) => !known.has(id));
+      if (!ids.length) return [];
+      const full = await impl.fetchDetails(c, ids);
+      return full.filter((m) => !m.isDraft).sort((a, b) => ((a.sentAt || a.receivedAt) < (b.sentAt || b.receivedAt) ? -1 : (a.sentAt || a.receivedAt) > (b.sentAt || b.receivedAt) ? 1 : 0));
+    },
+
     /* 받은 메일(갱신) — since 이후, 임시보관·나(excludeFrom) 제외, 오래된 것부터. test_handler 가 없는 서버면 mail_fetch_filter(50건 한도) */
     async fetchInbox(c, { since, top = 500, excludeFrom = [], useHeaders = false, fallback = false } = {}) {
       const from = isoOf(since);
@@ -310,6 +324,7 @@ export function createOutlook({ url = MCP_URL_DEFAULT, userEmail = '', open = KR
       probe: () => impl.probe(c),
       listSent: (o) => impl.listSent(c, o),
       fetchDetails: (ids) => impl.fetchDetails(c, ids),
+      fetchSent: (o) => impl.fetchSent(c, o),
       fetchInbox: (o) => impl.fetchInbox(c, o),
       attachmentMeta: (ids) => impl.attachmentMeta(c, ids),
       downloadAll: (ids, o) => impl.downloadAll(c, ids, o),
@@ -330,6 +345,7 @@ export function createOutlook({ url = MCP_URL_DEFAULT, userEmail = '', open = KR
     run: (fn) => session((c) => fn(bound(c))),
     listSent: (o) => session((c) => impl.listSent(c, o)),
     fetchDetails: (ids) => session((c) => impl.fetchDetails(c, ids)),
+    fetchSent: (o) => session((c) => impl.fetchSent(c, o)),
     fetchInbox: (o) => session((c) => impl.fetchInbox(c, o)),
     attachmentMeta: (ids) => session((c) => impl.attachmentMeta(c, ids)),
     downloadAll: (ids, o) => session((c) => impl.downloadAll(c, ids, o)),

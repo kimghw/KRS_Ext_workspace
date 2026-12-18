@@ -11,7 +11,7 @@
 // refresh 는 던지지 않는다 — 오류는 장부의 lastSync 와 돌려주는 { ok:false, error:{ kind, message, authUrl? } } 로 말한다(패널이 kind 'auth' 면 "Microsoft 로그인 필요").
 
 import { normalizeBook, normalizeConsultRequest, normalizeAsks, hasAsks, mailIdsOf, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
-import { matchAll, applyReplies, rescore, setExpect, addExpect, attachMail, detachMail, editExpect, keyOf, linkReply, unlinkReply, setCounted, setReview } from './match.js';
+import { matchAll, matchSent, applyReplies, applySent, rescore, setExpect, addExpect, attachMail, detachMail, editExpect, keyOf, linkReply, unlinkReply, setCounted, setReview } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
 
@@ -208,6 +208,26 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     return run;
   }
 
+  /**
+   * 내가 뒤에 보낸 메일 찾기(2026-12-18 사용자 지정: "내가 추가로 회신한 내용이 있는지 확인할 수 있게 해줘") — 갱신과 같은 세션에서 보낸 편지함을 훑어(api.fetchSent)
+   * 받을 곳의 사람에게 원 메일 뒤에 보낸 것만 항목에 잇는다(match.js matchSent — 세지 않는다). 조회 창은 받은 메일과 같되, 이 찾기 전에 훑은 항목(sentScan 없음)은
+   * 보낸 때부터 한 번 더. 이미 아는 메일(원 메일·더한 메일·찾아 둔 것)은 상세를 다시 묻지 않는다. 실패는 던지지 않고 주의(errors)로 — 회신 갱신은 그대로 되고,
+   * sentScan 을 세우지 않으니 다음 갱신이 같은 때부터 다시 훑는다. 어댑터에 fetchSent 가 없으면(옛 어댑터·검사의 가짜) null.
+   */
+  async function scanSent(api, b, items, t0, force, errors) {
+    if (typeof api.fetchSent !== 'function') return null;
+    const since = sinceOf({ ...b, items: b.items.map((it) => (it.sentScan ? it : { ...it, synced: false })) }, t0, { all: !!force });
+    if (!since) return null;
+    const known = b.items.flatMap((it) => [...mailIdsOf(it), ...(it.sentReplies || []).map((s) => s.id)]);
+    try {
+      const mails = ((await api.fetchSent({ since, skip: known })) || []).filter((m) => m && m.id);
+      return { found: matchSent(mails, items, { known }), byId: new Map(mails.map((m) => [m.id, m])) };
+    } catch (e) {
+      errors.push(`보낸 편지함을 읽지 못해 내가 뒤에 보낸 메일은 다음 새로고침에 찾습니다: ${explain(e).message}`);
+      return null;
+    }
+  }
+
   async function doRefresh({ force = false } = {}) {
     const t0 = now();
     try {
@@ -251,7 +271,9 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         const mails = noticeBy.size ? raw.map((m) => (m && noticeBy.has(m.id) ? unwrapNotice(m, noticeBy.get(m.id).body) || m : m)) : raw;
         // 설정 requireAccept 면 새 회신을 세지 않고(확인 필요로만) 사람의 수락을 기다린다.
         const { linked, unmatched } = matchAll(mails.filter((m) => m && m.isDraft !== true), items, { me, known, autoCount: !b.settings.requireAccept });
-        if (!linked.length) return { fetched: mails.length, linked, unmatched, metas: [], dl: NO_DOWNLOAD };
+        // 내가 뒤에 보낸 메일 — 같은 세션에서(실패는 주의로만).
+        const mine = await scanSent(api, b, items, t0, force, errors);
+        if (!linked.length) return { fetched: mails.length, linked, unmatched, metas: [], dl: NO_DOWNLOAD, mine };
         // 본문·첨부 목록이 안 오면 이번 갱신을 접는다 — syncedUntil 이 그대로라 다음 갱신이 같은 메일을 다시 잇는다. 알림은 위에서 받은 것을 쓴다.
         const ask = linked.map((l) => l.reply.id).filter((id) => !noticeBy.has(id));
         const metas = [
@@ -259,7 +281,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
           ...(ask.length ? ((await api.attachmentMeta(ask)) || []).filter(Boolean) : []),
         ];
         const dl = await downloadFor(api, metas, errors);
-        return { fetched: mails.length, linked, unmatched, metas, dl };
+        return { fetched: mails.length, linked, unmatched, metas, dl, mine };
       });
       const metaBy = new Map(got.metas.map((m) => [m.id, m]));
       const byItem = new Map();
@@ -274,6 +296,14 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         if (!byItem.has(itemId)) byItem.set(itemId, []);
         byItem.get(itemId).push(next);
       }
+      // 내가 뒤에 보낸 메일 — 본문은 상세에 와 있어 금고에 넣고(본문 보기), 첨부는 받지 않는다(내가 보낸 파일이다).
+      const sentBy = new Map();
+      for (const { itemId, sent } of got.mine?.found || []) {
+        const m = got.mine.byId.get(sent.id);
+        const bodyStored = m ? await putBody(itemId, sent.id, { subject: m.subject, from: m.from, receivedAt: m.sentAt || m.receivedAt, body: m.body }, errors) : false;
+        if (!sentBy.has(itemId)) sentBy.set(itemId, []);
+        sentBy.get(itemId).push({ ...sent, bodyStored });
+      }
       await commit((cur) => ({
         ...cur,
         items: cur.items.map((it) => {
@@ -281,18 +311,23 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
           // 이은 메일은 다시 잇지 않으므로 장부에 남은 후보를 지금 규칙으로 다시 견준다(제목 머리표 규칙이 바뀐 뒤의 "[RE][원 제목]" 후보 — match.js rescore).
           if (!x.closed) x = rescore(x, { me, autoCount: !cur.settings.requireAccept });
           if (scanned.has(it.id) && !x.synced) x = { ...x, synced: true, ...(x.consult ? { heldScan: true } : {}) };
+          if (sentBy.has(it.id)) x = applySent(x, sentBy.get(it.id));
+          if (got.mine && scanned.has(it.id) && !x.sentScan) x = { ...x, sentScan: true };
           return x;
         }),
         syncedUntil: isoTime(t0),
         lastSync: { at: t0, ok: true, error: errors.join(' · '), fetched: got.fetched, linked: got.linked.length, kind: '' },
       }));
       // 갱신 중에 지운 항목에 들어간 본문·첨부는 치운다.
-      for (const itemId of byItem.keys()) {
+      for (const itemId of new Set([...byItem.keys(), ...sentBy.keys()])) {
         if (last.items.some((it) => it.id === itemId)) continue;
         try { await vault.removeItem(itemId); } catch { /* 남은 조각은 다음 지우기에 */ }
       }
       // 기록(활동 로그)은 패널이 남긴다 — 여기서도 남기면 한 갱신이 두 줄이 된다.
       const r = { ok: true, fetched: got.fetched, linked: got.linked.length, unmatched: got.unmatched, at: t0 };
+      // 새로 찾은 '내가 뒤에 보낸 메일' 수(있을 때만 — 패널의 알림 줄).
+      const sent = [...sentBy.values()].reduce((n, l) => n + l.length, 0);
+      if (sent) r.sent = sent;
       if (errors.length) r.warnings = errors;
       return r;
     } catch (e) {

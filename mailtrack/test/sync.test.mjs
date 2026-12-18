@@ -93,6 +93,8 @@ function fakeOutlook(d = {}) {
       return { files: (d.files || []).filter((f) => ids.includes(f.messageId)).map(clone), errors: [...(d.dlErrors || []), ...missing.map((m) => `${m.name}: 서버가 바이트를 주지 않았습니다(큰 파일) — 서버에 저장으로 받으세요`)], missing: clone(missing) };
     },
     async saveOnServer(pairs, dir) { calls.push(['saveOnServer', pairs, dir]); boom('saveOnServer'); return clone(d.saved || { results: [], errors: [] }); },
+    // 보낸 편지함(내가 뒤에 보낸 메일 찾기 — 2026-12-18). d.sentMails 가 있을 때만 — 없으면 옛 어댑터처럼 sync 가 건너뛴다. 어댑터처럼 skip 의 id 는 상세를 주지 않는다.
+    ...(d.sentMails ? { async fetchSent(o) { calls.push(['fetchSent', o]); boom('fetchSent'); const skip = new Set(o?.skip || []); return clone(d.sentMails).filter((m) => !skip.has(m.id)); } } : {}),
   };
   const o = { calls, data: d, get runs() { return runs; }, reset() { calls.length = 0; runs = 0; }, async run(fn) { runs++; calls.push(['run']); return fn(api); }, ...api };
   if (d.describe) o.describe = d.describe;
@@ -708,6 +710,58 @@ await ta('editExpect — 받을 곳 주소를 한 번에 고친다(다음 갱신
   await ctx.sync.addMail(['s1'], ['s3']);
   const x = await ctx.sync.detachMail('s1', 's3');
   assert.equal(x.followups, undefined);
+});
+
+console.log('내가 뒤에 보낸 회신(2026-12-18)');
+/** 보낸 편지함의 메일(MailFull 꼴, 어댑터 fetchSent 가 주는 것) — 가짜 주소만. */
+const mineMail = (id, to, extra = {}) => ({
+  id, subject: 'RE: 2026 실적 자료 요청', from: A(ME, '나'), sender: null, to: to.map((a) => A(a)), cc: [], sentAt: '2026-10-12T00:00:00Z', receivedAt: '2026-10-12T00:00:01Z',
+  conversationId: 'conv-s1', internetMessageId: `<${id}@krs.co.kr>`, hasAttachments: false, isDraft: false, preview: '', webLink: 'https://outlook/' + id,
+  body: { contentType: 'text', content: '서류 한 장 더 부탁드립니다' }, ...extra,
+});
+const MINE = [
+  mineMail('s1', ['kim@foo.com']),                                                   // 원 메일 자신(보낸 편지함에 있다) — skip 으로 상세를 묻지 않는다
+  mineMail('m1', ['lee@krs.co.kr']),                                                 // 같은 대화로 이에게 — 잇는다(이는 자동 회신뿐이라 기다림 그대로)
+  mineMail('m2', ['kim@foo.com'], { conversationId: 'z', subject: '점심 약속' }),      // 관계없는 메일 — 버린다
+  mineMail('m3', ['x@qux.net'], { conversationId: 'z', subject: 'RE: 2026 실적 자료 요청' }), // 받을 곳이 없는 사람 — 버린다
+];
+await ta('refresh — 같은 세션에서 보낸 편지함도 훑어 받을 곳에 원 메일 뒤에 보낸 메일을 항목에 잇고(본문은 금고), 세지 않는다; 관계없는 메일·원 메일은 버린다', async () => {
+  const { sync, book, vault, outlook } = await registered({ outlook: { inbox: INBOX, metas: R_METAS, files: R_FILES, sentMails: MINE } });
+  const r = await sync.refresh();
+  assert.deepEqual([r.ok, r.fetched, r.linked, r.sent], [true, 4, 2, 1]);
+  assert.deepEqual(names(outlook.calls), ['run', 'fetchInbox', 'fetchSent', 'attachmentMeta', 'downloadAll'], '한 세션');
+  assert.deepEqual(outlook.calls[2][1], { since: '2026-10-10T00:00:00Z', skip: ['s1'] }, '받은 메일과 같은 창, 이미 아는 메일은 상세를 묻지 않는다');
+  const it = book.state.items[0];
+  assert.deepEqual(it.sentReplies.map((s) => [s.id, s.to.map((a) => a.address), s.bodyStored, s.webLink]), [['m1', ['lee@krs.co.kr'], true, 'https://outlook/m1']]);
+  assert.equal(it.sentScan, true);
+  assert.equal((await vault.getBody('s1', 'm1')).content, '서류 한 장 더 부탁드립니다', '본문 보기');
+  assert.deepEqual(it.expect.map((e) => [e.key, e.state]), [['foo.com', 'done'], ['addr:lee@krs.co.kr', 'open'], ['bar.org', 'open']], '내 메일은 세지 않는다 — 받을 곳 상태 그대로');
+  assert.deepEqual(it.status, { expected: 3, responded: 1, excluded: 0, done: false });
+  assert.equal(it.replies.some((x) => x.id === 'm1'), false, '회신이 아니다');
+
+  // 두 번째 — syncedUntil − 1시간부터, 이미 잇은 것은 skip.
+  outlook.reset();
+  const r2 = await sync.refresh();
+  assert.equal(r2.sent, undefined, '새로 찾은 것이 없으면 칸이 없다');
+  assert.deepEqual(outlook.calls.find((c) => c[0] === 'fetchSent')[1], { since: '2026-10-15T08:00:00Z', skip: ['s1', 'm1'] });
+  assert.deepEqual(book.state.items[0].sentReplies.map((s) => s.id), ['m1']);
+});
+await ta('refresh — 보낸 편지함을 못 읽으면 회신 갱신은 그대로 되고 주의로만 알린다(다음 갱신이 같은 때부터 다시); 이 기능 전에 훑은 항목은 보낸 때부터 한 번 더', async () => {
+  const ctx = await registered({ outlook: { inbox: INBOX, metas: R_METAS, files: R_FILES, sentMails: MINE, fail: { fetchSent: toolError('tool', 'mail_query_url: 일시 오류') } } });
+  const r = await ctx.sync.refresh();
+  assert.deepEqual([r.ok, r.linked], [true, 2]);
+  assert.match(r.warnings.join(' · '), /보낸 편지함을 읽지 못해 내가 뒤에 보낸 메일은 다음 새로고침에 찾습니다: mail_query_url: 일시 오류/);
+  const it = ctx.book.state.items[0];
+  assert.deepEqual([it.synced, it.sentScan, it.sentReplies], [true, undefined, undefined]);
+  // 다음 갱신 — 받은 메일은 syncedUntil − 1시간부터, 보낸 편지함은 아직 훑지 못했으니 보낸 때부터.
+  delete ctx.outlook.data.fail;
+  ctx.outlook.reset();
+  ctx.setNow(NOW0 + 60 * 60 * 1000);
+  const r2 = await ctx.sync.refresh();
+  assert.equal(r2.sent, 1);
+  assert.equal(ctx.outlook.calls.find((c) => c[0] === 'fetchInbox')[1].since, '2026-10-15T08:00:00Z');
+  assert.equal(ctx.outlook.calls.find((c) => c[0] === 'fetchSent')[1].since, '2026-10-10T00:00:00Z');
+  assert.equal(ctx.book.state.items[0].sentScan, true);
 });
 
 console.log(`\n${pass} passed`);

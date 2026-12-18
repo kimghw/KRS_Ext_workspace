@@ -10,7 +10,7 @@
 // 거부('rejected')하면 세지 않아 그 받을 곳은 다시 기다림이 된다(같은 메일은 taken 이라 다시 잇지 않고, 다음 회신이 오면 새로 선다). 둘 다 manual.
 // matchAll 의 autoCount(설정 requireAccept 의 반대)가 false 면 새 회신을 세지 않고 수락을 기다린다.
 
-import { toAddr, domainOf, expectOf, normalizeSubject, normalizeReply, normalizeFollowup, withStatus, timeOf, isoTime, REVIEW_STATES } from './model.js';
+import { toAddr, domainOf, expectOf, normalizeSubject, normalizeReply, normalizeFollowup, normalizeSentReply, mailIdsOf, withStatus, timeOf, isoTime, REVIEW_STATES } from './model.js';
 
 /** 시스템이 보낸 주소(로컬 부분) — 배달 실패 알림을 보내는 곳. Exchange 의 NDR 은 MicrosoftExchange<32자리 16진> 로도 온다. */
 export const SYSTEM_FROM = [/^(postmaster|mailer-daemon|no-?reply|do-?not-?reply|noreply|bounce)/i, /^microsoftexchange[0-9a-f]{32}/i];
@@ -198,6 +198,94 @@ export function matchAll(mails, items, { me = '', known = [], autoCount = true }
 
 const byTime = (a, b) => (timeOf(a.receivedAt) || 0) - (timeOf(b.receivedAt) || 0);
 
+/* ---------------------------------------------------------- 내가 뒤에 보낸 메일(보이기만 — 세지 않는다) */
+
+/**
+ * 내가 보낸 메일의 받는 사람(To)이 채우는 받을 곳 키들 — 받는 사람마다 keyOf(그 주소가 보낸 것처럼: 주소 키·그 주소가 든 키·도메인 키, 자문은 주소가 같은 위원만).
+ * 주소를 고친 곳은 고침 전 주소(fixedFrom)로 보낸 것도 그 곳의 것이다. 참조(CC)는 보지 않는다(받을 곳이 받는 사람에서만 서는 것과 같게). 나·받을 곳에 없는 사람은 빠진다.
+ */
+export function sentKeysOf(mail, item) {
+  const keys = new Set();
+  for (const a of Array.isArray(mail?.to) ? mail.to : []) {
+    const address = toAddr(a).address;
+    if (!address) continue;
+    const k = keyOf({ from: { address } }, item) || (item?.expect || []).find((e) => e.fixedFrom === address)?.key;
+    if (k) keys.add(k);
+  }
+  return [...keys];
+}
+
+/**
+ * 내가 보낸 메일이 이 항목의 뒤따른 메일인 정도 — 3: 이 항목의 메일(원 메일·더한 메일)이나 받을 곳의 회신과 같은 대화(받을 곳의 회신에 내가 답한 것),
+ * 2: 머리표 뗀 제목이 이 항목 메일의 제목과 같거나 그것을 품는다(새로 쓴 메일). 0: 닿지 않음. 원 메일을 보낸 때보다 늦지 않으면 늘 0(앞선 메일이지 뒤따른 메일이 아니다).
+ * 메일 보안 알림(via 'block')의 대화 id 는 알림 메일의 것이라 보지 않는다.
+ */
+export function sentScoreOf(mail, item) {
+  const at = timeOf(mail?.sentAt || mail?.receivedAt);
+  const sent = timeOf(item?.sentAt);
+  if (!Number.isFinite(at) || !Number.isFinite(sent) || at <= sent) return 0;
+  const heads = headsOf(item);
+  const convs = new Set([...heads.map((h) => h.conversationId), ...(item.replies || []).filter((r) => r && r.key && r.via !== 'block').map((r) => r.conversationId)].filter(Boolean));
+  if (mail.conversationId && convs.has(mail.conversationId)) return 3;
+  const s = normalizeSubject(mail.subject);
+  if (s && heads.some((h) => h.subjectKey && (s === h.subjectKey || s.includes(h.subjectKey)))) return 2;
+  return 0;
+}
+
+/**
+ * 보낸 편지함의 메일들 → 항목마다 내가 뒤에 보낸 메일(장부는 고치지 않는다 — 결과를 applySent 로 넣는다). 메일은 받을 곳의 사람이 받는 사람에 있고(sentKeysOf)
+ * 이 항목과 닿는 것(sentScoreOf)만. 관계없는 메일(받을 곳이 없거나 닿지 않는 것)은 버린다. 같은 사람이 여러 항목의 받을 곳이면 그 사람 몫은 한 항목에만 —
+ * 점수가 높은 것, 같으면 그 메일보다 앞서 가장 늦게 보낸 항목(matchAll 과 같은 가르기). 한 메일이 여러 사람에게 갔으면 사람마다 이긴 항목 모두에 붙는다.
+ * 원 메일·더한 메일·이미 붙인 메일(와 opts.known)은 건너뛴다. 임시보관은 버린다. → [{ itemId, sent }]
+ */
+export function matchSent(mails, items, { known = [] } = {}) {
+  const list = (Array.isArray(items) ? items : []).filter(Boolean);
+  const skip = new Set(known instanceof Set ? known : Array.isArray(known) ? known : []);
+  for (const it of list) {
+    for (const id of mailIdsOf(it)) skip.add(id);
+    for (const s of it.sentReplies || []) if (s?.id) skip.add(s.id);
+  }
+  const out = [];
+  for (const mail of Array.isArray(mails) ? mails : []) {
+    if (!mail?.id || skip.has(mail.id) || mail.isDraft === true) continue;
+    skip.add(mail.id);
+    const at = timeOf(mail.sentAt || mail.receivedAt);
+    const best = new Map();   // 받는 사람 주소 → { item, score, sent }
+    for (const item of list) {
+      const score = sentScoreOf(mail, item);
+      if (!score) continue;
+      const sent = lastSentBefore(item, at);
+      for (const a of mail.to || []) {
+        const address = toAddr(a).address;
+        if (!address || !sentKeysOf({ to: [{ address }] }, item).length) continue;
+        const cur = best.get(address);
+        if (!cur || score > cur.score || (score === cur.score && sent > cur.sent)) best.set(address, { item, score, sent });
+      }
+    }
+    const won = new Set([...best.values()].map((b) => b.item));
+    for (const item of won) {
+      const sent = normalizeSentReply({ ...mail, sentAt: mail.sentAt || mail.receivedAt, bodyStored: false });
+      if (sent) out.push({ itemId: item.id, sent });
+    }
+  }
+  return out;
+}
+
+/** 내가 뒤에 보낸 메일을 더한다 — 이미 있는 id·원 메일·더한 메일은 건너뛰고 보낸 차례로. 받을 곳 상태·status 는 건드리지 않는다(세지 않는다). 더한 것이 없으면 같은 item. */
+export function applySent(item, list) {
+  const have = new Set([...mailIdsOf(item), ...(item.sentReplies || []).map((s) => s.id)]);
+  const fresh = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    const s = normalizeSentReply(raw);
+    if (!s || have.has(s.id)) continue;
+    have.add(s.id);
+    fresh.push(s);
+  }
+  if (!fresh.length) return item;
+  const sentReplies = [...(item.sentReplies || []), ...fresh].sort((a, b) => (timeOf(a.sentAt) || 0) - (timeOf(b.sentAt) || 0));
+  return { ...item, sentReplies };
+}
+
 /**
  * 회신에서 기대 키 상태를 다시 맞춘다. 수동이 아닌 키는 센 회신이 있으면 done(by = 가장 먼저 답한 주소, doneAt = 그 받은 때), 없으면 open.
  * 수동(manual) 키는 되돌리지 않는다 — open 인 수동 키만, 이번에 새로 센 회신(fresh)이 있으면 done 으로 올린다. excluded 는 손대지 않는다.
@@ -311,7 +399,8 @@ export function attachMail(item, mail, { replies = [], now = Date.now(), autoCou
       .map((e) => ({ ...e, addedAt: f.addedAt }));
     expect = [...expect, ...fresh];
   }
-  const next = { ...item, synced: false, followups, expect };
+  // 내가 뒤에 보낸 메일로 찾아 둔 것을 더하면 더한 메일 쪽으로만 둔다(같은 메일을 두 곳에 두지 않는다 — 2026-12-18).
+  const next = { ...item, synced: false, followups, expect, ...(item.sentReplies ? { sentReplies: item.sentReplies.filter((s) => s.id !== f.id) } : {}) };
   const have = new Set((item.replies || []).map((r) => r.id));
   const keys = new Set(expect.map((e) => e.key));
   const moved = (Array.isArray(replies) ? replies : []).map(normalizeReply).filter((r) => r && !have.has(r.id)).map((r) => {

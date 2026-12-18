@@ -30,7 +30,7 @@ import { consultCounts, consultPeople, consultStates, consultSummary, consultTex
 import { mergeOpinions } from './consultbundle.js';
 import { opinionPeople } from './consultopinions.js';
 import { createConsultView } from './consultview.js';
-import { relatedOf } from './match.js';
+import { relatedOf, sentKeysOf } from './match.js';
 import { hasAsks, mailIdsOf } from './model.js';
 import { heldNotices, shownStates as statesOf } from './status.js';
 
@@ -65,6 +65,10 @@ const ratioText = (consult, responded, expected) => (consult ? `위원 ${respond
 const REVIEW_STATES = ['pending', 'accepted', 'rejected'];
 const REVIEW_TEXT = { pending: '확인 필요', accepted: '수락', rejected: '거부' };
 const REVIEW_TIP = { pending: '새로 이어진 회신 — 수락하거나 거부해 주세요', accepted: '받은 것으로 친 회신', rejected: '받은 것으로 치지 않은 회신 — 받을 곳은 다시 기다립니다' };
+/** 받은 회신 카드를 처음에 펼쳐 두는 '방금 온 것' — 받은 지 이만큼이 안 된 회신(2026-12-18). 확인 필요도 펼친다. 나머지는 접힌 한 줄로 선다. */
+const REPLY_FRESH_MS = 24 * 60 * 60 * 1000;
+/** 내가 뒤에 보낸 회신(sentReplies)의 안내 — 보이기만 하고 세지 않는다(2026-12-18 사용자 지정: "내가 추가로 회신한 내용이 있는지 확인할 수 있게 해줘"). */
+const MINE_TIP = '원 메일을 보낸 뒤에 내가 이 곳에 더 보낸 메일입니다 — 회신으로 세지 않고, 받을 곳 상태·서류 수는 그대로입니다';
 /**
  * 메일 보안(block@krs.co.kr)이 붙잡아 둔 회신(block.js) — 회신 카드로 두지도 세지도 않고 "보안 인증 필요" 알림으로만 보인다(2026-12-16 사용자 지정:
  * "일단 보완메일은 인증 필요하다는 알림 정도만 주면 좋을듯 해"). 원 메일이 이어지면 알림은 사라진다(block.js heldOpen).
@@ -120,7 +124,7 @@ export function createMailPanel({
     listBox: q('mtListBox'), list: q('mtList'), empty: q('mtEmpty'), pending: q('mtPending'),
     detail: q('mtDetail'), back: q('mtBack'), asks: q('mtAsks'), header: q('mtHeader'), status: q('mtStatus'), progress: q('mtProgress'), expect: q('mtExpect'), expectRows: q('mtConsultList'), expectAdd: q('mtExpectAdd'), expectAddr: q('mtExpectAddr'),
     sent: q('mtSent'), sentBody: q('mtSentBody'), sentText: q('mtSentText'), sentAtts: q('mtSentAtts'),
-    replies: q('mtReplies'), replyCount: q('mtReplyCount'),
+    replies: q('mtReplies'), replyCount: q('mtReplyCount'), replyTitle: q('mtReplyTitle'), mineCount: q('mtMineCount'),
     merge: q('mtMerge'), mergeTpl: q('mtMergeTpl'), mergeFiles: q('mtMergeFiles'), mergeHdrRow: q('mtMergeHdrRow'), mergeHdr: q('mtMergeHdr'),
     mergeModeRow: q('mtMergeModeRow'), mergeMode: q('mtMergeMode'), mergeGo: q('mtMergeGo'), mergeReport: q('mtMergeReport'),
     allZip: q('mtAllZip'), close: q('mtClose'), remove: q('mtRemove'),
@@ -139,6 +143,8 @@ export function createMailPanel({
     view: 'list', itemId: null,
     // 상세에서 펼친 것(보낸 메일 머리의 받는 사람 칸 metaOpen · 본문 sentOpen · 회신 openBodies), 금고에서 읽어 둔 본문·첨부(cache — 지금 보는 메일 것만), 서버에 저장한 경로(paths).
     metaOpen: false, sentOpen: false, openBodies: new Set(), cache: null, paths: {},
+    // 사람이 접거나 편 회신 카드(메일 id → 접힘 true/false) — 패널이 살아 있는 동안 메일을 오가도 기억한다(장부에 쓰지 않는다). 없으면 처음 모양(foldedOf).
+    replyFold: new Map(),
     // 병합 — 고른 양식(첨부 id), 사람이 끈 회신 첨부(`${messageId}\u0001${attachmentId}` — 새로 온 것은 켜진 채로 선다), 도는 중인가.
     mergeTpl: '', mergeOff: new Set(), merging: false,
     // 등록 대화 — 열렸는가, 불러온 보낸 메일(SentHead[]), 고른 id, 거르기 글, 불러오는 차례(늦게 온 옛 응답은 버린다), 등록 중인가.
@@ -416,7 +422,8 @@ export function createMailPanel({
           // 조회하지 않았으니 서버가 살아났는지도 모른다 — 칩이 꺼짐·오류로 남아 있으면 다시 확인한다(연결 확인 단추가 설정 화면으로 간 뒤에도 메일 탭에서 되살리는 길).
           if (!['ok', 'checking'].includes(st.conn.state)) await runProbe();
         } else {
-          const text = `받은 메일 ${num(r?.fetched)}건 · 새로 이어진 회신 ${num(r?.linked)}건`;
+          // 새로 찾은 '내가 뒤에 보낸 회신'(2026-12-18)은 있을 때만 덧붙인다.
+          const text = `받은 메일 ${num(r?.fetched)}건 · 새로 이어진 회신 ${num(r?.linked)}건${num(r?.sent) ? ` · 내 회신 ${num(r.sent)}통` : ''}`;
           // warnings — 큰 첨부를 서버가 주지 않았다 따위(갱신은 됐다).
           const warnings = arr(r?.warnings).map(errText);
           setMsg(led(`${why && !lead ? `${text}(${why})` : text}${warnings.length ? ` — 주의: ${warnings.join(' · ')}` : ''}`));
@@ -760,9 +767,33 @@ export function createMailPanel({
     const linked = real.filter((r) => safeUrl(r.webLink));
     if (linked.length) return { url: safeUrl(linked[0].webLink), reply: linked[0], count: real.length, latest: linked[0] === real[0] };
     const addrs = new Set((e.addresses || []).map(lowerAddr));
-    const sent = [...(e.addedAt && !e.fixedFrom ? [] : [it]), ...arr(it.followups).filter((f) => arr(f.to).some((a) => addrs.has(lowerAddr(a?.address))))]
+    // 보낸 메일 — 이 메일, 그 주소에 보낸 더한 메일, 그 곳에 내가 뒤에 보낸 회신(sentReplies — 2026-12-18) 가운데 가장 최근 것.
+    const sent = [...(e.addedAt && !e.fixedFrom ? [] : [it]), ...arr(it.followups).filter((f) => arr(f.to).some((a) => addrs.has(lowerAddr(a?.address)))), ...(minesByKey(it).get(e.key) || [])]
       .filter((m) => safeUrl(m.webLink)).sort(late('sentAt'));
     return sent.length ? { url: safeUrl(sent[0].webLink), sent: sent[0], count: real.length } : null;
+  }
+
+  /**
+   * 받을 곳마다 내가 뒤에 보낸 회신(sentReplies) — 받는 사람(To)으로 가린다(match.js sentKeysOf — 주소를 고쳐도 따라간다). 보낸 차례. 세지 않는다.
+   * 더한 메일(followups)은 '더한 메일' 칸에 따로 보이므로 넣지 않는다(같은 메일은 장부에서도 한 곳 — model.js normalizeItem).
+   */
+  function minesByKey(it) {
+    const out = new Map();
+    for (const s of arr(it.sentReplies)) {
+      for (const k of sentKeysOf(s, it)) {
+        if (!out.has(k)) out.set(k, []);
+        out.get(k).push(s);
+      }
+    }
+    return out;
+  }
+
+  /** 받을 곳 줄의 '내 회신 n통 · 마지막 날' — 원 메일 뒤에 내가 그 곳에 더 보낸 메일이 있을 때만. 글자일 뿐 단추가 아니다(메일은 아래 회신 목록에서 연다). */
+  function mineNote(list) {
+    if (!list?.length) return '';
+    const last = list[list.length - 1];
+    const tip = `${MINE_TIP}\n마지막: ${fmtTime(last.sentAt)} · ${last.subject || '(제목 없음)'}`;
+    return `<span class="mt-mine-n" title="${esc(tip)}">내 회신 ${list.length}통 · ${esc(fmtDay(last.sentAt))}</span>`;
   }
 
   /**
@@ -793,6 +824,8 @@ export function createMailPanel({
     // 받을 것 칸(일반 메일은 정하기·고치기, 자문은 자문에서 정한 서류 보기)과 받을 곳마다의 받을 것 접힘(받을 곳 키로).
     const askDocs = asks.paint(it);
     const views = keyViews(it);
+    // 받을 곳마다 내가 뒤에 보낸 회신(2026-12-18) — 줄에 '내 회신 n통 · 마지막 날'. 세지 않는다(상태 칸·서류 수는 그대로).
+    const mines = minesByKey(it);
     const btn = (state, text, tip) => `<button type="button" class="small ghost" data-act="expect" data-state="${state}" title="${tip}">${text}</button>`;
     const undo = btn('auto', '되돌리기', '손으로 정한 상태를 풀고 회신대로 셉니다');
     const rows = (it.expect || []).map((e) => {
@@ -812,7 +845,8 @@ export function createMailPanel({
       const other = addresses.filter(a => a.toLowerCase() !== shown && a !== sender).join(', ');
       const info = (other ? `<span class="mt-addrs" title="${esc(other)}">${esc(other)}</span>` : '')
         + (e.fixedFrom ? `<span class="mt-addrs mt-fixed-from" title="이 메일을 실제로 보낸 주소 — 고친 뒤에는 새 주소의 회신을 기다립니다">고침 전 ${esc(e.fixedFrom)}</span>` : '')
-        + (who ? `<span class="mt-who" title="회신 · ${esc(who)}">${esc(who)}</span>` : '');
+        + (who ? `<span class="mt-who" title="회신 · ${esc(who)}">${esc(who)}</span>` : '')
+        + mineNote(mines.get(e.key));
       const extra = documents || info;
       const exclude = btn('excluded', '제외', '이 곳은 세지 않습니다');
       const btns = state === 'open' ? [btn('done', '완료로 표시', '회신이 없어도 받은 것으로 칩니다'), exclude, ...(e.manual ? [undo] : [])]
@@ -918,27 +952,94 @@ export function createMailPanel({
       ? `<select class="mt-link-key" aria-label="연결할 받을 곳">${keys.map((e) => `<option value="${esc(e.key)}"${e.key === r.key ? ' selected' : ''}>${esc(e.label || e.key)}</option>`).join('')}</select>`
         + '<button type="button" class="small" data-act="link" title="고른 받을 곳의 회신으로 잇고 수락합니다">연결</button>'
       : '';
-    const atts = (r.attachments || []).filter((a) => !a.isInline).map((a) => attRow(r.id, a)).join('');
+    const attList = (r.attachments || []).filter((a) => !a.isInline);
+    const atts = attList.map((a) => attRow(r.id, a)).join('');
     // DOM id에는 메일 ID를 쓰지 않는다. 본문 버튼과 영역을 연결할 패널 내 순번만 쓴다.
     const bodyId = `mtReplyBody-${(it.replies || []).indexOf(r)}`;
-    return `<article class="mt-reply ${k.cls} ${review}${r.counted ? ' counted' : ''}" data-reply="${esc(r.id)}">`
+    // 접고 펴기(2026-12-18 사용자 지정: "받은 메일도 접었다 폈다 하면 좋을거 같아") — 접힌 카드는 한 줄(짧은 이름 · 받은 때 · 칩 · 첨부 n)이고 수락·거부·Outlook에서 열기는
+    // 그 줄에 그대로 선다(사용자는 접힌 곳 뒤의 단추를 "기능이 없다" 로 읽는다 — 2026-10-15). 받는 사람 줄·제목·본문 보기·첨부 목록은 펼쳐야 보인다.
+    const folded = foldedOf(r);
+    const who = shortName(from.name, from.address);
+    return `<article class="mt-reply ${k.cls} ${review}${r.counted ? ' counted' : ''}${folded ? ' folded' : ''}" data-reply="${esc(r.id)}">`
       + '<div class="mt-reply-top">'
+      + foldButton(folded, `${who}의 회신`)
       + `<span class="mt-avatar" aria-hidden="true">${esc(Array.from(from.name || from.address || '?')[0])}</span>`
-      + `<div class="mt-sender"><span class="mt-from" title="${esc(from.address || '')}">${esc(from.name || from.address || '(보낸 사람 없음)')}</span>`
+      + `<div class="mt-sender">${folded ? `<span class="mt-from-short" title="${esc([from.name, from.address].filter(Boolean).join(' · '))}"><span class="mt-dir-icon in" aria-hidden="true">${icon('inbox')}</span>${esc(who)}</span>` : ''}`
+      + `<span class="mt-from" title="${esc(from.address || '')}">${esc(from.name || from.address || '(보낸 사람 없음)')}</span>`
       + `<div class="mt-reply-meta">${esc(from.address || '')}${target ? ` → ${esc(target)}` : ''}</div></div>`
       + `<span class="mt-date">${esc(fmtTime(r.receivedAt))}</span>`
       + `<div class="mt-reply-labels"><span class="mt-chip ${k.cls}">${k.text}</span>`
       + `<span class="mt-chip ${review}" title="${REVIEW_TIP[review]}">${REVIEW_TEXT[review]}</span>`
-      + `${r.counted && review === 'pending' ? '<span class="mt-chip counted" title="받을 곳을 완료로 센 회신 — 거부하면 다시 기다립니다">집계됨</span>' : ''}</div></div>`
-      + `<div class="mt-reply-subj">${esc(r.subject || '(제목 없음)')}</div>`
+      + `${r.counted && review === 'pending' ? '<span class="mt-chip counted" title="받을 곳을 완료로 센 회신 — 거부하면 다시 기다립니다">집계됨</span>' : ''}`
+      + `${folded && attList.length ? `<span class="mt-att-n" title="${esc(attList.map((a) => a.name || '(이름 없음)').join(', '))}">첨부 ${attList.length}</span>` : ''}</div></div>`
+      + `<div class="mt-reply-subj"${folded ? ' hidden' : ''}>${esc(r.subject || '(제목 없음)')}</div>`
       + '<div class="mt-reply-acts">'
       + `${accept}${reject}`
-      + `<button type="button" class="small mt-body-action" data-act="body" aria-expanded="${open}" aria-controls="${bodyId}">${open ? '본문 접기' : '본문 보기'}</button>`
+      + `<button type="button" class="small mt-body-action" data-act="body" aria-expanded="${open}" aria-controls="${bodyId}"${folded ? ' hidden' : ''}>${open ? '본문 접기' : '본문 보기'}</button>`
       + (web ? `<button type="button" class="small ghost" data-act="web" data-url="${esc(web)}">Outlook에서 열기${icon('external')}</button>` : '')
       + link
       + '</div>'
-      + `<pre id="${bodyId}" class="mt-body${open ? '' : ' hidden'}"></pre>`
-      + (atts ? `<ul class="mt-atts">${atts}</ul>` : '')
+      + `<pre id="${bodyId}" class="mt-body${open && !folded ? '' : ' hidden'}"></pre>`
+      + (atts ? `<ul class="mt-atts"${folded ? ' hidden' : ''}>${atts}</ul>` : '')
+      + '</article>';
+  }
+
+  /**
+   * 회신 카드의 처음 모양 — 사람이 접거나 폈으면 그대로(st.replyFold, 패널이 살아 있는 동안). 아니면 받은 회신은 확인 필요(아직 정하지 않은 것)와
+   * 방금 온 것(받은 지 REPLY_FRESH_MS 안)만 펼치고 나머지는 접는다. 내가 보낸 회신(mine)은 접어 둔다(한 줄로 있는지만 보이면 된다).
+   */
+  function foldedOf(r, mine = false) {
+    if (st.replyFold.has(r.id)) return st.replyFold.get(r.id);
+    if (mine) return true;
+    if (reviewOf(r) === 'pending') return false;
+    const got = Date.parse(String(r.receivedAt || ''));
+    return !(Number.isFinite(got) && now() - got < REPLY_FRESH_MS);
+  }
+
+  /** 회신 카드 머리 맨 앞의 접기 단추(Tab·Enter) — 접힌 카드는 머리 줄 어디를 눌러도 펼쳐진다(onRepliesClick). */
+  function foldButton(folded, what) {
+    return `<button type="button" class="mt-reply-fold" data-act="fold" aria-expanded="${!folded}" aria-label="${esc(`${what} ${folded ? '펼치기' : '접기'}`)}" title="${folded ? '펼치기 — 받는 사람·제목·본문·첨부' : '접기'}">${icon('chevron')}</button>`;
+  }
+
+  /**
+   * 내가 뒤에 보낸 회신 카드(2026-12-18 사용자 지정: "내가 추가로 회신한 내용이 있는지 확인할 수 있게 해줘") — 받은 회신 사이에 시간 차례로, 보낸 아이콘과 '보낸 회신' 칩.
+   * 접힌 줄은 받는 이(짧은 이름) · 보낸 때 · 칩과 Outlook에서 열기, 펼치면 받는 사람 주소·제목·본문 보기. 수락·거부·연결은 없다 — 세지 않는다(받을 곳 상태·서류 수 그대로).
+   * 첨부는 받아 두지 않는다(내가 보낸 파일 — Outlook 에서 연다).
+   */
+  function mineCard(it, s) {
+    const folded = foldedOf(s, true);
+    const keys = sentKeysOf(s, it);
+    // 받는 이 — 받을 곳의 이름(자문 위원은 성명), 그 이름이 주소뿐이면 이 메일의 받는 사람 표시 이름, 그것도 없으면 주소의 @ 앞.
+    const names = keys.map((k) => {
+      const e = (it.expect || []).find((x) => x.key === k);
+      if (!e) return '';
+      const name = nameOf(it, e);
+      if (!String(name).includes('@')) return shortName(name);
+      const a = arr(s.to).find((x) => x.name && sentKeysOf({ to: [x] }, it).includes(k));
+      return shortName(a?.name || '', e.addresses?.[0] || name);
+    }).filter(Boolean);
+    const toWho = names.length > 2 ? `${names.slice(0, 2).join(', ')} 외 ${names.length - 2}명` : names.join(', ');
+    const toAddrs = arr(s.to).map((a) => a.address).filter(Boolean).join(', ');
+    const web = safeUrl(s.webLink);
+    const open = st.openBodies.has(s.id);
+    const bodyId = `mtMineBody-${arr(it.sentReplies).indexOf(s)}`;
+    return `<article class="mt-reply mine${folded ? ' folded' : ''}" data-reply="${esc(s.id)}" data-mine="1">`
+      + '<div class="mt-reply-top">'
+      + foldButton(folded, `${toWho || '받을 곳'}에게 보낸 회신`)
+      + `<span class="mt-avatar" aria-hidden="true">${icon('sent')}</span>`
+      + `<div class="mt-sender">${folded ? `<span class="mt-from-short" title="${esc(toAddrs)}"><span class="mt-dir-icon" aria-hidden="true">${icon('sent')}</span>→ ${esc(toWho || toAddrs)}</span>` : ''}`
+      + `<span class="mt-from">내가 보낸 회신${toWho ? ` → ${esc(toWho)}` : ''}</span>`
+      + `<div class="mt-reply-meta">→ ${esc(toAddrs || '(받는 사람 없음)')}</div></div>`
+      + `<span class="mt-date">${esc(fmtTime(s.sentAt))}</span>`
+      + `<div class="mt-reply-labels"><span class="mt-chip mine" title="${esc(MINE_TIP)}">보낸 회신</span>`
+      + `${folded && s.hasAttachments ? '<span class="mt-att-n">첨부 있음</span>' : ''}</div></div>`
+      + `<div class="mt-reply-subj"${folded ? ' hidden' : ''}>${esc(s.subject || '(제목 없음)')}</div>`
+      + '<div class="mt-reply-acts">'
+      + `<button type="button" class="small mt-body-action" data-act="body" aria-expanded="${open}" aria-controls="${bodyId}"${folded ? ' hidden' : ''}>${open ? '본문 접기' : '본문 보기'}</button>`
+      + (web ? `<button type="button" class="small ghost" data-act="web" data-url="${esc(web)}">Outlook에서 열기${icon('external')}</button>` : '')
+      + '</div>'
+      + `<pre id="${bodyId}" class="mt-body${open && !folded ? '' : ' hidden'}"></pre>`
+      + (s.hasAttachments ? `<p class="hint mt-mine-att"${folded ? ' hidden' : ''}>첨부가 있습니다 — 내가 보낸 파일이라 받아 두지 않았습니다. Outlook에서 여세요.</p>` : '')
       + '</article>';
   }
 
@@ -960,11 +1061,21 @@ export function createMailPanel({
 
   function paintReplies(it) {
     // 받은 차례(늦은 것이 위)로 — 세는 회신·후보·자동 회신·배달 실패를 한 줄로 둔다. 메일 보안이 붙잡은 것은 회신이 아니라 위의 알림으로(풀린 것은 안 보인다).
-    const list = repliesOf(it).sort((a, b) => String(b.receivedAt || '').localeCompare(String(a.receivedAt || '')));
+    // 내가 뒤에 보낸 회신(sentReplies — 2026-12-18)도 보낸 때로 그 사이에 끼운다(보낸 아이콘, 세지 않음). 그때는 칸 이름이 '회신' 이고 머리 수는 받은 것·보낸 것을 따로.
+    const list = repliesOf(it);
+    const mine = arr(it.sentReplies);
+    const rows = [...list.map((r) => ({ at: String(r.receivedAt || ''), html: () => replyCard(it, r) })), ...mine.map((s) => ({ at: String(s.sentAt || ''), html: () => mineCard(it, s) }))]
+      .sort((a, b) => b.at.localeCompare(a.at));
     const held = heldOpen(it).reverse();
+    el.replyTitle.textContent = mine.length ? '회신' : '받은 회신';
     el.replyCount.textContent = list.length ? String(list.length) : '';
+    el.replyCount.title = mine.length ? `받은 회신 ${list.length}통` : '';
+    el.mineCount.textContent = mine.length ? `보낸 ${mine.length}` : '';
+    el.mineCount.title = mine.length ? `내가 뒤에 보낸 회신 ${mine.length}통 — 세지 않습니다` : '';
+    el.mineCount.classList.toggle('hidden', !mine.length);
     el.replies.innerHTML = held.map(heldNote).join('')
-      + (list.length ? list.map((r) => replyCard(it, r)).join('') : `<p class="hint mt-none">${held.length ? '받은 편지함에 들어온 회신은 아직 없습니다.' : '아직 이어진 회신이 없습니다 — 새로고침하면 받은 메일에서 찾습니다.'}</p>`);
+      + (list.length ? '' : `<p class="hint mt-none">${held.length ? '받은 편지함에 들어온 회신은 아직 없습니다.' : '아직 이어진 회신이 없습니다 — 새로고침하면 받은 메일에서 찾습니다.'}</p>`)
+      + rows.map((x) => x.html()).join('');
     // 펼친 본문은 글자로만 넣는다(textContent) — 메일의 HTML 은 화면 요소가 되지 않는다.
     for (const card of el.replies.querySelectorAll('.mt-reply')) {
       const id = card.dataset.reply;
@@ -1106,6 +1217,28 @@ export function createMailPanel({
     if (st.itemId === it.id) paintReplies(itemOf(it.id) || it);
   }
 
+  /** 회신 카드 하나를 접거나 편다 — 사람이 정한 것은 패널이 살아 있는 동안 기억한다(st.replyFold). 초점은 그 카드의 접기 단추에 남긴다. */
+  async function toggleFold(replyId) {
+    const it = itemOf(st.itemId);
+    if (!it) return;
+    const r = repliesOf(it).find((x) => x.id === replyId);
+    const s = r ? null : arr(it.sentReplies).find((x) => x.id === replyId);
+    if (!r && !s) return;
+    const folded = !foldedOf(r || s, !r);
+    st.replyFold.set(replyId, folded);
+    paintReplies(it);
+    const card = [...el.replies.querySelectorAll('[data-reply]')].find((c) => c.dataset.reply === replyId);
+    card?.querySelector('.mt-reply-fold')?.focus();
+    // 본문을 펴 둔 채 접었던 카드를 다시 펴면 본문도 다시 채운다.
+    if (folded || !st.openBodies.has(replyId)) return;
+    try {
+      await bodiesOf(it.id);
+    } catch (e) {
+      fail('본문 읽기', e);
+    }
+    if (st.itemId === it.id) paintReplies(itemOf(it.id) || it);
+  }
+
   async function downloadAtt(btn, messageId, attachmentId) {
     const itemId = st.itemId;
     btn.disabled = true;
@@ -1217,7 +1350,14 @@ export function createMailPanel({
 
   function onRepliesClick(e) {
     const b = closest(e, '[data-act]');
-    if (!b || !el.replies.contains(b)) return;
+    if (!b) {
+      // 접힌 카드는 머리 줄 어디를 눌러도 펼친다(펼친 카드는 접기 단추로만 접는다 — 주소를 고르다 접히지 않게).
+      const top = closest(e, '.mt-reply.folded .mt-reply-top');
+      const card = top?.closest('[data-reply]');
+      if (card && el.replies.contains(card) && !closest(e, 'select, input, a')) toggleFold(card.dataset.reply);
+      return;
+    }
+    if (!el.replies.contains(b)) return;
     const card = b.closest('[data-reply]');
     const rid = card?.dataset.reply;
     const it = itemOf(st.itemId);
@@ -1225,6 +1365,11 @@ export function createMailPanel({
     if (b.closest('.mt-att')) {
       onAttClick(b);
       return;
+    }
+    // 수락·거부·연결한 카드는 보이던 모양 그대로 둔다 — 확인 필요라 펼쳐 둔 지난 회신이 누르자마자 접히지 않게(처음 모양 규칙은 사람이 손대지 않은 카드에만).
+    if (['review', 'link'].includes(b.dataset.act) && !st.replyFold.has(rid)) {
+      const r = repliesOf(it).find((x) => x.id === rid);
+      if (r) st.replyFold.set(rid, foldedOf(r));
     }
     switch (b.dataset.act) {
       case 'review': {
@@ -1240,6 +1385,7 @@ export function createMailPanel({
         break;
       }
       case 'body': toggleReplyBody(rid); break;
+      case 'fold': toggleFold(rid); break;
       case 'web': openUrl(b.dataset.url); break;
       default: break;
     }
@@ -2238,6 +2384,7 @@ function icon(name) {
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     sent: '<path d="m21 3-7 18-4-9-9-4Z"/><path d="M21 3 10 12"/>',
     inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/>',
+    chevron: '<path d="m9 6 6 6-6 6"/>',
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.mail}</svg>`;
 }
@@ -2318,7 +2465,7 @@ const TEMPLATE = `
     <form id="mtExpectAdd" class="mt-expect-add" novalidate><input type="text" inputmode="email" id="mtExpectAddr" placeholder="메일 주소" aria-label="추가할 받을 곳의 메일 주소" autocomplete="off" spellcheck="false" /><button type="submit" class="small" title="이 메일의 회신을 기다릴 사람(받을 곳)을 더합니다 — 뒤에 보낸 메일을 더하려면 제목 옆의 메일 더하기">받을 곳 추가</button></form>
   </section>
   <section class="mt-sec card" aria-label="회신">
-    <div class="mt-sec-head"><h3 class="mt-h"><span class="mt-dir-icon in" aria-hidden="true">${icon('inbox')}</span>받은 회신 <span id="mtReplyCount" class="count"></span></h3><span class="mt-section-note">최신순</span></div>
+    <div class="mt-sec-head"><h3 class="mt-h"><span class="mt-dir-icon in" aria-hidden="true">${icon('inbox')}</span><span id="mtReplyTitle">받은 회신</span> <span id="mtReplyCount" class="count"></span><span id="mtMineCount" class="count mine hidden"></span></h3><span class="mt-section-note">최신순</span></div>
     <div id="mtReplies" class="mt-replies"></div>
   </section>
   <section id="mtMerge" class="mt-sec mt-merge card hidden" aria-label="양식 병합">
@@ -2446,6 +2593,11 @@ const heldOf = (it) => (it?.closed ? 0 : heldOpen(it).length);
 const heldText = (n) => (n ? ` · <span class="mt-held-count" title="${HELD_TIP}">보안 인증 필요 ${n}</span>` : '');
 const arr = (x) => (Array.isArray(x) ? x : []);
 const lowerAddr = (a) => String(a || '').trim().toLowerCase();
+/**
+ * 접힌 회신 줄의 짧은 이름 — 이름의 첫 토막(괄호·빗금·꺾쇠 앞: "백준식(Baik, Joonshik)/책임매니저/…" → "백준식"), 이름이 없으면 주소의 @ 앞.
+ * 전체 이름·주소는 펼친 카드와 title 에 그대로 있다.
+ */
+const shortName = (name, address = '') => String(name || '').split(/[(/<（]/)[0].trim() || String(address || '').split('@')[0].trim() || '(보낸 사람 없음)';
 /** 메일 주소 꼴(고치기·받을 곳 추가 — match.js 의 것과 같은 규칙). */
 const EMAIL_RE = /^[^\s@<>,;"']+@[^\s@<>,;"']+\.[^\s@<>,;"']+$/;
 const num =(x) => (Number.isFinite(Number(x)) ? Number(x) : 0);

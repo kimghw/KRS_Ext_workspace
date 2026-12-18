@@ -2047,4 +2047,124 @@ await ta('고치기 — 자문 묶음 카드에서는 위원마다 한 줄, 받�
   p.hide();
 });
 
+console.log('받은 회신 접고 펴기 · 내가 뒤에 보낸 회신(2026-12-18)');
+await ta('받은 회신 — 회신마다 접고 편다: 처음엔 확인 필요·방금 온 것만 펴고, 접힌 줄에도 수락·거부·Outlook에서 열기가 그 줄에서 눌린다; 사람이 정한 접힘은 메일을 오가도 기억', async () => {
+  // 2026-12-18 사용자 지정: "받은 메일도 접었다 폈다 하면 좋을거 같아" · "추가로 내가 추가로 회신한 내용이 있는지 확인할 수 있게 해줘"
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const d = window.document;
+  const g = (id) => d.getElementById(id);
+  const opened = [];
+  const link = (id) => `https://outlook.office365.com/owa/?ItemID=${id}`;
+  const BAIK = { name: '백준식(Baik, Joonshik)/책임매니저/디지털제어설계부/현대글로벌서비스', address: 'baik@hd.example' };
+  const M = restat(baseItem('M', '[서면 자문 요청] 선적 전 점검', at('2026-10-10'), {
+    webLink: link('M'), to: [{ name: '', address: BAIK.address }, { name: '', address: 'kim@a.org' }],
+    expect: [exp(`addr:${BAIK.address}`, 'done', [BAIK.address], { by: BAIK.address, doneAt: at('2026-10-11') }), exp('addr:kim@a.org', 'open', ['kim@a.org'])],
+    replies: [
+      // b1 은 수락한 지난 회신(접힘), b2 는 방금 온 확인 필요(폄), k1 은 거부한 지난 회신(접힘).
+      reply('b1', BAIK, { key: `addr:${BAIK.address}`, receivedAt: at('2026-10-11'), counted: true, review: 'accepted', webLink: link('b1'), subject: 'RE: [서면 자문 요청] 선적 전 점검', attachments: [{ ...att('ba', '자문 서류_백준식.pdf'), stored: true, missing: false }] }),
+      reply('b2', BAIK, { key: `addr:${BAIK.address}`, receivedAt: at('2026-10-14'), webLink: link('b2'), subject: 'RE: [서면 자문 요청] 선적 전 점검 — 나머지 서류' }),
+      reply('k1', { name: '김', address: 'kim@a.org' }, { key: 'addr:kim@a.org', receivedAt: at('2026-10-12'), review: 'rejected', webLink: link('k1') }),
+      // o1 은 지난 회신이지만 아직 확인 필요 — 펼쳐 둔다(수락해도 누른 자리에서 접히지 않는다).
+      reply('o1', { name: '김', address: 'kim@a.org' }, { key: 'addr:kim@a.org', receivedAt: '2026-10-12T00:00:00Z', webLink: link('o1') }),
+    ],
+    // 내가 뒤에 보낸 회신 — 백준식에게 둘(같은 대화의 답장·서류 독촉). 세지 않는다.
+    sentReplies: [
+      { id: 'm2', subject: 'RE: [서면 자문 요청] 선적 전 점검', sentAt: '2026-10-11T03:00:00Z', webLink: link('m2'), to: [BAIK], cc: [], conversationId: 'c-M', hasAttachments: false, bodyStored: true },
+      { id: 'm1', subject: 'RE: [서면 자문 요청] 서류 더 부탁드립니다', sentAt: '2026-10-13T01:00:00Z', webLink: link('m1'), to: [BAIK], cc: [], conversationId: 'c-M', hasAttachments: true, bodyStored: true },
+    ],
+  }));
+  const N = restat(baseItem('N', '다른 메일', at('2026-10-09'), { to: [{ name: '', address: 'x@x.org' }], expect: [exp('x.org', 'open', ['x@x.org'])] }));
+  const b = makeBook();
+  b.items = [M, N];
+  b.settings.autoRefreshMin = 0;
+  const fs = fakeSync(b);
+  fs.bodies = async (id) => { fs.calls.push(['bodies', id]); return id === 'M' ? [{ itemId: 'M', messageId: 'm1', contentType: 'text', content: '나머지 서류도 보내 주세요', savedAt: 1 }] : []; };
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock, openTab: (url) => { opened.push(url); } });
+  p.wire();
+  await p.show();
+  g('mtList').querySelector('.mt-item[data-id="M"] .mt-item-open').click();
+  const card = (rid) => g('mtReplies').querySelector(`[data-reply="${rid}"]`);
+  const shown = (node) => !!node && !node.hidden && !node.closest('[hidden]') && !node.classList.contains('hidden');
+  const folded = (rid) => card(rid).classList.contains('folded');
+  const foldBtn = (rid) => card(rid).querySelector('button.mt-reply-fold');
+
+  // 받은 회신과 내가 보낸 회신을 한 목록에 시간 차례로(늦은 것이 위).
+  assert.deepEqual([...g('mtReplies').querySelectorAll('[data-reply]')].map((c) => c.dataset.reply), ['b2', 'm1', 'k1', 'o1', 'b1', 'm2']);
+  assert.deepEqual(['b2', 'm1', 'k1', 'o1', 'b1', 'm2'].map(folded), [false, true, true, false, true, true], '확인 필요·방금 온 것만 편다(내가 보낸 회신은 접어 둔다)');
+  assert.deepEqual([g('mtReplyTitle').textContent, g('mtReplyCount').textContent, g('mtMineCount').textContent, g('mtMineCount').classList.contains('hidden')], ['회신', '4', '보낸 2', false], '보낸 회신이 끼면 칸 이름은 회신, 수는 따로');
+
+  // 접힌 줄 — 짧은 이름 · 받은 때 · 칩 · 첨부 n, 수락·거부·Outlook에서 열기는 그 줄에 보인다. 받는 사람 줄·제목·본문 보기·첨부 목록은 숨는다.
+  const b1 = card('b1');
+  assert.equal(b1.querySelector('.mt-from-short').textContent, '백준식');
+  assert.ok(b1.querySelector('.mt-from-short .mt-dir-icon.in svg'), '받은 아이콘');
+  assert.deepEqual([...b1.querySelectorAll('.mt-reply-top .mt-chip')].map((c) => c.textContent), ['회신', '수락']);
+  assert.equal(b1.querySelector('.mt-att-n').textContent, '첨부 1');
+  assert.ok(shown(b1.querySelector('[data-act="review"][data-state="rejected"]')) && shown(b1.querySelector('[data-act="web"]')), '접혀도 거부·Outlook에서 열기는 보인다');
+  assert.ok(shown(card('k1').querySelector('[data-act="review"][data-state="accepted"]')), '거부한 회신은 접혀도 수락이 보인다');
+  assert.deepEqual(['.mt-reply-subj', '[data-act="body"]', '.mt-atts'].map((sel) => shown(b1.querySelector(sel))), [false, false, false]);
+  assert.deepEqual([foldBtn('b1').getAttribute('aria-expanded'), foldBtn('b1').getAttribute('aria-label')], ['false', '백준식의 회신 펼치기']);
+  b1.querySelector('[data-act="web"]').click();
+  assert.deepEqual(opened, [link('b1')], '접힌 줄에서 Outlook 으로 연다(펼치지 않는다)');
+  assert.ok(folded('b1'));
+
+  // 접기 단추로 편다 — 지금의 모양(받는 사람 줄·제목·본문 보기·첨부).
+  foldBtn('b1').click();
+  assert.ok(!folded('b1'));
+  assert.deepEqual(['.mt-reply-subj', '[data-act="body"]', '.mt-atts', '[data-act="web"]'].map((sel) => shown(card('b1').querySelector(sel))), [true, true, true, true]);
+  assert.equal(card('b1').querySelector('.mt-from-short'), null);
+  assert.deepEqual([foldBtn('b1').getAttribute('aria-expanded'), foldBtn('b1').getAttribute('aria-label')], ['true', '백준식의 회신 접기']);
+  assert.equal(d.activeElement, foldBtn('b1'), '초점은 접기 단추에 남는다');
+  foldBtn('b2').click();
+  assert.ok(folded('b2'), '펼친 것도 접는다');
+  // 접힌 카드는 머리 줄 어디를 눌러도 펴진다.
+  card('k1').querySelector('.mt-reply-top .mt-chip').click();
+  assert.ok(!folded('k1'));
+
+  // 내가 보낸 회신 — 보낸 아이콘·'보낸 회신' 칩, Outlook에서 열기는 접혀도 보이고, 수락·거부는 없다(세지 않는다). 펴면 본문 보기.
+  const m1 = card('m1');
+  assert.ok(m1.classList.contains('mine'));
+  assert.ok(m1.querySelector('.mt-from-short .mt-dir-icon svg') && !m1.querySelector('.mt-from-short .mt-dir-icon.in'), '보낸 아이콘');
+  assert.match(m1.querySelector('.mt-from-short').textContent, /→ 백준식$/);
+  assert.deepEqual([...m1.querySelectorAll('.mt-chip')].map((c) => c.textContent), ['보낸 회신']);
+  assert.equal(m1.querySelector('.mt-att-n').textContent, '첨부 있음');
+  assert.equal(m1.querySelector('[data-act="review"]'), null);
+  assert.ok(shown(m1.querySelector('[data-act="web"]')));
+  m1.querySelector('[data-act="web"]').click();
+  assert.equal(opened.at(-1), link('m1'));
+  foldBtn('m1').click();
+  assert.equal(card('m1').querySelector('.mt-reply-subj').textContent, 'RE: [서면 자문 요청] 서류 더 부탁드립니다');
+  assert.equal(card('m1').querySelector('.mt-reply-meta').textContent, `→ ${BAIK.address}`);
+  card('m1').querySelector('[data-act="body"]').click();
+  await until(() => card('m1').querySelector('.mt-body').textContent === '나머지 서류도 보내 주세요', '보낸 회신 본문');
+
+  // 받을 곳 줄 — 내 회신 n통 · 마지막 날. 상태 칸·진행률은 그대로(세지 않는다).
+  const row = (key) => [...g('mtConsultList').querySelectorAll('tr[data-key]')].find((r) => r.dataset.key === key);
+  assert.equal(row(`addr:${BAIK.address}`).querySelector('.mt-mine-n').textContent, '내 회신 2통 · 2026-10-13');
+  assert.match(row(`addr:${BAIK.address}`).querySelector('.mt-mine-n').title, /세지 않고[\s\S]*마지막: 2026-10-13 \d\d:\d\d · RE: \[서면 자문 요청\] 서류 더 부탁드립니다$/);
+  assert.equal(row('addr:kim@a.org').querySelector('.mt-mine-n'), null, '보낸 것이 없는 곳에는 없다');
+  assert.deepEqual([row(`addr:${BAIK.address}`).querySelector('.mt-expect-state').textContent, row('addr:kim@a.org').querySelector('.mt-expect-state').textContent], ['완료', '기다림']);
+  assert.equal(g('mtStatus').textContent, '1/2 · 진행 중');
+
+  // 다른 메일을 다녀와도 사람이 정한 접힘은 그대로(패널이 살아 있는 동안).
+  g('mtBack').click();
+  g('mtList').querySelector('.mt-item[data-id="N"] .mt-item-open').click();
+  assert.deepEqual([g('mtReplyTitle').textContent, g('mtMineCount').classList.contains('hidden')], ['받은 회신', true], '보낸 회신이 없으면 받은 회신 그대로');
+  g('mtBack').click();
+  g('mtList').querySelector('.mt-item[data-id="M"] .mt-item-open').click();
+  assert.deepEqual(['b2', 'm1', 'k1', 'o1', 'b1', 'm2'].map(folded), [true, false, false, false, false, true]);
+
+  // 접힌 줄의 거부도 그 줄에서 바로 sync.review 로 간다.
+  foldBtn('b1').click();
+  card('b1').querySelector('[data-act="review"][data-state="rejected"]').click();
+  await until(() => callsOf(fs, 'review').length === 1, '거부');
+  assert.deepEqual(callsOf(fs, 'review')[0].slice(1), ['M', 'b1', 'rejected']);
+  assert.ok(folded('b1'), '접힌 줄에서 거부해도 접힌 채');
+  // 확인 필요라 펼쳐 둔 지난 회신을 수락해도 누른 자리에서 접히지 않는다(처음 모양 규칙은 손대지 않은 카드에만).
+  card('o1').querySelector('[data-act="review"][data-state="accepted"]').click();
+  await until(() => callsOf(fs, 'review').length === 2 && card('o1')?.classList.contains('accepted'), '수락');
+  assert.ok(!folded('o1'), '수락한 카드는 펼친 채');
+  p.hide();
+});
+
 console.log(`\n${pass} passed`);

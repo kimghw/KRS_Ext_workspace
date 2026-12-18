@@ -22,7 +22,10 @@
 //    asks 도 덧붙인 것(2026-12-17) — 자문이 아닌 메일에서 회신으로 받을 파일·확인할 내용(normalizeAsks). 없으면 칸이 없다.
 //    followups 도 덧붙인 것(2026-12-17) — 같은 일로 뒤에 보낸 메일(정정·독촉·추가 안내)을 이 항목에 더한 것(normalizeFollowup). 그 메일에 온 회신도 이 항목의
 //    받을 곳으로 센다(match.js scoreOf 가 메일마다 점수를 매긴다). 없으면 칸이 없다. Expect 의 fixedFrom·named 도 덧붙인 것 — 주소를 고친 곳의 옛 주소와
-//    사람이 이름을 정한 표시(match.js editExpect).)
+//    사람이 이름을 정한 표시(match.js editExpect).
+//    sentReplies·sentScan 도 덧붙인 것(2026-12-18 사용자 지정: "내가 추가로 회신한 내용이 있는지 확인할 수 있게 해줘") — 원 메일을 보낸 뒤에 내가 받을 곳에 더 보낸 메일
+//    (normalizeSentReply — 보낸 편지함에서 찾는다, match.js matchSent)과 그렇게 훑었다는 표시. 보이기만 하고 세지 않는다(받을 곳 상태·서류 수와 상관없다).
+//    더한 메일(followups)과 원 메일 자신은 sentReplies 에 두지 않는다(같은 메일을 두 곳에 두지 않게). 없으면 칸이 없다.)
 
 /** 장부의 chrome.storage 키 — store/book.js 의 BOOK_KEY 와 같은 값(서로 import 하지 않는다). */
 export const BOOK_KEY = 'mailtrackBook';
@@ -183,6 +186,22 @@ export function normalizeFollowup(raw) {
 export const mailIdsOf = (item) => [str(obj(item).id), ...arr(obj(item).followups).map((f) => str(obj(f).id))].filter(Boolean);
 
 /**
+ * 내가 뒤에 보낸 메일(sentReplies) 하나의 꼴 — 원 메일을 보낸 뒤에 그 받을 곳에 더 보낸 메일(받을 곳의 회신에 내가 답한 것 따위, 2026-12-18 사용자 지정:
+ * "내가 추가로 회신한 내용이 있는지 확인할 수 있게 해줘"). 어느 받을 곳의 것인지는 받는 사람(to)으로 그릴 때 다시 가린다(주소를 고쳐도 따라가게).
+ * 세지 않는다 — 받을 곳 상태·서류 수와 상관없다. id 가 없으면 null.
+ */
+export function normalizeSentReply(raw) {
+  const o = obj(raw);
+  const id = str(o.id);
+  if (!id) return null;
+  return {
+    id, conversationId: str(o.conversationId), subject: str(o.subject), sentAt: str(o.sentAt) || str(o.receivedAt), webLink: str(o.webLink),
+    to: addrs(o.to), cc: addrs(o.cc), hasAttachments: o.hasAttachments === true,
+    ...(o.bodyStored === true ? { bodyStored: true } : {}),
+  };
+}
+
+/**
  * 회신 하나의 꼴. 키가 없으면 null("대상 아님" — 받는 사람에 없던 사람이 답했다). review 가 없거나 모르는 값이면 pending(옛 장부의 회신은 확인 필요로 선다).
  * 메일 보안이 붙잡은 회신(via 'block')은 counted 가 늘 false — 원 메일이 아직 오지 않았다(2026-12-16).
  */
@@ -301,6 +320,10 @@ export function normalizeItem(raw) {
   const asks = Array.isArray(consult.assignments) ? null : normalizeAsks(o.asks);
   // 더한 메일 — 원 메일 자신과 겹친 id 는 뺀다.
   const followups = uniqBy(arr(o.followups).map(normalizeFollowup).filter((f) => f && f.id !== id), 'id');
+  // 내가 뒤에 보낸 메일 — 원 메일·더한 메일과 같은 것은 뺀다(더한 메일은 '더한 메일' 칸에 따로 보인다 — 같은 메일을 두 곳에 두지 않는다). 보낸 차례로.
+  const tracked = new Set([id, ...followups.map((f) => f.id)]);
+  const sentReplies = uniqBy(arr(o.sentReplies).map(normalizeSentReply).filter((s) => s && !tracked.has(s.id)), 'id')
+    .sort((a, b) => (timeOf(a.sentAt) || 0) - (timeOf(b.sentAt) || 0));
   return withStatus({
     id, conversationId: str(o.conversationId), internetMessageId: str(o.internetMessageId), subject, subjectKey: normalizeSubject(subject),
     sentAt: str(o.sentAt), registeredAt: str(o.registeredAt), webLink: str(o.webLink),
@@ -322,6 +345,9 @@ export function normalizeItem(raw) {
     } } : {}),
     ...(asks ? { asks } : {}),
     ...(followups.length ? { followups } : {}),
+    ...(sentReplies.length ? { sentReplies } : {}),
+    // 보낸 편지함에서 내가 뒤에 보낸 메일을 이 항목을 보낸 때부터 훑었다(sync.js refresh) — 이 기능 전에 훑은 항목은 다음 갱신이 보낸 때부터 한 번 더 훑는다.
+    ...(o.sentScan === true ? { sentScan: true } : {}),
   });
 }
 

@@ -128,11 +128,14 @@ await ta('등록 — 보낸 메일을 골라 등록하면 장부·금고에 들�
   assert.equal(reg[0].ok, true, '큰 첨부 주의는 실패가 아니다');
   assert.equal(logsOf(/갱신/).length, 1, '등록 뒤 갱신도 한 줄');
   assert.ok(logs.every((l) => l.kind === 'mail'));
-  // 한 세션 안에서 상세 → 첨부 목록 → 바이트, 갱신은 받은 메일 → 이어진 것만 첨부 목록·바이트.
+  // 한 세션 안에서 상세 → 첨부 목록 → 바이트, 갱신은 받은 메일 → 보낸 편지함(내가 뒤에 보낸 회신 — 2026-12-18) → 이어진 것만 첨부 목록·바이트.
   assert.deepEqual(fake.names(), [
     'mail_query_url', 'mail_query_if_emaidID', 'mail_query_if_emaidID', 'mail_attachment_meta', 'mail_attachment_download',
-    'test_handler', 'mail_attachment_meta', 'mail_attachment_download',
+    'test_handler', 'mail_query_url', 'mail_query_if_emaidID', 'mail_attachment_meta', 'mail_attachment_download',
   ]);
+  assert.deepEqual(fake.calls.filter((c) => c.name === 'mail_query_if_emaidID').at(-1).arguments, { message_ids: [G.IDS.sent2] }, '보낸 편지함에서 이미 아는 메일(등록한 것)은 상세를 묻지 않는다');
+  assert.equal(it.sentReplies, undefined, '받을 곳이 없는 보낸 메일(다른 사람에게 간 것)은 잇지 않는다');
+  assert.equal(it.sentScan, true);
   assert.equal(fake.open, 0, '연 세션은 모두 닫았다');
   $('mtBack').click();
 });
