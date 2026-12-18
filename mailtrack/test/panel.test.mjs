@@ -1365,7 +1365,8 @@ await ta('자문 — 붙잡힌 메일이 같은 위원의 다른 자문 메일�
     to: addresses.map((address) => ({ name: '', address })), expect: addresses.map((a) => exp(`addr:${a}`, 'open', [a])),
     consult: { requestedAt: 1, assignments: addresses.map((address) => ({ address, topics: ['문서 A'] })) }, replies,
   }));
-  const held = (id, address, key, extra) => reply(id, { name: '', address }, { key: `addr:${key}`, via: 'block', receivedAt: at('2026-12-15'), webLink: `https://outlook.office365.com/owa/?ItemID=${id}`, ...extra });
+  // 본문을 받아 두지 않은 알림 — 인증 글자는 전처럼 Outlook 에서 알림 메일(본문이 있으면 인증 허용+수신 — 2026-12-19 검사).
+  const held = (id, address, key, extra) => reply(id, { name: '', address }, { key: `addr:${key}`, via: 'block', receivedAt: at('2026-12-15'), webLink: `https://outlook.office365.com/owa/?ItemID=${id}`, bodyStored: false, ...extra });
   const b = makeBook();
   b.items = [
     consultItem('OLD', at('2026-12-14'), ['kim@a.org', 'lee@b.org', 'han@c.org']),
@@ -1441,7 +1442,8 @@ await ta('자문 묶음 카드 — 열지 않고 위원마다 이름(소속) | �
     to: [{ name: '', address }], expect: [exp(`addr:${address}`, state, [address], state === 'done' ? { by: address, doneAt: at('2026-12-17') } : {})],
     consult: { requestedAt: 1, assignments: [{ address, topics: ['선적 전 점검', '화재 탐지'] }], batch: 'cap' }, replies,
   }));
-  const held = (id, address) => reply(id, { name: '', address }, { key: `addr:${address}`, via: 'block', receivedAt: at('2026-12-17'), subject: '자문의견서 송부', webLink: `https://outlook.office365.com/owa/?ItemID=${id}` });
+  // 본문을 받아 두지 않은 알림 — 인증 글자는 Outlook 에서 알림 메일(본문이 있으면 인증 허용+수신 — 2026-12-19 검사).
+  const held = (id, address) => reply(id, { name: '', address }, { key: `addr:${address}`, via: 'block', receivedAt: at('2026-12-17'), subject: '자문의견서 송부', webLink: `https://outlook.office365.com/owa/?ItemID=${id}`, bodyStored: false });
   const answered = (id, address) => reply(id, { name: '', address }, { key: `addr:${address}`, counted: true, review: 'accepted', receivedAt: at('2026-12-17') });
   const b = makeBook();
   b.items = [
@@ -2362,6 +2364,101 @@ await ta('받은 회신 — 회신마다 접고 편다: 처음엔 확인 필요�
   card('o1').querySelector('[data-act="review"][data-state="accepted"]').click();
   await until(() => callsOf(fs, 'review').length === 2 && card('o1')?.classList.contains('accepted'), '수락');
   assert.ok(!folded('o1'), '수락한 카드는 펼친 채');
+  p.hide();
+});
+
+console.log('인증 허용+수신(2026-12-19)');
+await ta('인증 글자 — 알림 본문이 금고에 있으면 메일 보안의 [인증 허용+수신]을 새 탭으로 열고 잠시 뒤 새로고침, 링크가 없거나 만료면 까닭과 Outlook 알림, 배달 실패는 그대로', async () => {
+  // 2026-12-19 사용자 지정: "이거 수신대기 인 경우 인증누르면 인증+수신이 되도록 해줘" · "사이드 패널에서는 가능하지?"
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const d = window.document;
+  const g = (id) => d.getElementById(id);
+  const opened = [];
+  const logs = [];
+  const link = (id) => `https://outlook.office365.com/owa/?ItemID=${id}`;
+  const ACCEPT = 'http://block.krs.co.kr/mail/set_opt.php?ea=A1&id=X1';
+  // 알림 본문 — 같은 날 실제 알림의 꼴(링크 값은 가짜). accept 가 false 면 [인증 허용+수신] 단추가 없는 본문.
+  const notice = (expires, accept = true) => '<html><body><div>인증이 필요한 메일입니다.</div>'
+    + `<div>인증 만료 시간 : ${expires}</div><a href="http://block.krs.co.kr:80/mail/set_opt.php?ea=R1&amp;id=X1">[수신]</a> `
+    + (accept ? '<a href="http://block.krs.co.kr:80/mail/set_opt.php?ea=A1&amp;id=X1">[인증 허용+수신]</a>' : '') + '</body></html>';
+  const held = (id, address, key, extra = {}) => reply(id, { name: '', address }, { key, via: 'block', receivedAt: at('2026-10-14'), subject: '자문의견서 송부', webLink: link(id), bodyStored: true, ...extra });
+  const consultItem = (id, address, replies) => restat(baseItem(id, '자문 ' + id, at('2026-10-13'), {
+    to: [{ name: '', address }], expect: [exp(`addr:${address}`, 'open', [address])], consult: { requestedAt: 1, assignments: [{ address, topics: ['문서 A'] }] }, replies,
+  }));
+  const plainItem = (id, address, replies) => restat(baseItem(id, '견적 ' + id, at('2026-10-13'), { to: [{ name: '', address }], expect: [exp(`addr:${address}`, 'open', [address])], replies }));
+  const b = makeBook();
+  b.settings.autoRefreshMin = 0;
+  b.items = [
+    consultItem('C1', 'choi@a.org', [held('h1', 'choi@a.org', 'addr:choi@a.org')]),
+    plainItem('G1', 'park@b.org', [held('h2', 'park@b.org', 'addr:park@b.org')]),
+    plainItem('G2', 'lee@c.org', [held('h3', 'lee@c.org', 'addr:lee@c.org')]),
+    consultItem('N1', 'han@d.org', [held('h4', 'postmaster@mx.d.org', 'addr:han@d.org', { kind: 'ndr', subject: 'Delivery failure' })]),
+  ];
+  const vault = {
+    C1: [{ itemId: 'C1', messageId: 'h1', contentType: 'html', content: notice('2027-01-06 22:58') }],
+    G1: [{ itemId: 'G1', messageId: 'h2', contentType: 'html', content: notice('2027-01-06 22:58', false) }],
+    G2: [{ itemId: 'G2', messageId: 'h3', contentType: 'html', content: notice('2026-10-01 10:00') }],
+  };
+  const s = fakeSync(b);
+  s.bodies = async (id) => { s.calls.push(['bodies', id]); return vault[id] || []; };
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: s, logEvent: (k, ok, text) => logs.push(text), flash: () => {}, now: () => clock, heldRefreshMs: 20, openTab: (url) => { opened.push(url); } });
+  p.wire();
+  await p.show();
+  const card = (id) => g('mtList').querySelector(`.mt-item[data-id="${id}"]`);
+  const refreshes = () => s.calls.filter((c) => c[0] === 'refresh').length;
+  const msg = () => g('mtMsg').textContent;
+
+  // 목록 — 자문 위원 줄의 인증 글자가 인증 허용+수신 단추(글자는 그대로)
+  const badge = card('C1').querySelector('.mt-person-state button.mt-state-open');
+  assert.deepEqual([badge.textContent, badge.dataset.act, badge.dataset.reply, badge.dataset.url], ['인증', 'accept', 'h1', link('h1')]);
+  assert.equal(badge.getAttribute('aria-label'), '인증 — 메일 보안 인증 허용+수신');
+  assert.match(badge.title, /^누르면 메일 보안에 \[인증 허용\+수신\]을 보냅니다 — .*\n\d{4}-\d\d-\d\d \d\d:\d\d · 자문의견서 송부 — 메일 보안\(block@krs\.co\.kr\)/);
+  badge.click();
+  await until(() => opened.length === 1, '인증 허용+수신 링크');
+  assert.deepEqual(opened, [ACCEPT], '알림 메일의 [인증 허용+수신]과 같은 링크 — [수신]이 아니다');
+  assert.deepEqual(s.calls.filter((c) => c[0] === 'bodies'), [['bodies', 'C1']], '금고의 알림 본문에서 찾는다');
+  assert.ok(g('mtDetail').classList.contains('hidden'), '카드는 열지 않는다');
+  assert.match(msg(), /^메일 보안에 인증 허용\+수신을 보냈습니다 — /);
+  assert.ok(!g('mtMsg').classList.contains('error'));
+  assert.deepEqual(logs.filter((x) => /인증 허용/.test(x)), ['메일 보안 인증 허용+수신: 자문 C1'], '활동 로그에는 제목만(주소는 남기지 않는다)');
+  assert.equal(refreshes(), 0, '바로 새로고침하지 않는다 — 메일 보안이 메일을 보낼 틈');
+  await until(() => refreshes() === 1 && /\(인증 허용\+수신 뒤\)$/.test(msg()), '잠시 뒤 새로고침');
+  assert.deepEqual(s.calls.find((c) => c[0] === 'refresh'), ['refresh', { force: false }]);
+
+  // 상세 — 상태 칸의 인증 배지와 받은 회신의 알림 줄 단추도 같은 일
+  card('C1').click();
+  const cell = () => g('mtConsultList').querySelector('tr.mt-exp .mt-state-cell');
+  const cb = cell().querySelector('button.mt-state-open');
+  assert.deepEqual([cb.dataset.act, cb.dataset.reply, cb.textContent, cb.getAttribute('aria-label')], ['accept', 'h1', '인증 · 기다림', '인증 · 기다림 — 메일 보안 인증 허용+수신']);
+  assert.match(cell().title, /^누르면 메일 보안에 \[인증 허용\+수신\]을 보냅니다/);
+  const note = () => g('mtReplies').querySelector('.mt-held');
+  assert.equal(note().querySelector('.mt-held-hint').textContent, '인증 허용+수신을 누르면 원 메일이 받은 회신으로 들어옵니다');
+  assert.deepEqual([...note().querySelectorAll('button')].map((x) => [x.dataset.act, x.textContent.trim()]), [['accept', '인증 허용+수신'], ['web', 'Outlook에서 열기']]);
+  cb.click();
+  await until(() => opened.length === 2, '상세 배지');
+  note().querySelector('[data-act="accept"]').click();
+  await until(() => opened.length === 3, '알림 줄 단추');
+  assert.deepEqual(opened.slice(1), [ACCEPT, ACCEPT], '상세 배지·알림 줄 단추도 같은 링크');
+  await until(() => refreshes() === 2 && /\(인증 허용\+수신 뒤\)$/.test(msg()), '거듭 눌러도 새로고침은 마지막 누름 뒤 한 번');
+  g('mtBack').click();
+
+  // 본문에 [인증 허용+수신]이 없거나 인증 만료 시간이 지났으면 — 까닭을 알리고 전처럼 Outlook 에서 알림 메일
+  card('G1').querySelector('.mt-key-state button.mt-state-open').click();
+  await until(() => opened.length === 4, '링크 없음');
+  assert.equal(opened.at(-1), link('h2'));
+  assert.equal(msg(), '알림 본문에서 [인증 허용+수신] 링크를 찾지 못했습니다 — Outlook에서 알림 메일을 엽니다');
+  assert.ok(g('mtMsg').classList.contains('error'));
+  card('G2').querySelector('.mt-key-state button.mt-state-open').click();
+  await until(() => opened.length === 5, '만료');
+  assert.equal(opened.at(-1), link('h3'));
+  assert.match(msg(), /^인증 만료 시간\([\d-]+ \d\d:\d\d\)이 지났습니다 — Outlook에서 알림 메일을 엽니다$/);
+  await wait(40);
+  assert.equal(refreshes(), 2, '열지 못했으면 새로고침을 걸지 않는다');
+
+  // 배달 실패 통지는 받아도 회신이 아니다 — 본문이 있어도 Outlook 에서 통지 메일
+  const ndr = card('N1').querySelector('.mt-person-state button.mt-state-open');
+  assert.deepEqual([ndr.textContent, ndr.dataset.act, ndr.dataset.url], ['배달 실패', 'web', link('h4')]);
   p.hide();
 });
 

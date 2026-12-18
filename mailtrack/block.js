@@ -12,6 +12,9 @@
 // 2026-12-16 사용자 지정: "일단 보완메일은 인증 필요하다는 알림 정도만 주면 좋을듯 해" — 풀어 이은 알림(via:'block')은 회신으로 세지 않고(model.js normalizeReply)
 // 화면에는 "보안 인증 필요" 알림으로만 선다. 사람이 알림의 [수신] 을 눌러 원 메일이 받은 편지함에 와 이어지면 그 알림은 풀린 것이다(heldOpen).
 // 같은 회신 한 통이 알림 카드와 원 메일 카드 둘로 보여 "이건 왜 2건이지?" 가 된 것(같은 날 실제 메일함 — 알림 Date 와 원 메일의 보낸 때가 같았다)을 고친 것.
+//
+// 2026-12-19 사용자 지정: "이거 수신대기 인 경우 인증누르면 인증+수신이 되도록 해줘" — 알림 본문의 [인증 허용+수신] 링크를 꺼낸다(acceptLink). 화면의 인증 글자가
+// 금고에 받아 둔 알림 본문에서 이것을 찾아 새 탭으로 연다(panel.js acceptHeld) — 알림 메일에서 그 단추를 누른 것과 같다.
 
 import { toAddr, normalizeSubject, timeOf } from './model.js';
 
@@ -114,6 +117,48 @@ export function parseNotice(body) {
   const pick = (k) => str(f[k]).trim();
   const out = { subject: pick('subject'), from: pick('from'), to: pick('to'), date: pick('date'), envelopeFrom: pick('envelopeFrom'), headerFrom: pick('headerFrom') };
   return ADDRESS.test(out.from) || ADDRESS.test(out.envelopeFrom) ? out : null;
+}
+
+/** 메일 보안 서버 — 알림 본문의 단추 링크는 이 서버의 것만 받는다(다른 곳을 가리키면 알림의 단추가 아니다). */
+export const BLOCK_HOST = 'block.krs.co.kr';
+/** 알림 본문의 [인증 허용+수신] 단추 글(한·영) — 띄어쓰기를 떼고 소문자로 견준다. */
+const ACCEPT_TEXT = new Set(['[인증허용+수신]', '[acceptauthentication+reception]']);
+/** 글 본문에서 '[인증 허용+수신] <주소>' 꼴(Outlook 이 글로 바꾼 본문). */
+const ACCEPT_PLAIN = /\[\s*(?:인증\s*허용\s*\+\s*수신|accept\s*authentication\s*\+\s*reception)\s*\]\s*<?\s*(https?:\/\/[^\s<>"']+)/i;
+/** '인증 만료 시간 : 2027-01-06 22:58'(한국 시각, 시간대 없음) · 'Authentication expiration time ：…'. */
+const EXPIRES = /(?:인증\s*만료\s*시간|authentication\s*expiration\s*time)\s*[:：]\s*(\d{4})-(\d\d)-(\d\d)\s+(\d\d):(\d\d)/i;
+
+/** 메일 보안 서버(BLOCK_HOST)의 http(s) 주소면 그 주소, 아니면 ''. */
+function blockUrl(s) {
+  try {
+    const u = new URL(str(s).trim());
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname.toLowerCase() === BLOCK_HOST && !u.username && !u.password ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 알림 본문 → 메일 보안의 [인증 허용+수신] 링크와 인증 만료 시각(2026-12-19 사용자 지정: "이거 수신대기 인 경우 인증누르면 인증+수신이 되도록 해줘").
+ * 알림 메일의 그 단추와 같은 링크다(block.krs.co.kr/mail/set_opt.php?ea=…&id=… — 열면 메일 보안이 보낸 사람을 인증 허용 필터에 올리고 붙잡힌 메일을 받은 편지함으로 보낸다,
+ * 같은 날 실제 알림 본문 확인). 메일 보안 서버(BLOCK_HOST)의 http(s) 링크만 받는다 — 없으면 null. expires 는 '+09:00' 을 붙인 ISO, 본문에 없으면 ''.
+ * body 는 { contentType, content } 나 글.
+ */
+export function acceptLink(body) {
+  const b = body && typeof body === 'object' ? body : { content: body };
+  const content = str(b.content);
+  if (!content.trim()) return null;
+  let url = '';
+  for (const a of content.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
+    if (!ACCEPT_TEXT.has(textOf(a[2]).replace(/\s+/g, '').toLowerCase())) continue;
+    const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(a[1]);
+    url = blockUrl(decode(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''));
+    if (url) break;
+  }
+  if (!url) url = blockUrl(ACCEPT_PLAIN.exec(decode(content))?.[1]);
+  if (!url) return null;
+  const m = EXPIRES.exec(textOf(content));
+  return { url, expires: m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00` : '' };
 }
 
 /** 'Header From' → 이름. '"이름" <주소>'·'"이름"'·'이름' 꼴, 주소뿐이면 ''. */

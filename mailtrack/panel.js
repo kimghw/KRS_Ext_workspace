@@ -25,7 +25,7 @@
 import { buildZip } from '../src/zip.js';
 import { askPeople, askSummary } from './asks.js';
 import { createAskView } from './askview.js';
-import { heldOpen } from './block.js';
+import { heldOpen, acceptLink } from './block.js';
 import { consultCounts, consultPeople, consultStates, consultSummary, consultText, liveAssignments } from './consult.js';
 import { mergeOpinions } from './consultbundle.js';
 import { opinionPeople } from './consultopinions.js';
@@ -40,6 +40,8 @@ const CONFIRM_MS = 3000;
 const TICK_MS = 30_000;
 /** 방금 등록한 메일을 목록에서 '새로 등록' 으로 강조해 두는 시간. */
 const FRESH_MS = 8000;
+/** 인증 허용+수신을 연 뒤 저절로 새로고침하기까지 — 메일 보안이 붙잡은 메일을 받은 편지함으로 보내는 틈(2026-12-19). */
+const HELD_REFRESH_MS = 20_000;
 /** 등록 대화·설정의 보낸 메일 기간(일). */
 const DAY_CHOICES = [7, 14, 30, 60];
 /** mcp/outlook.js 의 MCP_URL_DEFAULT 와 같은 값 — 그 파일을 import 하지 않으려고 따로 둔다(병렬 작업·wiring 안전). */
@@ -74,7 +76,13 @@ const MINE_TIP = '원 메일을 보낸 뒤에 내가 이 곳에 더 보낸 메�
  * "일단 보완메일은 인증 필요하다는 알림 정도만 주면 좋을듯 해"). 원 메일이 이어지면 알림은 사라진다(block.js heldOpen).
  */
 const HELD_HINT = '알림 메일에서 [수신]을 누르면 받은 회신으로 들어옵니다';
-const HELD_TIP = '메일 보안(block@krs.co.kr)이 인증을 기다리며 붙잡아 둔 회신입니다 — 아직 받은 것으로 세지 않습니다. Outlook에서 알림을 열어 [수신]을 누르면 원 메일이 받은 편지함에 오고, 새로고침이 회신으로 잇습니다';
+const HELD_TIP = '메일 보안(block@krs.co.kr)이 인증을 기다리며 붙잡아 둔 회신입니다 — 아직 받은 것으로 세지 않습니다. 알림의 [인증 허용+수신]이나 [수신]을 누르면 원 메일이 받은 편지함에 오고, 새로고침이 회신으로 잇습니다';
+/**
+ * 인증 글자·알림 줄의 인증 허용+수신 단추 — 알림 본문이 금고에 있으면 알림 메일의 [인증 허용+수신]을 사이드 패널에서 바로 연다(2026-12-19 사용자 지정:
+ * "이거 수신대기 인 경우 인증누르면 인증+수신이 되도록 해줘" · "사이드 패널에서는 가능하지?"). 링크를 못 찾거나 인증 만료 시간이 지났으면 전처럼 Outlook 에서 알림 메일을 연다.
+ */
+const ACCEPT_TIP = '누르면 메일 보안에 [인증 허용+수신]을 보냅니다 — 이 보낸 사람을 인증 허용 필터에 올리고 붙잡힌 메일을 받은 편지함으로 보냅니다(결과는 새 탭, 잠시 뒤 새로고침이 회신으로 잇습니다)';
+const ACCEPT_HINT = '인증 허용+수신을 누르면 원 메일이 받은 회신으로 들어옵니다';
 /** 붙잡힌 것이 위원 쪽 메일 서버의 배달 실패 통지일 때 — 회신이 아니라 보낸 메일이 닿지 않았다는 뜻이다. */
 const BOUNCE_TIP = '받는 쪽 메일 서버가 보낸 배달 실패 통지입니다 — 보낸 메일이 전달되지 않았을 수 있습니다';
 const COMPLETE_TIP = '받아 둔 본문·첨부와 합본, 메일 탭에서 다운로드한 파일, 이어진 자문 카드의 파일을 지우고 추적을 끝냅니다. 회신·서류 확인 기록과 Outlook 메일은 남습니다';
@@ -90,7 +98,7 @@ const UNSUPPORTED = { xlsx: /\.(xls|xlsm|xlsb|xltx|xltm)$/i, docx: /\.(doc|docm|
  *   logEvent?: (kind:string, ok:boolean, text:string, data?:object) => void, sync: object,
  *   flash?: (btn:HTMLElement, text:string, ms?:number) => void,
  *   download?: (file:{ name:string, bytes:Uint8Array, mime:string }) => Promise<void>,
- *   openTab?: (url:string) => any, copyText?: (text:string) => Promise<boolean>, now?: () => number, confirmMs?: number,
+ *   openTab?: (url:string) => any, copyText?: (text:string) => Promise<boolean>, now?: () => number, confirmMs?: number, heldRefreshMs?: number,
  *   askConsultReceipt?: Function, readConsultText?: Function, consultBundle?: { buildPdf?: Function, toPdf?: Function, expert?: Function },
  *   askMailAsks?: Function, askMailReceipt?: Function }} deps
  *   root 은 sidepanel.html 의 <section id="mail" class="mail hidden"> — 화면 조각은 전부 이 안에 만든다(id·class 는 mt 접두).
@@ -101,7 +109,7 @@ const UNSUPPORTED = { xlsx: /\.(xls|xlsm|xlsb|xltx|xltm)$/i, docx: /\.(doc|docm|
 export function createMailPanel({
   root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload, removeDownloads = defaultRemoveDownloads, clearConsultFiles = null,
   askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null,
-  openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS,
+  openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS, heldRefreshMs = HELD_REFRESH_MS,
 } = {}) {
   if (!sync) throw new Error('createMailPanel: sync 가 필요합니다');
   const host = root || (typeof $ === 'function' ? $('mail') : null) || globalThis.document?.createElement('section');
@@ -616,10 +624,14 @@ export function createMailPanel({
    */
   function noticeOpen(v) {
     const url = safeUrl(v.notice?.webLink);
+    // 붙잡힌 메일(배달 실패 통지가 아닌 것)의 알림 본문이 금고에 있으면 인증 허용+수신(2026-12-19) — url 은 본문에서 링크를 못 찾을 때 여는 알림 메일(없으면 '').
+    if (v.notice && !v.bounced && v.notice.bodyStored) return { accept: v.notice.id, url, tip: ACCEPT_TIP, label: '메일 보안 인증 허용+수신' };
     if (!url) return null;
     const opens = v.bounced ? '배달 실패 통지' : '메일 보안 알림';
-    return { url, opens, tip: `누르면 Outlook에서 ${opens}${v.bounced ? '를' : '을'} 엽니다 — 거기서 [수신]을 누르${v.bounced ? '면 까닭을 볼 수 있습니다' : '세요'}` };
+    return { url, tip: `누르면 Outlook에서 ${opens}${v.bounced ? '를' : '을'} 엽니다 — 거기서 [수신]을 누르${v.bounced ? '면 까닭을 볼 수 있습니다' : '세요'}`, label: `Outlook에서 ${opens} 열기` };
   }
+  /** 상태 배지 단추의 data 속성 — 인증 허용+수신이면 accept(알림 id, 못 찾을 때 열 알림 메일), 아니면 Outlook 에서 여는 web. */
+  const openAttrs = (open) => (open.accept ? `data-act="accept" data-reply="${esc(open.accept)}" data-url="${esc(open.url)}"` : `data-act="web" data-url="${esc(open.url)}"`);
   const noticeAbout = (v) => `${fmtTime(v.notice.receivedAt)} · ${v.notice.subject || '(제목 없음)'} — ${v.bounced ? `${BOUNCE_TIP}. ` : ''}${HELD_TIP}`;
 
   /**
@@ -629,7 +641,7 @@ export function createMailPanel({
   function stateMarkup(v) {
     const open = noticeOpen(v);
     if (!open) return esc(v.text);
-    return `<button type="button" class="mt-state-open" data-act="web" data-url="${esc(open.url)}" title="${esc(`${open.tip}\n${noticeAbout(v)}`)}" aria-label="${esc(`${v.word} — Outlook에서 ${open.opens} 열기`)}">${esc(v.word)}</button>`
+    return `<button type="button" class="mt-state-open" ${openAttrs(open)} title="${esc(`${open.tip}\n${noticeAbout(v)}`)}" aria-label="${esc(`${v.word} — ${open.label}`)}">${esc(v.word)}</button>`
       + (v.under ? esc(` · ${v.underWord}`) : '');
   }
 
@@ -857,7 +869,8 @@ export function createMailPanel({
       // 바로 가기 했으면 좋겠는데") — data-act="web" 이라 onExpectClick 이 받은 회신의 Outlook에서 열기와 같은 길(openUrl)로 연다. 칸의 title(받은 시각 · 제목 — 안내)에 누르면 무엇을 여는지를 앞세운다.
       // 줄에 따로 있던 '알림 열기' 단추는 겹쳐서 뺐다(fable·astra 와 정함 — [수신] 안내는 title·받은 회신의 알림 줄에 남는다). 아이콘은 넣지 않는다(모양 그대로).
       const word = `<span class="mt-expect-state">${esc(v.word)}</span>${v.under ? `<span class="mt-expect-under"> · ${esc(v.underWord)}</span>` : ''}`;
-      const badge = open ? `<button type="button" class="mt-state-open" data-act="web" data-url="${esc(open.url)}" aria-label="${esc(`${v.text} — Outlook에서 ${open.opens} 열기`)}">${word}</button>` : word;
+      // 2026-12-19 — 알림 본문이 금고에 있는 인증은 data-act="accept": 누르면 메일 보안의 [인증 허용+수신](acceptHeld, 못 찾으면 전처럼 알림 메일).
+      const badge = open ? `<button type="button" class="mt-state-open" ${openAttrs(open)} aria-label="${esc(`${v.text} — ${open.label}`)}">${word}</button>` : word;
       return `<tr class="mt-exp ${state}${extra ? '' : ' compact'}" data-key="${esc(e.key)}">`
         + `<th scope="row" class="mt-expect-org"><span class="mt-key ${state}" title="${esc([...new Set([label, ...addresses])].join(' · '))}">${esc(label)}</span>${documents ? info : ''}`
         + (e.fixedFrom ? `<span class="mt-manual" title="주소를 고친 받을 곳 — 고침 전 ${esc(e.fixedFrom)}">고침</span>` : e.addedAt ? '<span class="mt-manual" title="이 메일을 보낸 뒤에 더한 받을 곳">추가</span>' : '')
@@ -1053,10 +1066,13 @@ export function createMailPanel({
     const from = r.from || {};
     const who = from.name && from.name !== from.address ? `${from.name} · ${from.address || ''}` : from.address || '(보낸 사람 없음)';
     const web = safeUrl(r.webLink);
+    // 알림 본문이 금고에 있으면 인증 허용+수신 단추(2026-12-19 — 상태 칸의 인증 글자와 같은 일, acceptHeld). 배달 실패 통지는 받아도 회신이 아니라 두지 않는다.
+    const accept = r.kind !== 'ndr' && r.bodyStored;
     return `<div class="mt-held" role="note" data-reply="${esc(r.id)}" title="${HELD_TIP}">`
       + `<div class="mt-held-text"><strong>보안 인증 필요</strong>${r.kind === 'ndr' ? `<span class="mt-chip ndr" title="${BOUNCE_TIP}">배달 실패</span>` : ''}<span class="mt-held-who">${esc(who)} · ${esc(fmtTime(r.receivedAt))}</span>`
       // 보낸 제목과 다른 메일은 무엇인지 알 수 있게 제목을 보인다.
-      + `<span class="mt-held-hint">${r.kind === 'reply' ? '' : `${esc(r.subject || '(제목 없음)')} — `}${r.kind === 'ndr' ? `${BOUNCE_TIP}. 알림 메일에서 [수신]을 누르면 까닭을 볼 수 있습니다` : HELD_HINT}</span></div>`
+      + `<span class="mt-held-hint">${r.kind === 'reply' ? '' : `${esc(r.subject || '(제목 없음)')} — `}${r.kind === 'ndr' ? `${BOUNCE_TIP}. 알림 메일에서 [수신]을 누르면 까닭을 볼 수 있습니다` : accept ? ACCEPT_HINT : HELD_HINT}</span></div>`
+      + (accept ? `<button type="button" class="small" data-act="accept" data-reply="${esc(r.id)}" data-url="${esc(web)}" title="${esc(ACCEPT_TIP)}">인증 허용+수신</button>` : '')
       + (web ? `<button type="button" class="small ghost" data-act="web" data-url="${esc(web)}">Outlook에서 열기${icon('external')}</button>` : '')
       + '</div>';
   }
@@ -1297,6 +1313,51 @@ export function createMailPanel({
     }
   }
 
+  /**
+   * 인증 글자·알림 줄의 인증 허용+수신(2026-12-19 사용자 지정: "이거 수신대기 인 경우 인증누르면 인증+수신이 되도록 해줘" · "사이드 패널에서는 가능하지?") —
+   * 금고에 받아 둔 알림 본문에서 [인증 허용+수신] 링크(block.js acceptLink — 메일 보안 서버의 것만)를 찾아 새 탭으로 연다. 알림 메일에서 그 단추를 누른 것과 같아
+   * 메일 보안이 보낸 사람을 인증 허용 필터에 올리고 붙잡힌 메일을 받은 편지함으로 보내며, 결과는 그 탭에 뜬다. 장부는 고치지 않는다 — 잠시 뒤(heldRefreshMs) 새로고침이
+   * 원 메일을 회신으로 이어 알림이 풀린다(heldOpen). 본문·링크가 없거나 인증 만료 시간이 지났으면 그 까닭을 알리고 전처럼 Outlook 에서 알림 메일(data-url)을 연다.
+   */
+  async function acceptHeld(btn) {
+    const id = btn.dataset.reply;
+    if (!id || btn.disabled) return;
+    const owner = items().find((it) => arr(it.replies).some((r) => r?.id === id && r.via === 'block'));
+    btn.disabled = true;
+    let link = null;
+    let unread = false;
+    try {
+      const body = owner ? arr(await sync.bodies(owner.id)).find((b) => b?.messageId === id) : null;
+      link = body ? acceptLink(body) : null;
+    } catch {
+      unread = true;
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
+    }
+    const expired = !!link?.expires && Date.parse(link.expires) <= now();
+    if (link && !expired) {
+      try {
+        Promise.resolve(openTab(link.url)).catch((e) => fail('새 탭 열기', e));
+      } catch (e) {
+        fail('새 탭 열기', e);
+        return;
+      }
+      setMsg('메일 보안에 인증 허용+수신을 보냈습니다 — 새 탭에서 결과를 확인하세요. 원 메일이 받은 편지함에 오면 잠시 뒤 새로고침이 회신으로 잇습니다.');
+      log('mail', true, `메일 보안 인증 허용+수신: ${owner.subject || '(제목 없음)'}`);
+      clearTimeout(st.heldTimer);
+      st.heldTimer = setTimeout(() => {
+        st.heldTimer = null;
+        if (st.shown) refresh({ why: '인증 허용+수신 뒤' });
+      }, heldRefreshMs);
+      return;
+    }
+    const why = expired ? `인증 만료 시간(${fmtTime(link.expires)})이 지났습니다`
+      : unread ? '알림 본문을 읽지 못했습니다' : '알림 본문에서 [인증 허용+수신] 링크를 찾지 못했습니다';
+    const url = safeUrl(btn.dataset.url);
+    setMsg(`${why} — ${url ? 'Outlook에서 알림 메일을 엽니다' : 'Outlook에서 block@krs.co.kr 의 알림 메일을 찾아 [수신]을 눌러 주세요'}`, 'error');
+    if (url) openUrl(url);
+  }
+
   /* ---------------------------------------------------------- 조작(받을 곳 · 회신) */
 
   /** sync 의 조작 하나 — 누른 버튼을 잠그고, 끝나면 장부를 다시 잡아 그린다. */
@@ -1320,6 +1381,8 @@ export function createMailPanel({
   }
 
   function onExpectClick(e) {
+    const accept = closest(e, '[data-act="accept"]');
+    if (accept) { acceptHeld(accept); return; }
     const web = closest(e, '[data-act="web"]');
     if (web) { openUrl(web.dataset.url); return; }
     const b = closest(e, '[data-act="expect"]');
@@ -1389,6 +1452,7 @@ export function createMailPanel({
       case 'body': toggleReplyBody(rid); break;
       case 'fold': toggleFold(rid); break;
       case 'web': openUrl(b.dataset.url); break;
+      case 'accept': acceptHeld(b); break;
       default: break;
     }
   }
@@ -2188,7 +2252,9 @@ export function createMailPanel({
     });
     el.reg.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeReg(); });
     el.list.addEventListener('click', (e) => {
-      // 위원 줄·칩의 인증 글자 — 알림 메일을 Outlook 에서 연다(줄·카드를 열지 않는다, 2026-12-18).
+      // 위원 줄·칩의 인증 글자 — 알림 메일을 Outlook 에서 연다(줄·카드를 열지 않는다, 2026-12-18). 알림 본문이 금고에 있으면 인증 허용+수신(2026-12-19).
+      const ac = closest(e, '[data-act="accept"]');
+      if (ac) return acceptHeld(ac);
       const w = closest(e, '[data-act="web"]');
       if (w) return openUrl(w.dataset.url);
       // 메일 더하기·고치기 — 묶음 카드는 위원별 메일 모두가 대상(더하기는 받는 사람에 든 위원의 메일에만), 한 통짜리는 그 메일(고치기는 상세를 열고).

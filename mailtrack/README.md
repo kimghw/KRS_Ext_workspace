@@ -49,7 +49,7 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
 | `sync.js` | `probe`·`listSent`·`register`(메일마다 실패는 `failed:[{id,message}]`)·`refresh`·`remove`·`expect`·`link`·`unlink`·`review`(수락/거부)·`counted`(= review 의 옛 이름)·`close`·`bodies`·`files`·`fetchServerCopy`·`mergeFiles`·`settings`·`book`·`load`, 받을 것 `saveAsks`(사람의 목록 — `askAuto.human`)·`autoAsks`(Claude 가 저절로 만든 목록 — 더하기만)·`saveAskReview`·`markAsk`, 메일 더하기·고치기 `addMail`·`detachMail`·`editExpect`·`addExpect` |
 | `model.js` | `normalizeBook`·`expectOf`·`newItem`·`statusOf`·`sinceOf`·`sourceOf`·`templateKind`·`normalizeSubject`·`domainOf`, `REVIEW_STATES`(pending·accepted·rejected), 받을 것 `normalizeAsks`·`hasAsks`·`ASK_KINDS`, 저절로 만들기 `normalizeAskAuto`·`askAutoDue`·`armAskAuto`·`mergeAsks`, 더한 메일 `normalizeFollowup`·`mailIdsOf`, 내가 뒤에 보낸 회신 `normalizeSentReply`(항목의 `sentReplies`·`sentScan`) |
 | `match.js` | `classify`·`keyOf`·`scoreOf`·`matchAll`(opts.autoCount)·`applyReplies`·`setExpect`·`linkReply`·`unlinkReply`·`setReview`·`setCounted`(= setReview), 메일 더하기·고치기 `headsOf`·`attachMail`·`detachMail`·`editExpect`·`addExpect`·`relatedOf`, 내가 뒤에 보낸 회신 `sentKeysOf`·`sentScoreOf`·`matchSent`·`applySent` |
-| `block.js` | `BLOCK_FROM`·`isBlockFrom`·`isNotice`(스팸 리포트 빼고)·`noticeSubject`(꼬리 `[인증 요청] …` 떼기)·`mayMatch`(본문을 받아 볼 알림)·`parseNotice`(본문 표)·`unwrapNotice` |
+| `block.js` | `BLOCK_FROM`·`isBlockFrom`·`isNotice`(스팸 리포트 빼고)·`noticeSubject`(꼬리 `[인증 요청] …` 떼기)·`mayMatch`(본문을 받아 볼 알림)·`parseNotice`(본문 표)·`unwrapNotice`·`acceptLink`(`[인증 허용+수신]` 링크와 인증 만료 시각 — `BLOCK_HOST` 의 것만) |
 | `mcp/outlook.js` | `createOutlook({ url, userEmail, fetch })` → `probe`·`run(api => …)`(세션 하나에 여러 도구)·`listSent`·`fetchDetails`·`fetchSent`(내가 뒤에 보낸 회신 찾기)·`fetchInbox`·`attachmentMeta`·`downloadAll`·`saveOnServer`, `describe(e)` |
 | `store/book.js` · `store/vault.js` | 장부(줄 세운 `update`, `onChange`) · 금고(`idbBackend`·`memoryBackend`, `putBody`·`putFile`·`bodies`·`files`·`removeItem`·`usage`) |
 | `ooxml/zipread.js` · `xml.js` · `xlsx.js` · `docx.js` · `merge.js` | ZIP 읽기(store·deflate, CRC·크기·항목 수 한도) · XML 손질 · 엑셀 병합 · 워드 병합 · 입구(`mergeKind`·`mergedName`·`mergeOffice`) |
@@ -79,6 +79,13 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
   - **`인증`(배달 실패) 글자를 누르면 Outlook 에서 그 알림 메일**(2026-12-18 사용자 지정: "인증이 필요한 경우 outlook 열기 기능을 넣어줘 뱃지에") — 위원 줄(묶음·한 통짜리)과 칩에서 알림 메일 링크가
     있으면 그 글자만 노란 점선 테두리의 단추(`panel.js` `stateMarkup` — 상세 배지와 같은 메일·같은 안내 title·aria-label, `data-act="web"` → `openUrl`)이고 뒤의 `· 기다림` 은 글자다. 누르면 줄·카드는
     열리지 않는다. 링크가 없는 인증과 다른 상태는 누를 수 없는 글자.
+  - **`인증` 을 누르면 사이드 패널에서 바로 인증 허용+수신**(2026-12-19 사용자 지정: "이거 수신대기 인 경우 인증누르면 인증+수신이 되도록 해줘" · "사이드 패널에서는 가능하지?") —
+    알림 본문이 금고에 있으면(`bodyStored` — 갱신이 알림을 이을 때 받아 둔다) `인증` 글자(목록의 위원 줄·칩, 상세의 상태 칸)는 `data-act="accept"` 단추이고, 누르면 `panel.js` `acceptHeld` 가
+    금고의 알림 본문에서 `[인증 허용+수신]` 링크(`block.js` `acceptLink` — `block.krs.co.kr` 의 http(s) 링크만, 한·영 단추 글)를 찾아 새 탭으로 연다. 알림 메일에서 그 단추를 누른 것과 같아
+    메일 보안이 보낸 사람을 인증 허용 필터에 올리고 붙잡힌 메일을 받은 편지함으로 보내며, 결과는 그 탭에 뜬다. 장부는 고치지 않고 20초 뒤(`heldRefreshMs`) 새로고침이 원 메일을 회신으로 이어
+    알림을 푼다(`heldOpen`). 본문에 링크가 없거나 본문을 못 읽었거나 알림의 인증 만료 시간(한국 시각)이 지났으면 그 까닭을 알림 줄에 적고 전처럼 Outlook 에서 알림 메일을 연다.
+    받은 회신 맨 위의 보안 인증 필요 줄에도 같은 일의 `인증 허용+수신` 단추가 `Outlook에서 열기` 앞에 선다. 배달 실패 통지와 본문이 없는 알림은 지금처럼 Outlook 에서 연다.
+    활동 로그에는 `메일 보안 인증 허용+수신: <제목>` 한 줄(주소는 남기지 않는다).
   - 그래서 줄·카드는 **단추가 아니다**(단추 안에 단추를 둘 수 없고, 배지를 줄 단추의 형제로 빼면 상태 열에 맞출 수 없다 — 제목 단추가 카드를 덮고 배지만 올리는 꼴은 CSS 가 깨지기 쉬워, fable·astra 와 이 꼴로 정함): 한 통짜리 카드는 **제목**이 상세를 여는 단추이고, 묶음 카드의 위원 줄은 **이름**이
     그 위원의 메일을 여는 단추다(Tab·Enter, 초점 테두리는 카드·줄에). 카드·줄의 다른 곳을 눌러도 지금처럼 상세가 열린다(목록의 클릭 위임 — `.mt-item[data-id]`·`[data-open]`).
     상세에서 돌아오면 연 곳의 제목·이름 단추에 초점이 돌아온다.
@@ -294,7 +301,8 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
    사람이 알림의 `[수신]` 을 누르면 원 메일이 받은 편지함에 와 다음 갱신이 **따로** 잇고(본문·첨부와 함께) 그것이 센다. 같은 사람·같은 제목(머리표 뗀 것)의 원 메일이 알림보다 늦게
    이어지면 그 알림은 풀린 것이다(`heldOpen` — 원 메일 하나는 알림 하나만 푼다). 2026-12-16 사용자 지정("이건 왜 2건이지?" — 한 위원의 회신 한 통이 알림 카드와 원 메일 카드 둘로 보였다 ·
    "일단 보완메일은 인증 필요하다는 알림 정도만 주면 좋을듯 해"): 알림은 세지 않고(`normalizeReply` 가 `counted:false` 로, 옛 장부에서 알림으로 센 받을 곳은 읽을 때 회신대로 다시 맞춘다)
-   수락·거부·연결도 받지 않는다 — 화면에는 **보안 인증 필요** 알림으로만. 보낸 사람을 메일 보안에 미리 등록하는 것은 하지 않는다.
+   수락·거부·연결도 받지 않는다 — 화면에는 **보안 인증 필요** 알림으로만. 보낸 사람을 메일 보안에 미리(저절로) 등록하는 것은 하지 않는다 — 사람이 `인증` 을 누를 때만
+   알림의 `[인증 허용+수신]` 을 연다(2026-12-19, 위 **메일 화면**).
    **자문 메일은 제목이 달라도 찾는다**(2026-12-16 사용자 지정: "인증안된 메일도 검색해서 확인해 주고 인증이 필요한건 인증이라고 표기해줘"): 자문 메일을 보낸 뒤에 온 알림은 모두 본문을 받아(`mayHold`)
    위원이 보낸 것이면 후보로, 위원 쪽 서버(같은 도메인이나 그 아래)의 배달 실패 통지면 그 위원의 `ndr` 로 잇는다(`heldKeyOf` — 같은 도메인 위원이 둘이면 잇지 않는다). `[수신]` 으로 온 원 메일도
    제목이 다르면 후보로 이어져 알림이 풀리고, 세는 것은 사람이 `연결` 할 때다. 같은 위원의 다른 자문 메일에 이어진 알림도 이 메일을 보낸 뒤에 온 것이면 이 메일의 줄에 **인증** 으로 보인다(`panel.js` `heldByKey`).
@@ -375,11 +383,11 @@ node mailtrack/test/<파일>.test.mjs        # 하나만
 | `mcp.test.mjs` | 어댑터 — 가짜 Streamable HTTP 서버(`fixtures/mcpfake.mjs`, Graph 꼴 원본 `fixtures/graph.mjs`)로 도구 이름·인자·정규화·첨부 짝짓기·큰 파일 missing·auth/notool/offline · 보낸 편지함 찾기(`fetchSent` — 아는 id 는 상세를 묻지 않음, 한도에 닿으면 capped) |
 | `model.test.mjs` · `match.test.mjs` | 받을 곳·N/M·조회 창·출처 · 분류·점수·잇기·수동 덮어쓰기 · 더한 메일의 점수(그 메일을 보낸 뒤만)·옮겨 온 회신·떼기·주소 고치기(그 줄에서 · 도메인 줄 나누기 · 자문 문건 잇기)·관련 정도 · 내가 뒤에 보낸 회신(받을 곳 키·닿는 정도·관계없는 것 버림·한 사람 한 항목·세지 않음·더한 메일과 겹치지 않음) |
 | `asks.test.mjs` | 받을 것 — 장부 꼴(`normalizeAsks`·자문에는 붙지 않음·`sinceOf`)·인용 떼기·가리기·id·받을 곳마다 세기·판정과 사람 표시·`stageOf` 상태·일반 문서 글 읽기·제안과 판정(근거 없는 받음은 확인 필요)·sync 의 저장·표시·등록의 메일마다 실패 · 저절로 만들기(`askAuto` 꼴·읽을 차례·더하기만·`sync.autoAsks` 의 받을 것 없음·실패·사람이 저장한 뒤에는 쓰지 않음) |
-| `block.test.mjs` | 메일 보안 알림 — 가리기(스팸 리포트 빼고)·제목 꼬리·본문 표(HTML)와 글 본문·풀기·본문을 받아 볼 알림 고르기, 푼 알림은 점수 2 로 잇되 세지 않는다, 원 메일이 오면 풀림(heldOpen)·옛 장부 다시 맞춤·수락/거부/연결 안 받음(sync.test 에는 갱신 한 바퀴) |
+| `block.test.mjs` | 메일 보안 알림 — 가리기(스팸 리포트 빼고)·제목 꼬리·본문 표(HTML)와 글 본문·풀기·본문을 받아 볼 알림 고르기, 푼 알림은 점수 2 로 잇되 세지 않는다, 원 메일이 오면 풀림(heldOpen)·옛 장부 다시 맞춤·수락/거부/연결 안 받음(sync.test 에는 갱신 한 바퀴) · `acceptLink`(한·영 단추, `&amp;` 풀기, 만료 시각, 다른 단추·다른 서버·http(s) 아닌 링크는 아님, 글 본문) |
 | `sync.test.mjs` | 등록(한 세션·주의/오류 나누기)·갱신(창·새로 이어진 것만·던지지 않음)·수동 조작·지우기·서버에 저장·병합 호출 · 메일 더하기(본문 받기·더한 메일의 회신 세기·따로 등록 옮기기·묶음은 받는 사람의 위원에게만)·받을 곳 고치기 · 내가 뒤에 보낸 회신(같은 세션의 보낸 편지함·본문은 금고·세지 않음·못 읽으면 주의만·이 기능 전에 훑은 항목은 보낸 때부터·같은 새로고침의 새 회신 대화·한도에 닿으면 주의) — 기록은 금고 정리 실패만 |
 | `store.test.mjs` | 장부의 줄 세우기·onChange, 금고(메모리·가짜 IndexedDB) |
 | `xlsx.test.mjs` · `docx.test.mjs` | 병합 — 검사용 Office 바이트(`fixtures/office.mjs`)와 패키지 검사(`checkPackage`) |
-| `panel.test.mjs` | 화면 — 흉내 sync 로 칩·자문 위원 줄(이름·상태·서류 n/m, 상세와 같은 글자)·등록 대화(한 건이면 상세+받을 것 정하기, 여러 건이면 목록 강조, 실패한 줄은 까닭)·받을 것(정하기·제안·저장·n/m·저절로 확인·받음 표시·자문은 보기 · Claude 가 저절로 만들기 — 여러 건 등록도 메일마다 한 번에 하나씩·카드의 만드는 중 → 받을 것 0/n·한 건이면 상세에서 만드는 중 → 목록·사람이 고친 뒤에는 묻지 않음·이미 온 회신 이어서 확인·더한 메일은 없는 것만·실패와 다시 받기·받을 것 없음)·목록·상세·병합(지원하지 않는 형식 줄)·zip(요약·메일ID.json 의 메일 ID·첨부 ID·경로·본문.txt 머리)·설정·오류 · 메일 더하기·고치기(카드 띠와 제목 옆 아이콘, 더하기 칸·관련 차례·옮김, 묶음, 고치기 칸·막는 주소, 떼기) · 목록의 인증 글자(칩·위원 줄 — 알림 메일을 열고 카드는 열지 않음, 제목·이름 단추와 카드·줄 어디를 눌러도 상세) · 받을 곳 머리의 메일 아이콘(최근 회신 → 보낸 메일 → 더한 메일, 없으면 없음) · 받은 회신 접고 펴기(처음 모양·접혀도 수락·거부·Outlook에서 열기·머리 줄로 펴기·기억) · 보낸 회신(시간 차례·칸 이름·받을 곳 줄의 내 회신 n통·세지 않음) |
+| `panel.test.mjs` | 화면 — 흉내 sync 로 칩·자문 위원 줄(이름·상태·서류 n/m, 상세와 같은 글자)·등록 대화(한 건이면 상세+받을 것 정하기, 여러 건이면 목록 강조, 실패한 줄은 까닭)·받을 것(정하기·제안·저장·n/m·저절로 확인·받음 표시·자문은 보기 · Claude 가 저절로 만들기 — 여러 건 등록도 메일마다 한 번에 하나씩·카드의 만드는 중 → 받을 것 0/n·한 건이면 상세에서 만드는 중 → 목록·사람이 고친 뒤에는 묻지 않음·이미 온 회신 이어서 확인·더한 메일은 없는 것만·실패와 다시 받기·받을 것 없음)·목록·상세·병합(지원하지 않는 형식 줄)·zip(요약·메일ID.json 의 메일 ID·첨부 ID·경로·본문.txt 머리)·설정·오류 · 메일 더하기·고치기(카드 띠와 제목 옆 아이콘, 더하기 칸·관련 차례·옮김, 묶음, 고치기 칸·막는 주소, 떼기) · 목록의 인증 글자(칩·위원 줄 — 알림 메일을 열고 카드는 열지 않음, 제목·이름 단추와 카드·줄 어디를 눌러도 상세) · 받을 곳 머리의 메일 아이콘(최근 회신 → 보낸 메일 → 더한 메일, 없으면 없음) · 받은 회신 접고 펴기(처음 모양·접혀도 수락·거부·Outlook에서 열기·머리 줄로 펴기·기억) · 보낸 회신(시간 차례·칸 이름·받을 곳 줄의 내 회신 n통·세지 않음) · 인증 허용+수신(목록 위원 줄·상세 배지·알림 줄 단추 → 금고의 알림 본문에서 찾은 링크를 새 탭, 잠시 뒤 새로고침 한 번, 링크 없음·만료는 까닭과 Outlook 알림, 배달 실패·본문 없는 알림은 그대로 Outlook) |
 | `index.test.mjs` | 조립 — import·만들기·`wire()` 만으로는 chrome·indexedDB·fetch 를 건드리지 않음, 진짜 모듈 + 가짜 MCP 서버로 등록 → 갱신 → 병합(진짜 xlsx) → 서버에 저장, 한 일마다 기록 한 줄 |
 
 `test/wiring.test.mjs` 는 jsdom(indexedDB·네트워크 없음)에서 `sidepanel.js` 를 통째로 import 한다 — 이 폴더의 어느 파일도 import·생성 시점에 chrome·indexedDB·fetch·DecompressionStream 을 건드리면 안 된다.

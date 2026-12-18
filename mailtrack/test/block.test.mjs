@@ -3,7 +3,7 @@
 // 본문 꼴은 2026-10-16 실제 알림의 표 모양을 따르되 주소는 가짜다.
 import assert from 'node:assert/strict';
 
-import { BLOCK_FROM, isBlockFrom, isNotice, noticeSubject, mayMatch, mayHold, parseNotice, unwrapNotice, heldOpen } from '../block.js';
+import { BLOCK_FROM, isBlockFrom, isNotice, noticeSubject, mayMatch, mayHold, parseNotice, unwrapNotice, heldOpen, acceptLink } from '../block.js';
 import { newItem, normalizeItem, normalizeReply } from '../model.js';
 import { applyReplies, heldKeyOf, linkReply, matchAll, scoreOf, setReview } from '../match.js';
 
@@ -183,6 +183,30 @@ t('자문 — 위원 쪽 서버(하위 도메인)의 배달 실패 통지는 그
   assert.deepEqual(linked.map((l) => [l.itemId, l.reply.key, l.reply.kind, l.reply.counted]), [['c2', 'addr:han@uni.ac.kr', 'ndr', false]]);
   assert.equal(heldKeyOf(ndr, consultOf('c3', ['han@uni.ac.kr', 'kim@uni.ac.kr'], '2026-12-14T08:45:00Z')), null);
   assert.equal(heldKeyOf(heldMail('n2', 'postmaster@notuni.ac.kr', 'Delivery failure', '2026-12-15T07:58:00Z'), late), null, '글자만 이어지는 도메인은 다르다');
+});
+
+console.log('인증 허용+수신 링크(2026-12-19)');
+t('acceptLink — 알림 본문의 [인증 허용+수신] 링크(글자 참조를 풀어)와 인증 만료 시각(한국 시각), 다른 단추·다른 서버 링크는 아니다', () => {
+  // 2026-12-19 사용자 지정: "이거 수신대기 인 경우 인증누르면 인증+수신이 되도록 해줘". 꼴은 같은 날 실제 알림 본문(링크 값은 가짜).
+  const link = (ea, text) => `<a href="http://block.krs.co.kr:80/mail/set_opt.php?ea=${ea}&amp;id=ABC123" target="_blank" style="color:#0000ff">${text}</a>`;
+  const html = '<html><body><div>인증이 필요한 메일입니다.</div><div>인증 만료 시간 : 2027-01-06 22:58</div>'
+    + `<div>${link('B1', '[인증 차단]')} ${link('R1', '[수신]')} ${link('A1', '[인증 허용+수신]')} `
+    + '<a href="http://block.krs.co.kr:80/mail/set_opt.php?auth=ctoken&amp;id=ABC123&amp;email=me@krs.co.kr&amp;opt=index">[사이트 바로가기]</a></div>'
+    + '<div>Authentication expiration time ：2027-01-06 22:58</div>'
+    + `<div>${link('B2', '[Block Authentication]')} ${link('R2', '[Reception]')} ${link('A2', '[Accept Authentication + Reception]')}</div></body></html>`;
+  assert.deepEqual(acceptLink({ contentType: 'html', content: html }), { url: 'http://block.krs.co.kr/mail/set_opt.php?ea=A1&id=ABC123', expires: '2027-01-06T22:58:00+09:00' }, '한글 단추가 먼저, &amp; 는 풀린다');
+  const en = html.replace(/<div>인증이[\s\S]*?\[사이트 바로가기\]<\/a><\/div>/, '');
+  assert.deepEqual(acceptLink({ contentType: 'html', content: en }), { url: 'http://block.krs.co.kr/mail/set_opt.php?ea=A2&id=ABC123', expires: '2027-01-06T22:58:00+09:00' }, '영문 단추·전각 쌍점');
+  assert.equal(acceptLink({ contentType: 'html', content: html.replace(/\[인증 허용\+수신\]|\[Accept Authentication \+ Reception\]/g, '[x]') }), null, '[수신]·[인증 차단] 은 아니다');
+  const fake = html.replace(/block\.krs\.co\.kr:80\/mail\/set_opt\.php\?ea=A/g, 'evil.example/?ea=A');
+  assert.equal(acceptLink({ contentType: 'html', content: fake }), null, '메일 보안 서버가 아닌 곳을 가리키면 받지 않는다');
+  assert.equal(acceptLink({ contentType: 'html', content: html.replace('http://block.krs.co.kr:80/mail/set_opt.php?ea=A1', 'javascript:alert(1)//?ea=A1') })?.url, 'http://block.krs.co.kr/mail/set_opt.php?ea=A2&id=ABC123', 'http(s) 가 아닌 것은 건너뛰고 다음 단추');
+  assert.deepEqual(acceptLink(noticeHtml({ subject: 'RE: 견적', from: 'kim@foo.com' })), null, '단추가 없는 본문(테스트 꼴의 옛 알림)');
+  // Outlook 이 글로 바꾼 본문 — '[인증 허용+수신]<주소>' 꼴. 만료 시각이 없으면 ''.
+  assert.deepEqual(acceptLink('인증이 필요한 메일입니다.\r\n[인증 차단]<http://block.krs.co.kr/mail/set_opt.php?ea=B1&id=Z> [인증 허용+수신]<http://block.krs.co.kr/mail/set_opt.php?ea=A1&id=Z>'),
+    { url: 'http://block.krs.co.kr/mail/set_opt.php?ea=A1&id=Z', expires: '' });
+  assert.equal(acceptLink(''), null);
+  assert.equal(acceptLink(null), null);
 });
 
 console.log(`\n${pass} passed`);
