@@ -264,6 +264,9 @@ t('askAuto — 꼴(읽은 메일 · 결과 · 까닭은 실패에만 · 사람),
   assert.equal(armAskAuto(old), old, '표시 없이 받을 것이 있는 옛 항목은 사람이 저장한 것');
   const { asks: _a, ...bare } = item();
   assert.deepEqual(armAskAuto(bare).askAuto, { read: [] }, '표시도 받을 것도 없는 옛 항목은 메일을 더하면 읽는다');
+  assert.deepEqual(askAutoDue(armAskAuto(normalizeItem({ ...bare, followups: [{ id: 'F1' }] }))), ['M1', 'F1'],
+    '아직 목록이 없으니 원 메일과 더한 메일을 함께 읽는다(fable·astra 협의 2026-12-18 — 옛 항목은 한꺼번에 만들지 않고 메일을 더할 때만)');
+  assert.deepEqual(askAutoDue(normalizeItem({ ...bare, followups: [{ id: 'F1' }] })), [], '메일을 더하기 전의 옛 항목은 저절로 만들지 않는다');
   // 더하기만 — 있던 줄은 그대로, 같은 이름(빈칸 무시)은 건너뛰고, 겹치거나 틀린 id 는 새로.
   const merged = mergeAsks(LIST, [{ id: 'k1', kind: 'content', label: '참석  여부' }, { id: 'k1', kind: 'file', label: '견적서' }, { id: 'bad id', kind: 'x', label: '통장 사본' }, { label: '' }]);
   assert.equal(merged.added, 2);
