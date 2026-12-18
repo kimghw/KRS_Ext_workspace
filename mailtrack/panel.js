@@ -485,8 +485,8 @@ export function createMailPanel({
   }
 
   /**
-   * 위원별로 따로 보낸 자문 메일 묶음의 카드 — 제목·보낸 날은 묶음의 것, 회신·자문 서류·확인 필요는 메일마다의 합. 위원 줄(personRow — 이름 | 상태 | 서류 n/m)이 단추라
-   * 누르면 그 위원의 메일 상세가 열린다. 배지는 회신한 위원 수(위원 n/m 회신), 둘째 줄의 회신 n통은 받은 회신 메일 수(2026-12-17 사용자 지정: "회신 4/8 이라고 되어 있고" —
+   * 위원별로 따로 보낸 자문 메일 묶음의 카드 — 제목·보낸 날은 묶음의 것, 회신·자문 서류·확인 필요는 메일마다의 합. 위원 줄(personRow — 이름 | 상태 | 서류 n/m)을
+   * 누르면 그 위원의 메일 상세가 열린다(이름이 단추, 인증 글자는 알림 메일을 여는 따로 단추). 배지는 회신한 위원 수(위원 n/m 회신), 둘째 줄의 회신 n통은 받은 회신 메일 수(2026-12-17 사용자 지정: "회신 4/8 이라고 되어 있고" —
    * 무엇의 수인지 붙인다). 지우기는 묶음의 등록을 모두 지운다(두 번 눌러 확인 — removeBatch).
    */
   function batchCard(unit) {
@@ -531,22 +531,24 @@ export function createMailPanel({
     const docs = it.consult ? consultSummary(it) : hasAsks(it) ? askSummary(it) : null;
     const done = isComplete(it);
     const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">${ratioText(!!it.consult, s.responded, s.expected)}</span>`;
-    // 자문은 위원 줄(이름 | 상태 | 서류 n/m — 카드 자체가 단추라 줄은 글자), 일반 메일은 받을 곳 칩(이름 · 상태).
+    // 자문은 위원 줄(이름 | 상태 | 서류 n/m — 카드가 상세를 여니 줄은 글자), 일반 메일은 받을 곳 칩(이름 · 상태). 인증 글자는 줄·칩 안에서 알림 메일을 여는 단추.
     const views = keyViews(it);
     const keys = (it.expect || []).map((e) => (it.consult ? personRow(e, views.get(e.key)) : keyChip(e, views.get(e.key)))).join('');
     const atts = (it.attachments || []).filter((a) => !a.isInline).length;
     const replies = repliesOf(it).length;
     const pending = pendingOf(it);
-    // 메일 더하기·고치기·지우기 단추는 줄 단추의 형제(단추 안에 단추는 못 둔다) — 줄 아래 띠에 두고, 지우기는 두 번 눌러 확인한다(removeItem).
+    // 메일 더하기·고치기·지우기 단추는 카드의 형제 — 줄 아래 띠에 두고, 지우기는 두 번 눌러 확인한다(removeItem).
     // 방금 등록한 메일은 '새로 등록' 칩과 테두리로 잠깐 강조한다(2026-12-17 사용자 지정: "메일을 등록 했는데 무슨 반응이 없네"). 메일을 더한 항목도 같은 강조('메일 더함').
+    // 카드는 단추가 아니다(2026-12-18 — 안의 인증 글자가 따로 단추라 단추 안에 단추를 둘 수 없다): 제목이 상세를 여는 단추(Tab·Enter)이고, 카드의 다른 곳을 눌러도
+    // 상세가 열린다(목록의 클릭 위임 — .mt-item[data-id]). 묶음 카드(batchCard)와 같은 꼴.
     const fresh = st.fresh.has(it.id);
     const more = (it.followups || []).length;
-    return `<li class="mt-row${fresh ? ' mt-new' : ''}"><button type="button" class="mt-item${done ? ' done' : ''}${it.closed ? ' closed' : ''}" data-id="${esc(it.id)}" title="${esc(it.subject || '')}">`
-      + `<span class="mt-item-top"><span class="mt-subj">${esc(it.subject || '(제목 없음)')}</span>${badge}</span>`
+    return `<li class="mt-row${fresh ? ' mt-new' : ''}"><div class="mt-item${done ? ' done' : ''}${it.closed ? ' closed' : ''}" data-id="${esc(it.id)}" title="${esc(it.subject || '')}">`
+      + `<span class="mt-item-top"><button type="button" class="mt-item-open" data-open="${esc(it.id)}"><span class="mt-subj">${esc(it.subject || '(제목 없음)')}</span></button>${badge}</span>`
       + `<span class="mt-item-meta">${fresh ? `<span class="mt-chip new">${esc(st.freshText)}</span> ` : ''}${it.closed && !isFinished(it) ? '닫음 · ' : ''}${esc(fmtDay(it.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${replies}통${more ? ` · 더한 메일 ${more}통` : ''}${pending ? ` · <span class="mt-pending">확인 필요 ${pending}</span>` : ''}${heldText(heldOf(it))}</span>`
       + (docs ? `<span class="mt-item-meta mt-consult-count">${docs.text}</span>` : '')
       + (keys ? `<span class="${it.consult ? 'mt-people' : 'mt-keys'}">${keys}</span>` : '')
-      + '</button>'
+      + '</div>'
       + '<span class="mt-item-tools">'
       + unitTools([it], `data-id="${esc(it.id)}"`)
       + `<button type="button" class="small ghost mt-item-remove" data-id="${esc(it.id)}" aria-label="등록 지우기: ${esc(it.subject || '(제목 없음)')}" title="이 메일의 등록과 받아 둔 본문·첨부를 지웁니다(메일함은 그대로)">지우기</button>`
@@ -600,23 +602,50 @@ export function createMailPanel({
     }));
   }
 
+  /**
+   * 인증·배달 실패가 여는 알림 메일 — 링크(webLink)가 없으면 null. 상세의 상태 칸과 목록의 위원 줄·칩이 같은 메일·같은 말을 쓴다(2026-12-17 상세, 2026-12-18 목록).
+   * tip 은 누르면 무엇을 여는지(첫 줄), about 은 받은 시각 · 제목 — 안내.
+   */
+  function noticeOpen(v) {
+    const url = safeUrl(v.notice?.webLink);
+    if (!url) return null;
+    const opens = v.bounced ? '배달 실패 통지' : '메일 보안 알림';
+    return { url, opens, tip: `누르면 Outlook에서 ${opens}${v.bounced ? '를' : '을'} 엽니다 — 거기서 [수신]을 누르${v.bounced ? '면 까닭을 볼 수 있습니다' : '세요'}` };
+  }
+  const noticeAbout = (v) => `${fmtTime(v.notice.receivedAt)} · ${v.notice.subject || '(제목 없음)'} — ${v.bounced ? `${BOUNCE_TIP}. ` : ''}${HELD_TIP}`;
+
+  /**
+   * 목록의 상태 글자(위원 줄·칩) — 인증·배달 실패에 알림 메일 링크가 있으면 그 글자(인증)만 Outlook 에서 알림 메일을 여는 단추이고, 뒤의 밑바탕 상태(· 기다림)는 글자다
+   * (2026-12-18 사용자 지정: "인증이 필요한 경우 outlook 열기 기능을 넣어줘 뱃지에"). data-act="web" 이라 목록의 클릭 위임이 줄·카드를 열기 전에 받아 openUrl 로 연다.
+   */
+  function stateMarkup(v) {
+    const open = noticeOpen(v);
+    if (!open) return esc(v.text);
+    return `<button type="button" class="mt-state-open" data-act="web" data-url="${esc(open.url)}" title="${esc(`${open.tip}\n${noticeAbout(v)}`)}" aria-label="${esc(`${v.word} — Outlook에서 ${open.opens} 열기`)}">${esc(v.word)}</button>`
+      + (v.under ? esc(` · ${v.underWord}`) : '');
+  }
+
   /** 받을 곳 칩(일반 메일) — 이름 · 상태 글자(받을 것을 정했으면 · 받은 수/받을 수). 색만으로 가르지 않는다. 이름이 길면 이름만 줄이고 상태는 늘 보인다. */
   function keyChip(e, v) {
     const docs = v.docs ? ` · ${v.docs.received}/${v.docs.total}` : '';
     const tip = [v.name, v.text, v.docs && `받을 것 ${v.docs.received}/${v.docs.total}`, (e.addresses || []).join(', ')].filter(Boolean).join(' · ');
-    return `<span class="mt-key ${v.state}${v.bounced ? ' bounced' : ''}" title="${esc(tip)}"><span class="mt-key-name">${esc(v.name)}</span><span class="mt-key-state"> · ${esc(v.text)}${docs}</span></span>`;
+    return `<span class="mt-key ${v.state}${v.bounced ? ' bounced' : ''}" title="${esc(tip)}"><span class="mt-key-name">${esc(v.name)}</span><span class="mt-key-state"> · ${stateMarkup(v)}${docs}</span></span>`;
   }
 
   /**
    * 자문 위원 한 줄 — 이름(소속) | 상태 | 서류 n/m, 열을 맞춘다(2026-12-17 — fable·astra 와 정함: 칩에 셋을 다 넣으면 사이드 패널 폭에서 한 줄에 하나씩 들쭉날쭉해진다).
-   * open 에 메일 id 를 주면(묶음 카드) 누르면 그 위원의 메일 상세를 여는 단추, 아니면(카드 자체가 단추) 글자 줄.
+   * open 에 메일 id 를 주면(묶음 카드) 줄을 누르면 그 위원의 메일 상세 — 줄은 단추가 아니고(안의 인증 글자가 따로 단추라) 이름이 그 단추(Tab·Enter)이며, 줄의 다른 곳을
+   * 눌러도 목록의 클릭 위임이 [data-open] 으로 연다. 아니면(한 통짜리 카드 — 카드가 상세를 연다) 글자 줄.
    */
   function personRow(e, v, open = '') {
     const docs = v.docs ? `서류 ${v.docs.received}/${v.docs.total}` : '';
     const tip = [v.name, v.text, docs, (e.addresses || []).join(', ')].filter(Boolean).join(' · ');
-    const cells = `<span class="mt-person-name">${esc(v.name)}</span><span class="mt-person-state">${esc(v.text)}</span><span class="mt-person-docs">${docs}</span>`;
+    const name = open
+      ? `<button type="button" class="mt-person-open" data-open="${esc(open)}" aria-label="${esc(`${[v.name, v.text, docs].filter(Boolean).join(' · ')} — 이 위원의 메일 열기`)}"><span class="mt-person-name">${esc(v.name)}</span></button>`
+      : `<span class="mt-person-name">${esc(v.name)}</span>`;
+    const cells = `${name}<span class="mt-person-state">${stateMarkup(v)}</span><span class="mt-person-docs">${docs}</span>`;
     const cls = `mt-person ${v.state}${v.bounced ? ' bounced' : ''}`;
-    if (open) return `<button type="button" class="${cls}" data-open="${esc(open)}" data-key="${esc(e.key)}" title="${esc(tip)} — 누르면 이 위원의 메일">${cells}</button>`;
+    if (open) return `<span class="${cls}" data-open="${esc(open)}" data-key="${esc(e.key)}" title="${esc(tip)} — 누르면 이 위원의 메일">${cells}</span>`;
     return `<span class="${cls}" data-key="${esc(e.key)}" title="${esc(tip)}">${cells}</span>`;
   }
 
@@ -652,7 +681,8 @@ export function createMailPanel({
     // 그 메일 하나를 고치던 칸은 닫는다(묶음 카드에서 연 것은 목록의 것이라 둔다).
     if (st.edit && !st.edit.batch) closeEdit();
     paint();
-    [...el.list.querySelectorAll('.mt-item[data-id], [data-open]')].find((b) => (b.dataset.id || b.dataset.open) === id)?.focus();
+    // 연 곳(한 통짜리 카드의 제목 · 묶음 카드의 위원 이름 단추)에 초점을 돌린다.
+    [...el.list.querySelectorAll('button[data-open]')].find((b) => b.dataset.open === id)?.focus();
   }
 
   function paintDetail(it) {
@@ -719,6 +749,34 @@ export function createMailPanel({
   }
 
   /**
+   * 받을 곳 머리의 메일 아이콘이 여는 메일(2026-12-18 사용자 지정: "메일 바로 가기 기능도 추가해주고" · "메일 확인하기를 메일 아이콘으로 상단에 있으면 좋겠다는 거야") —
+   * 그 곳의 받은 회신 중 가장 최근 것(메일 보안 알림·자동 회신·배달 실패·후보는 빼고 — 회신 카드가 '회신' 이라 부르는 것), 없으면 그 곳에 보낸 메일 중 가장 최근 것
+   * (이 메일 — 보낸 뒤에 더한 받을 곳은 빼고 — 과 그 주소에 보낸 더한 메일). Outlook 링크가 있는 것만 고르고, 없으면 null(아이콘을 두지 않는다).
+   */
+  function placeMail(it, e) {
+    const late = (at) => (a, b) => String(b[at] || '').localeCompare(String(a[at] || ''));
+    const replies = repliesOf(it).filter((r) => r.key === e.key && !['auto', 'ndr', 'candidate'].includes(r.kind) && safeUrl(r.webLink)).sort(late('receivedAt'));
+    if (replies.length) return { url: safeUrl(replies[0].webLink), reply: replies[0], count: replies.length };
+    const addrs = new Set((e.addresses || []).map(lowerAddr));
+    const sent = [...(e.addedAt && !e.fixedFrom ? [] : [it]), ...arr(it.followups).filter((f) => arr(f.to).some((a) => addrs.has(lowerAddr(a?.address))))]
+      .filter((m) => safeUrl(m.webLink)).sort(late('sentAt'));
+    return sent.length ? { url: safeUrl(sent[0].webLink), sent: sent[0] } : null;
+  }
+
+  /** 받을 곳 머리의 메일 아이콘(placeMail) — 무엇을 여는지 aria-label·title 에 적는다. 회신이 여러 통이면 가장 최근 것(다른 회신은 받은 회신 카드에서). */
+  function mailIcon(it, e, name) {
+    const m = placeMail(it, e);
+    if (!m) return '';
+    const label = m.reply ? `Outlook에서 ${name}의 회신 열기` : `Outlook에서 ${name}에게 보낸 메일 열기`;
+    const mail = m.reply || m.sent;
+    const about = `${fmtTime(m.reply ? mail.receivedAt : mail.sentAt)} · ${mail.subject || '(제목 없음)'}`;
+    const tip = m.reply
+      ? `${label} — ${about}${m.count > 1 ? `\n회신 ${m.count}통 중 가장 최근 것 — 다른 회신은 아래 받은 회신에서 엽니다` : ''}`
+      : `${label} — 아직 받은 회신이 없습니다\n${about}`;
+    return `<button type="button" class="mt-mail-open" data-act="web" data-url="${esc(m.url)}" aria-label="${esc(label)}" title="${esc(tip)}">${icon('mail')}</button>`;
+  }
+
+  /**
    * 받을 곳 표. 단추는 sync.expect(itemId, key, state) — 완료로 표시(done)·제외(excluded)는 손으로 정한 표시(manual)가 붙어 갱신이 되돌리지 않고,
    * 되돌리기·포함은 'auto' 로 그 표시를 풀어 회신대로 다시 센다(match.js setExpect). 회신으로 저절로 완료된 곳은 회신 카드의 "빼기" 로 되돌린다.
    */
@@ -737,7 +795,7 @@ export function createMailPanel({
       const v = views.get(e.key);
       const docState = v.state;
       const { notice, bounced } = v;
-      const noticeUrl = safeUrl(notice?.webLink);
+      const open = noticeOpen(v);
       const label = v.name;
       const addresses = e.addresses || [];
       const documents = it.consult ? docs.get(addresses[0]?.trim().toLowerCase()) : askDocs.get(e.key);
@@ -758,15 +816,15 @@ export function createMailPanel({
       // 바로 가기 했으면 좋겠는데") — data-act="web" 이라 onExpectClick 이 받은 회신의 Outlook에서 열기와 같은 길(openUrl)로 연다. 칸의 title(받은 시각 · 제목 — 안내)에 누르면 무엇을 여는지를 앞세운다.
       // 줄에 따로 있던 '알림 열기' 단추는 겹쳐서 뺐다(fable·astra 와 정함 — [수신] 안내는 title·받은 회신의 알림 줄에 남는다). 아이콘은 넣지 않는다(모양 그대로).
       const word = `<span class="mt-expect-state">${esc(v.word)}</span>${v.under ? `<span class="mt-expect-under"> · ${esc(v.underWord)}</span>` : ''}`;
-      const opens = bounced ? '배달 실패 통지' : '메일 보안 알림';
-      const openTip = noticeUrl ? `누르면 Outlook에서 ${opens}${bounced ? '를' : '을'} 엽니다 — 거기서 [수신]을 누르${bounced ? '면 까닭을 볼 수 있습니다' : '세요'}\n` : '';
-      const badge = noticeUrl ? `<button type="button" class="mt-state-open" data-act="web" data-url="${esc(noticeUrl)}" aria-label="${esc(`${v.text} — Outlook에서 ${opens} 열기`)}">${word}</button>` : word;
+      const badge = open ? `<button type="button" class="mt-state-open" data-act="web" data-url="${esc(open.url)}" aria-label="${esc(`${v.text} — Outlook에서 ${open.opens} 열기`)}">${word}</button>` : word;
       return `<tr class="mt-exp ${state}${extra ? '' : ' compact'}" data-key="${esc(e.key)}">`
         + `<th scope="row" class="mt-expect-org"><span class="mt-key ${state}" title="${esc([...new Set([label, ...addresses])].join(' · '))}">${esc(label)}</span>${documents ? info : ''}`
         + (e.fixedFrom ? `<span class="mt-manual" title="주소를 고친 받을 곳 — 고침 전 ${esc(e.fixedFrom)}">고침</span>` : e.addedAt ? '<span class="mt-manual" title="이 메일을 보낸 뒤에 더한 받을 곳">추가</span>' : '')
-        + (e.manual ? '<span class="mt-manual" title="손으로 정한 상태 — 저절로 갱신해도 되돌리지 않습니다">수동</span>' : '') + '</th>'
+        + (e.manual ? '<span class="mt-manual" title="손으로 정한 상태 — 저절로 갱신해도 되돌리지 않습니다">수동</span>' : '')
+        // 머리 오른쪽 끝(상태 배지 옆)의 메일 아이콘 — 그 곳의 최근 회신(없으면 보낸 메일)을 Outlook 에서 연다(2026-12-18).
+        + mailIcon(it, e, label) + '</th>'
         // 상태 칸 — 목록과 같은 글자(인증·배달 실패면 그 밑의 회신·서류 상태도: "인증 · 기다림"). 배달 실패 통지는 따로 칩을 두지 않고 이 칸이 말한다.
-        + `<td class="mt-state-cell"${docState !== state ? ` data-docs="${docState}"` : ''}${bounced ? ' data-notice="ndr"' : ''}${notice ? ` title="${esc(`${openTip}${fmtTime(notice.receivedAt)} · ${notice.subject || '(제목 없음)'} — ${bounced ? `${BOUNCE_TIP}. ` : ''}${HELD_TIP}`)}"` : ''}>`
+        + `<td class="mt-state-cell"${docState !== state ? ` data-docs="${docState}"` : ''}${bounced ? ' data-notice="ndr"' : ''}${notice ? ` title="${esc(`${open ? `${open.tip}\n` : ''}${noticeAbout(v)}`)}"` : ''}>`
         + `${badge}</td>`
         + `<td class="mt-exp-extra"><div class="mt-btns">${btns.join('')}</div>${extra}</td></tr>`;
     });
@@ -1976,6 +2034,9 @@ export function createMailPanel({
     });
     el.reg.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeReg(); });
     el.list.addEventListener('click', (e) => {
+      // 위원 줄·칩의 인증 글자 — 알림 메일을 Outlook 에서 연다(줄·카드를 열지 않는다, 2026-12-18).
+      const w = closest(e, '[data-act="web"]');
+      if (w) return openUrl(w.dataset.url);
       // 메일 더하기·고치기 — 묶음 카드는 위원별 메일 모두가 대상(더하기는 받는 사람에 든 위원의 메일에만), 한 통짜리는 그 메일(고치기는 상세를 열고).
       const unitOf = (b) => (b.dataset.batch ? items().filter((x) => x.consult?.batch === b.dataset.batch) : [itemOf(b.dataset.id)].filter(Boolean));
       const ad = closest(e, '.mt-item-add');

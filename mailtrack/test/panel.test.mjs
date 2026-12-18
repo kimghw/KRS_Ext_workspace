@@ -488,6 +488,36 @@ t('받을 곳 칩은 이름 · 상태 글자(색만으로 가르지 않는다 �
   assert.match(card('A').querySelector('.mt-item-meta').textContent, /^2026-10-1\d 보냄 · 첨부 4 · 회신 6통 · 확인 필요 5 · 보안 인증 필요 1$/, '메일 보안 알림은 회신 수에 넣지 않는다');
   assert.doesNotMatch(card('B').querySelector('.mt-item-meta').textContent, /확인 필요/, '확인할 회신이 없으면 적지 않는다');
 });
+t('목록 칩의 인증 글자를 누르면 Outlook 에서 알림 메일 — 카드는 열리지 않고, 카드의 다른 곳·제목 단추는 지금처럼 상세(2026-12-18)', () => {
+  // 2026-12-18 사용자 지정: "인증이 필요한 경우 outlook 열기 기능을 넣어줘 뱃지에"
+  const chip = card('A').querySelector('.mt-key.held');
+  const b = chip.querySelector('button.mt-state-open');
+  assert.ok(b && b.type === 'button' && !b.disabled && b.tabIndex === 0, '인증 글자는 단추(키보드로도)');
+  assert.deepEqual([b.textContent, b.dataset.act, b.dataset.url], ['인증', 'web', 'https://outlook.office365.com/owa/?ItemID=n7'], '인증만 단추 — 뒤의 · 기다림 은 글자, 상세 배지와 같은 메일');
+  assert.equal(chip.textContent, 'bar.com · 인증 · 기다림', '글자는 그대로');
+  assert.equal(b.getAttribute('aria-label'), '인증 — Outlook에서 메일 보안 알림 열기');
+  assert.match(b.title, /^누르면 Outlook에서 메일 보안 알림을 엽니다 — 거기서 \[수신\]을 누르세요\n\d{4}-\d\d-\d\d \d\d:\d\d · .* — 메일 보안\(block@krs\.co\.kr\)/, '상세 칸과 같은 안내');
+  assert.equal(card('A').querySelectorAll('button.mt-state-open').length, 1, '인증이 아닌 칩(완료·기다림·제외)은 눌리지 않는다');
+  const [before, calls] = [opened.length, s.calls.length];
+  b.click();
+  assert.deepEqual(opened.slice(before), ['https://outlook.office365.com/owa/?ItemID=n7'], '그 알림 메일을 새 탭으로');
+  assert.ok(hidden('mtDetail') && !hidden('mtListBox') && s.calls.length === calls, '카드는 열지 않고 상태도 바꾸지 않는다');
+  // 카드는 단추가 아니다(단추 안에 단추를 둘 수 없다) — 제목이 상세를 여는 단추, 카드의 다른 곳(칩 이름·메타 줄)을 눌러도 상세.
+  assert.equal(card('A').tagName, 'DIV');
+  const title = card('A').querySelector('button.mt-item-open');
+  assert.deepEqual([title.type, title.dataset.open, title.textContent, title.tabIndex], ['button', 'A', '견적 양식 회신 부탁', 0], '제목이 상세를 여는 단추(Tab·Enter)');
+  for (const where of ['.mt-key.held .mt-key-name', '.mt-item-meta']) {
+    card('A').querySelector(where).click();
+    assert.ok(!hidden('mtDetail') && hidden('mtListBox'), `카드의 ${where} 를 눌러도 상세`);
+    assert.equal($('mtHeader').querySelector('.mt-title').textContent, '견적 양식 회신 부탁');
+    $('mtBack').click();
+    assert.equal(doc.activeElement, card('A').querySelector('button.mt-item-open'), '돌아오면 그 카드의 제목 단추에 초점');
+  }
+  card('A').querySelector('button.mt-item-open').click();
+  assert.ok(!hidden('mtDetail'), '제목 단추를 눌러도 상세');
+  $('mtBack').click();
+  assert.equal(opened.length, before + 1, '카드를 열 때 Outlook 을 열지 않는다');
+});
 t('메일에서 온 제목은 글자로만 — <img onerror> 가 요소가 되지 않는다', () => {
   assert.equal(card('B').querySelector('.mt-subj').textContent, '완료된 건 <img src=x onerror="globalThis.__pwned=1">');
   noMarkup();
@@ -783,8 +813,8 @@ t('메일 보안이 붙잡은 회신 — 카드가 아니라 받은 회신 맨 �
   assert.deepEqual([cell.textContent, cell.querySelector('.mt-expect-state').textContent, cell.dataset.docs], ['인증 · 기다림', '인증', 'held']);
   assert.match(cell.title, /block@krs\.co\.kr.*\[수신\]/);
   assert.ok(expRow('bar.com').classList.contains('open'), '세지는 않는다 — 회신 상태는 기다림');
-  assert.deepEqual([...expRow('bar.com').querySelectorAll('button')].map((b) => b.textContent), ['인증 · 기다림', '완료로 표시', '제외'], '줄에서 바로 여는 것은 배지 — 따로 있던 알림 열기 단추는 뺐다');
-  assert.equal(expRow('bar.com').querySelector('[data-act="web"]').dataset.url, 'https://outlook.office365.com/owa/?ItemID=n7');
+  assert.deepEqual([...expRow('bar.com').querySelectorAll('button:not(.mt-mail-open)')].map((b) => b.textContent), ['인증 · 기다림', '완료로 표시', '제외'], '줄에서 바로 여는 것은 배지 — 따로 있던 알림 열기 단추는 뺐다');
+  assert.equal(expRow('bar.com').querySelector('.mt-state-cell [data-act="web"]').dataset.url, 'https://outlook.office365.com/owa/?ItemID=n7');
   assert.equal(expRow('foo.com').querySelector('.mt-expect-state').textContent, '완료', '풀린 곳(foo.com — r8)에는 없다');
   // 2026-12-17 사용자 지정: "여기 인증 뱃지 자체가 outlook 에서 열기로 바로 가기 했으면 좋겠는데" — 배지 자체가 알림 메일을 여는 단추(키보드로도 눌린다).
   const badge = cell.querySelector('button.mt-state-open');
@@ -803,7 +833,7 @@ await ta('수락/거부 → sync.review(itemId, replyId, state) — 거부하면
   await until(() => replyCard('r1').classList.contains('rejected') && $('mtStatus').textContent.startsWith('2/5'), '거부');
   assert.deepEqual(chipsOf('r1'), ['회신', '거부']);
   assert.ok(!reviewBtn('r1', 'rejected') && reviewBtn('r1', 'accepted'), '거부한 뒤에는 수락만');
-  assert.deepEqual([...expRow('foo.com').querySelectorAll('button')].map((b) => b.textContent), ['완료로 표시', '제외'], '받을 곳이 다시 기다림');
+  assert.deepEqual([...expRow('foo.com').querySelectorAll('button:not(.mt-mail-open)')].map((b) => b.textContent), ['완료로 표시', '제외'], '받을 곳이 다시 기다림');
   const row = mergeRows().find((r) => r[0] === '견적_foo.xlsx');
   assert.deepEqual(row.slice(1, 3), [false, true]);
   assert.match(row[3], /^foo\.com · 김철수 <a@foo\.com> · 2026-10-1\d · 거부한 회신 — 수락하면 합칠 수 있습니다$/);
@@ -1294,9 +1324,10 @@ await ta('위원별로 따로 보낸 자문 메일(같은 consult.batch)은 카�
   assert.equal(group.querySelector('.mt-badge').textContent, '위원 0/2 회신', '회신한 위원 수라고 붙인다(2026-12-17)');
   assert.match(group.textContent, /위원별 2통 · .* 보냄 · 첨부 1 · 회신 1통 · 확인 필요 1/);
   assert.match(group.querySelector('.mt-consult-count').textContent, /^자문 서류 0\/11$/);
-  // 위원마다 한 줄 — 이름 | 상태 | 서류 n/m(합이 머리의 자문 서류 0/11), 줄이 단추라 누르면 그 위원의 메일
+  // 위원마다 한 줄 — 이름 | 상태 | 서류 n/m(합이 머리의 자문 서류 0/11), 줄을 누르면 그 위원의 메일(이름이 단추 — 2026-12-18 부터 줄은 단추가 아니다)
   const cells = (x) => ['name', 'state', 'docs'].map((c) => x.querySelector(`.mt-person-${c}`).textContent);
-  assert.deepEqual([...group.querySelectorAll('button.mt-person')].map((x) => [...cells(x), x.dataset.open]), [['kim@a.org', '기다림', '서류 0/6', 'P1'], ['lee@b.org', '기다림', '서류 0/5', 'P2']]);
+  assert.deepEqual([...group.querySelectorAll('.mt-person[data-open]')].map((x) => [...cells(x), x.dataset.open, x.querySelector('button.mt-person-open').dataset.open]),
+    [['kim@a.org', '기다림', '서류 0/6', 'P1', 'P1'], ['lee@b.org', '기다림', '서류 0/5', 'P2', 'P2']]);
   assert.equal(group.querySelector('.mt-key'), null, '자문 묶음은 칩 대신 위원 줄');
   assert.match(g('mtSummary').textContent, /진행 중 2 · 완료 1/, '묶음은 하나로 센다');
   // 위원 칩 → 그 위원의 메일 상세, 돌아오면 그 칩에 초점
@@ -1378,6 +1409,23 @@ await ta('자문 — 붙잡힌 메일이 같은 위원의 다른 자문 메일�
   const listRows = [...g('mtList').querySelector('.mt-item[data-id="OLD"]').querySelectorAll('.mt-person')]
     .map((x) => [x.querySelector('.mt-person-name').textContent, x.querySelector('.mt-person-state').textContent, x.querySelector('.mt-person-docs').textContent, x.tagName, x.classList.contains('bounced')]);
   assert.deepEqual(listRows, [['kim@a.org', '인증 · 기다림', '서류 0/5', 'SPAN', false], ['lee@b.org', '배달 실패 · 기다림', '서류 0/5', 'SPAN', true], ['han@c.org', '기다림', '서류 0/5', 'SPAN', false]]);
+  // 한 통짜리 자문 카드의 위원 줄도 인증·배달 실패 글자를 누르면 그 알림 메일(2026-12-18) — 카드는 열리지 않는다. 링크 없는 인증·다른 상태는 글자.
+  const listBadges = (id) => [...g('mtList').querySelector(`.mt-item[data-id="${id}"]`).querySelectorAll('.mt-person')].map((x) => {
+    const b = x.querySelector('.mt-person-state button.mt-state-open');
+    const before = opened.length;
+    b?.click();
+    return [b?.textContent || '', opened.slice(before).map((u) => u.slice(-2)).join(), b?.getAttribute('aria-label') || '', (b?.title || '').split('\n')[0]];
+  });
+  assert.deepEqual(listBadges('OLD'), [
+    ['인증', 'h1', '인증 — Outlook에서 메일 보안 알림 열기', '누르면 Outlook에서 메일 보안 알림을 엽니다 — 거기서 [수신]을 누르세요'],
+    ['배달 실패', 'h2', '배달 실패 — Outlook에서 배달 실패 통지 열기', '누르면 Outlook에서 배달 실패 통지를 엽니다 — 거기서 [수신]을 누르면 까닭을 볼 수 있습니다'],
+    ['', '', '', ''],
+  ]);
+  assert.ok(!g('mtListBox').classList.contains('hidden') && g('mtDetail').classList.contains('hidden'), '배지를 눌러도 카드는 열리지 않는다');
+  assert.deepEqual(listBadges('BARE'), [['', '', '', '']], '알림 메일 링크가 없는 인증은 누를 수 없는 글자');
+  g('mtList').querySelector('.mt-item[data-id="OLD"] .mt-person-docs').click();
+  assert.ok(!g('mtDetail').classList.contains('hidden'), '위원 줄의 다른 곳을 누르면 지금처럼 카드(그 메일)의 상세');
+  g('mtBack').click();
   assert.deepEqual(show('LATE').rows, [['addr:lee@b.org', '기다림', false, '']], '이 메일을 보내기 전의 알림은 이 메일의 것이 아니다');
   assert.match(show('NEW').notes[0], /의견서 송부/, '제목이 다르면 제목을 보인다');
   assert.match(show('NDR').notes[0], /배달 실패.*Delivery failure — .*전달되지 않았을 수/);
@@ -1405,7 +1453,7 @@ await ta('자문 묶음 카드 — 열지 않고 위원마다 이름(소속) | �
   ];
   const asked = [];
   const consultBundle = { expert: async (address) => { asked.push(address); return address === 'choi@a.org' ? { name: '최정환', org: '해양대' } : null; } };
-  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fakeSync(b), logEvent: () => {}, flash: () => {}, now: () => clock, consultBundle });
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fakeSync(b), logEvent: () => {}, flash: () => {}, now: () => clock, consultBundle, openTab: (url) => { opened.push(url); } });
   p.wire();
   await p.show();
   const group = () => g('mtList').querySelector('.mt-batch');
@@ -1415,7 +1463,7 @@ await ta('자문 묶음 카드 — 열지 않고 위원마다 이름(소속) | �
   assert.match(group().querySelector('.mt-item-meta').textContent, / · 회신 2통 · /, '받은 회신 메일 수(알림은 빼고)');
   assert.equal(group().querySelector('.mt-consult-count').textContent, '자문 서류 0/18');
   const row = (x) => [x.querySelector('.mt-person-name').textContent, x.querySelector('.mt-person-state').textContent, x.querySelector('.mt-person-docs').textContent];
-  const rows = [...group().querySelectorAll('button.mt-person')];
+  const rows = [...group().querySelectorAll('.mt-person[data-open]')];
   assert.deepEqual(rows.map(row), [
     ['최정환(해양대)', '인증 · 기다림', '서류 0/6'],
     ['park@b.org', '인증 · 서류 부족', '서류 0/6'],
@@ -1424,6 +1472,20 @@ await ta('자문 묶음 카드 — 열지 않고 위원마다 이름(소속) | �
   ]);
   assert.deepEqual(rows.map((x) => [...x.classList].filter((c) => c !== 'mt-person').join()), ['held', 'held', 'missing', 'excluded']);
   assert.match(rows[0].title, /choi@a\.org/, '주소는 title 에');
+  // 위원 줄의 인증 글자를 누르면 Outlook 에서 그 알림 메일 — 줄(그 위원의 메일 상세)은 열리지 않는다(2026-12-18 사용자 지정: "인증이 필요한 경우 outlook 열기 기능을 넣어줘 뱃지에").
+  // 줄은 단추가 아니고(단추 안에 단추를 둘 수 없다) 이름이 그 위원의 메일을 여는 단추 — Tab 으로 이름 → 인증 글자 차례로 닿는다.
+  assert.deepEqual(rows.map((x) => [x.tagName, [...x.querySelectorAll('button')].map((b) => b.className)]),
+    [['SPAN', ['mt-person-open', 'mt-state-open']], ['SPAN', ['mt-person-open', 'mt-state-open']], ['SPAN', ['mt-person-open']], ['SPAN', ['mt-person-open']]], '인증이 아닌 위원의 상태는 눌리지 않는다');
+  const nameBtn = rows[0].querySelector('button.mt-person-open');
+  assert.deepEqual([nameBtn.type, nameBtn.dataset.open, nameBtn.textContent, nameBtn.tabIndex], ['button', 'C1', '최정환(해양대)', 0]);
+  assert.equal(nameBtn.getAttribute('aria-label'), '최정환(해양대) · 인증 · 기다림 · 서류 0/6 — 이 위원의 메일 열기');
+  const badge = rows[0].querySelector('.mt-person-state button.mt-state-open');
+  assert.deepEqual([badge.textContent, badge.dataset.url, badge.getAttribute('aria-label')], ['인증', 'https://outlook.office365.com/owa/?ItemID=h1', '인증 — Outlook에서 메일 보안 알림 열기']);
+  const before = opened.length;
+  badge.click();
+  rows[1].querySelector('button.mt-state-open').click();
+  assert.deepEqual(opened.slice(before), ['https://outlook.office365.com/owa/?ItemID=h1', 'https://outlook.office365.com/owa/?ItemID=h2'], '그 위원의 알림 메일을 새 탭으로');
+  assert.ok(!g('mtListBox').classList.contains('hidden') && g('mtDetail').classList.contains('hidden'), '줄은 열지 않는다');
   // 줄을 누르면 그 위원의 메일 — 상세도 같은 이름·글자·수
   rows[0].click();
   assert.equal(g('mtStatus').textContent, '위원 0/1 회신 · 진행 중');
@@ -1433,10 +1495,69 @@ await ta('자문 묶음 카드 — 열지 않고 위원마다 이름(소속) | �
   assert.equal(tr.querySelector('.mt-state-cell').textContent, '인증 · 기다림');
   assert.equal(tr.querySelector('summary .mt-badge').textContent, '0/6');
   g('mtBack').click();
-  assert.equal(d.activeElement?.dataset.open, 'C1');
-  group().querySelectorAll('button.mt-person')[1].click();
+  assert.ok(d.activeElement?.matches('button.mt-person-open[data-open="C1"]'), '돌아오면 그 위원의 이름 단추에 초점');
+  // 줄의 다른 곳(서류 n/m)을 눌러도 그 위원의 메일, 이름 단추를 눌러도(Enter) 그 위원의 메일.
+  group().querySelectorAll('.mt-person[data-open]')[1].querySelector('.mt-person-docs').click();
   assert.equal(g('mtConsultList').querySelector('tr.mt-exp .mt-state-cell').textContent, '인증 · 서류 부족');
   g('mtBack').click();
+  group().querySelectorAll('.mt-person[data-open]')[2].querySelector('button.mt-person-open').click();
+  assert.equal(g('mtConsultList').querySelector('tr.mt-exp .mt-state-cell').textContent, '서류 부족');
+  g('mtBack').click();
+  assert.equal(opened.length, before + 2, '줄을 열 때 Outlook 을 열지 않는다');
+  p.hide();
+});
+
+await ta('받을 곳 머리의 메일 아이콘 — 그 곳의 가장 최근 회신(알림·자동 회신·배달 실패·후보는 빼고), 없으면 그 곳에 보낸 메일을 Outlook 에서 연다(2026-12-18)', async () => {
+  // 2026-12-18 사용자 지정: "메일 바로 가기 가ㅣ능도 추가해주고" · "메일 확인하기를 메일 아이콘으로 상단에 있으면 좋겠다는 거야"
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const d = window.document;
+  const g = (id) => d.getElementById(id);
+  const link = (id) => `https://outlook.office365.com/owa/?ItemID=${id}`;
+  const G = restat(baseItem('G', '자료 요청', at('2026-10-10'), {
+    webLink: link('G'),
+    to: ['kim@a.org', 'lee@b.org', 'park@c.org'].map((address) => ({ name: '', address })),
+    expect: [
+      exp('addr:kim@a.org', 'done', ['kim@a.org'], { by: 'kim@a.org', doneAt: at('2026-10-11') }), exp('addr:lee@b.org', 'open', ['lee@b.org']), exp('addr:park@c.org', 'open', ['park@c.org']),
+      exp('addr:new@d.org', 'open', ['new@d.org'], { addedAt: at('2026-10-12') }), exp('addr:oh@e.org', 'open', ['oh@e.org'], { addedAt: at('2026-10-12') }),
+    ],
+    followups: [{ id: 'F1', subject: '자료 요청(추가 안내)', sentAt: at('2026-10-13'), webLink: link('F1'), to: [{ name: '', address: 'new@d.org' }], cc: [], attachments: [] }],
+    replies: [
+      reply('k1', { name: '', address: 'kim@a.org' }, { key: 'addr:kim@a.org', receivedAt: at('2026-10-11'), webLink: link('k1'), counted: true, review: 'accepted' }),
+      reply('k2', { name: '', address: 'kim@a.org' }, { key: 'addr:kim@a.org', receivedAt: at('2026-10-14'), webLink: link('k2'), subject: 'RE: 자료 요청 — 덧붙임' }),
+      reply('k3', { name: '', address: 'kim@a.org' }, { key: 'addr:kim@a.org', receivedAt: at('2026-10-15'), webLink: link('k3'), kind: 'auto' }),
+      reply('l1', { name: '', address: 'lee@b.org' }, { key: 'addr:lee@b.org', receivedAt: at('2026-10-14'), webLink: link('l1'), via: 'block', conversationId: 'nl1', subject: '자료 송부' }),
+      reply('l2', { name: '', address: 'lee@b.org' }, { key: 'addr:lee@b.org', receivedAt: at('2026-10-14'), webLink: link('l2'), kind: 'candidate', score: 1 }),
+    ],
+  }));
+  const b = makeBook();
+  b.items = [G];
+  const fs = fakeSync(b);
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock, openTab: (url) => { opened.push(url); } });
+  p.wire();
+  await p.show();
+  g('mtList').querySelector('.mt-item[data-id="G"]').click();
+  const row = (key) => [...g('mtConsultList').querySelectorAll('tr[data-key]')].find((r) => r.dataset.key === key);
+  const icon = (key) => row(key).querySelector('th.mt-expect-org button.mt-mail-open');
+  assert.deepEqual(G.expect.map((e) => (icon(e.key) ? [icon(e.key).dataset.act, icon(e.key).dataset.url.split('=').pop(), icon(e.key).getAttribute('aria-label')] : null)), [
+    ['web', 'k2', 'Outlook에서 kim@a.org의 회신 열기'],            // 가장 최근 회신(뒤에 온 자동 회신은 회신이 아니다)
+    ['web', 'G', 'Outlook에서 lee@b.org에게 보낸 메일 열기'],        // 메일 보안 알림·후보는 회신이 아니다 → 보낸 메일
+    ['web', 'G', 'Outlook에서 park@c.org에게 보낸 메일 열기'],       // 회신이 없으면 보낸 메일
+    ['web', 'F1', 'Outlook에서 new@d.org에게 보낸 메일 열기'],       // 보낸 뒤에 더한 받을 곳 — 그 주소에 보낸 더한 메일
+    null,                                                          // 그 곳에 간 메일도 회신도 없으면 아이콘을 두지 않는다
+  ]);
+  assert.ok(icon('addr:kim@a.org').querySelector('svg'), '글자 단추가 아니라 아이콘');
+  assert.equal(icon('addr:kim@a.org').textContent, '');
+  assert.match(icon('addr:kim@a.org').title, /^Outlook에서 kim@a\.org의 회신 열기 — 2026-10-1\d \d\d:\d\d · RE: 자료 요청 — 덧붙임\n회신 2통 중 가장 최근 것 — 다른 회신은 아래 받은 회신에서 엽니다$/);
+  assert.match(icon('addr:park@c.org').title, /^Outlook에서 park@c\.org에게 보낸 메일 열기 — 아직 받은 회신이 없습니다\n2026-10-1\d \d\d:\d\d · 자료 요청$/);
+  const ic = icon('addr:kim@a.org');
+  assert.ok(ic.type === 'button' && !ic.disabled && ic.tabIndex === 0, '키보드로도(Tab·Enter)');
+  assert.equal(row('addr:lee@b.org').querySelector('.mt-state-cell button.mt-state-open').dataset.url, link('l1'), '인증 배지는 그대로 알림 메일');
+  const [before, calls] = [opened.length, fs.calls.length];
+  ic.click();
+  icon('addr:new@d.org').click();
+  assert.deepEqual(opened.slice(before), [link('k2'), link('F1')], '누르면 그 메일을 새 탭으로');
+  assert.equal(fs.calls.length, calls, '상태는 바꾸지 않는다');
   p.hide();
 });
 

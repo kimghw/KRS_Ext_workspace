@@ -81,6 +81,14 @@
 .mail .mt-item:hover { background: var(--surface); border-color: color-mix(in srgb, var(--pick) 48%, var(--line)); box-shadow: 0 3px 12px color-mix(in srgb, var(--pick) 8%, transparent); }
 .mail .mt-item:active:not(:disabled) { transform: scale(.995); }
 .mail .mt-item.closed { opacity: .68; }
+/* 한 통짜리 카드는 단추가 아니다(2026-12-18 — 안의 인증 글자가 따로 단추) — 제목이 상세를 여는 단추(Tab·Enter, 초점 테두리는 카드에), 카드의 다른 곳을 눌러도 상세(panel.js 클릭 위임). */
+.mail div.mt-item[data-id] { cursor: pointer; }
+.mail .mt-item:has(.mt-state-open:active) { transform: none; }
+.mail button.mt-item-open { display: block; flex: 1; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: left; white-space: normal; box-shadow: none; }
+.mail button.mt-item-open:hover { background: transparent; }
+.mail button.mt-item-open:active { transform: none; }
+.mail button.mt-item-open:focus-visible { outline: none; }
+.mail .mt-item:has(.mt-item-open:focus-visible) { outline: 2px solid var(--pick); outline-offset: 2px; }
 .mail .mt-item-top { display: flex; align-items: flex-start; gap: 10px; }
 .mail .mt-subj { flex: 1; min-width: 0; color: var(--fg); font-size: 15px; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .mail .mt-badge { flex: none; padding: 3px 8px; border: 1px solid color-mix(in srgb, var(--pick) 25%, var(--line)); border-radius: 8px; background: var(--pick-soft); color: var(--pick); font-size: 12px; font-weight: 700; line-height: 20px; font-variant-numeric: tabular-nums; }
@@ -100,14 +108,18 @@
 .mail .mt-key.excluded .mt-key-state { font-weight: 400; }
 .mail .mt-key.bounced .mt-key-state { color: var(--danger); }
 /* 자문 위원 줄(panel.js personRow) — 이름(소속) | 상태 | 서류 n/m 를 열 맞춰 위원마다 한 줄(2026-12-17 사용자 지정: "전체 수신현황을 볼 수 있으면 좋겠는대").
-   묶음 카드에서는 줄이 단추(그 위원의 메일 상세). 카드 오른쪽 아래 완료·지우기는 표 아래 빈 줄에 선다. */
+   묶음 카드에서는 줄을 누르면 그 위원의 메일 상세(이름이 단추). 카드 오른쪽 아래 완료·지우기는 표 아래 빈 줄에 선다. */
 .mail .mt-people { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 10px; margin-top: 10px; border-top: 1px solid var(--line); }
 .mail .mt-person { display: grid; grid-template-columns: minmax(0, 1fr) 8em 5.5em; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; column-gap: 10px; min-height: 0; margin: 0; padding: 2px 4px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-radius: 0; background: transparent; color: var(--fg); font: inherit; font-size: 12px; font-weight: 400; line-height: 20px; text-align: left; white-space: nowrap; box-shadow: none; }
-.mail button.mt-person { cursor: pointer; }
-.mail button.mt-person:hover { background: var(--pick-soft); }
-.mail button.mt-person:active { transform: none; }
-.mail button.mt-person:focus-visible { outline-offset: -2px; }
-.mail .mt-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 묶음 카드의 위원 줄은 단추가 아니다(2026-12-18 — 안의 인증 글자가 따로 단추) — 이름이 그 위원의 메일을 여는 단추(초점 테두리는 줄에), 줄의 다른 곳을 눌러도 연다. */
+.mail .mt-person[data-open] { cursor: pointer; }
+.mail .mt-person[data-open]:hover { background: var(--pick-soft); }
+.mail .mt-person:has(> .mt-person-open:focus-visible) { outline: 2px solid var(--pick); outline-offset: -2px; }
+.mail button.mt-person-open { display: block; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: left; white-space: nowrap; overflow: hidden; box-shadow: none; }
+.mail button.mt-person-open:hover { background: transparent; }
+.mail button.mt-person-open:active { transform: none; }
+.mail button.mt-person-open:focus-visible { outline: none; }
+.mail .mt-person-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mail .mt-person-state { font-weight: 600; color: var(--pick); }
 .mail .mt-person-docs { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .mail .mt-person.done .mt-person-state { color: var(--done); }
@@ -115,8 +127,13 @@
 .mail .mt-person.missing .mt-person-state, .mail .mt-person.failed .mt-person-state, .mail .mt-person.bounced .mt-person-state { color: var(--danger); }
 .mail .mt-person.excluded, .mail .mt-person.excluded .mt-person-state { color: var(--muted); font-weight: 400; }
 .mail .mt-person.excluded .mt-person-name { text-decoration: line-through; }
+/* 목록 위원 줄·칩의 인증·배달 실패 글자 — 알림 메일을 Outlook 에서 여는 단추(2026-12-18). 상세 배지처럼 노란 점선 테두리, 손가락 커서·hover 에 짙어진다. 뒤의 · 기다림 은 글자. */
+.mail :is(.mt-people, .mt-keys) button.mt-state-open { display: inline-block; min-height: 0; margin: 0; padding: 0 3px; border: 1px dashed var(--unknown); border-radius: 4px; background: color-mix(in srgb, var(--unknown) 14%, var(--surface)); color: inherit; font: inherit; line-height: 16px; vertical-align: baseline; white-space: nowrap; box-shadow: none; cursor: pointer; transition: background .16s ease; }
+.mail :is(.mt-people, .mt-keys) button.mt-state-open:hover { background: color-mix(in srgb, var(--unknown) 30%, var(--surface)); }
+.mail :is(.mt-people, .mt-keys) button.mt-state-open:active { transform: none; background: color-mix(in srgb, var(--unknown) 40%, var(--surface)); }
+.mail :is(.mt-people, .mt-keys) button.mt-state-open:focus-visible { outline-offset: 1px; }
 .mail .mt-row:has(.mt-people) .mt-item { padding-bottom: 40px; }
-/* 위원별로 따로 보낸 자문 메일 묶음(panel.js batchCard) — 카드는 누르지 않고 위원 칩이 단추다(그 위원의 메일 상세). */
+/* 위원별로 따로 보낸 자문 메일 묶음(panel.js batchCard) — 카드는 누르지 않고 위원 줄을 누르면 그 위원의 메일 상세. */
 .mail .mt-item.mt-batch { cursor: default; }
 .mail .mt-item.mt-batch:active { transform: none; }
 .mail button.mt-key { min-height: 0; margin: 0; font-family: inherit; cursor: pointer; }
@@ -222,6 +239,12 @@
 .mail .mt-expect .excluded .mt-key { color: var(--muted); }
 .mail .mt-expect .mt-addrs, .mail .mt-who { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .mail .mt-expect .mt-addrs + .mt-who::before { content: ' · '; }
+/* 받을 곳 머리의 메일 아이콘 — 그 곳의 최근 회신(없으면 보낸 메일)을 Outlook 에서 연다(2026-12-18). 머리 줄 오른쪽 끝, 상태 배지 옆. */
+.mail .mt-expect button.mt-mail-open { flex: none; width: 24px; height: 22px; min-height: 22px; margin: 0 0 0 auto; padding: 2px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); box-shadow: none; }
+.mail .mt-expect button.mt-mail-open:hover { border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); background: var(--pick-soft); color: var(--pick); }
+.mail .mt-expect button.mt-mail-open:active { transform: none; }
+.mail .mt-expect button.mt-mail-open svg { width: 16px; height: 16px; stroke-width: 1.8; }
+.mail .mt-exp.compact .mt-expect-org:has(> .mt-mail-open) { flex: 1 1 auto; }
 /* 긴 주소는 서류를 펼치면 줄을 바꿔 끝까지 보인다. */
 .mail .mt-exp:has(details:not([open])) .mt-expect-org { flex-wrap: nowrap; }
 .mail .mt-exp:has(details:not([open])) .mt-expect-org > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
