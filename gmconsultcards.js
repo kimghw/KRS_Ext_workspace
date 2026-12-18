@@ -40,6 +40,16 @@ export const STAGE_LABEL = { none: '공문 없음', before: '자문 전 공문',
 /** 결재 상태(src/gmlist.js stateOf) → 카드 칩에 붙이는 말. */
 const STATE_LABEL = { going: '결재중', done: '결재 완료', back: '반려', kept: '임시보관' };
 
+/**
+ * 공문 기록 한 칸의 상태 말 — 읽어 둔 공문 이력에서 문서번호가 같은 줄의 결재 상태(state(docNo) 가 { state, date }). 이력에 없는데 패널이 남긴 것(공문 창을 열었을 뿐
+ * 임시저장·상신은 사람이 창에서 한다)이면 '상신 미확인'(2026-12-19 fable·astra 협의 — 쓰다 버린 공문이 공문을 한 것처럼 보이지 않게). 사람이 고른 것은 이력에 없으면 빈 글.
+ */
+export function docStateLabel(rec, state = () => null) {
+  if (!rec) return '';
+  const row = rec.docNo ? state(rec.docNo) : null;
+  return STATE_LABEL[row?.state] || (rec.by === 'panel' && !row ? '상신 미확인' : '');
+}
+
 // 첫 버전의 초안과 파일·메일이 쓰던 키 'consult'는 그 카드에서만 계속 쓴다.
 export function savedConsults(kept) {
   const seen = new Set();
@@ -90,11 +100,11 @@ function summary(w, project) {
 export function docChip(docs, state = () => null) {
   const stage = docsStage(docs);
   const pick = docs?.after || docs?.before;
-  const said = STATE_LABEL[(pick?.docNo ? state(pick.docNo) : null)?.state] || '';
+  const said = docStateLabel(pick, state);
   const tip = STAGES.filter((k) => docs?.[k]).map((k) => {
     const d = docs[k];
     const r = d.docNo ? state(d.docNo) : null;
-    return [STAGE_LABEL[k], d.docNo, (d.at || r?.date || '').replaceAll('-', '.'), STATE_LABEL[r?.state]].filter(Boolean).join(' · ');
+    return [STAGE_LABEL[k], d.docNo, (d.at || r?.date || '').replaceAll('-', '.'), docStateLabel(d, state)].filter(Boolean).join(' · ');
   });
   return { stage, label: STAGE_LABEL[stage] + (said ? ' · ' + said : ''), tip: tip.length ? tip : [STAGE_LABEL.none] };
 }

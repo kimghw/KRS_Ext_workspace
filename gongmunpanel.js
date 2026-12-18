@@ -54,7 +54,7 @@ import { cutBoxes, cutDrop, cutName, cutQuote, CUT_PAD, PAD_STEP, MAX_PAD } from
 import { createWebPick, pickButton } from './webpick.js';
 import { createMailBox } from './gmmailbox.js';
 import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
-import { addedName, createConsultCards, newCard, savedConsults, STAGE_LABEL } from './gmconsultcards.js';
+import { addedName, createConsultCards, docStateLabel, newCard, savedConsults, STAGE_LABEL } from './gmconsultcards.js';
 import { addExpertsWork, mailFilesOf } from './src/consult.js';
 import { consultAttachments, packConsultAttachments, toBase64 } from './src/consultattach.js';
 import { expertOf, mailOf, sameAssignments } from './src/gmmail.js';
@@ -2255,8 +2255,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   function paintHist() {
     const h = st.hist;
     paintHistState();
-    // 카드의 공문 칩은 읽어 둔 이력에서 결재 상태를 찾는다.
+    // 카드의 공문 칩과 둘 중 하나 안내는 읽어 둔 이력에서 결재 상태를 찾는다.
     paintCards();
+    if (st.kind === 'consult' && cur()) paintStageNote(cur());
     const at = h.at ? new Date(h.at) : null;
     el.histRange.textContent = h.at
       ? `기안일 기준 · ${rangeText()} ${inRange().length}건 · ${pad(at.getHours())}:${pad(at.getMinutes())} 읽음`
@@ -2348,7 +2349,35 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       saveHist();
       paintHist();
     }
+    dropPanelDocs(id);
     return res;
+  }
+
+  /**
+   * 임시보관함에서 지운 공문 — 패널이 그 문서번호로 남긴 자문 카드의 공문 기록(by panel)도 걷는다. 사람이 고른 기록(by user)은 둔다(2026-12-19 fable·astra 협의 —
+   * 쓰다 버린 자문 전 공문이 카드에 남아 자문 후 공문의 개인 서류를 말없이 막지 않게). 걷으면 칩·둘 중 하나 안내·자문 후 첨부 줄이 따라간다.
+   */
+  function dropPanelDocs(id) {
+    const key = String(id || '').trim().toUpperCase();
+    if (!key) return;
+    let dropped = false;
+    for (const x of consultWorks()) {
+      const docs = x.card?.docs;
+      const stages = ['before', 'after'].filter((k) => docs?.[k]?.by === 'panel' && docs[k].docNo.toUpperCase() === key);
+      if (!stages.length) continue;
+      for (const k of stages) delete docs[k];
+      if (!docs.before && !docs.after) delete x.card.docs;
+      shareDocs(x.card);
+      dropped = true;
+    }
+    if (!dropped) return;
+    paintCards();
+    saveWork();
+    if (st.kind === 'consult' && cur()) {
+      paintStage(cur());
+      paintLive();
+      paintWrite();
+    }
   }
 
   /** 임시보관 카드의 '삭제' — 처음 누르면 붉어지고(3초) 그 안에 다시 누르면 지운다(2026-10-27). */
@@ -2792,11 +2821,17 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   }
 
   /** 둘 중 하나만(2026-12-19 사용자 지정: "2개중 하나 만 하면 되거든") — 카드에 다른 쪽 공문이 기록돼 있으면 한 줄. 막지는 않는다. */
+  // 자문 후 쪽에서는 그 자문 전 기록 때문에 개인 서류를 붙이지 않는다는 것과 고치는 자리까지 적는다(2026-12-19 fable·astra 협의 — 쓰다 버린 자문 전 공문이 개인 서류를
+  // 말없이 막지 않게). 상태는 읽어 둔 이력만 본다(docStateLabel — 패널이 남겼는데 이력에 없으면 상신 미확인).
   function paintStageNote(w) {
-    const other = isAfter(w) ? 'before' : 'after';
+    const after = isAfter(w);
+    const other = after ? 'before' : 'after';
     const rec = st.kind === 'consult' ? w?.card?.docs?.[other] : null;
     el.stageNote.hidden = !rec;
-    el.stageNote.textContent = rec ? `이 카드는 ${STAGE_LABEL[other]}을 했습니다${rec.docNo ? `(${rec.docNo})` : ''} — 둘 중 하나만 하면 됩니다.` : '';
+    if (!rec) { el.stageNote.textContent = ''; return; }
+    const said = [rec.docNo, docStateLabel(rec, histDoc)].filter(Boolean).join(' · ');
+    el.stageNote.textContent = `이 카드는 ${STAGE_LABEL[other]}을 했습니다${said ? `(${said})` : ''} — 둘 중 하나만 하면 됩니다.`
+      + (after ? ' 그래서 개인 서류는 붙이지 않습니다 — 상신하지 않은 공문이면 카드의 ⋯ 공문 칸에서 고치세요.' : '');
   }
 
   /** 자문 전 ↔ 자문 후 — 직접 고친 제목·본문은 시점마다 따로 남긴다(otherDoc 이 보이지 않는 쪽의 것). */

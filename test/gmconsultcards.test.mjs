@@ -419,18 +419,18 @@ test('자문 후 공문 — 제목 · 본문 · 양식을 따로 두고, 쓸 때
   assert.match($('#gmStatus').textContent, /의견서가 빠진 위원: 이위원\(회신 없음\).*개인 서류를 한 부도 찾지 못해 자문의견서만 첨부했습니다/);
   assert.match($('#gmWriteState').textContent, /작성 완료/);
   const chip = () => $('.gm-card-pick[aria-pressed="true"] .gm-card-doc').textContent;
-  assert.equal(chip(), '자문 후 공문', '패널로 쓴 공문은 카드에 남는다');
+  assert.equal(chip(), '자문 후 공문 · 상신 미확인', '패널로 쓴 공문은 카드에 남는다 — 이력에 없으면 상신 미확인');
   assert.deepEqual([state.work.consult.card.docs.after.docNo, state.work.consult.card.docs.after.by], ['D1', 'panel']);
   assert.match(state.work.consult.card.docs.after.at, /^\d{4}-\d{2}-\d{2}$/);
   await click('#gmStageBefore');
   assert.ok($('#gmWriteState').classList.contains('hidden'), '자문 전 공문을 쓴 것은 아니다');
-  assert.equal($('#gmStageNote').textContent, '이 카드는 자문 후 공문을 했습니다(D1) — 둘 중 하나만 하면 됩니다.');
+  assert.equal($('#gmStageNote').textContent, '이 카드는 자문 후 공문을 했습니다(D1 · 상신 미확인) — 둘 중 하나만 하면 됩니다.');
   assert.ok(!$('#gmStageNote').hidden);
   await click('#gmWrite');
   await settle();
   assert.equal(runs[1].record.input.stage, 'before');
   assert.deepEqual(runs[1].files.map(f => f.name), [name]);
-  assert.equal(chip(), '자문 전·후 공문', '둘 다 써도 막지 않는다 — 둘 다 남긴다');
+  assert.equal(chip(), '자문 전·후 공문 · 상신 미확인', '둘 다 써도 막지 않는다 — 둘 다 남긴다');
   await save();
   assert.deepEqual(Object.keys(store.gongmunDraft.consult.card.docs), ['after', 'before']);
   assert.equal(store.gongmunTemplates['consult.after'].list[0].title, '후 양식');
@@ -469,7 +469,7 @@ test('자문 카드마다 공문 칩 — 이미 나간 자문은 카드 고치�
   await click('#gmViewDoc');
   assert.ok($('#gmStageNote').hidden);
   await click('#gmStageAfter');
-  assert.equal($('#gmStageNote').textContent, '이 카드는 자문 전 공문을 했습니다(her-2026-001234) — 둘 중 하나만 하면 됩니다.');
+  assert.equal($('#gmStageNote').textContent, '이 카드는 자문 전 공문을 했습니다(her-2026-001234 · 결재중) — 둘 중 하나만 하면 됩니다. 그래서 개인 서류는 붙이지 않습니다 — 상신하지 않은 공문이면 카드의 ⋯ 공문 칸에서 고치세요.');
   assert.doesNotMatch($('#gmBody').value, /개인 서류/, '자문 전 공문을 한 카드의 자문 후 공문은 의견서만');
   assert.ok($('#gmWriteState').classList.contains('hidden'));
   await click('.gm-card-tools');
@@ -532,10 +532,66 @@ test('자문 전 공문이 없는 카드의 자문 후 공문 — 의견서 통�
   assert.equal($('.gm-card-pick[aria-pressed="true"] .gm-card-doc').textContent, '자문 전 공문');
   assert.doesNotMatch($('#gmBody').value, /개인 서류/);
   assert.doesNotMatch($('#gmOpinionsText').textContent, /개인 서류/);
-  assert.equal($('#gmStageNote').textContent, '이 카드는 자문 전 공문을 했습니다(D2) — 둘 중 하나만 하면 됩니다.', '고르기를 바꿔도 적어 둔 문서번호는 그대로');
+  assert.equal($('#gmStageNote').textContent, '이 카드는 자문 전 공문을 했습니다(D2) — 둘 중 하나만 하면 됩니다. 그래서 개인 서류는 붙이지 않습니다 — 상신하지 않은 공문이면 카드의 ⋯ 공문 칸에서 고치세요.', '고르기를 바꿔도 적어 둔 문서번호는 그대로 — 사람이 고른 것은 이력에 없어도 상신 미확인을 붙이지 않는다');
   await click('#gmWrite');
   await settle();
   assert.equal(asked.at(-1).personal, false);
   assert.deepEqual(runs[1].files.map(f => f.name), ['전문가자문의견서_통합본_2명.pdf']);
   assert.doesNotMatch(runs[1].record.input.body, /개인 서류/);
+});
+
+// 2026-12-19 fable·astra 협의 — 패널이 남긴 공문 기록은 창을 연 것뿐이라 이력에서 확인되기 전에는 상신 미확인으로 보이고, 그 문서를 임시보관함에서 지우면 카드 기록도 걷혀
+// 자문 후 공문에 개인 서류가 다시 붙는다. 사람이 고른 같은 번호의 기록은 남는다. 개인 서류를 붙일지의 규칙(자문 전 기록이 있는가)은 그대로다.
+test('패널이 남긴 자문 전 공문을 임시보관함에서 지우면 그 카드 기록도 걷혀 개인 서류가 다시 붙고, 사람이 고른 같은 번호의 기록은 남는다. 기록이 있는 동안 자문 후 쪽에 까닭 한 줄', async t => {
+  const { open, save, store } = fixture(t);
+  store.gongmunPreset = { dept: '친환경연구팀', head: '부서장' };
+  const T = { id: 'D3', form: 'KR_EA_Research_Task', box: 'temp', status: '임시저장', date: '2026-12-19', title: '기존 주제 자문 품의' };
+  store.gongmunHist = { at: Date.now(), from: '2000-01-01', to: '2099-12-31', span: '3m', rows: [T], reports: {}, notes: [] };
+  const user = { before: { at: '', docNo: 'D3', by: 'user' } };
+  store.gongmunDraft.consultOthers = [{ card: { id: 'consult:u', no: 2, name: '손으로 표시한 카드', done: false, docs: user }, draft: blankDraft('consult') }];
+  const runs = [];
+  const actions = createDispatcher({ log() {} });
+  actions.run = async (record, ctx) => {
+    runs.push({ record, files: ctx.files });
+    return record.action === 'gongmun.delete' ? { absent: false } : { tabId: 7, docId: 'D3', steps: [] };
+  };
+  const pdf = s => new TextEncoder().encode(s);
+  const consultOpinions = async (order, opts = {}) => {
+    const people = [{ address: 'kim@example.org', order: 0, state: 'ready', count: 1, total: 1, personal: { received: 4, total: 4, checked: true } }];
+    if (!opts.merge) return { people };
+    return { bytes: pdf('%PDF O'), people, skipped: [], ...(opts.personal ? { personal: { bytes: pdf('%PDF P'), people: [{ address: 'kim@example.org', count: 4, missing: [] }], skipped: [] } } : {}) };
+  };
+  const { $, click, state } = await open('', true, { actions, consultOpinions, me: () => '김거화' });
+  const chip = () => $('.gm-card-pick[aria-pressed="true"] .gm-card-doc').textContent;
+  await click('#gmViewDoc');
+  await click('#gmWrite');
+  await settle();
+  assert.equal(runs.at(-1).record.input.stage, 'before');
+  assert.equal(chip(), '자문 전 공문 · 임시보관', '이력에 임시보관으로 있으면 그 상태');
+  await click('#gmStageAfter');
+  await settle();
+  assert.equal($('#gmStageNote').textContent, '이 카드는 자문 전 공문을 했습니다(D3 · 임시보관) — 둘 중 하나만 하면 됩니다. 그래서 개인 서류는 붙이지 않습니다 — 상신하지 않은 공문이면 카드의 ⋯ 공문 칸에서 고치세요.');
+  assert.doesNotMatch($('#gmBody').value, /개인 서류/);
+  // 공문 이력의 임시보관 카드를 펴고 삭제를 두 번 누른다(행위 gongmun.delete — 가짜).
+  const card = id => $(`#gmHistList [data-id="${id}"]`);
+  card('D3').querySelector('.gm-hist-head').click();
+  await settle();
+  card('D3').querySelector('[data-act="del"]').click();
+  await settle();
+  card('D3').querySelector('[data-act="del"]').click();
+  for (let i = 0; i < 40 && !/지웠습니다|지우지 못했습니다/.test($('#gmStatus').textContent); i++) await settle();
+  assert.match($('#gmStatus').textContent, /임시보관 공문을 지웠습니다 — D3/);
+  assert.equal(runs.at(-1).record.action, 'gongmun.delete');
+  assert.equal(chip(), '공문 없음', '패널이 남긴 기록은 걷힌다');
+  assert.equal(state.work.consult.card.docs, undefined);
+  assert.ok($('#gmStageNote').hidden);
+  assert.match($('#gmBody').value, /2\. 전문가 개인 서류\(통합본\) 1부\./, '자문 전 공문이 없어졌으니 개인 서류 줄');
+  assert.match($('#gmOpinionsText').textContent, /개인 서류 1\/1명/);
+  assert.deepEqual(state.consultOthers.find(w => w.card.id === 'consult:u').card.docs, user, '사람이 고른 같은 번호의 기록은 남는다');
+  await click('#gmWrite');
+  await settle();
+  assert.deepEqual(runs.at(-1).files.map(f => f.name), ['전문가자문의견서_통합본_1명.pdf', '전문가개인정보_통합본_1명.pdf'], '자문 후 공문에 개인 서류가 다시 붙는다');
+  await save();
+  assert.equal(store.gongmunDraft.consult.card.docs.before, undefined);
+  assert.deepEqual(store.gongmunDraft.consultOthers.find(w => w.card.id === 'consult:u').card.docs, user);
 });
