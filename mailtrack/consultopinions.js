@@ -5,11 +5,17 @@ import { consultPeople } from './consult.js';
 // 첨부가 있다 · 있었지만 완료할 때 지웠다 · 회신은 왔는데 첨부가 없다 · 회신이 없다. 같은 위원의 메일이 여러 통이면 앞의 것이 이긴다.
 const RANK = ['ready', 'gone', 'empty', 'waiting'];
 const stateOf = (p) => (p.attachments.some((a) => !a.gone) ? 'ready' : p.attachments.length ? 'gone' : p.rows.every((r) => r.state === 'waiting') ? 'waiting' : 'empty');
+/** 개인 서류(신분증·통장·동의서·이력서 — consult.js 의 공통 서류 줄) 가운데 서류 검사가 받았다고 본 수. checked 는 지금 첨부로 검사한 결과가 있는가. */
+const personalOf = (p) => {
+  const rows = p.rows.slice(p.topics.length);
+  return { received: rows.filter((r) => r.state === 'received').length, total: rows.length, checked: !!p.result };
+};
 
 /**
  * @param {object[]} items 장부의 메일들
  * @param {(address: string, topics: string[]) => number} order 이 공문의 위원이면 차례(0부터), 아니면 -1
- * @returns {{ address: string, order: number, state: 'ready'|'gone'|'empty'|'waiting', sources: { id: string, person: object }[] }[]} 위원 차례대로. sources 는 첨부를 읽을 수 있는 메일(늦게 보낸 것부터)
+ * @returns {{ address: string, order: number, state: 'ready'|'gone'|'empty'|'waiting', sources: { id: string, person: object }[], personal: { received: number, total: number, checked: boolean } }[]}
+ *   위원 차례대로. sources 는 첨부를 읽을 수 있는 메일(늦게 보낸 것부터). personal 은 개인 서류를 가장 많이 받았다고 본 메일의 것(자문 전 공문이 없는 카드의 자문 후 공문 — 2026-12-19)
  */
 export function opinionPeople(items, order) {
   const found = new Map();
@@ -19,8 +25,10 @@ export function opinionPeople(items, order) {
       const at = order(person.address, person.topics);
       if (!(at >= 0)) continue;
       const state = stateOf(person);
-      const hit = found.get(person.address) || { address: person.address, order: at, state, sources: [] };
+      const own = personalOf(person);
+      const hit = found.get(person.address) || { address: person.address, order: at, state, sources: [], personal: own };
       if (RANK.indexOf(state) < RANK.indexOf(hit.state)) hit.state = state;
+      if (own.received > hit.personal.received || (own.received === hit.personal.received && own.checked && !hit.personal.checked)) hit.personal = own;
       if (state === 'ready') hit.sources.push({ id: it.id, person });
       found.set(person.address, hit);
     }

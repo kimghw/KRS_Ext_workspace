@@ -169,6 +169,17 @@
         <div id="gmCardList" class="gm-card-list" role="group" aria-label="자문 선택"></div>
         <div id="gmCardEdit" class="gm-card-edit card" hidden>
           <label>카드 이름<input type="text" id="gmCardName" maxlength="100" autocomplete="off" /></label>
+          <!-- 이 카드의 공문(2026-12-19 사용자 지정: "자문이 이미 하나 나갔어. 이건 공문을 받은 건 인지 안받은 건 인지 확인이 가능해야함") — 패널로 쓰면 저절로 남고,
+               이미 나간 자문은 여기서 고른다. 문서번호는 적어도 되고 비워도 된다(gmconsultcards.js). -->
+          <div class="gm-card-doc-edit">
+            <label for="gmCardDocStage">공문</label>
+            <select id="gmCardDocStage">
+              <option value="none">공문 없음</option>
+              <option value="before">자문 전 공문</option>
+              <option value="after">자문 후 공문</option>
+            </select>
+            <input type="text" id="gmCardDocNo" maxlength="60" autocomplete="off" spellcheck="false" aria-label="공문 문서번호" />
+          </div>
           <div class="gm-card-actions">
             <button type="button" id="gmCardDelete" class="ghost small">삭제</button>
             <button type="button" id="gmCardDone" class="small">완료 표시</button>
@@ -300,8 +311,10 @@
             <div id="gmStage" class="gm-stage" hidden>
               <div class="gm-tpl-mode" role="group" aria-label="공문 시점">
                 <button type="button" id="gmStageBefore" aria-pressed="true" title="자문을 받겠다는 품의 — 보고서와 자문의견서 양식을 붙입니다">자문 전</button>
-                <button type="button" id="gmStageAfter" aria-pressed="false" title="자문을 마친 뒤의 품의 — 메일로 받은 자문의견서를 한 파일로 합쳐 붙입니다">자문 후</button>
+                <button type="button" id="gmStageAfter" aria-pressed="false" title="자문을 마친 뒤의 품의 — 메일로 받은 자문의견서를 한 파일로 합쳐 붙입니다(이 카드에 자문 전 공문이 없으면 위원들의 개인 서류도 한 파일로)">자문 후</button>
               </div>
+              <!-- 둘 중 하나만(2026-12-19 "2개중 하나 만 하면 되거든") — 카드에 다른 쪽 공문이 기록돼 있으면 한 줄 알린다. 막지는 않는다. -->
+              <p id="gmStageNote" class="gm-stage-note" role="status" hidden></p>
               <div id="gmOpinions" class="gm-opinions" hidden>
                 <p id="gmOpinionsText" role="status"></p>
                 <button type="button" id="gmOpinionsFresh" class="ghost small" title="받은 메일에서 회신을 다시 찾습니다">회신 새로고침</button>

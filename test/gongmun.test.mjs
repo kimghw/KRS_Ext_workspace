@@ -16,7 +16,7 @@ import {
   totalOf, gistOf, fromRecord, blankDraft, overLimit, approvalLine, lineText, compose, needs, bodyHtml, draftUrl, attachName,
   moneyOf, won, dotDate, summaryOf, parseSetupLocal, mergeSetup, attachList, attachBlock, mergeDraft, applyReason, reasonInput, REASON_KEYS,
   eduModeOf, EDU_MODES, spreadParts, guessParts, attachWithCut, rndContent, rndProjects, REASON_LABEL, missingDocs, moreLead,
-  normalizeRndExtra, sameProject, formsFor, fieldForm, timeOf, minutesTotal, outsideAuto, draftValue, projectRefs,
+  normalizeRndExtra, sameProject, formsFor, fieldForm, timeOf, minutesTotal, outsideAuto, draftValue, projectRefs, afterAttach, templateKey,
 } from '../src/gongmun.js';
 import { normalizeBook } from '../src/rnd.js';
 import { structure, systemPrompt, promptOf, InputError } from '../src/input.js';
@@ -372,6 +372,30 @@ t('자문 — 제목은 "[과제 별명] 수행을 위한 전문가 자문 품�
   assert.equal(delegationOf('consult', { ...draft, cases: [], fee: 25000000 }).rank, '소장', '건별 금액을 모르면 직접 입력한 총액 기준');
   assert.equal(attachName('consult', draft, '2026-10-21'), '자문의뢰서_홍길동_2026-10-21.pdf');
   assert.deepEqual(REASON_KEYS.consult, { reason: 'reason', use: 'purpose' });
+});
+// 2026-12-19 사용자 지정: "추가로 참여하는 사람 어떤 자문문서인지 공문을 작성할 수 있도록" · "자문전 공문이 없으면으면 수신받은 자문의견 및 개인정보를 공문에 함께 첨부해야 해."
+t('자문 — 위원 추가 카드의 공문은 자문위원 다음 줄에 원 자문(이름 · 원 공문 문서번호와 날짜 · 이 카드의 위원이 맡은 [자문N] 문건)을, 자문 후 공문은 앞 공문이 없으면 개인 서류 첨부 줄을 더한다', () => {
+  const rec = {
+    subject: '선적 전 점검\n화재 예방', from: '2026-12-14', to: '2026-12-22', method: '서면', unit: 200000,
+    cases: [{ name: '박위원', org: '한양대학교', title: '교수', topic: '화재 예방', report: '[자문2] 화재 예방 보고서' }],
+  };
+  const { draft } = fromRecord('consult', rec, { me: '김거화' });
+  const works = [{ topic: '선적 전 점검', report: '[자문1] 선적 전 점검 보고서' }, { topic: '화재 예방', report: '[자문2] 화재 예방 보고서' }];
+  const origin = { name: '선적 전 점검 외 1건', subject: '선적 전 점검\n화재 예방', works: ['[자문1] 선적 전 점검', '[자문2] 화재 예방'], doc: { stage: 'before', docNo: 'HER-2026-001234', date: '2026-12-14' } };
+  const line = (ctx, tpl) => compose('consult', draft, { ...CTX, project: FULL, ...ctx }, tpl).body.split('\n').filter((l) => /추가참여|자문위원 :|자 문 료/.test(l));
+  assert.deepEqual(line({ works, origin }), [
+    '    (4) 자문위원 : 박위원(한양대학교 교수)',
+    '    (5) 추가참여 : 「선적 전 점검 외 1건」 자문(자문 전 공문 HER-2026-001234, 2026. 12. 14.)에 위 자문위원 추가 — [자문2] 화재 예방',
+    '    (6) 자 문 료 : 200,000원 (건당 200,000원 × 1건)',
+  ], '이 카드의 위원이 맡은 문건만 — 번호는 원 카드와 같은 [자문2]');
+  assert.match(line({ works: [], origin: { ...origin, doc: null } })[1], /^ {4}\(5\) 추가참여 : 「선적 전 점검 외 1건」 자문에 위 자문위원 추가 — \[자문1\] 선적 전 점검 · \[자문2\] 화재 예방$/, '원 공문 문서번호를 모르면 이름·문건만, 배정을 모르면 원 카드의 문건 전부');
+  assert.equal(line({ works }).length, 2, '위원 추가 카드가 아니면 그 줄이 빠진다');
+  const after = templateOf(templateKey('consult', 'after'), null);
+  assert.match(line({ works, origin: { ...origin, doc: { stage: 'after', docNo: 'D9', date: '' } } }, after)[1], /추가참여 : 「선적 전 점검 외 1건」 자문\(자문 후 공문 D9\)에 위 자문위원 추가/, '자문 후 공문 틀에도');
+  assert.deepEqual(afterAttach('consult').map((a) => a.label), ['전문가 자문의견서(통합본)']);
+  assert.deepEqual(afterAttach('consult', { personal: true }).map((a) => a.label), ['전문가 자문의견서(통합본)', '전문가 개인 서류(통합본)']);
+  assert.match(compose('consult', { ...draft, attach: afterAttach('consult', { personal: true }) }, { ...CTX, project: FULL }, after).body,
+    /※ 첨 부\n {4}1\. 전문가 자문의견서\(통합본\) 1부\.\n {4}2\. 전문가 개인 서류\(통합본\) 1부\. {2}끝\.$/);
 });
 t('교육 — 별명이 없으면 제목에 과제명, 번호·기간이 없으면 과제 개요의 그 줄이 빠지고 (1)(2)… 는 이어진다', () => {
   const c = compose('edu', fromRecord('edu', EDU_REC).draft, { ...CTX, project: { ...PROJECT, code: '' } });

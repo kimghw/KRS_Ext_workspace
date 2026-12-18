@@ -6,6 +6,40 @@ export function newCard(works) {
   return { id: 'consult:' + crypto.randomUUID(), no, name: '', done: false };
 }
 
+const STAGES = ['before', 'after'];
+
+/**
+ * 카드의 공문 기록(2026-12-19 사용자 지정: "이건 공문을 받은 건 인지 안받은 건 인지 확인이 가능해야함") — { before?, after? }, 시점마다 { at(쓴 날 — 사람이 고른 것은 빈 글),
+ * docNo(문서번호 — 아는 만큼), by(panel — 패널이 씀 · user — 사람이 카드에서 고름) }. 둘 다 없으면 undefined(기록 없음 — 공문 없음).
+ */
+export function normalizeDocs(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out = {};
+  for (const stage of STAGES) {
+    const d = raw[stage];
+    if (!d || typeof d !== 'object') continue;
+    out[stage] = { at: /^\d{4}-\d{2}-\d{2}$/.test(d.at) ? d.at : '', docNo: String(d.docNo ?? '').trim().slice(0, 60), by: d.by === 'panel' ? 'panel' : 'user' };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** 위원 추가 카드의 원 카드(src/consult.js addExpertsWork 가 적는다) — { id, name, subject, works, docs? }. 아니면 undefined. */
+export function normalizeOrigin(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const str = (v, n) => String(v ?? '').trim().slice(0, n);
+  const docs = normalizeDocs(raw.docs);
+  return {
+    id: str(raw.id, 120), name: str(raw.name, 200), subject: str(raw.subject, 2000),
+    works: (Array.isArray(raw.works) ? raw.works : []).map((x) => str(x, 300)).filter(Boolean).slice(0, 60), ...(docs ? { docs } : {}),
+  };
+}
+
+/** 카드의 공문 기록이 어느 쪽인가 — none · before · after · both. */
+export const docsStage = (docs) => (docs?.before && docs?.after ? 'both' : docs?.before ? 'before' : docs?.after ? 'after' : 'none');
+export const STAGE_LABEL = { none: '공문 없음', before: '자문 전 공문', after: '자문 후 공문', both: '자문 전·후 공문' };
+/** 결재 상태(src/gmlist.js stateOf) → 카드 칩에 붙이는 말. */
+const STATE_LABEL = { going: '결재중', done: '결재 완료', back: '반려', kept: '임시보관' };
+
 // 첫 버전의 초안과 파일·메일이 쓰던 키 'consult'는 그 카드에서만 계속 쓴다.
 export function savedConsults(kept) {
   const seen = new Set();
@@ -16,7 +50,9 @@ export function savedConsults(kept) {
     if (!/^consult(?::[\w-]+)?$/.test(id) || seen.has(id)) continue;
     seen.add(id);
     const { no, name, done } = w.card || {};
-    result.push({ ...w, card: { id, no: Number.isSafeInteger(no) && no > 0 ? no : 1, name: String(name || ''), done: !!done } });
+    const docs = normalizeDocs(w.card?.docs);
+    const from = normalizeOrigin(w.card?.from);
+    result.push({ ...w, card: { id, no: Number.isSafeInteger(no) && no > 0 ? no : 1, name: String(name || ''), done: !!done, ...(docs ? { docs } : {}), ...(from ? { from } : {}) } });
   }
   return result;
 }
@@ -47,6 +83,22 @@ function summary(w, project) {
   return { projectName, lines: [details, stats].filter(Boolean) };
 }
 
+/**
+ * 카드 메타 줄의 공문 칩 — 공문 없음 · 자문 전 공문 · 자문 후 공문 · 자문 전·후 공문. 결재 상태를 알면(읽어 둔 공문 이력에서 문서번호가 같은 줄 — state(docNo) 가 { state, date })
+ * ' · 결재중' 따위를 붙인다. 둘 다 있으면 자문 후 공문의 상태. tip 은 카드 툴팁에 넣을 줄(시점 · 문서번호 · 날짜 · 상태).
+ */
+export function docChip(docs, state = () => null) {
+  const stage = docsStage(docs);
+  const pick = docs?.after || docs?.before;
+  const said = STATE_LABEL[(pick?.docNo ? state(pick.docNo) : null)?.state] || '';
+  const tip = STAGES.filter((k) => docs?.[k]).map((k) => {
+    const d = docs[k];
+    const r = d.docNo ? state(d.docNo) : null;
+    return [STAGE_LABEL[k], d.docNo, (d.at || r?.date || '').replaceAll('-', '.'), STATE_LABEL[r?.state]].filter(Boolean).join(' · ');
+  });
+  return { stage, label: STAGE_LABEL[stage] + (said ? ' · ' + said : ''), tip: tip.length ? tip : [STAGE_LABEL.none] };
+}
+
 /** 위원을 추가하는 카드의 이름 — '원래 이름 (위원 추가)', 이미 있으면 (위원 추가 2) … */
 export function addedName(base, taken) {
   const head = base.replace(/ \(위원 추가(?: \d+)?\)$/, '').slice(0, 88);
@@ -56,11 +108,13 @@ export function addedName(base, taken) {
   }
 }
 
-export function createConsultCards({ $, escapeHtml: esc, project, select, add, change, remove }) {
+export function createConsultCards({ $, escapeHtml: esc, project, select, add, change, remove, docState = () => null }) {
   const root = $('gmConsultCards');
   const list = $('gmCardList');
   const edit = $('gmCardEdit');
   const name = $('gmCardName');
+  const docStage = $('gmCardDocStage');
+  const docNo = $('gmCardDocNo');
   const confirm = $('gmCardConfirm');
   let active = null;
   let last = '';
@@ -89,12 +143,14 @@ export function createConsultCards({ $, escapeHtml: esc, project, select, add, c
       const selected = w === active;
       const label = title(w);
       const { projectName, lines } = summary(w, project(w));
+      const chip = docChip(w.card.docs, docState);
+      const origin = w.card.from ? ['위원 추가 — 원 카드 「' + (w.card.from.name || w.card.from.subject || '이름 없음') + '」'] : [];
       const check = selected ? '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor" stroke="none"/><path d="m6 10 2.6 2.7 5.5-5.6" stroke="white"/></svg>' : '';
       return `<div class="gm-card-item"><button type="button" class="gm-card-pick" data-card="${esc(w.card.id)}" aria-pressed="${selected}"
-        aria-controls="gmWorkspace" title="${esc([label, '과제 ' + projectName, ...lines].join('\n'))}"${compare ? ' disabled' : ''}>
+        aria-controls="gmWorkspace" title="${esc([label, '과제 ' + projectName, ...lines, ...chip.tip, ...origin].join('\n'))}"${compare ? ' disabled' : ''}>
         <strong>${check}<span>${esc(label)}</span>${w.card.done ? '<em>완료</em>' : ''}</strong>
         <small class="gm-card-project"><b>과제</b> ${esc(projectName)}</small>
-        <span class="gm-card-meta">${lines.map(s => '<small>' + esc(s) + '</small>').join('')}</span></button>`
+        <span class="gm-card-meta"><small><i class="gm-card-doc" data-doc="${chip.stage}">${esc(chip.label)}</i>${esc(lines[0] || '')}</small>${lines.slice(1).map(s => '<small>' + esc(s) + '</small>').join('')}</span></button>`
         + (selected && !compare ? `<button type="button" class="gm-card-tools" aria-label="${esc(label)} 카드 관리" title="카드 관리" aria-controls="gmCardEdit" aria-expanded="${!edit.hidden}">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>` : '') + '</div>';
     }).join('');
@@ -122,14 +178,43 @@ export function createConsultCards({ $, escapeHtml: esc, project, select, add, c
     btn.setAttribute('aria-expanded', 'true');
     name.value = active.card.name;
     name.placeholder = '자동 · ' + caption(active);
+    paintDocEdit();
     $('gmCardDone').textContent = active.card.done ? '완료 해제' : '완료 표시';
     name.focus();
     name.select();
   });
+  // 공문 — 이미 나간 자문(패널로 쓰지 않은 카드)도 사람이 고른다(2026-12-19). 자문 전·후 둘 다 있는 카드(패널로 둘 다 썼다)에만 '자문 전·후 공문' 이 선다.
+  // 문서번호는 한쪽만 고른 때 그 쪽의 것 — 비워도 된다.
+  function paintDocEdit() {
+    const stage = docsStage(active.card.docs);
+    docStage.querySelector('option[value="both"]')?.remove();
+    if (stage === 'both') docStage.insertAdjacentHTML('beforeend', '<option value="both">' + STAGE_LABEL.both + '</option>');
+    docStage.value = stage;
+    docNo.value = stage === 'before' || stage === 'after' ? active.card.docs[stage].docNo : '';
+    paintDocNo();
+  }
+  function paintDocNo() {
+    docNo.disabled = docStage.value === 'none' || docStage.value === 'both';
+    docNo.placeholder = docStage.value === 'both' ? '자문 전·후 각각 남아 있습니다' : docNo.disabled ? '' : '문서번호(모르면 비워 둡니다)';
+  }
+  function docsPicked() {
+    const was = active.card.docs;
+    const stage = docStage.value;
+    if (stage === 'both') return was;
+    if (stage !== 'before' && stage !== 'after') return undefined;
+    return { [stage]: { ...(was?.[stage] || { at: '', by: 'user' }), docNo: docNo.value.trim().slice(0, 60) } };
+  }
   function save(done) {
-    change({ name: name.value.trim(), done });
+    change({ name: name.value.trim(), done, docs: docsPicked() });
     cancel();
   }
+  docStage.addEventListener('change', () => {
+    // 고른 쪽에 기록이 있고 칸이 비었으면 그 번호를 채운다(둘 다 있던 카드에서 한쪽을 고르면 칸이 비어 있다). 적어 둔 번호는 그대로 둔다.
+    const rec = active.card.docs?.[docStage.value];
+    if (rec && !docNo.value.trim()) docNo.value = rec.docNo;
+    paintDocNo();
+    if (!docNo.disabled) docNo.focus();
+  });
   $('gmCardCancel').addEventListener('click', cancel);
   $('gmCardSave').addEventListener('click', () => save(active.card.done));
   $('gmCardDone').addEventListener('click', () => save(!active.card.done));
@@ -143,7 +228,7 @@ export function createConsultCards({ $, escapeHtml: esc, project, select, add, c
   edit.addEventListener('keydown', e => {
     if (e.isComposing) return;
     if (e.key === 'Escape') cancel();
-    if (e.key === 'Enter' && e.target === name) save(active.card.done);
+    if (e.key === 'Enter' && (e.target === name || e.target === docNo)) save(active.card.done);
   });
   return { paint };
 }

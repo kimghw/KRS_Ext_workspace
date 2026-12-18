@@ -5,6 +5,7 @@ import { buildZip } from '../../src/zip.js';
 import { opinionPeople } from '../consultopinions.js';
 import { mergeOpinions } from '../consultbundle.js';
 import { normalizeBook } from '../model.js';
+import { consultPeople } from '../consult.js';
 
 const enc = (s) => new TextEncoder().encode(s);
 const topics = ['선박 화재 안전', '수소 설비'];
@@ -68,4 +69,47 @@ test('의견서가 한 부도 없으면 합치지 않고 bytes 가 null 이다',
   const got = await mergeOpinions(people, { filesOf: async () => [{ messageId: 'r-m', attachmentId: 'a0', bytes: enc('%PDF') }], buildPdf: assert.fail });
   assert.equal(got.bytes, null);
   assert.deepEqual(got.people, [{ address: 'a@x.org', count: 0, total: 2 }]);
+});
+
+// 2026-12-19 사용자 지정: "자문전 공문이 없으면으면 수신받은 자문의견 및 개인정보를 공문에 함께 첨부해야 해."
+test('위원마다 서류 검사가 받았다고 본 개인 서류 수 — 검사 전이면 checked 가 false', () => {
+  const items = book([mail('m1', 'a@x.org', [['회신.zip']])]);
+  assert.deepEqual(opinionPeople(items, order(['a@x.org']))[0].personal, { received: 0, total: 4, checked: false });
+  const [p] = consultPeople(items[0]);
+  const checks = ['received', 'received', 'received', 'missing', 'received', 'received'].map((state) => ({ state, name: '', note: '' }));
+  items[0].consult.review = { people: [{ address: p.address, stamp: p.stamp, checks }] };
+  assert.deepEqual(opinionPeople(items, order(['a@x.org']))[0].personal, { received: 3, total: 4, checked: true });
+});
+
+test('personal 이면 개인 서류도 위원 차례 → 이력서·동의서·신분증·통장 차례로 PDF 한 파일(의견서 파일과 따로) — 빠진 서류는 이름으로, 합치지 못한 것은 알린다. Word 는 한 번', async () => {
+  const items = book([mail('m1', 'a@x.org', [['회신.zip']]), mail('m2', 'b@x.org', [['[자문1] 자문의견서.pdf'], ['통장 사본.pdf']])]);
+  const zip = buildZip([
+    { name: '[자문1] 자문의견서 - 선박 화재 안전.pdf', data: enc('%PDF 1') }, { name: '첨부서류/통장 사본.pdf', data: enc('%PDF 통장') },
+    { name: '첨부서류/전문가 이력서.docx', data: enc('PK 이력서') }, { name: '첨부서류/신분증 사본.jpg', data: enc('JPG') }, { name: '첨부서류/개인정보 동의서.hwp', data: enc('hwp') },
+  ]);
+  const lists = [], batches = [];
+  const got = await mergeOpinions(opinionPeople(items, order(['a@x.org', 'b@x.org'])), {
+    personal: true,
+    filesOf: async (id) => (id === 'm1' ? [{ messageId: 'r-m1', attachmentId: 'a0', bytes: zip }]
+      : [{ messageId: 'r-m2', attachmentId: 'a0', bytes: enc('%PDF 2') }, { messageId: 'r-m2', attachmentId: 'a1', bytes: enc('%PDF b') }]),
+    toPdf: async (list) => { batches.push(list.map((f) => f.name)); return list.map((f) => enc('%PDF ' + f.name)); },
+    buildPdf: async (list, { title }) => { lists.push([title, list.map((f) => f.name)]); return { bytes: enc(title) }; },
+  });
+  assert.deepEqual(batches, [['전문가 이력서.docx']]);
+  assert.deepEqual(lists, [
+    ['전문가 자문의견서', ['[자문1] 자문의견서 - 선박 화재 안전.pdf', '[자문1] 자문의견서.pdf']],
+    ['전문가 개인 서류', ['전문가 이력서.pdf', '신분증 사본.jpg', '통장 사본.pdf', '통장 사본.pdf']],
+  ]);
+  assert.deepEqual(got.personal.people, [
+    { address: 'a@x.org', count: 3, missing: ['개인정보 동의서'] }, { address: 'b@x.org', count: 1, missing: ['이력서', '개인정보 동의서', '신분증 사본'] },
+  ]);
+  assert.deepEqual(got.personal.skipped, ['개인정보 동의서.hwp']);
+  assert.equal(new TextDecoder().decode(got.personal.bytes), '전문가 개인 서류');
+  assert.deepEqual(got.people.map((p) => p.count), [1, 1]);
+  const none = await mergeOpinions(opinionPeople(book([mail('m', 'a@x.org', [['[자문1] 자문의견서.pdf']])]), order(['a@x.org'])), {
+    personal: true, filesOf: async () => [{ messageId: 'r-m', attachmentId: 'a0', bytes: enc('%PDF') }], buildPdf: async () => ({ bytes: enc('%PDF') }),
+  });
+  assert.deepEqual([none.personal.bytes, none.personal.people[0].count], [null, 0], '개인 서류가 없으면 bytes 가 null — 의견서만');
+  const plain = await mergeOpinions(opinionPeople(items, order(['a@x.org'])), { filesOf: async () => [{ messageId: 'r-m1', attachmentId: 'a0', bytes: zip }], toPdf: assert.fail, buildPdf: async () => ({ bytes: enc('%PDF') }) });
+  assert.equal(plain.personal, undefined, 'personal 이 아니면 개인 서류를 보지 않는다(Word 도 부르지 않는다)');
 });

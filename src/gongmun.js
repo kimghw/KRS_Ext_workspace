@@ -105,8 +105,12 @@ export const DEFAULT_TEMPLATES = Object.fromEntries(KIND_ORDER.map((k) => {
 const afterOf = (kind) => RECIPE.purposes[kind]?.after || null;
 export const templateKey = (kind, stage) => (stage === 'after' && afterOf(kind) ? `${kind}.after` : kind);
 for (const k of KIND_ORDER) if (afterOf(k)) DEFAULT_TEMPLATES[templateKey(k, 'after')] = { form: RECIPE.purposes[k].form, title: afterOf(k).title, body: afterOf(k).body };
-/** 자문 후 공문의 첨부 한 줄 — 메일로 받은 자문의견서를 합친 PDF 하나(파일은 공문을 쓸 때 만든다). */
-export const afterAttach = (kind) => [{ label: afterOf(kind)?.attach || '', files: [] }];
+/**
+ * 자문 후 공문의 첨부 줄 — 메일로 받은 자문의견서를 합친 PDF 하나(파일은 공문을 쓸 때 만든다). personal 이면(자문 전 공문이 없는 카드 — 2026-12-19 사용자 지정:
+ * "자문전 공문이 없으면으면 수신받은 자문의견 및 개인정보를 공문에 함께 첨부해야 해.") 위원들의 개인 서류를 합친 PDF 한 줄(레시피 after.personal)을 더한다.
+ */
+export const afterAttach = (kind, { personal = false } = {}) => [{ label: afterOf(kind)?.attach || '', files: [] },
+  ...(personal && afterOf(kind)?.personal ? [{ label: afterOf(kind).personal, files: [] }] : [])];
 
 /**
  * 틀에 쓸 수 있는 이름 — 양식 칸 아래에 [적는 꼴, 뜻] 으로 보여 준다. 공통 이름(레시피 registries/vars.yaml)은 갈래마다 앞에 붙고, 갈래의 이름과
@@ -1546,6 +1550,23 @@ function consultTopics(subject, works, cases) {
   }).join('\n');
 }
 
+/**
+ * 위원 추가 카드의 원 자문 한 줄(2026-12-19 사용자 지정: "추가로 참여하는 사람 어떤 자문문서인지 공문을 작성할 수 있도록") — 본문 틀의 {위원추가?}.
+ * origin 은 패널이 원 카드에서 짓는 것 { name, subject, works: ['[자문1] 문건' …], doc: { stage, docNo, date } | null }. 문건은 이 카드의 위원에게 배정한 건만(works 의 차례가
+ * 원 카드와 같다 — [자문N] 도 같다), 아직 배정이 없으면 원 카드의 문건 전부. 원 공문은 문서번호를 알 때만 적는다. 위원 추가 카드가 아니면 빈 글(줄이 빠진다).
+ */
+function consultOrigin(subject, origin, works, cases) {
+  if (!origin || typeof origin !== 'object') return '';
+  const name = String(origin.name || '').trim() || firstTopicSummary(origin.subject || subject);
+  const d = origin.doc;
+  const doc = d?.docNo ? `${d.stage === 'after' ? '자문 후' : '자문 전'} 공문 ${d.docNo}${dotDate(d.date) ? `, ${dotDate(d.date)}` : ''}` : '';
+  const rows = namedCases(cases);
+  const mine = (Array.isArray(works) ? works : []).map((w, i) => ({ w, label: `[자문${i + 1}] ${String(w?.topic || '').trim() || consultReportTitle(w?.report)}` }))
+    .filter(({ w }) => rows.some((r) => r.report === String(w?.report || '').trim() && r.topic === String(w?.topic || '').trim())).map((x) => x.label);
+  const docs = mine.length ? mine : (Array.isArray(origin.works) ? origin.works : []).map((x) => String(x || '').trim()).filter(Boolean);
+  return `「${name}」 자문${doc ? `(${doc})` : ''}에 위 자문위원 추가${docs.length ? ` — ${docs.join(' · ')}` : ''}`;
+}
+
 // 서면으로 바꾼 뒤에도 장소 칸에 예전 회의실이 남을 수 있다. 반대로 대면·온라인으로 바꾸면 이전의 '서면'은 장소로 쓰지 않는다.
 function consultPlace(method, place) {
   const where = String(place ?? '').trim();
@@ -1575,6 +1596,7 @@ const SHOW = {
   consultPlace,
   consultRoster,
   consultTopics,
+  consultOrigin,
   first: firstTopicSummary,
   // 자리가 한 줄을 혼자 차지할 때 쓴다(fillTemplate 이 그 값의 앞 빈칸을 지킨다) — 한 건이면 번호 없이, 여러 건이면 1) 2) … 줄마다. 들여쓰기는 세 칸.
   numbered: (v) => { const l = linesOf(v); return l.length > 1 ? l.map((x, i) => `   ${i + 1}) ${x}`).join('\n') : (l[0] ? `   ${l[0]}` : ''); },
@@ -1597,6 +1619,7 @@ const slotValue = (slot, row, me, parent = null) => {
   const args = from.map((k) => row?.[k]);
   if (slot.show === 'consultRoster') args.push(row.people);
   if (slot.show === 'consultTopics') args.push(row.works, row.cases);
+  if (slot.show === 'consultOrigin') args.push(row.origin, row.works, row.cases);
   const out = SHOW[slot.show || 'text'](...args);
   if (String(out).trim() || !slot.or) return out;
   if (slot.or === 'me') return me;
@@ -1613,7 +1636,7 @@ const listsFor = (kind, draft = {}, me = '') => Object.fromEntries(Object.entrie
  * 틀에 넣을 값. 공통 자리(부서·과제·계정·첨부 — 레시피 registries/vars.yaml)는 여기서 채우고, 갈래의 자리는 레시피 body_spec.yaml 의 vars
  * (어느 칸을 어떤 꼴로)대로 채운다.
  */
-export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult, works } = {}) {
+export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult, works, origin = null } = {}) {
   const p = normalizePreset(preset);
   const name = project?.name || '';
   const vars = {
@@ -1628,7 +1651,8 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
   let d = kind === 'edu' ? { ...draft, mode: eduModeOf(draft) } : draft;
   if (kind === 'consult') {
     const doc = consultDocument(draft, consult?.experts);
-    d = { ...doc.draft, people: doc.people, works: works ?? consult?.works };
+    // origin — 위원 추가 카드의 원 자문(consultOrigin). 패널이 카드에서 짓는다.
+    d = { ...doc.draft, people: doc.people, works: works ?? consult?.works, origin };
   }
   for (const [name, slot] of Object.entries((RECIPE.purposes[kind] || RECIPE.purposes.purchase).vars)) vars[name] = slotValue(slot, d, me);
   if (kind === 'consult' && !d.cases.length) vars.자문건수 = '0';
