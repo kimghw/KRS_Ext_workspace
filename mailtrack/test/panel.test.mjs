@@ -147,7 +147,8 @@ function fakeSync(book) {
       if (s.regOut) return s.regOut;
       const added = ids.map((id) => {
         const m = s.sent.find((x) => x.id === id);
-        const it = restat(baseItem(id, m.subject, m.receivedAt, { to: [{ name: '', address: 'n@new.com' }], expect: [exp('new.com', 'open', ['n@new.com'])] }));
+        // 자문이 아닌 메일은 Claude 가 받을 것을 저절로 만들 표시(sync.js register 와 같다 — 2026-12-18).
+        const it = restat(baseItem(id, m.subject, m.receivedAt, { to: [{ name: '', address: 'n@new.com' }], expect: [exp('new.com', 'open', ['n@new.com'])], askAuto: { read: [] } }));
         book.items.push(it);
         return it;
       });
@@ -618,7 +619,7 @@ await ta('고른 것만 sync.register 로 — 거르기를 해도 고른 것은 
   assert.equal($('mtState').dataset.state, 'ok');
   assert.ok(card('n3').closest('.mt-row').classList.contains('mt-new'), '갱신으로 다시 그려도 강조는 잠깐 남는다');
 });
-await ta('한 건이 되면 등록 칸을 닫고 그 메일 상세를 연다 — 자문이 아니면 받을 것 정하기가 펼쳐진다(Claude 가 없으면 직접 적으라는 말). 주의(warnings — 서버가 주지 않은 큰 첨부)는 오류가 아니다: 알림 줄에 함께, 기록은 성공 한 줄', async () => {
+await ta('한 건이 되면 등록 칸을 닫고 그 메일 상세를 연다 — 고치는 칸은 펴지 않고 받을 것 칸에 Claude 가 만드는 일이 보인다(Claude 가 없으면 그 까닭과 직접 적으라는 말). 주의(warnings — 서버가 주지 않은 큰 첨부)는 오류가 아니다: 알림 줄에 함께, 기록은 성공 한 줄', async () => {
   const warn = '큰 첨부 1개는 서버가 바이트를 주지 않았습니다 — "서버에 저장" 으로 받으세요: 안내.pdf';
   s.regWarn = [warn];
   $('mtRegister').click();
@@ -630,20 +631,18 @@ await ta('한 건이 되면 등록 칸을 닫고 그 메일 상세를 연다 —
   $('mtRegGo').click();
   await until(() => !hidden('mtDetail') && hidden('mtReg'), '상세가 열린다');
   assert.equal($('mtHeader').querySelector('.mt-title').textContent, '회의록 공유');
-  assert.ok($('mtAsks').classList.contains('editing'), '받을 것 정하기가 펼쳐진다');
-  assert.ok($('mtAsks').querySelector('[data-act="ask-save"]') && $('mtAsks').querySelector('[data-act="ask-add"][data-kind="file"]'));
-  assert.ok(!$('mtAsks').querySelector('[data-act="ask-suggest"]'), 'Claude 가 없으면 제안 단추도 없다');
-  assert.match($('mtAsksMsg').textContent, /Claude 를 쓸 수 없어 .*직접 적어 주세요/);
+  assert.ok(!$('mtAsks').classList.contains('editing'), '고치는 칸은 펴지 않는다 — 받을 것은 Claude 가 저절로 만든다(2026-12-18)');
+  assert.match($('mtAsksBody').textContent, /Claude 를 쓸 수 없어 받을 것 목록을 만들지 못했습니다 — 회신만 셉니다. 받을 것 정하기로 직접 적을 수 있습니다./);
+  assert.equal($('mtAsks').querySelector('[data-act="ask-edit"]').textContent, '받을 것 정하기');
+  assert.ok(!$('mtAsks').querySelector('[data-act="ask-auto"]'), 'Claude 가 없으면 다시 받기도 없다');
   const regLogs = logs.filter((l) => /^메일 등록/.test(l.text));
   assert.equal(regLogs.length, before + 1, '한 번 등록에 기록 한 줄');
   assert.deepEqual([regLogs.at(-1).ok, regLogs.at(-1).text, regLogs.at(-1).data.warnings], [true, '메일 등록: 등록 1 · 건너뜀 0', [warn]]);
   await until(() => callsOf(s, 'refresh').length === refreshes + 1 && !$('mtRefresh').disabled, '등록 뒤 새로고침');
   assert.equal($('mtMsg').textContent, `등록했습니다: 회의록 공유 — 주의: ${warn} · 받은 메일 4건 · 새로 이어진 회신 1건`);
   assert.doesNotMatch($('mtMsg').className, /error/);
-  assert.ok($('mtAsks').classList.contains('editing'), '갱신으로 다시 그려도 적는 칸은 그대로');
+  assert.match($('mtAsksBody').textContent, /Claude 를 쓸 수 없어/, '갱신으로 다시 그려도 그대로');
   s.regWarn = null;
-  $('mtAsks').querySelector('[data-act="ask-cancel"]').click();
-  assert.ok(!$('mtAsks').classList.contains('editing'));
   $('mtBack').click();
 });
 await ta('일부만 되면 등록 칸을 열어 둔 채 메일마다 까닭(방금 등록됨 · 등록 실패와 까닭) — 된 것은 목록에서 강조, 실패한 줄은 다시 고를 수 있다', async () => {
@@ -1700,10 +1699,10 @@ await ta('받을 것(일반 메일) — 보낸 본문·첨부를 보며 Claude �
         { itemId: 'G', messageId: 'g1', contentType: 'text', content: '보내 드립니다. 참석합니다.\n-----Original Message-----\n참석 여부를 알려 주세요' }] : [];
     },
     async files(id) { fs.calls.push(['files', id]); return id === 'G' ? [{ itemId: 'G', messageId: 'g1', attachmentId: 'ga', name: '사업자등록증.pdf', bytes: new Uint8Array([37, 80, 68, 70]) }] : []; },
-    async saveAsks(id, list, { source } = {}) {
+    async saveAsks(id, list, { source, edited } = {}) {
       fs.calls.push(['saveAsks', id, list, source]);
       const it = itemOf(id);
-      it.asks = normalizeAsks({ ...(it.asks || {}), list, source, savedAt: '2026-12-18T00:00:00Z' });
+      it.asks = normalizeAsks({ ...(it.asks || {}), list, source, edited, savedAt: '2026-12-18T00:00:00Z' });
       return it;
     },
     async saveAskReview(id, review) { fs.calls.push(['saveAskReview', id]); itemOf(id).asks.review = review; return itemOf(id); },
@@ -1763,7 +1762,7 @@ await ta('받을 것(일반 메일) — 보낸 본문·첨부를 보며 Claude �
   assert.deepEqual(fs.calls.filter((c) => c[0] === 'saveAsks'), [['saveAsks', 'G', [
     { id: 'k1', kind: 'file', label: '사업자등록증 사본', check: '최근 발급' }, { id: 'k2', kind: 'content', label: '참석 여부와 인원', check: '' }], 'claude']]);
   assert.deepEqual([...g('mtAsks').querySelectorAll('.mt-asks-list li')].map((li) => li.textContent), ['파일사업자등록증 사본확인: 최근 발급', '내용참석 여부와 인원']);
-  assert.match(g('mtAsks').querySelector('.mt-asks-foot').textContent, /받을 곳마다 같게 · Claude 제안에서 정함/);
+  assert.match(g('mtAsks').querySelector('.mt-asks-foot').textContent, /받을 곳마다 같게 · Claude 가 만든 것을 고침/);
   // 회신이 온 foo.com 은 저절로 확인한다 — 본문(인용 뗌)과 첨부 글을 보내고, 둘 다 받았으면 완료. bar.com 은 회신 대기.
   await until(() => fs.calls.some((c) => c[0] === 'saveAskReview') && !g('mtAsks').getAttribute('aria-busy')?.includes('true') && !/확인하는 중/.test(g('mtAsksMsg').textContent), '저절로 확인');
   assert.equal(judged.length, 1);
@@ -1799,34 +1798,233 @@ await ta('받을 것(일반 메일) — 보낸 본문·첨부를 보며 Claude �
   p.hide();
 });
 
-await ta('한 건 등록 직후에는 받을 것 정하기가 펼쳐지고 Claude 제안을 저절로 한 번 받는다 — 다시 열 때는 사람이 누른다(fable·astra 와 정함)', async () => {
-  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
-  const { createMailPanel } = await import('../panel.js');
-  const g = (id) => window.document.getElementById(id);
-  const fs = fakeSync(makeBook());
-  const suggested = [];
-  const p = createMailPanel({
-    root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock,
-    askMailAsks: async (input) => { suggested.push(JSON.parse(input)); return { asks: [{ kind: 'file', label: '견적서', check: '부가세 포함' }] }; },
+// 받을 것을 Claude 가 저절로 만든다(2026-12-18 사용자 지정: "자동으로 클로드가 메일이 들어 오면 opus 모델라 어떤걸 받아야 하는지 리스트를 만들어 주고 사용자가 나중에 보고
+// 삭제하거나 추가할수 있도록 해줘") — 흉내 sync 의 autoAsks 는 sync.js 와 같은 규칙(사람이 정했으면 쓰지 않음 · 있던 목록에 더하기만 · 실패는 까닭만).
+const { mergeAsks, normalizeAsks: askNorm } = await import('../model.js');
+function autoSync(b) {
+  const fs = fakeSync(b);
+  const itemOf = (id) => b.items.find((x) => x.id === id);
+  Object.assign(fs, {
+    async bodies(id) {
+      fs.calls.push(['bodies', id]);
+      const it = itemOf(id);
+      if (!it) return [];
+      return [
+        { itemId: id, messageId: id, contentType: 'html', content: `<p>${id} 견적서를 보내 주세요.</p>` },
+        ...(it.followups || []).map((f) => ({ itemId: id, messageId: f.id, contentType: 'text', content: `${f.id} 사업자등록증도 보내 주세요.\n-----Original Message-----\n견적서를 보내 주세요` })),
+        ...(it.replies || []).map((r) => ({ itemId: id, messageId: r.id, contentType: 'text', content: '참석합니다.' })),
+      ];
+    },
+    async files(id) { fs.calls.push(['files', id]); return []; },
+    async saveAsks(id, list, { source, edited } = {}) {
+      fs.calls.push(['saveAsks', id, list.map((r) => r.label), source, edited]);
+      const it = itemOf(id);
+      it.askAuto = { ...(it.askAuto || { read: [] }), human: true };
+      const asks = askNorm({ ...(it.asks || {}), list, source, edited, savedAt: '2026-12-18T00:00:00Z' });
+      if (asks) it.asks = asks; else delete it.asks;
+      return it;
+    },
+    async autoAsks(id, { list = [], read = [], error = '' } = {}) {
+      fs.calls.push(['autoAsks', id, list.map((r) => r.label), read, error]);
+      const it = itemOf(id);
+      const a = it?.askAuto;
+      if (!it || !a || a.human) return it || null;
+      const stamp = '2026-12-18T00:00:00Z';
+      if (error) { it.askAuto = { ...a, state: 'failed', at: stamp, error }; return it; }
+      const merged = mergeAsks(it.asks?.list || [], list);
+      it.askAuto = { read: [...new Set([...a.read, ...read])], state: merged.list.length ? 'made' : 'none', at: stamp };
+      if (merged.added) it.asks = askNorm({ ...(it.asks || {}), list: merged.list, source: it.asks?.source || 'claude', savedAt: stamp });
+      return it;
+    },
+    async saveAskReview(id, review) { fs.calls.push(['saveAskReview', id]); itemOf(id).asks.review = review; return itemOf(id); },
   });
+  return fs;
+}
+function autoPanel(fs, deps) {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const g = (id) => window.document.getElementById(id);
+  const logs = [];
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: (kind, ok, text) => logs.push({ ok, text }), flash: () => {}, now: () => clock, ...deps });
   p.wire();
+  const pick = async (ids) => {
+    g('mtRegister').click();
+    await until(() => g('mtReg').getAttribute('aria-busy') === 'false' && g('mtRegList').querySelector(`input[value="${ids[0]}"]`), '등록 칸');
+    for (const id of ids) {
+      const box = g('mtRegList').querySelector(`input[value="${id}"]`);
+      box.checked = true;
+      box.dispatchEvent(new window.Event('change', { bubbles: true }));
+    }
+    g('mtRegGo').click();
+  };
+  const card = (id) => g('mtList').querySelector(`.mt-item[data-id="${id}"]`);
+  const count = (id) => card(id)?.querySelector('.mt-consult-count')?.textContent;
+  return { window, g, p, logs, pick, card, count };
+}
+
+await ta('여러 건을 한 번에 등록해도 메일마다 Claude 가 받을 것 목록을 저절로 만들어 바로 둔다 — 저장을 누르지 않고, 한 번에 한 메일씩 차례로, 목록 카드에 만드는 중 → 받을 것 0/n(2026-12-18)', async () => {
+  const fs = autoSync(makeBook());
+  const asked = [];
+  let live = 0;
+  let peak = 0;
+  const hold = gate();
+  const { g, p, logs, pick, card, count } = autoPanel(fs, {
+    askMailAsks: async (input) => {
+      live++;
+      peak = Math.max(peak, live);
+      asked.push(JSON.parse(input));
+      if (asked.length === 1) await hold.p;
+      await wait(5);
+      live--;
+      return { asks: [{ kind: 'file', label: '견적서', check: '부가세 포함' }] };
+    },
+  });
   await p.show();
-  g('mtRegister').click();
-  await until(() => g('mtReg').getAttribute('aria-busy') === 'false' && g('mtRegList').querySelector('input[value="n1"]'), '등록 칸');
-  const box = g('mtRegList').querySelector('input[value="n1"]');
-  box.checked = true;
-  box.dispatchEvent(new window.Event('change', { bubbles: true }));
-  g('mtRegGo').click();
-  await until(() => !g('mtDetail').classList.contains('hidden') && g('mtAsks').querySelectorAll('.mt-ask-row').length === 1 && !g('mtRefresh').disabled, '상세 + 제안');
-  assert.equal(suggested.length, 1, '등록 직후 한 번');
-  assert.equal(suggested[0].subject, '새 견적 요청');
-  assert.equal(g('mtAsks').querySelector('.mt-ask-row [data-f="label"]').value, '견적서');
-  assert.match(g('mtAsksMsg').textContent, /Claude 가 1개를 제안했습니다/);
-  // 취소하고 다시 열면 저절로 부르지 않는다.
-  g('mtAsks').querySelector('[data-act="ask-cancel"]').click();
-  g('mtAsks').querySelector('[data-act="ask-edit"]').click();
+  await pick(['n1', 'n3']);
+  await until(() => g('mtReg').classList.contains('hidden') && asked.length === 1 && count('n1'), '등록 뒤 첫 메일을 묻는다');
+  assert.equal(count('n1'), '받을 것 만드는 중…');
+  assert.equal(count('n3'), '받을 것 만드는 중…', '차례를 기다리는 메일도');
+  assert.equal(count('A'), undefined, '표시(askAuto)가 없는 옛 항목은 저절로 만들지 않는다');
+  hold.open();
+  await until(() => callsOf(fs, 'autoAsks').length === 2 && count('n3') === '받을 것 0/1', '두 메일 모두');
+  assert.equal(peak, 1, '한 번에 한 메일 — 다른 Claude 확인과 같은 차례');
+  assert.deepEqual(callsOf(fs, 'autoAsks').map((c) => c.slice(1)), [['n1', ['견적서'], ['n1'], ''], ['n3', ['견적서'], ['n3'], '']]);
+  assert.deepEqual(asked.map((x) => x.subject), ['새 견적 요청', '견적 재요청']);
+  assert.equal(asked[0].body, 'n1 견적서를 보내 주세요.', '보낸 메일 본문(글자로)');
+  assert.equal(callsOf(fs, 'saveAsks').length, 0, '사람이 저장을 누르지 않는다');
+  assert.equal(count('n1'), '받을 것 0/1');
+  const n1 = fs.book().items.find((x) => x.id === 'n1');
+  assert.deepEqual(n1.asks.list, [{ id: 'k1', kind: 'file', label: '견적서', check: '부가세 포함' }]);
+  assert.equal(n1.asks.source, 'claude');
+  assert.ok(logs.filter((l) => l.ok && l.text === '받을 것 자동 작성: 1개').length === 2, '메일마다 기록 한 줄');
+  await until(() => !g('mtRefresh').disabled, '등록 뒤 새로고침');
+  // 상세를 열고 다시 그려도 다시 묻지 않는다.
+  card('n1').click();
+  assert.match(g('mtAsks').querySelector('.mt-asks-foot').textContent, /받을 곳마다 같게 · Claude 가 만듦/);
+  g('mtBack').click();
   await wait(20);
-  assert.equal(suggested.length, 1);
+  assert.equal(asked.length, 2);
+  p.hide();
+});
+
+await ta('한 건 등록이면 상세를 열고 고치는 칸 없이 받을 것 칸에서 만드는 중 → 만든 목록(Claude 가 만듦). 사람이 지우고 더해 저장하면 그 뒤로는 메일을 더해도 Claude 가 묻지도 덮지도 않는다', async () => {
+  const fs = autoSync(makeBook());
+  const asked = [];
+  const hold = gate();
+  const { window, g, p, pick } = autoPanel(fs, {
+    askMailAsks: async (input) => { asked.push(JSON.parse(input)); await hold.p; return { asks: [{ kind: 'file', label: '회의록', check: '서명' }] }; },
+  });
+  await p.show();
+  await pick(['n2']);
+  await until(() => !g('mtDetail').classList.contains('hidden') && asked.length === 1 && /만드는 중/.test(g('mtAsksBody').textContent), '상세 + 묻는 중');
+  assert.equal(g('mtHeader').querySelector('.mt-title').textContent, '회의록 공유');
+  assert.ok(!g('mtAsks').classList.contains('editing'), '고치는 칸은 펴지 않는다');
+  assert.equal(g('mtAsksBody').textContent, 'Claude 가 보낸 메일을 읽고 받을 것 목록을 만드는 중…');
+  assert.equal(g('mtAsks').getAttribute('aria-busy'), 'true');
+  hold.open();
+  await until(() => g('mtAsks').querySelector('.mt-asks-list'), '만든 목록');
+  assert.deepEqual([...g('mtAsks').querySelectorAll('.mt-asks-list li')].map((li) => li.textContent), ['파일회의록확인: 서명']);
+  assert.match(g('mtAsks').querySelector('.mt-asks-foot').textContent, /받을 곳마다 같게 · Claude 가 만듦/);
+  assert.equal(g('mtAsks').querySelector('[data-act="ask-edit"]').textContent, '고치기');
+  // 사람이 고친다 — Claude 의 줄을 지우고 줄을 더해 저장.
+  g('mtAsks').querySelector('[data-act="ask-edit"]').click();
+  const rows = () => [...g('mtAsks').querySelectorAll('.mt-ask-row')];
+  assert.deepEqual(rows().map((r) => r.querySelector('[data-f="label"]').value), ['회의록'], '고치는 칸은 Claude 가 만든 목록에서 시작');
+  rows()[0].querySelector('[data-act="ask-del"]').click();
+  g('mtAsks').querySelector('[data-act="ask-add"][data-kind="content"]').click();
+  const label = rows()[0].querySelector('[data-f="label"]');
+  label.value = '참석 여부';
+  label.dispatchEvent(new window.Event('input', { bubbles: true }));
+  g('mtAsks').querySelector('[data-act="ask-save"]').click();
+  await until(() => !g('mtAsks').classList.contains('editing'), '저장');
+  assert.deepEqual(callsOf(fs, 'saveAsks').map((c) => c.slice(1)), [['n2', ['참석 여부'], 'claude', true]]);
+  assert.match(g('mtAsks').querySelector('.mt-asks-foot').textContent, /받을 곳마다 같게 · Claude 가 만든 것을 고침/);
+  const it = fs.book().items.find((x) => x.id === 'n2');
+  assert.equal(it.askAuto.human, true, '사람이 정한 목록');
+  // 같은 일로 메일을 더해도(사람이 정한 목록이면 sync.addMail 이 표시를 다시 세우지 않는다 — model.js armAskAuto) Claude 는 묻지 않는다.
+  it.followups = [{ id: 'f9', subject: '회의록 추가 안내', attachments: [] }];
+  g('mtBack').click();
+  await wait(30);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(it.asks.list.map((a) => a.label), ['참석 여부']);
+  p.hide();
+});
+
+await ta('회신이 이미 온 메일은 목록이 생기면 그 회신으로 받을 것을 이어서 확인 · 더한 메일은 그 메일만 읽어 없는 것만 더함 · 실패하면 목록을 비운 채 까닭과 다시 받기(저절로 다시 묻지 않음) · 받을 것 없음은 보이고 다시 묻지 않음(2026-12-18)', async () => {
+  const b = makeBook();
+  const H = restat(baseItem('H', '회의 참석 요청', at('2026-12-16'), {
+    to: [{ name: '', address: 'a@foo.com' }], expect: [exp('foo.com', 'done', ['a@foo.com'], { by: 'a@foo.com', doneAt: at('2026-12-17') })],
+    replies: [reply('h1', { name: '김', address: 'a@foo.com' }, { key: 'foo.com', counted: true, receivedAt: at('2026-12-17') })], askAuto: { read: [] },
+  }));
+  const F = restat(baseItem('F', '실패 메일', at('2026-12-16'), { to: [{ name: '', address: 'c@bar.com' }], expect: [exp('bar.com', 'open', ['c@bar.com'])], askAuto: { read: [] } }));
+  const N = restat(baseItem('N', '알림 메일', at('2026-12-16'), { to: [{ name: '', address: 'c@bar.com' }], expect: [exp('bar.com', 'open', ['c@bar.com'])], askAuto: { read: [] } }));
+  b.items = [H, F, N, b.items[1]];
+  const fs = autoSync(b);
+  const asked = [];
+  const judged = [];
+  let broken = true;
+  const { g, p, logs, card, count } = autoPanel(fs, {
+    askMailAsks: async (input) => {
+      const x = JSON.parse(input);
+      asked.push(x);
+      if (x.subject === '실패 메일') {
+        if (broken) throw new Error('Claude CLI의 받을 것 제안을 읽지 못했습니다.');
+        return { asks: [{ kind: 'file', label: '발표 자료' }] };
+      }
+      if (x.subject === '알림 메일') return { asks: [] };
+      if (x.subject === '추가 안내') return { asks: [{ kind: 'content', label: '참석 여부' }, { kind: 'file', label: '사업자등록증 사본' }] };
+      return { asks: [{ kind: 'content', label: '참석 여부' }] };
+    },
+    askMailReceipt: async (input) => {
+      const x = JSON.parse(input);
+      judged.push(x);
+      return { checks: x.requests.map((r) => ({ slot: r.slot, state: 'received', source: 1 })) };
+    },
+  });
+  await p.show();
+  await until(() => judged.length === 1 && N.askAuto.state === 'none' && count('H') === '받을 것 1/1', '만들기 셋 → 회신 확인');
+  assert.deepEqual(asked.map((x) => x.subject), ['회의 참석 요청', '실패 메일', '알림 메일'], '장부 차례로 하나씩, 회신 확인은 그 뒤');
+  // 이미 와 있던 회신 — 목록이 생기자 그 회신으로 확인(mailReceipt)했다.
+  assert.deepEqual(H.asks.list, [{ id: 'k1', kind: 'content', label: '참석 여부', check: '' }]);
+  assert.deepEqual(judged[0].requests.map((r) => r.label), ['참석 여부']);
+  assert.equal(judged[0].documents[0].text, '참석합니다.');
+  // 실패 — 목록은 비우고(회신만 센다) 까닭을 남긴다.
+  assert.equal(F.asks, undefined);
+  assert.equal(F.askAuto.state, 'failed');
+  assert.equal(F.askAuto.error, 'Claude CLI의 받을 것 제안을 읽지 못했습니다.');
+  assert.equal(count('F'), '받을 것 못 만듦 — 회신만 셉니다');
+  assert.ok(logs.some((l) => !l.ok && l.text === '받을 것 자동 작성 실패'));
+  // 받을 것 없음 — 빈 목록 그대로, 그렇다고 보인다.
+  assert.equal(N.asks, undefined);
+  assert.equal(count('N'), '받을 것 없음');
+  assert.equal(count('B'), undefined, '표시 없는 옛 항목');
+  card('N').click();
+  assert.match(g('mtAsksBody').textContent, /^Claude 가 보낸 메일에서 따로 받을 것을 찾지 못했습니다 — 회신만 셉니다\./);
+  assert.ok(!g('mtAsks').querySelector('[data-act="ask-auto"]'), '받을 것 없음은 다시 받기가 없다');
+  g('mtBack').click();
+  card('F').click();
+  assert.equal(g('mtAsksBody').textContent, 'Claude 가 받을 것 목록을 만들지 못했습니다(Claude CLI의 받을 것 제안을 읽지 못했습니다.) — 회신만 셉니다.');
+  const retry = g('mtAsks').querySelector('[data-act="ask-auto"]');
+  assert.equal(retry.textContent, 'Claude 제안 다시 받기');
+  await wait(30);
+  assert.equal(asked.filter((x) => x.subject === '실패 메일').length, 1, '저절로 다시 묻지 않는다');
+  assert.equal(asked.filter((x) => x.subject === '알림 메일').length, 1, '받을 것 없음도 다시 묻지 않는다');
+  broken = false;
+  retry.click();
+  await until(() => g('mtAsks').querySelector('.mt-asks-list'), '다시 받은 목록');
+  assert.deepEqual(F.asks.list.map((a) => a.label), ['발표 자료']);
+  assert.equal(F.askAuto.state, 'made');
+  assert.equal(F.askAuto.error, undefined);
+  assert.ok(!g('mtAsks').querySelector('[data-act="ask-auto"]'));
+  g('mtBack').click();
+  // 메일 더하기(sync.addMail 이 표시를 다시 세운다 — 읽은 메일에 없는 더한 메일) — 그 메일만 읽어 Claude 목록에 없는 이름만 더한다(있던 줄·id 는 그대로).
+  H.followups = [{ id: 'hf', subject: '추가 안내', attachments: [{ id: 'x', name: '양식.docx', isInline: false }] }];
+  H.askAuto = { ...H.askAuto };
+  card('H').click();
+  await until(() => H.asks.list.length === 2 && H.askAuto.read.includes('hf'), '더한 메일');
+  assert.deepEqual(asked.at(-1), { subject: '추가 안내', body: 'hf 사업자등록증도 보내 주세요.', attachments: ['양식.docx'] }, '더한 메일만 — 인용한 원문은 뗀다');
+  assert.deepEqual(H.asks.list.map((a) => [a.id, a.label]), [['k1', '참석 여부'], ['k3', '사업자등록증 사본']]);
+  assert.deepEqual(H.askAuto.read, ['H', 'hf']);
+  await until(() => !g('mtAsks').getAttribute('aria-busy')?.includes('true') && judged.length === 2, '바뀐 목록으로 회신 다시 확인');
   p.hide();
 });
 

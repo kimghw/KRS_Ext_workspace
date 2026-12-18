@@ -534,8 +534,9 @@ export function createMailPanel({
 
   function itemCard(it) {
     const s = statusOf(it);
-    // 자문은 자문 서류 n/m, 받을 것을 정한 일반 메일은 받을 것 n/m(asks.js).
-    const docs = it.consult ? consultSummary(it) : hasAsks(it) ? askSummary(it) : null;
+    // 자문은 자문 서류 n/m, 받을 것을 정한 일반 메일은 받을 것 n/m(asks.js). 아직 없으면 Claude 가 만드는 중·못 만듦·받을 것 없음(askview.js cardNote, 2026-12-18).
+    const note = it.consult || hasAsks(it) ? '' : asks.cardNote(it);
+    const docs = it.consult ? consultSummary(it) : hasAsks(it) ? askSummary(it) : note ? { text: esc(note) } : null;
     const done = isComplete(it);
     const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">${ratioText(!!it.consult, s.responded, s.expected)}</span>`;
     // 자문은 위원 줄(이름 | 상태 | 서류 n/m — 카드가 상세를 여니 줄은 글자), 일반 메일은 받을 곳 칩(이름 · 상태). 인증 글자는 줄·칩 안에서 알림 메일을 여는 단추.
@@ -1764,8 +1765,9 @@ export function createMailPanel({
 
   /**
    * 선택 등록 — sync.register 의 결과를 메일마다(등록됨 · 건너뜀 · 실패와 까닭) 등록 목록 줄에 보이고, 새로 등록한 것이 화면에서 분명히 보이게 한다
-   * (2026-12-17 사용자 지정: "메일을 등록 했는데 무슨 반응이 없네"). 모두 되면 등록 칸을 닫고 — 한 건이면 그 메일 상세를 열어(자문이 아니면 받을 것 정하기를 펼치고
-   * Claude 제안을 곧바로 받는다 — fable·astra 와 정함), 여러 건이면 목록에서 새 카드를 '새로 등록' 으로 강조하고 첫 카드로 옮긴다.
+   * (2026-12-17 사용자 지정: "메일을 등록 했는데 무슨 반응이 없네"). 모두 되면 등록 칸을 닫고 — 한 건이면 그 메일 상세를 열어(자문이 아니면 받을 것 칸에 Claude 가
+   * 받을 것 목록을 만드는 중·만들어 둔 목록이 보인다 — 2026-12-18, 고치는 칸은 펴지 않는다), 여러 건이면 목록에서 새 카드를 '새로 등록' 으로 강조하고 첫 카드로 옮긴다
+   * (받을 것은 메일마다 저절로 만들어 카드에 받을 것 0/n — askview.js runAuto).
    * 건너뛰거나 실패한 것이 있으면 등록 칸을 열어 둔 채 줄마다 까닭을 보이고, 된 것은 목록에서 강조만 한다. 그 뒤 곧바로 한 번 새로고침한다.
    */
   async function doRegister() {
@@ -1806,10 +1808,9 @@ export function createMailPanel({
       lead = fresh.length ? `등록했습니다: ${first?.subject || '(제목 없음)'}${fresh.length > 1 ? ` 외 ${fresh.length - 1}건` : ''}${warnings.length ? ` — 주의: ${warnings.join(' · ')}` : ''}` : '';
       if (fresh.length && !skipped.length && !failedN && !errors.length) {
         closeReg();
+        // 받을 것은 Claude 가 저절로 만들어 둔다(askview.js runAuto — 한 건이든 여러 건이든, 2026-12-18). 한 건이면 상세의 받을 것 칸에서 만드는 중·만든 목록이 보인다.
         if (fresh.length === 1) {
           openDetail(fresh[0]);
-          // 자문이 아닌 메일은 곧바로 받을 것 정하기로 — Claude 제안은 등록 직후 이 한 번만 저절로(다시 열 때는 사람이 누른다).
-          if (!first.consult && !hasAsks(first)) asks.edit(first.id, { suggest: true });
         } else {
           markFresh(fresh);
         }

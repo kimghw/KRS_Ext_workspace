@@ -98,7 +98,7 @@ await ta('show() — 장부가 비어 있어도 서버를 확인하고(연결됨
   assert.deepEqual(logs, []);
 });
 
-await ta('등록 — 보낸 메일을 골라 등록하면 장부·금고에 들고 그 메일 상세가 열린다(받을 것 정하기 — 2026-12-17), 큰 첨부는 오류가 아니라 주의, 기록은 등록 한 줄 · 갱신 한 줄', async () => {
+await ta('등록 — 보낸 메일을 골라 등록하면 장부·금고에 들고 그 메일 상세가 열린다(받을 것은 Claude 가 저절로 만들 표시 askAuto — 2026-12-18, Claude 가 없으면 그 까닭), 큰 첨부는 오류가 아니라 주의, 기록은 등록 한 줄 · 갱신 한 줄', async () => {
   $('mtRegister').click();
   await until(() => $('mtReg').getAttribute('aria-busy') === 'false' && $('mtRegList').querySelector('.mt-reg-row'), '보낸 메일 목록');
   const row = [...$('mtRegList').querySelectorAll('.mt-reg-row')].find((li) => li.textContent.includes(G.SUBJECT));
@@ -110,7 +110,8 @@ await ta('등록 — 보낸 메일을 골라 등록하면 장부·금고에 들�
   await until(() => !$('mtDetail').classList.contains('hidden') && !$('mtRefresh').disabled && !mail.state().refreshRun, '등록과 등록 뒤 갱신');
   assert.ok($('mtReg').classList.contains('hidden'), '한 건이 되면 등록 칸을 닫는다');
   assert.equal($('mtHeader').querySelector('.mt-title').textContent, G.SUBJECT);
-  assert.ok($('mtAsks').classList.contains('editing'), '자문이 아니면 받을 것 정하기가 펼쳐진다');
+  assert.ok(!$('mtAsks').classList.contains('editing'), '고치는 칸은 펴지 않는다 — 받을 것은 Claude 가 저절로 만든다');
+  assert.match($('mtAsksBody').textContent, /Claude 를 쓸 수 없어 받을 것 목록을 만들지 못했습니다 — 회신만 셉니다/, 'Claude 를 꽂지 않았으면 그 까닭');
   assert.doesNotMatch($('mtMsg').className, /error/);
   assert.match($('mtMsg').textContent, /^등록했습니다: .* — 주의: 큰 첨부 1개는 .*서버에 저장.*안내문\.docx · 받은 메일 \d+건 · 새로 이어진 회신 3건$/);
 
@@ -121,6 +122,7 @@ await ta('등록 — 보낸 메일을 골라 등록하면 장부·금고에 들�
   assert.deepEqual(it.expect.map((e) => [e.key, e.addresses]), [['foo.com', ['a@foo.com']], ['bar.co.kr', ['b@bar.co.kr']], ['addr:d@krs.co.kr', ['d@krs.co.kr']]],
     '받는 사람(To)만 — 외부는 도메인 하나로, 내 도메인은 주소마다, 참조(c@foo.com)는 foo.com 의 주소에도 들지 않는다');
   assert.deepEqual(it.cc.map((a) => a.address), ['c@foo.com'], '참조는 항목에 남아 보이기만');
+  assert.deepEqual(it.askAuto, { read: [] }, '자문이 아닌 메일은 Claude 가 받을 것을 저절로 만들 표시(아직 읽은 메일 없음)');
   assert.deepEqual(it.templates.map((t) => [t.name, t.kind, t.stored]), [['조사표.xlsx', 'xlsx', true], ['안내문.docx', 'docx', false]]);
 
   const reg = logsOf(/^메일 등록/);

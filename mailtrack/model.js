@@ -20,6 +20,7 @@
 //    via 도 덧붙인 것(2026-10-16) — 'block' 이면 메일 보안(block@krs.co.kr)이 붙잡아 둔 메일의 인증 요청 알림을 원 메일로 푼 회신(block.js). 없으면 칸이 없다.
 //    via 'block' 은 세지 않는다(2026-12-16 사용자 지정 "보완메일은 인증 필요하다는 알림 정도만") — 화면에는 알림으로만 선다.
 //    asks 도 덧붙인 것(2026-12-17) — 자문이 아닌 메일에서 회신으로 받을 파일·확인할 내용(normalizeAsks). 없으면 칸이 없다.
+//    askAuto 도 덧붙인 것(2026-12-18) — Claude 가 받을 것을 저절로 만드는 표시(읽은 메일·결과·사람이 정했는지, normalizeAskAuto). 없으면 칸이 없다.
 //    followups 도 덧붙인 것(2026-12-17) — 같은 일로 뒤에 보낸 메일(정정·독촉·추가 안내)을 이 항목에 더한 것(normalizeFollowup). 그 메일에 온 회신도 이 항목의
 //    받을 곳으로 센다(match.js scoreOf 가 메일마다 점수를 매긴다). 없으면 칸이 없다. Expect 의 fixedFrom·named 도 덧붙인 것 — 주소를 고친 곳의 옛 주소와
 //    사람이 이름을 정한 표시(match.js editExpect).
@@ -297,14 +298,81 @@ export function normalizeAsks(raw) {
   if (!list.length) return null;
   const marks = Object.fromEntries(Object.entries(obj(o.marks)).filter(([k, v]) => k.includes('\u0001') && ASK_MARKS.includes(v)));
   const people = arr(obj(o.review).people).filter((p) => p && typeof p === 'object' && !Array.isArray(p) && str(p.key));
+  const source = o.source === 'claude' ? 'claude' : 'manual';
   return {
-    list, savedAt: str(o.savedAt), source: o.source === 'claude' ? 'claude' : 'manual',
+    list, savedAt: str(o.savedAt), source,
+    // edited — Claude 가 만든 목록을 사람이 받을 것 칸에서 고쳐 저장했다(2026-12-18 — 화면에 "Claude 가 만든 것을 고침").
+    ...(source === 'claude' && o.edited === true ? { edited: true } : {}),
     ...(people.length ? { review: { people } } : {}),
     ...(Object.keys(marks).length ? { marks } : {}),
   };
 }
 /** 받을 것을 정해 둔 일반 메일인가(자문 메일은 아니다). */
 export const hasAsks = (item) => !!item && !item.consult && Array.isArray(item.asks?.list) && item.asks.list.length > 0;
+
+/**
+ * Claude 가 받을 것을 저절로 만드는 표시(askAuto — 2026-12-18 사용자 지정: "자동으로 클로드가 메일이 들어 오면 opus 모델라 어떤걸 받아야 하는지 리스트를 만들어 주고
+ * 사용자가 나중에 보고 삭제하거나 추가할수 있도록 해줘"). 자문이 아닌 메일에만 붙는다.
+ *   askAuto = { read: [Claude 가 읽은 메일 id — 원 메일·더한 메일], state?: 'made'|'none'|'failed', at?, error?(failed 의 까닭), human? }
+ * 등록(sync.register)과 메일 더하기(sync.addMail)가 세우고, 패널(askview.js)이 아직 읽지 않은 메일이 있으면 차례로 Claude 에 물어 받을 것에 바로 더한다(sync.autoAsks — 저장을 누르지 않아도).
+ * human 은 사람이 받을 것 칸에서 저장한 것(sync.saveAsks) — 그 뒤로는 Claude 가 목록에 손대지 않는다. failed 는 저절로 다시 묻지 않는다(다시 받기를 누르거나 메일을 더할 때).
+ * 이 표시가 없는 옛 항목은 저절로 만들지 않는다.
+ */
+const ASK_AUTO_STATES = ['made', 'none', 'failed'];
+export function normalizeAskAuto(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const state = ASK_AUTO_STATES.includes(raw.state) ? raw.state : '';
+  const error = oneLine(raw.error, 200);
+  return {
+    read: [...new Set(arr(raw.read).map(str).filter(Boolean))],
+    ...(state ? { state } : {}),
+    ...(str(raw.at) ? { at: str(raw.at) } : {}),
+    ...(state === 'failed' && error ? { error } : {}),
+    ...(raw.human === true ? { human: true } : {}),
+  };
+}
+/** Claude 가 아직 읽지 않은 메일 id(원 메일·더한 메일 차례) — 저절로 물을 것. 표시가 없거나·사람이 정했거나·실패했거나·자문·닫은 메일이면 빈 목록. */
+export function askAutoDue(item) {
+  const a = item?.askAuto;
+  if (!a || a.human || a.state === 'failed' || item.consult || item.closed) return [];
+  const read = new Set(arr(a.read));
+  return mailIdsOf(item).filter((id) => !read.has(id));
+}
+/** 메일을 더한 항목이 그 메일도 읽게 — 사람이 정한 목록(표시 없이 받을 것이 있는 옛 항목 포함)이면 그대로, 실패 표시는 푼다(더한 메일과 함께 다시 묻는다). */
+export function armAskAuto(item) {
+  if (!item || item.consult) return item;
+  const a = item.askAuto;
+  if (a?.human || (!a && hasAsks(item))) return item;
+  const { state, error: _e, ...rest } = a || { read: [] };
+  return { ...item, askAuto: { ...rest, ...(state && state !== 'failed' ? { state } : {}) } };
+}
+const askLabelKey = (label) => lower(label).replace(/\s+/g, '');
+/**
+ * 받을 것 목록에 Claude 가 만든 줄을 더한다 — 있던 줄(id·판정·사람 표시)은 그대로 두고, 같은 이름(빈칸·대소문자 무시)은 건너뛰며, id 가 겹치거나 틀리면 k<n> 을 새로 주고 ASK_MAX 까지.
+ * → { list, added }
+ */
+export function mergeAsks(list, extra) {
+  const out = arr(list).map((a) => ({ ...a }));
+  const labels = new Set(out.map((a) => askLabelKey(a.label)));
+  const ids = new Set(out.map((a) => a.id));
+  let n = Math.max(0, ...[...ids].map((id) => Number(/^k(\d+)$/.exec(str(id))?.[1]) || 0));
+  let added = 0;
+  for (const x of arr(extra)) {
+    const a = obj(x);
+    const label = oneLine(a.label, 120);
+    if (out.length >= ASK_MAX) break;
+    if (!label || labels.has(askLabelKey(label))) continue;
+    let id = str(a.id).trim();
+    if (!/^[\w-]{1,40}$/.test(id) || ids.has(id)) { do id = `k${++n}`; while (ids.has(id)); }
+    const m = /^k(\d+)$/.exec(id);
+    if (m) n = Math.max(n, Number(m[1]));
+    labels.add(askLabelKey(label));
+    ids.add(id);
+    out.push({ id, kind: ASK_KINDS.includes(a.kind) ? a.kind : 'file', label, check: oneLine(a.check, 200) });
+    added++;
+  }
+  return { list: out, added };
+}
 
 /** 항목 하나의 꼴(없는 칸은 기본값, status 는 다시 셈). id 가 없으면 null. subjectKey 는 늘 다시 만든다 — 제목 규칙이 바뀌어도 장부가 따라오게. */
 export function normalizeItem(raw) {
@@ -318,6 +386,7 @@ export function normalizeItem(raw) {
   const expect = uniqBy(arr(o.expect).map(normalizeExpect).filter(Boolean), 'key');
   const heldCounted = arr(o.replies).some((r) => obj(r).via === 'block' && obj(r).counted === true);
   const asks = Array.isArray(consult.assignments) ? null : normalizeAsks(o.asks);
+  const askAuto = Array.isArray(consult.assignments) ? null : normalizeAskAuto(o.askAuto);
   // 더한 메일 — 원 메일 자신과 겹친 id 는 뺀다.
   const followups = uniqBy(arr(o.followups).map(normalizeFollowup).filter((f) => f && f.id !== id), 'id');
   // 내가 뒤에 보낸 메일 — 원 메일·더한 메일과 같은 것은 뺀다(더한 메일은 '더한 메일' 칸에 따로 보인다 — 같은 메일을 두 곳에 두지 않는다). 보낸 차례로.
@@ -344,6 +413,7 @@ export function normalizeItem(raw) {
       ...(consult.review && typeof consult.review === 'object' && !Array.isArray(consult.review) ? { review: consult.review } : {}),
     } } : {}),
     ...(asks ? { asks } : {}),
+    ...(askAuto ? { askAuto } : {}),
     ...(followups.length ? { followups } : {}),
     ...(sentReplies.length ? { sentReplies } : {}),
     // 보낸 편지함에서 내가 뒤에 보낸 메일을 이 항목을 보낸 때부터 훑었다(sync.js refresh) — 이 기능 전에 훑은 항목은 다음 갱신이 보낸 때부터 한 번 더 훑는다.

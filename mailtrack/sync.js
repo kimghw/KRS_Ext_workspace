@@ -10,7 +10,7 @@
 // 등록·갱신 하나는 outlook.run(api => …) 안에서 MCP 세션 하나로 여러 도구를 부른다(세션을 열고 닫는 왕복을 줄이고 서버에 세션이 쌓이지 않게).
 // refresh 는 던지지 않는다 — 오류는 장부의 lastSync 와 돌려주는 { ok:false, error:{ kind, message, authUrl? } } 로 말한다(패널이 kind 'auth' 면 "Microsoft 로그인 필요").
 
-import { normalizeBook, normalizeConsultRequest, normalizeAsks, hasAsks, mailIdsOf, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
+import { normalizeBook, normalizeConsultRequest, normalizeAsks, hasAsks, armAskAuto, mergeAsks, mailIdsOf, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
 import { matchAll, matchSent, applyReplies, applySent, rescore, setExpect, addExpect, attachMail, detachMail, editExpect, keyOf, linkReply, unlinkReply, setCounted, setReview } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
@@ -411,14 +411,33 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
      * 받을 것(일반 메일 — 회신으로 받을 파일·확인할 내용)을 정한다. 빈 목록이면 받을 것을 지운다. 자문 메일은 받지 않는다(받을 서류는 자문 카드가 정본 — 그대로 돌려준다).
      * 목록에서 빠진 항목의 사람 표시(marks)는 지운다(같은 id 가 다시 쓰여 옛 표시가 붙지 않게). 판정(review)은 남기되 목록이 바뀌면 stamp 가 달라 보이지 않는다. → 고친 항목 | null
      */
-    saveAsks: (itemId, list, { source = 'manual' } = {}) => updateItem(itemId, (it) => {
+    saveAsks: (itemId, list, { source = 'manual', edited = false } = {}) => updateItem(itemId, (it) => {
       if (it.consult) return it;
-      const asks = normalizeAsks({ ...(it.asks || {}), list, source, savedAt: isoTime(now()) });
-      if (!asks) { const { asks: _gone, ...rest } = it; return rest; }
+      // 사람이 저장한 목록 — 이 뒤로는 Claude 가 저절로 손대지 않는다(askAuto.human, 2026-12-18 "사용자가 나중에 보고 삭제하거나 추가할수 있도록").
+      const human = { ...it, askAuto: { ...(it.askAuto || { read: [] }), human: true } };
+      const asks = normalizeAsks({ ...(it.asks || {}), list, source, edited: edited === true, savedAt: isoTime(now()) });
+      if (!asks) { const { asks: _gone, ...rest } = human; return rest; }
       const ids = new Set(asks.list.map((a) => a.id));
       const marks = Object.fromEntries(Object.entries(asks.marks || {}).filter(([k]) => ids.has(k.split('\u0001')[1])));
       const { marks: _old, ...kept } = asks;
-      return { ...it, asks: { ...kept, ...(Object.keys(marks).length ? { marks } : {}) } };
+      return { ...human, asks: { ...kept, ...(Object.keys(marks).length ? { marks } : {}) } };
+    }),
+    /**
+     * Claude 가 저절로 만든 받을 것을 둔다(askview.js — 등록·메일 더하기 뒤, 2026-12-18). read 는 이번에 읽은 메일 id. list 는 있던 목록에 더하기만 하고(같은 이름은 건너뜀 —
+     * model.js mergeAsks), 처음 만드는 목록이면 source 'claude'. error 면 목록은 그대로 두고 실패와 까닭만 남긴다(읽은 메일로 치지 않는다 — 다시 받기가 다시 읽는다).
+     * 사람이 정한 목록·자문 메일·표시가 없는 항목에는 쓰지 않는다(그대로 돌려준다). → 고친 항목 | null
+     */
+    autoAsks: (itemId, { list = [], read = [], error = '' } = {}) => updateItem(itemId, (it) => {
+      const a = it.askAuto;
+      if (it.consult || !a || a.human) return it;
+      const at = isoTime(now());
+      if (error) return { ...it, askAuto: { ...a, state: 'failed', at, error: str(error) } };
+      const { error: _e, ...prev } = a;
+      const merged = mergeAsks(hasAsks(it) ? it.asks.list : [], list);
+      const askAuto = { ...prev, read: uniq([...prev.read, ...arr(read)]), state: merged.list.length ? 'made' : 'none', at };
+      if (!merged.added) return { ...it, askAuto };
+      const asks = normalizeAsks({ ...(it.asks || {}), list: merged.list, source: it.asks?.source || 'claude', savedAt: at });
+      return { ...it, askAuto, asks };
     }),
     /** 받을 것의 판정만 남긴다(asks.js checkAsks — 받을 곳마다). 받을 것이 없으면 그대로. → 고친 항목 | null */
     saveAskReview: (itemId, review) => updateItem(itemId, (it) => (hasAsks(it) ? { ...it, asks: { ...it.asks, review } } : it)),
@@ -486,7 +505,8 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
           await putBody(id, id, { subject: item.subject, from: item.from, receivedAt: item.sentAt, body }, out.errors);
           const attachments = await putFiles(id, id, item.attachments, got.dl, out.errors);
           const stored = new Set(attachments.filter((a) => a.stored).map((a) => a.id));
-          items.push({ ...item, attachments, templates: item.templates.map((tp) => ({ ...tp, stored: stored.has(tp.attachmentId) })) });
+          // 자문이 아닌 메일은 Claude 가 받을 것을 저절로 만들게 표시한다(askAuto — 패널이 차례로 묻는다, 2026-12-18). 자문으로 묶이면 normalizeItem 이 뗀다.
+          items.push({ ...item, attachments, templates: item.templates.map((tp) => ({ ...tp, stored: stored.has(tp.attachmentId) })), ...(request ? {} : { askAuto: { read: [] } }) });
         }
         if (request || items.length || (!b.me && me)) {
           await commit((cur) => {
@@ -639,7 +659,8 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
               x = attachMail(x, p.head, { replies: [...p.replies.get(it.id), ...extra], now: t, autoCount });
               for (const f of p.follow) x = attachMail(x, f, { now: t, autoCount });
             }
-            return x;
+            // 더한 메일도 Claude 가 읽고 받을 것을 더하게(사람이 정한 목록이면 그대로 — model.js armAskAuto).
+            return x === it ? x : armAskAuto(x);
           }),
         }));
         for (const p of plan) {

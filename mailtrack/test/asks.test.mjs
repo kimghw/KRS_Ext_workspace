@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 
 import { askCounts, askPeople, askStates, askSummary, askText, checkAsks, nextAskId, ownText, readDocs, redact, suggestAsks, toAsks } from '../asks.js';
-import { hasAsks, normalizeAsks, normalizeBook, normalizeItem, sinceOf } from '../model.js';
+import { armAskAuto, askAutoDue, hasAsks, mergeAsks, normalizeAskAuto, normalizeAsks, normalizeBook, normalizeItem, sinceOf } from '../model.js';
 import { createSync } from '../sync.js';
 import { docxOf, pack } from './fixtures/office.mjs';
 
@@ -241,6 +241,70 @@ await ta('saveAsks — 일반 메일에만, 빈 목록이면 받을 것을 지�
   assert.equal(it.asks, undefined, '빈 목록이면 받을 것 없음');
   assert.equal(await sync.saveAsks('없음', LIST), null);
 });
+t('askAuto — 꼴(읽은 메일 · 결과 · 까닭은 실패에만 · 사람), 자문에는 붙지 않는다; askAutoDue · armAskAuto · mergeAsks(2026-12-18)', () => {
+  assert.equal(normalizeAskAuto(null), null);
+  assert.deepEqual(normalizeAskAuto({ read: ['a', 'a', '', null], state: 'made', at: 'x', error: '실패가 아니면 남지 않음', human: 'yes' }), { read: ['a'], state: 'made', at: 'x' });
+  assert.deepEqual(normalizeAskAuto({ read: ['a'], state: 'failed', error: '  CLI   없음 ', human: true }), { read: ['a'], state: 'failed', error: 'CLI 없음', human: true });
+  assert.deepEqual(normalizeAskAuto({ state: '모름' }), { read: [] });
+  assert.equal(normalizeItem({ id: 'C', consult: { assignments: [] }, askAuto: { read: [] } }).askAuto, undefined, '자문 메일의 받을 서류는 자문에서 정한다');
+  // 읽을 차례 — 읽지 않은 원 메일·더한 메일. 사람이 정했거나·실패했거나·닫았거나·표시가 없으면 없음.
+  const m = item({ askAuto: { read: [] }, followups: [{ id: 'F1' }] });
+  assert.deepEqual(askAutoDue(m), ['M1', 'F1']);
+  assert.deepEqual(askAutoDue({ ...m, askAuto: { read: ['M1'] } }), ['F1']);
+  assert.deepEqual(askAutoDue({ ...m, askAuto: { read: [], human: true } }), []);
+  assert.deepEqual(askAutoDue({ ...m, askAuto: { read: [], state: 'failed' } }), [], '실패는 저절로 다시 묻지 않는다');
+  assert.deepEqual(askAutoDue({ ...m, closed: true }), []);
+  assert.deepEqual(askAutoDue(item()), [], '표시 없는 옛 항목');
+  // 메일을 더하면 — 실패 표시는 풀고(더한 메일과 함께 다시 묻는다), 사람이 정한 목록이면 그대로.
+  assert.deepEqual(armAskAuto({ ...m, askAuto: { read: ['M1'], state: 'failed', error: 'x' } }).askAuto, { read: ['M1'] });
+  assert.deepEqual(armAskAuto({ ...m, askAuto: { read: ['M1'], state: 'made' } }).askAuto, { read: ['M1'], state: 'made' });
+  const human = { ...m, askAuto: { read: [], human: true } };
+  assert.equal(armAskAuto(human), human);
+  const old = item();
+  assert.equal(armAskAuto(old), old, '표시 없이 받을 것이 있는 옛 항목은 사람이 저장한 것');
+  const { asks: _a, ...bare } = item();
+  assert.deepEqual(armAskAuto(bare).askAuto, { read: [] }, '표시도 받을 것도 없는 옛 항목은 메일을 더하면 읽는다');
+  // 더하기만 — 있던 줄은 그대로, 같은 이름(빈칸 무시)은 건너뛰고, 겹치거나 틀린 id 는 새로.
+  const merged = mergeAsks(LIST, [{ id: 'k1', kind: 'content', label: '참석  여부' }, { id: 'k1', kind: 'file', label: '견적서' }, { id: 'bad id', kind: 'x', label: '통장 사본' }, { label: '' }]);
+  assert.equal(merged.added, 2);
+  assert.deepEqual(merged.list.slice(0, 2), LIST);
+  assert.deepEqual(merged.list.slice(2), [{ id: 'k3', kind: 'file', label: '견적서', check: '' }, { id: 'k4', kind: 'file', label: '통장 사본', check: '' }]);
+});
+await ta('autoAsks — Claude 가 만든 목록을 저장을 누르지 않아도 바로 둔다(source claude, 있던 줄에 더하기만) · 받을 것 없음 · 실패와 까닭 · 사람이 저장한 뒤에는 쓰지 않는다; saveAsks 는 사람의 목록(askAuto.human · edited)', async () => {
+  const { asks: _a, ...bare } = item();
+  const book = fakeBook({ v: 2, items: [{ ...bare, askAuto: { read: [] } }, { ...bare, id: 'M2', askAuto: { read: [] } }, { ...bare, id: 'M3' }] });
+  const sync = createSync({ outlook: {}, book, vault: nullVault, now: () => Date.parse(at('2026-12-18')) });
+  const AT = '2026-12-18T12:00:00Z';
+  let it = await sync.autoAsks('M1', { list: [LIST[0]], read: ['M1'] });
+  assert.deepEqual([it.asks.list, it.asks.source, it.asks.savedAt], [[LIST[0]], 'claude', AT]);
+  assert.deepEqual(it.askAuto, { read: ['M1'], state: 'made', at: AT });
+  // 더한 메일을 읽은 것 — 같은 이름은 건너뛰고 없는 것만 더한다.
+  it = await sync.autoAsks('M1', { list: [{ id: 'k2', kind: 'file', label: '사업자등록증  사본' }, LIST[1]], read: ['F1'] });
+  assert.deepEqual(it.asks.list, LIST);
+  assert.deepEqual(it.askAuto.read, ['M1', 'F1']);
+  // 받을 것 없음 — 빈 목록 그대로, 그렇다는 표시.
+  it = await sync.autoAsks('M2', { list: [], read: ['M2'] });
+  assert.equal(it.asks, undefined);
+  assert.deepEqual(it.askAuto, { read: ['M2'], state: 'none', at: AT });
+  // 실패 — 목록은 그대로, 읽은 메일로 치지 않는다.
+  it = await sync.autoAsks('M2', { read: ['F2'], error: 'Claude CLI 없음' });
+  assert.deepEqual(it.askAuto, { read: ['M2'], state: 'failed', at: AT, error: 'Claude CLI 없음' });
+  // 표시 없는 옛 항목에는 쓰지 않는다.
+  it = await sync.autoAsks('M3', { list: [LIST[0]], read: ['M3'] });
+  assert.deepEqual([it.asks, it.askAuto], [undefined, undefined]);
+  // 사람이 저장하면 그 뒤로는 Claude 가 쓰지 않는다 — 비워도 그대로.
+  it = await sync.saveAsks('M1', [LIST[1]], { source: 'claude', edited: true });
+  assert.deepEqual([it.asks.list, it.asks.edited, it.askAuto.human], [[LIST[1]], true, true]);
+  it = await sync.autoAsks('M1', { list: [LIST[0]], read: ['F9'] });
+  assert.deepEqual([it.asks.list, it.askAuto.read], [[LIST[1]], ['M1', 'F1']]);
+  it = await sync.saveAsks('M1', []);
+  assert.deepEqual([it.asks, it.askAuto.human], [undefined, true]);
+  assert.equal((await sync.autoAsks('M1', { list: [LIST[0]], read: ['F9'] })).asks, undefined);
+  // 직접 적은 목록(source manual)에는 edited 가 붙지 않는다.
+  it = await sync.saveAsks('M2', [LIST[0]], { source: 'manual', edited: true });
+  assert.deepEqual([it.asks.source, it.asks.edited, it.askAuto.human], ['manual', undefined, true]);
+  assert.equal(await sync.autoAsks('없음', { list: [LIST[0]] }), null);
+});
 await ta('register — 보낸 편지함에서 찾지 못한 메일·통째 실패는 메일마다 까닭(failed)으로 돌려준다(등록 대화가 줄마다 보인다)', async () => {
   const book = fakeBook({ v: 2, items: [] });
   const sent = { id: 'S1', subject: '자료 요청', sentAt: at('2026-12-16'), from: { address: 'me@krs.co.kr' }, to: [{ address: 'a@foo.com' }] };
@@ -250,6 +314,7 @@ await ta('register — 보낸 편지함에서 찾지 못한 메일·통째 실�
   const sync = createSync({ outlook, book, vault: nullVault, now: () => Date.parse(at('2026-12-18')) });
   const r = await sync.register(['S1', 'GONE']);
   assert.deepEqual(r.added.map((x) => x.id), ['S1']);
+  assert.deepEqual(r.added[0].askAuto, { read: [] }, '등록한 일반 메일은 Claude 가 받을 것을 저절로 만들 차례(2026-12-18)');
   assert.deepEqual(r.failed, [{ id: 'GONE', message: '보낸 편지함에서 이 메일을 찾지 못했습니다(지웠거나 임시 보관 메일)' }]);
   assert.deepEqual(r.errors, ['보낸 메일을 찾지 못했습니다: GONE']);
   down = true;

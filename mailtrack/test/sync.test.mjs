@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 
 import { createSync, describeError } from '../sync.js';
-import { normalizeBook, sourceOf, templateKind } from '../model.js';
+import { askAutoDue, normalizeBook, sourceOf, templateKind } from '../model.js';
 
 let pass = 0;
 const ta = async (name, fn) => { await fn(); pass++; console.log('  ok  ' + name); };
@@ -648,9 +648,14 @@ const S3 = { ...S2, id: 's3', subject: '2026 실적 자료 요청 — 다시 안
 const S3_META = { id: 's3', subject: S3.subject, from: A(ME), to: S3.to, receivedAt: S3.sentAt, hasAttachments: false, body: S3.body, attachments: [] };
 await ta('addMail — 뒤에 보낸 메일을 항목에 더하면 본문을 받아 두고, 그 메일에 온 회신도 이 항목의 받을 곳으로 센다; 받을 곳이 아닌 받는 사람은 세지 않고 수만 알린다', async () => {
   const ctx = await registered({ outlook: { details: { s3: S3 }, metas: { s3: S3_META } } });
+  // 등록한 메일은 Claude 가 받을 것을 저절로 만들 표시를 갖고(2026-12-18), Claude 가 원 메일을 읽은 뒤라면 더한 메일만 읽을 차례가 된다.
+  assert.deepEqual(ctx.sync.book().items[0].askAuto, { read: [] });
+  await ctx.sync.autoAsks('s1', { list: [{ id: 'k1', kind: 'file', label: '실적 자료' }], read: ['s1'] });
   const r = await ctx.sync.addMail(['s1'], ['s3']);
   assert.deepEqual([r.attached.map((x) => [x.id, x.itemIds]), r.moved, r.skipped, r.failed, r.notCounted, r.errors], [[['s3', ['s1']]], [], [], [], 1, []]);
   const it = ctx.sync.book().items.find((x) => x.id === 's1');
+  assert.deepEqual(askAutoDue(it), ['s3'], '더한 메일을 Claude 가 읽을 차례');
+  assert.deepEqual(it.asks.list.map((a) => a.label), ['실적 자료'], '있던 목록은 그대로');
   assert.deepEqual(it.followups.map((f) => [f.id, f.conversationId, f.bodyStored]), [['s3', 'conv-s3', true]]);
   assert.equal(it.synced, false);
   assert.ok(ctx.vault.bodiesMap.has('s1\u0001s3'), '본문은 이 항목의 금고에');
@@ -699,6 +704,7 @@ await ta('addMail — 위원별 자문 묶음: 받는 사람에 든 위원의 �
   assert.deepEqual(r.attached.map((x) => [x.id, x.itemIds]), [['f1', ['c1']]]);
   assert.deepEqual(r.skipped.map((x) => [x.id, x.why]), [['c2', '이 항목의 메일입니다'], ['f2', '받는 사람에 이 자문의 위원이 없습니다 — 위원의 메일을 열어 더하세요']]);
   assert.deepEqual(sync.book().items.map((x) => [x.id, (x.followups || []).map((f) => f.id)]), [['c1', ['f1']], ['c2', []]]);
+  assert.equal(sync.book().items[0].askAuto, undefined, '자문 메일의 받을 서류는 자문에서 — Claude 가 저절로 만들지 않는다');
   const other = await createSync({ outlook, book: fakeBook({ me: ME, items: [c('c1', 'a@uni.ac.kr'), { ...c('c9', 'a@uni.ac.kr'), consult: { requestedAt: 2, assignments: [] } }] }), vault: fakeVault() }).addMail(['c1'], ['c9']);
   assert.deepEqual(other.skipped.map((x) => x.why), ['자문 메일로 등록된 메일은 옮기지 않습니다']);
 });

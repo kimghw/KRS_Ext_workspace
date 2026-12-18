@@ -4,9 +4,14 @@
 // 자문 메일은 이 화면을 거치지 않는다 — 같은 자리에 자문에서 정해 온 서류를 보기로만 보인다(같은 날 "자문인 경우 자문에서 그 내용을 지정해서 여기 메일 회신 추적으로
 // 보내는 거라 보면될거 같아" — 고치는 곳은 공문 탭의 자문 카드).
 // Claude CLI 는 자문 서류 확인과 차례(lock)를 같이 쓴다 — 두 호출이 겹치지 않게. 메일에서 온 글은 escape 하거나 textContent 로만 넣는다.
-import { askPeople, askStates, checkAsks, nextAskId, suggestAsks } from './asks.js';
+//
+// 받을 것은 Claude 가 저절로 만든다(2026-12-18 사용자 지정: "자동으로 클로드가 메일이 들어 오면 opus 모델라 어떤걸 받아야 하는지 리스트를 만들어 주고 사용자가 나중에 보고
+// 삭제하거나 추가할수 있도록 해줘") — 등록·메일 더하기가 항목에 askAuto 표시를 세우면(model.js) 이 화면이 그릴 때마다 아직 읽지 않은 메일이 있는 항목을 하나씩(같은 lock)
+// 골라 보낸 메일의 제목·본문·첨부 이름을 Claude 에 묻고 곧바로 받을 것으로 둔다(sync.autoAsks — 저장을 누르지 않아도, 상세를 열지 않아도). 사람이 받을 것 칸에서 저장하면
+// 그 뒤로는 덮지 않는다. 실패하면 목록은 비운 채(회신만 센다) 까닭과 'Claude 제안 다시 받기' 를 보이고, 저절로 다시 묻지 않는다.
+import { askPeople, askStates, checkAsks, nextAskId, ownText, suggestAsks } from './asks.js';
 import { consultPeople } from './consult.js';
-import { ASK_MAX, hasAsks } from './model.js';
+import { ASK_MAX, askAutoDue, hasAsks, mailIdsOf } from './model.js';
 
 const LABELS = { received: '수신', review: '확인 필요', unreadable: '판독 불가', missing: '미수신', ready: '검사 전', waiting: '회신 대기' };
 const KIND_TEXT = { file: '파일', content: '내용' };
@@ -14,7 +19,10 @@ const PLACEHOLDER = { file: '받을 파일 — 예: 사업자등록증 사본', 
 const who = (id, p) => `${id}\u0001${p.key}`;
 const keyOf = (id, p) => `${who(id, p)}\u0001${p.stamp}`;
 const lower = (s) => String(s || '').trim().toLowerCase();
+const labelKey = (s) => lower(s).replace(/\s+/g, '');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** 저절로 만들기 한 번의 열쇠 — 같은 메일들로는 이 화면이 살아 있는 동안 한 번만 묻는다(표시를 장부에 못 남겨도 되풀이하지 않게). */
+const autoKey = (id, ids) => `${id}\u0001${ids.join('\u0002')}`;
 
 /**
  * @param {{ root: HTMLElement, list: HTMLElement, esc: Function, fmtTime: Function, sync: object, items: () => object[], current: () => object|null,
@@ -37,6 +45,9 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
   const tried = new Set();
   const failed = new Set();
   const notices = new Map();
+  // 저절로 만드는 중인 항목 — 'wait'(차례를 기다림) · 'run'(Claude 가 읽는 중). autoTried 는 이 화면에서 한 번 물은 것(autoKey).
+  const making = new Map();
+  const autoTried = new Set();
 
   /* ---------------------------------------------------------- 그리기 */
 
@@ -88,16 +99,43 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
       + (lines ? `<ul class="mt-asks-people" aria-label="위원마다 맡은 자문의견서">${lines}</ul>` : '<p class="hint mt-none">이 메일에 배정된 자문 서류가 없습니다.</p>');
   }
 
-  /** 일반 메일 — 정한 받을 것(종류 · 이름 · 확인할 것) 또는 아직 정하지 않았다는 안내. */
+  /** 일반 메일 — 정한 받을 것(종류 · 이름 · 확인할 것)과 누가 정했는지, 또는 아직 정하지 않았다는 안내. Claude 가 저절로 만드는 중·못 만듦·받을 것 없음은 그 밑에 한 줄. */
   function viewBox(item) {
+    const note = autoNote(item);
     if (!hasAsks(item)) {
-      return '<p class="hint mt-asks-note">회신으로 받을 파일과 확인할 내용을 정하면 받을 곳마다 <strong>받을 것 n/m</strong> 으로 셉니다. 정하지 않으면 회신이 오는 것만 셉니다.</p>';
+      return note || '<p class="hint mt-asks-note">회신으로 받을 파일과 확인할 내용을 정하면 받을 곳마다 <strong>받을 것 n/m</strong> 으로 셉니다. 정하지 않으면 회신이 오는 것만 셉니다.</p>';
     }
     const rows = item.asks.list.map((a) => `<li class="mt-ask"><span class="mt-chip ${a.kind}">${KIND_TEXT[a.kind]}</span><span class="mt-ask-label">${esc(a.label)}</span>`
       + (a.check ? `<small class="mt-ask-check">확인: ${esc(a.check)}</small>` : '') + '</li>').join('');
-    const how = item.asks.source === 'claude' ? 'Claude 제안에서 정함' : '직접 정함';
+    // 누가 정했나 — Claude 가 만든 그대로 · Claude 가 만든 것을 사람이 고침 · 사람이 직접(2026-12-18).
+    const how = item.asks.source !== 'claude' ? '직접 정함' : item.asks.edited ? 'Claude 가 만든 것을 고침' : 'Claude 가 만듦';
     return `<ul class="mt-asks-list" aria-label="받을 것">${rows}</ul>`
-      + `<p class="hint mt-asks-foot">받을 곳마다 같게 · ${how}${item.asks.savedAt ? ` · ${esc(fmtTime(item.asks.savedAt))} 저장` : ''}</p>`;
+      + `<p class="hint mt-asks-foot">받을 곳마다 같게 · ${how}${item.asks.savedAt ? ` · ${esc(fmtTime(item.asks.savedAt))} 저장` : ''}</p>`
+      + note;
+  }
+
+  /** 저절로 만드는 중이거나 그 차례를 기다리는가 — 이 화면에서 이미 물었는데 장부에 남기지 못한 것(autoTried)은 기다리지 않는다. */
+  function waiting(item) {
+    if (making.has(item.id)) return true;
+    if (typeof suggest !== 'function') return false;
+    const due = askAutoDue(item);
+    return due.length > 0 && !autoTried.has(autoKey(item.id, due));
+  }
+
+  /** Claude 가 저절로 만드는 일의 한 줄(만드는 중 · 차례 기다림 · 못 만듦과 까닭 · Claude 없음 · 받을 것 없음). 사람이 정한 목록·표시 없는 옛 항목은 ''. */
+  function autoNote(item) {
+    const a = item.askAuto;
+    if (!a || a.human || item.closed || item.consult) return '';
+    const line = (cls, html) => `<p class="hint mt-asks-auto${cls ? ` ${cls}` : ''}">${html}</p>`;
+    const more = hasAsks(item);
+    const count = more ? '지금 목록으로' : '회신만';
+    const m = making.get(item.id);
+    if (m === 'run') return line('busy', more ? 'Claude 가 더한 메일을 읽고 받을 것을 더하는 중…' : 'Claude 가 보낸 메일을 읽고 받을 것 목록을 만드는 중…');
+    if (a.state === 'failed') return line('error', `Claude 가 받을 것 목록을 만들지 못했습니다${a.error ? `(${esc(a.error)})` : ''} — ${count} 셉니다.`);
+    if (askAutoDue(item).length && typeof suggest !== 'function') return line('', `Claude 를 쓸 수 없어 받을 것 목록을 만들지 못했습니다 — ${count} 셉니다. 받을 것 정하기로 직접 적을 수 있습니다.`);
+    if (waiting(item)) return line('busy', '차례가 오면 Claude 가 받을 것 목록을 만듭니다…');
+    if (a.state === 'none' && !more) return line('', `Claude 가 보낸 메일에서 따로 받을 것을 찾지 못했습니다 — 회신만 셉니다.${a.at ? ` · ${esc(fmtTime(a.at))}` : ''}`);
+    return '';
   }
 
   function viewTools(item) {
@@ -105,8 +143,22 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
     const people = hasAsks(item) ? askPeople(item) : [];
     const canCheck = typeof ask === 'function' && people.some((p) => p.replies.length);
     const check = canCheck ? `<button type="button" class="small ghost" data-act="ask-check"${lock.active ? ' disabled' : ''} title="받은 회신의 본문·첨부를 이 PC 에서 읽고 받을 것마다 왔는지 Claude CLI 로 확인합니다">${lock.active === item.id ? '확인 중…' : 'Claude로 회신 확인'}</button>` : '';
+    // 저절로 만들기가 실패했으면 다시 받기(2026-12-18 — 저절로 다시 묻지 않는다).
+    const a = item.askAuto;
+    const retry = typeof suggest === 'function' && a?.state === 'failed' && !a.human && !making.has(item.id)
+      ? '<button type="button" class="small ghost" data-act="ask-auto" title="보낸 메일의 제목·본문·첨부 이름을 Claude CLI 에 다시 보내 받을 것 목록을 만듭니다">Claude 제안 다시 받기</button>' : '';
     const edit = `<button type="button" class="small ${hasAsks(item) ? 'ghost' : 'primary'}" data-act="ask-edit">${hasAsks(item) ? '고치기' : '받을 것 정하기'}</button>`;
-    return check + edit;
+    return check + retry + edit;
+  }
+
+  /** 목록 카드의 한 줄 — 받을 것이 아직 없는 메일에서 Claude 가 만드는 중·못 만듦·받을 것 없음(있으면 패널이 asks.js askSummary 로 받을 것 n/m). */
+  function cardNote(item) {
+    const a = item?.askAuto;
+    if (!a || a.human || item.consult || item.closed || hasAsks(item)) return '';
+    if (waiting(item)) return '받을 것 만드는 중…';
+    if (a.state === 'failed') return '받을 것 못 만듦 — 회신만 셉니다';
+    if (a.state === 'none') return '받을 것 없음';
+    return '';
   }
 
   /** 고치는 칸 — 보낸 메일 본문(글자로만)과 첨부 이름, 받을 것 줄(종류 · 이름 · 확인할 것 · 지우기), 더하기 · Claude 제안 · 저장 · 취소. */
@@ -186,18 +238,45 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
 
   /* ---------------------------------------------------------- 고치기 · 제안 · 저장 */
 
-  /** 고치는 칸을 연다. suggest 면 곧바로 Claude 제안을 받는다(등록 직후 한 번 — 다시 열 때마다 부르지 않는다). */
-  function edit(itemId, { suggest: ask1 = false } = {}) {
+  /**
+   * 고치는 칸을 연다 — 지금 목록(Claude 가 만든 것이면 그것)에서 시작해 줄을 지우고 더하고 고쳐 저장한다. 등록 뒤의 Claude 목록은 저절로 만들어 저장되므로(runAuto)
+   * 여기서 Claude 를 부르지 않는다 — 'Claude 제안' 은 사람이 누를 때만. edited 는 Claude 가 만든 목록을 사람이 고쳤는지(저장하면 화면에 "Claude 가 만든 것을 고침").
+   */
+  function edit(itemId) {
     const item = items().find((it) => it.id === itemId);
     if (!item || item.consult) return;
     const rows = hasAsks(item) ? item.asks.list.map((a) => ({ ...a })) : [];
-    draft = { itemId, rows, used: rows.map((r) => r.id), dirty: false, suggested: item.asks?.source === 'claude', busy: '', rev: 1, shown: 0, text: null, msg: '', bad: false };
+    draft = { itemId, rows, used: rows.map((r) => r.id), dirty: false, suggested: item.asks?.source === 'claude', edited: item.asks?.edited === true, busy: '', rev: 1, shown: 0, text: null, msg: '', bad: false };
+    if (making.has(itemId)) draft.msg = 'Claude 가 받을 것 목록을 만드는 중입니다 — 다 되면 이 칸에 넣습니다.';
     notices.delete(itemId);
     loadText(itemId);
-    if (ask1 && typeof suggest === 'function') runSuggest(itemId);
-    else if (ask1) draft.msg = 'Claude 를 쓸 수 없어 제안을 받지 못했습니다 — 직접 적어 주세요(없으면 취소 — 회신만 셉니다).';
     changed();
     body.querySelector('input[data-f="label"]')?.focus?.();
+  }
+
+  /**
+   * 저절로 만든 목록이 저장됐을 때 그 메일의 고치는 칸이 열려 있으면 거기에도 넣는다 — 사람이 손대지 않았으면 그 목록으로, 손댔으면 없는 이름만 더한다
+   * (열어 둔 칸을 저장해 Claude 목록을 지우지 않게).
+   */
+  function toDraft(item, n) {
+    if (draft?.itemId !== item.id || !hasAsks(item)) return;
+    if (!draft.dirty) {
+      draft.rows = item.asks.list.map((a) => ({ ...a }));
+      draft.edited = item.asks.edited === true;
+    } else {
+      const have = new Set(draft.rows.map((r) => labelKey(r.label)));
+      for (const a of item.asks.list) {
+        if (draft.rows.length >= ASK_MAX || have.has(labelKey(a.label))) continue;
+        const clash = draft.rows.some((r) => r.id === a.id);
+        draft.rows.push({ ...a, ...(clash ? { id: nextAskId([...draft.used, ...draft.rows.map((r) => r.id), ...item.asks.list.map((x) => x.id)]) } : {}) });
+        have.add(labelKey(a.label));
+      }
+    }
+    draft.used = [...new Set([...draft.used, ...draft.rows.map((r) => r.id), ...item.asks.list.map((a) => a.id)])];
+    draft.suggested = true;
+    draft.rev++;
+    draft.bad = false;
+    draft.msg = `Claude 가 받을 것 ${n}개를 만들어 저장했습니다 — 고칠 것이 있으면 고쳐 저장하세요.`;
   }
 
   /** 보낸 메일의 본문 글자(금고) — HTML 은 태그를 뗀 글자로. */
@@ -243,8 +322,10 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
       const used = [...new Set([...(draft?.used || []), ...(draft?.rows || []).map((r) => r.id), ...Object.keys(item.asks?.marks || {}).map((k) => k.split('\u0001')[1])])];
       const list = await suggestAsks({ subject: item.subject, body: text, attachments: item.attachments }, { ask: suggest, used });
       if (draft?.itemId !== itemId) return;
-      if (!draft.dirty) draft.rows = list;
-      else {
+      if (!draft.dirty) {
+        draft.rows = list;
+        draft.edited = false;
+      } else {
         // 사람이 이미 적었으면 덮지 않고 없는 것만 더한다(astra — 저절로 제안이 손으로 적은 것을 덮지 않게).
         const have = new Set(draft.rows.map((r) => lower(r.label).replace(/\s+/g, '')));
         draft.rows = [...draft.rows, ...list.filter((r) => !have.has(lower(r.label).replace(/\s+/g, '')))].slice(0, ASK_MAX);
@@ -268,6 +349,66 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
     }
   }
 
+  /** 항목의 메일(원 메일·더한 메일) 중 ids 의 제목·첨부 — ids 차례로. */
+  function mailsOf(item, ids) {
+    const all = [{ id: item.id, subject: item.subject, attachments: item.attachments }, ...(item.followups || [])];
+    return ids.map((id) => all.find((m) => m.id === id)).filter(Boolean);
+  }
+
+  /**
+   * Claude 가 받을 것을 저절로 만든다 — 아직 읽지 않은 메일(model.js askAutoDue)의 제목·본문(메일마다 인용 뗌)·첨부 이름을 suggestAsks 로 묻고 곧바로 sync.autoAsks 로 둔다
+   * (있던 목록에는 더하기만). 다른 Claude 확인과 같은 차례(lock)를 기다린다. 실패하면 목록은 그대로 두고 까닭을 남긴다(저절로 다시 묻지 않는다).
+   * retry 는 사람이 누른 'Claude 제안 다시 받기' — 실패 표시를 넘어 읽지 않은 메일을(없으면 모두) 다시 읽는다.
+   */
+  async function runAuto(itemId, { retry = false } = {}) {
+    if (typeof suggest !== 'function' || making.has(itemId)) return;
+    const first = items().find((it) => it.id === itemId);
+    const a = first?.askAuto;
+    if (!first || first.consult || first.closed || !a || a.human) return;
+    let ids = askAutoDue(first);
+    if (retry && !ids.length) {
+      ids = mailIdsOf(first).filter((id) => !a.read.includes(id));
+      if (!ids.length) ids = mailIdsOf(first);
+    }
+    if (!ids.length) return;
+    autoTried.add(autoKey(itemId, ids));
+    making.set(itemId, 'wait');
+    notices.delete(itemId);
+    changed();
+    let got = false;
+    try {
+      if (!await acquire(itemId)) throw new Error('다른 Claude 확인이 끝나지 않았습니다');
+      got = true;
+      making.set(itemId, 'run');
+      changed();
+      const item = items().find((it) => it.id === itemId);
+      if (!item || item.consult || !item.askAuto || item.askAuto.human) return;
+      const mails = mailsOf(item, ids);
+      const bodies = await Promise.resolve(sync.bodies(itemId)).then((x) => (Array.isArray(x) ? x : [])).catch(() => []);
+      const text = mails.map((m) => ownText(bodyOf(bodies, m.id))).filter(Boolean).join('\n\n');
+      // 새 줄의 id 는 지금 목록·사람 표시·열려 있는 고치는 칸의 것과 겹치지 않게.
+      const used = [...(item.asks?.list || []).map((r) => r.id), ...Object.keys(item.asks?.marks || {}).map((k) => k.split('\u0001')[1]),
+        ...(draft?.itemId === itemId ? [...draft.used, ...draft.rows.map((r) => r.id)] : [])];
+      const list = await suggestAsks({ subject: mails[0]?.subject || item.subject, body: text, attachments: mails.flatMap((m) => m.attachments || []) }, { ask: suggest, used });
+      const saved = await sync.autoAsks(itemId, { list, read: ids });
+      if (!saved) return;
+      // 그 사이에 사람이 저장했으면 sync 가 쓰지 않는다 — 사람의 목록이 그대로다.
+      if (saved.askAuto?.human) return;
+      toDraft(saved, list.length);
+      log('mail', true, `받을 것 자동 작성: ${list.length}개`);
+    } catch (e) {
+      const why = String(e?.message || e).slice(0, 160);
+      try { await sync.autoAsks(itemId, { read: ids, error: why }); } catch { /* 장부에 못 남겨도 이 화면에서는 다시 묻지 않는다(autoTried) */ }
+      if (draft?.itemId === itemId) { draft.msg = `Claude 가 받을 것 목록을 만들지 못했습니다(${why}) — 직접 적어 주세요.`; draft.bad = true; }
+      log('mail', false, '받을 것 자동 작성 실패');
+    } finally {
+      if (got && lock.active === itemId) lock.active = '';
+      making.delete(itemId);
+      changed();
+      schedule();
+    }
+  }
+
   function blankRow(kind) {
     const id = nextAskId([...draft.used, ...draft.rows.map((r) => r.id)]);
     draft.used.push(id);
@@ -288,7 +429,9 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
     draft.busy = 'save';
     changed();
     try {
-      if (!await sync.saveAsks(itemId, rows, { source: draft.suggested ? 'claude' : 'manual' })) throw new Error('등록한 메일을 찾지 못했습니다');
+      // 사람이 저장한 목록이다 — 이 뒤로 Claude 는 덮지 않는다(sync.saveAsks 가 askAuto.human 을 세운다). Claude 목록을 고쳤으면 edited.
+      const edited = draft.suggested && (draft.edited || draft.dirty);
+      if (!await sync.saveAsks(itemId, rows, { source: draft.suggested ? 'claude' : 'manual', edited })) throw new Error('등록한 메일을 찾지 못했습니다');
       const text = rows.length ? `받을 것 ${rows.length}개를 저장했습니다 — 받을 곳마다 셉니다.` : '받을 것을 비웠습니다 — 회신만 셉니다.';
       notices.set(itemId, { text });
       log('mail', true, rows.length ? `받을 것 저장: ${rows.length}개` : '받을 것 비움');
@@ -378,15 +521,27 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
   }
 
   /**
-   * 회신이 왔는데 확인하지 않은 받을 곳을 찾아 확인한다 — 패널이 그릴 때마다 부른다(겹쳐 불러도 다음 차례에 한 번). 닫은 메일·결과가 있는 곳·같은 회신으로
-   * 한 번 확인한 곳·확인할 줄(검사 전)이 없는 곳은 건너뛴다. Claude 가 없으면(ask 없음) 저절로 하지 않는다 — 사람이 받음·안 옴으로 표시한다.
+   * 패널이 그릴 때마다 부른다(겹쳐 불러도 다음 차례에 한 번). 먼저 받을 것을 저절로 만들 항목(아직 읽지 않은 메일이 있는 것 — 장부 차례로 하나씩, runAuto)을,
+   * 없으면 회신이 왔는데 확인하지 않은 받을 곳을 찾아 확인한다 — 목록이 막 생긴 메일에 이미 와 있던 회신도 이 차례로 확인한다. 닫은 메일·결과가 있는 곳·같은 회신으로
+   * 한 번 확인한 곳·확인할 줄(검사 전)이 없는 곳은 건너뛴다. Claude 가 없으면(ask·suggest 없음) 저절로 하지 않는다 — 사람이 적고 받음·안 옴으로 표시한다.
    */
   function schedule() {
-    if (typeof ask !== 'function' || queued) return;
+    if ((typeof ask !== 'function' && typeof suggest !== 'function') || queued) return;
     queued = true;
     setTimeout(() => {
       queued = false;
       if (lock.active) return;
+      if (typeof suggest === 'function') {
+        for (const it of items()) {
+          if (making.has(it.id)) continue;
+          const ids = askAutoDue(it);
+          if (ids.length && !autoTried.has(autoKey(it.id, ids))) {
+            runAuto(it.id);
+            return;
+          }
+        }
+      }
+      if (typeof ask !== 'function') return;
       for (const it of items()) {
         if (!hasAsks(it) || it.closed) continue;
         const due = askPeople(it).filter((p) => p.replies.length && !p.result && !tried.has(keyOf(it.id, p)) && p.rows.some((r) => r.auto === 'ready'));
@@ -398,8 +553,8 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
     }, 0);
   }
 
-  /** 이 메일의 받을 것을 확인하거나 제안받는 중인가 — 그동안은 완료(파일 지우기)를 받지 않는다. */
-  const busy = (id) => lock.active === id;
+  /** 이 메일의 받을 것을 확인하거나 제안받는(저절로 만드는 차례를 기다리는 것 포함) 중인가 — 그동안은 완료(파일 지우기)를 받지 않는다. */
+  const busy = (id) => lock.active === id || making.has(id);
 
   /** 이 메일의 알림을 버린다(완료). */
   function forget(id) {
@@ -416,6 +571,7 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
     switch (b.dataset.act) {
       case 'ask-edit': edit(item.id); break;
       case 'ask-check': run(item.id); break;
+      case 'ask-auto': runAuto(item.id, { retry: true }); break;
       case 'ask-suggest': runSuggest(item.id); break;
       case 'ask-save': save(); break;
       case 'ask-cancel': draft = null; changed(); break;
@@ -472,5 +628,5 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
     if (c && item) run(item.id, [c.dataset.askCheck]);
   });
 
-  return { paint, states, auto: schedule, busy, forget, edit, reset, editing: () => draft?.itemId || null };
+  return { paint, states, auto: schedule, busy, forget, edit, reset, cardNote, editing: () => draft?.itemId || null };
 }
