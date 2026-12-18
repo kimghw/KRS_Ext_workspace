@@ -220,7 +220,12 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     if (!since) return null;
     const known = b.items.flatMap((it) => [...mailIdsOf(it), ...(it.sentReplies || []).map((s) => s.id)]);
     try {
-      const mails = ((await api.fetchSent({ since, skip: known })) || []).filter((m) => m && m.id);
+      const got = await api.fetchSent({ since, skip: known });
+      // 어댑터는 { mails, capped, limit } — 옛 꼴(배열)도 받는다.
+      const mails = (Array.isArray(got) ? got : arr(got?.mails)).filter((m) => m && m.id);
+      // 보낸 편지함이 한도만큼 왔으면 빠진 메일이 있을 수 있다(서버가 정렬을 정하지 않는다 — fable 지적). 찾은 것은 쓰고 주의로 알린다.
+      // sentScan 은 그대로 세운다 — 세우지 않으면 새로고침마다 같은 긴 기간을 다시 읽고 같은 주의를 되풀이한다.
+      if (!Array.isArray(got) && got?.capped) errors.push(`보낸 편지함에 메일이 많아 ${Number(got.limit) > 0 ? `${Number(got.limit)}통` : '한도'}까지만 보고 내가 뒤에 보낸 회신을 찾았습니다 — 일부는 보이지 않을 수 있습니다`);
       return { found: matchSent(mails, items, { known }), byId: new Map(mails.map((m) => [m.id, m])) };
     } catch (e) {
       errors.push(`보낸 편지함을 읽지 못해 내가 뒤에 보낸 메일은 다음 새로고침에 찾습니다: ${explain(e).message}`);
@@ -271,8 +276,12 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         const mails = noticeBy.size ? raw.map((m) => (m && noticeBy.has(m.id) ? unwrapNotice(m, noticeBy.get(m.id).body) || m : m)) : raw;
         // 설정 requireAccept 면 새 회신을 세지 않고(확인 필요로만) 사람의 수락을 기다린다.
         const { linked, unmatched } = matchAll(mails.filter((m) => m && m.isDraft !== true), items, { me, known, autoCount: !b.settings.requireAccept });
-        // 내가 뒤에 보낸 메일 — 같은 세션에서(실패는 주의로만).
-        const mine = await scanSent(api, b, items, t0, force, errors);
+        // 내가 뒤에 보낸 메일 — 같은 세션에서(실패는 주의로만). 이번에 새로 이은 회신도 대 본다 — 새 대화로 온 회신에 제목을 바꿔 답한 것을
+        // 같은 새로고침에서 놓치지 않게(astra 지적). 장부는 고치지 않고 견주기에만 잠깐 합친다.
+        const freshBy = new Map();
+        for (const l of linked) freshBy.set(l.itemId, [...(freshBy.get(l.itemId) || []), l.reply]);
+        const withFresh = freshBy.size ? items.map((it) => (freshBy.has(it.id) ? { ...it, replies: [...it.replies, ...freshBy.get(it.id)] } : it)) : items;
+        const mine = await scanSent(api, b, withFresh, t0, force, errors);
         if (!linked.length) return { fetched: mails.length, linked, unmatched, metas: [], dl: NO_DOWNLOAD, mine };
         // 본문·첨부 목록이 안 오면 이번 갱신을 접는다 — syncedUntil 이 그대로라 다음 갱신이 같은 메일을 다시 잇는다. 알림은 위에서 받은 것을 쓴다.
         const ask = linked.map((l) => l.reply.id).filter((id) => !noticeBy.has(id));

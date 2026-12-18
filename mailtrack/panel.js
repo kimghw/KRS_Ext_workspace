@@ -987,6 +987,7 @@ export function createMailPanel({
   /**
    * 회신 카드의 처음 모양 — 사람이 접거나 폈으면 그대로(st.replyFold, 패널이 살아 있는 동안). 아니면 받은 회신은 확인 필요(아직 정하지 않은 것)와
    * 방금 온 것(받은 지 REPLY_FRESH_MS 안)만 펼치고 나머지는 접는다. 내가 보낸 회신(mine)은 접어 둔다(한 줄로 있는지만 보이면 된다).
+   * 이 기준과 '패널이 살아 있는 동안만 기억' 은 fable·astra 와 정함(2026-12-18).
    */
   function foldedOf(r, mine = false) {
     if (st.replyFold.has(r.id)) return st.replyFold.get(r.id);

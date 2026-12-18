@@ -123,7 +123,9 @@ await ta('listSent: 서버가 제목을 주면 상세를 부르지 않는다 · 
 await ta('fetchSent(내가 뒤에 보낸 메일 찾기 — 2026-12-18): 보낸 편지함 목록 → skip 을 뺀 id 만 같은 세션의 상세(받는 사람·대화 id·본문·webLink) · 오래된 것부터', async () => {
   const fake = createMcpFake();
   const o = make(fake);
-  const mails = await o.fetchSent({ since: new Date('2026-09-30T00:00:00.700Z'), skip: [G.IDS.sent2] });
+  const got = await o.fetchSent({ since: new Date('2026-09-30T00:00:00.700Z'), skip: [G.IDS.sent2] });
+  assert.deepEqual([got.capped, got.limit], [false, 200], '목록이 한도보다 적으면 다 본 것');
+  const mails = got.mails;
   assert.deepEqual(args(fake, 'mail_query_url'), [{ url: SENT_URL, filter_params: { received_date_from: '2026-09-30T00:00:00Z' }, top: 200 }]);
   assert.deepEqual(args(fake, 'mail_query_if_emaidID'), [{ message_ids: [G.IDS.sent1] }], '이미 아는 메일은 상세를 묻지 않는다');
   assert.deepEqual(mails.map((m) => [m.id, m.subject, m.conversationId, m.sentAt, m.to.map((a) => a.address).join(',')]), [[G.IDS.sent1, G.SUBJECT, 'CONV-SENT1', '2026-10-01T00:30:10Z', 'a@foo.com,b@bar.co.kr,d@krs.co.kr']]);
@@ -131,8 +133,11 @@ await ta('fetchSent(내가 뒤에 보낸 메일 찾기 — 2026-12-18): 보낸 �
   assert.equal(mails[0].body.contentType, 'html', '본문 보기에 쓸 본문이 상세에 온다');
   assert.equal(fake.sessions, 1, '목록과 상세를 세션 하나로');
   const fake2 = createMcpFake();
-  assert.deepEqual(await make(fake2).fetchSent({ since: '2026-09-30', skip: [G.IDS.sent1, G.IDS.sent2] }), []);
+  assert.deepEqual(await make(fake2).fetchSent({ since: '2026-09-30', skip: [G.IDS.sent1, G.IDS.sent2] }), { mails: [], capped: false, limit: 200 });
   assert.deepEqual(fake2.names(), ['mail_query_url'], '모두 아는 메일이면 상세를 부르지 않는다');
+  // 목록이 한도만큼 왔으면 빠진 것이 있을 수 있다(서버가 정렬을 정하지 않는다 — fable 지적) → capped.
+  const capped = await make(createMcpFake()).fetchSent({ since: '2026-09-30', top: 2 });
+  assert.deepEqual([capped.capped, capped.limit, capped.mails.length], [true, 2, 2]);
   await assert.rejects(() => make(createMcpFake()).fetchSent({}), (e) => e.kind === 'args', 'since 없이 보낸 편지함 전체를 읽지 않는다');
 });
 await ta('fetchDetails: 50개씩 끊어 묻고 물은 차례로 · 못 찾은 ID 는 빠짐 · 중복 ID 는 한 번', async () => {

@@ -94,7 +94,8 @@ function fakeOutlook(d = {}) {
     },
     async saveOnServer(pairs, dir) { calls.push(['saveOnServer', pairs, dir]); boom('saveOnServer'); return clone(d.saved || { results: [], errors: [] }); },
     // 보낸 편지함(내가 뒤에 보낸 메일 찾기 — 2026-12-18). d.sentMails 가 있을 때만 — 없으면 옛 어댑터처럼 sync 가 건너뛴다. 어댑터처럼 skip 의 id 는 상세를 주지 않는다.
-    ...(d.sentMails ? { async fetchSent(o) { calls.push(['fetchSent', o]); boom('fetchSent'); const skip = new Set(o?.skip || []); return clone(d.sentMails).filter((m) => !skip.has(m.id)); } } : {}),
+    // 어댑터처럼 { mails, capped, limit } — d.sentCapped 면 목록이 한도에 닿은 것.
+    ...(d.sentMails ? { async fetchSent(o) { calls.push(['fetchSent', o]); boom('fetchSent'); const skip = new Set(o?.skip || []); return { mails: clone(d.sentMails).filter((m) => !skip.has(m.id)), capped: !!d.sentCapped, limit: 200 }; } } : {}),
   };
   const o = { calls, data: d, get runs() { return runs; }, reset() { calls.length = 0; runs = 0; }, async run(fn) { runs++; calls.push(['run']); return fn(api); }, ...api };
   if (d.describe) o.describe = d.describe;
@@ -762,6 +763,25 @@ await ta('refresh — 보낸 편지함을 못 읽으면 회신 갱신은 그대�
   assert.equal(ctx.outlook.calls.find((c) => c[0] === 'fetchInbox')[1].since, '2026-10-15T08:00:00Z');
   assert.equal(ctx.outlook.calls.find((c) => c[0] === 'fetchSent')[1].since, '2026-10-10T00:00:00Z');
   assert.equal(ctx.book.state.items[0].sentScan, true);
+});
+await ta('refresh — 같은 새로고침에서 새로 이은 회신의 대화도 대 본다: 새 대화로 온 회신에 제목을 바꿔 답한 메일도 찾는다(astra 지적)', async () => {
+  // 박의 회신은 새 대화(외부 웹메일)로 와서 제목(점수 2)으로 이어지고, 내 답장은 그 대화에 제목을 바꿔 보냈다 — 원 메일의 대화·제목으로는 닿지 않는다.
+  const park = inboxMail('r6', A('park@bar.org', '박'), { conversationId: 'conv-park', subject: '[외부] RE: 2026 실적 자료 요청', receivedAt: '2026-10-11T03:00:00Z' });
+  const answer = mineMail('m6', ['park@bar.org'], { conversationId: 'conv-park', subject: '자료 잘 받았습니다', sentAt: '2026-10-11T05:00:00Z' });
+  const { sync, book } = await registered({ outlook: { inbox: [...INBOX, park], metas: R_METAS, files: R_FILES, sentMails: [answer] } });
+  const r = await sync.refresh();
+  assert.deepEqual([r.ok, r.linked, r.sent], [true, 3, 1]);
+  const it = book.state.items[0];
+  assert.ok(it.replies.some((x) => x.id === 'r6' && x.conversationId === 'conv-park'), '박의 회신은 이어졌다');
+  assert.deepEqual(it.sentReplies.map((s) => s.id), ['m6']);
+  assert.equal(it.expect.find((e) => e.key === 'bar.org').state, 'done', '박의 회신으로 완료 — 내 답장은 세지 않는다(상태를 바꾸지 않는다)');
+});
+await ta('refresh — 보낸 편지함 목록이 한도에 닿으면 찾은 것은 쓰고 주의 한 줄(일부가 빠졌을 수 있다 — fable 지적), 같은 기간을 매번 다시 읽지 않게 sentScan 은 세운다', async () => {
+  const { sync, book } = await registered({ outlook: { inbox: INBOX, metas: R_METAS, files: R_FILES, sentMails: MINE, sentCapped: true } });
+  const r = await sync.refresh();
+  assert.deepEqual([r.ok, r.sent], [true, 1]);
+  assert.ok(r.warnings.includes('보낸 편지함에 메일이 많아 200통까지만 보고 내가 뒤에 보낸 회신을 찾았습니다 — 일부는 보이지 않을 수 있습니다'));
+  assert.deepEqual([book.state.items[0].sentReplies.map((s) => s.id), book.state.items[0].sentScan], [['m1'], true]);
 });
 
 console.log(`\n${pass} passed`);
