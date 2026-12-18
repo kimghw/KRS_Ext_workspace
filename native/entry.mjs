@@ -5,9 +5,14 @@ import { fileURLToPath } from 'node:url';
 export const MAX_INPUT = 64 * 1024 * 1024; // 기존 첨부 요청도 유지한다.
 
 export function createRouter({ loadKtx = () => import('./ktx.mjs'), loadPress = () => import('./ktxpress.mjs'),
-  loadFlightRead = () => import('./flightread.mjs'), loadLegacy = () => import('./host.mjs') } = {}) {
-  let ktx, press, flightRead, legacy;
+  loadFlightRead = () => import('./flightread.mjs'), loadPersonal = () => import('./personal-sync.mjs'),
+  loadLegacy = () => import('./host.mjs') } = {}) {
+  let ktx, press, flightRead, personal, legacy;
   return async message => {
+    if (message?.task === 'personalSync') {
+      const store = await (personal ||= loadPersonal());
+      return store.handlePersonalSync(message);
+    }
     if (message?.task === 'flightReadRepair') {
       const reader = await (flightRead ||= loadFlightRead());
       return reader.repair(message.snapshot, message.input);

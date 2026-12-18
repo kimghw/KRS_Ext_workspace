@@ -13,6 +13,7 @@
     "postinstall": "node tools/vendor.mjs"
   },
   "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
     "jsdom": "^30.0.1",
     "pdf-lib": "^1.17.1",
     "yaml": "^2.9.1"

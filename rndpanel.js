@@ -37,8 +37,7 @@ import {
 } from './src/rndshare.js';
 import { PROJECTS_KEY as GM_PROJECTS_KEY } from './src/gongmun.js';
 // 자문·메일 내역 공유(2026-12-16) — 공문 탭의 자문 카드와 메일 탭의 장부를 읽어 과제 폴더에 자문마다 파일 하나.
-import { CONSULT_SHARE_KEY, STATE_TEXT as CONSULT_STATE, normalizeMemo, planConsult, pendingWork, runConsult, consultsOf } from './src/consultshare.js';
-import { savedConsults } from './gmconsultcards.js';
+import { CONSULT_SHARE_KEY, STATE_TEXT as CONSULT_STATE, normalizeMemo, planConsult, pendingWork, runConsult, consultsOf, projectSources } from './src/consultshare.js';
 import { JOB_LIST_PATH, JOB_QUERY, parseJobRows, rankJobs, jobLine } from './src/jobid.js';
 import { fetchIoList, fetchAcct, rankIo, ioLine, acctFresh, fiscalYearOf, EA_HOME } from './src/eacct.js';
 import { siteFetch } from './src/net.js';
@@ -3007,14 +3006,14 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
   async function consultOnce(pull) {
     if (!st.share.on) return;
     const P = plusNow(), on = P.consultSync && P.projectSync;
-    const kept = await chrome.storage.local.get([CONSULT_SHARE_KEY, 'gongmunDraft', 'mailtrackBook', 'shareIndex']);
+    const kept = await chrome.storage.local.get([CONSULT_SHARE_KEY, 'gongmunDraft', 'mailtrackBook', 'shareIndex', 'personalSyncState']);
     const before = normalizeMemo(kept?.[CONSULT_SHARE_KEY]);
     st.consult.memo = before;
     if (!P.consultSync && !Object.keys(before.mine).length && !before.trash.length && !Object.keys(before.got).length) return;
     if (P.consultSync && !P.projectSync) return;   // 과제별 공유를 끈 동안은 다른 항목처럼 멈춘다
-    const works = savedConsults(shareObj(kept?.gongmunDraft));
+    const { works, items } = projectSources(kept);
     const { memo, noProject } = planConsult({
-      on, works, items: Array.isArray(kept?.mailtrackBook?.items) ? kept.mailtrackBook.items : [], memo: before, now: Date.now(), by: myName(),
+      on, works, items, memo: before, now: Date.now(), by: myName(),
       projectKey: (name) => { const p = st.book.projects.find((x) => x.name === name); return p ? keyOfProject(p) : ''; },
       shared: (key) => sharesProject({ ...P, enabled: true }, key), known: (key) => !!shareProjectByKey(key),
     });

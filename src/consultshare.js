@@ -17,6 +17,17 @@ import { consultReportTitle, consultSubject } from './gongmun.js';
 import { addrsOf, sameAssignments } from './gmmail.js';
 import { consultProgress } from '../mailtrack/status.js';
 import { liveAssignments } from '../mailtrack/consult.js';
+import { savedConsults } from '../gmconsultcards.js';
+
+// 개인 동기화 수신 사본을 별도의 과제 공유 파일로 다시 발행하지 않는다.
+// 과제 공유를 관리하는 곳은 카드를 만든 프로필이다.
+export function projectSources(kept) {
+  const received = new Set(kept?.personalSyncState?.received || []);
+  return {
+    works: savedConsults(kept?.gongmunDraft || {}).filter(w => !received.has('card:' + w.card.id)),
+    items: arr(kept?.mailtrackBook?.items).filter(it => !received.has('mail:' + it?.id)),
+  };
+}
 
 export const CONSULT_SHARE_KEY = 'rndConsultShare';
 const FILE = /^자문_\d{1,4}_[0-9a-z]{4,12}\.json$/;

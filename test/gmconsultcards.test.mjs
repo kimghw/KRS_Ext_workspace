@@ -64,11 +64,81 @@ function fixture(t) {
     };
     const click = async sel => { $(sel).click(); await settle(); };
     const selected = () => $('.gm-card-pick[aria-pressed="true"]').dataset.card;
-    const remote = draft => listeners.forEach(fn => fn({ gongmunDraft: { newValue: structuredClone(draft) } }, 'local'));
-    return { $, input, click, selected, remote, state: panel.state, clear: panel.clearConsultFiles };
+    const remote = (draft, mail) => listeners.forEach(fn => fn({
+      gongmunDraft: { newValue: structuredClone(draft) },
+      ...(mail && { gongmunMail: { newValue: structuredClone(mail) } }),
+    }, 'local'));
+    return { $, input, click, selected, remote, state: panel.state, clear: panel.clearConsultFiles,
+      ready: panel.personalSyncReady, show: panel.show };
   }
   return { open, save, files, store };
 }
+
+test('개인 동기화 — 열린 카드의 새 파일과 메일을 반영하고 다른 공문은 그대로 둔다', async t => {
+  const { open, files, store, save } = fixture(t);
+  const view = await open();
+  await save();
+  const incoming = structuredClone(store.gongmunDraft.consult);
+  incoming.body = '동기화된 본문';
+  files.get('consult').files[0].dataUrl = data('B');
+  view.remote({ by: 'personalSync', consult: incoming, consultOthers: [
+    { card: { id: 'consult:next', no: 2 }, draft: blankDraft('consult'), hasFiles: false },
+  ] }, { consult: { to: 'new@example.org', subject: '수정 메일' }, 'consult:next': { subject: '추가 메일' } });
+  await settle();
+  assert.equal(view.state.work.consult.files[0].dataUrl, data('B'));
+  assert.equal(view.$('#gmMailSubject').value, '수정 메일');
+  assert.equal(view.$('#gmMailTo').value, 'new@example.org');
+  assert.equal(view.$('#gmBody').value, '동기화된 본문');
+  assert.equal(view.$('#gmCardCount').textContent, '2');
+  await view.click('.gm-card-pick[data-card="consult:next"]');
+  assert.equal(view.$('#gmMailSubject').value, '추가 메일');
+  await view.click('#gmKinds [data-kind="edu"]');
+  assert.equal(view.$('#gongmun [data-key="course"]').value, '기존 교육');
+  await save();
+  assert.equal(files.get('consult').files[0].dataUrl, data('B'));
+});
+
+test('개인 동기화 — 공문을 아직 열지 않았거나 다른 갈래에 있어도 메일과 자문 원본을 갱신한다', async t => {
+  const { open, files, store, save } = fixture(t);
+  const view = await open('', false);
+  await settle();
+  view.remote({ by: 'personalSync', consult: store.gongmunDraft.consult }, { consult: { subject: '열기 전' } });
+  await view.show();
+  assert.equal(view.$('#gmMailSubject').value, '열기 전');
+  await save();
+  await view.click('#gmKinds [data-kind="edu"]');
+  files.get('consult').files[0].dataUrl = data('C');
+  view.remote({ by: 'personalSync', consult: store.gongmunDraft.consult });
+  await settle();
+  await view.click('#gmKinds [data-kind="consult"]');
+  assert.equal(view.state.work.consult.files[0].dataUrl, data('C'));
+  files.delete('consult');
+  view.remote({ by: 'personalSync', consult: { ...store.gongmunDraft.consult, hasFiles: false } });
+  await settle();
+  assert.deepEqual(view.state.work.consult.files, []);
+});
+
+test('개인 동기화 — 저장 대기 중인 메일과 비교작성 내용은 덮지 않는다', async t => {
+  const { open, store, save } = fixture(t);
+  const view = await open();
+  await save();
+  assert.equal(view.ready(), true);
+  view.input('#gmMailSubject', '편집 중');
+  assert.equal(view.ready(), false);
+  view.remote({ by: 'personalSync', consult: store.gongmunDraft.consult }, { consult: { subject: '다른 창' } });
+  await save();
+  assert.equal(view.$('#gmMailSubject').value, '편집 중');
+  assert.equal(store.gongmunMail.consult.subject, '편집 중');
+  assert.equal(view.ready(), true);
+  const compare = await open('consult');
+  await save();
+  await compare.click('#gmViewDoc');
+  compare.input('#gmBody', '비교작성 중');
+  assert.equal(compare.ready(), false);
+  compare.remote({ by: 'personalSync', consult: store.gongmunDraft.consult });
+  await save();
+  assert.equal(store.gongmunDraft.consult.body, '비교작성 중');
+});
 
 test('자문 카드 한 장에 주제·위원·첨부·메일·공문을 보존하고 전환과 재실행 때 같은 이름의 파일도 구분한다', async t => {
   const { open, files, store, save } = fixture(t);

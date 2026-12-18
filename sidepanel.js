@@ -34,6 +34,7 @@ import { createAttendPanel } from './attendpanel.js';
 import { createGongmunPanel } from './gongmunpanel.js';
 import { createRndPanel } from './rndpanel.js';
 import { createMailPanel } from './mailtrack/index.js';
+import { wirePersonalSync } from './src/personalpanel.js';
 import { askConsultReceipt, readConsultText, consultBundleDeps } from './src/consultreceipt.js';
 import { askMailAsks, askMailReceipt } from './src/mailasks.js';
 import { createRndGen } from './rndgen/index.js';
@@ -3347,6 +3348,10 @@ async function init() {
   rndgen.wire();
   el.tabMail.addEventListener('click', () => setMode('mail'));
   mail.wire();
+  wirePersonalSync({
+    $, ready: () => gongmun.personalSyncReady() && mail.personalSyncReady(),
+    refresh: () => mail.applyPersonalSync(),
+  }).catch(() => { $('personalStatus').textContent = '개인 동기화 설정을 읽지 못했습니다.'; });
   el.tabRoom.addEventListener('click', () => setMode('room'));
   el.tabCar.addEventListener('click', () => setMode('car'));
   el.tabMine.addEventListener('click', () => setMode('mine'));

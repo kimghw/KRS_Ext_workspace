@@ -52,7 +52,7 @@ import { readSlots } from './src/pagecap.js';
 import { dropReady, parseDrop, grabDropped } from './src/mailgrab.js';
 import { cutBoxes, cutDrop, cutName, cutQuote, CUT_PAD, PAD_STEP, MAX_PAD } from './src/quotecut.js';
 import { createWebPick, pickButton } from './webpick.js';
-import { createMailBox } from './gmmailbox.js';
+import { createMailBox, MAIL_KEY } from './gmmailbox.js';
 import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
 import { addedName, createConsultCards, newCard, savedConsults } from './gmconsultcards.js';
 import { addExpertsWork, mailFilesOf } from './src/consult.js';
@@ -442,11 +442,13 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     }
   }
 
+  let fileReads = 0;
   /** 다른 자문의 대용량 파일은 그 카드를 열 때만 읽는다. 예전 자문은 'consult' 키를 그대로 쓴다. */
   async function loadFiles(kind, w) {
     if (!w || w.files?.length || (w.card && w.files)) return;
     const key = w.card?.id || kind;
-    const x = await filesBackend.get(key).catch(() => null);
+    fileReads++;
+    const x = await filesBackend.get(key).catch(() => null).finally(() => { fileReads--; });
     if (!x && w.card && !w.hasFiles && !w.files) w.files = [];
     if (!Array.isArray(x?.files) || w.files?.length) return;
     w.files = x.files;
@@ -493,6 +495,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   function restoreConsults(kept) {
     const current = st.work.consult;
     const previous = new Map(consultWorks().map(w => [w.card.id, w]));
+    const personal = kept.by === 'personalSync';
+    // 다른 프로필의 파일은 이미 IndexedDB에 들어왔다. 같은 카드·같은 파일명이어도 바이트가 달라질 수 있다.
+    if (personal) for (const id of previous.keys()) delete st.filed[id];
     const incoming = savedConsults(kept);
     setConsults(incoming.map(w => {
       const keep = previous.get(w.card.id);
@@ -500,7 +505,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         if (st.compareTab) keep.card = w.card;
         return keep;
       }
-      return restoreWork('consult', w, keep);
+      return restoreWork('consult', w, personal ? null : keep);
     }));
   }
 
@@ -520,19 +525,28 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       paintHist();
       paintFeeSum();
     }
-    if (area !== 'local' || !changes[DRAFT_KEY] || !st.loaded) return;
+    if (area !== 'local' || !changes[DRAFT_KEY]) return;
     const kept = changes[DRAFT_KEY].newValue;
     if (!kept || typeof kept !== 'object' || kept.by === INSTANCE) return;
+    const personal = kept.by === 'personalSync';
+    if (personal && changes[MAIL_KEY]) mailBox.applySynced(changes[MAIL_KEY].newValue);
+    if (!st.loaded) return;
     const before = cardId();
     let repaint = false;
     for (const k of KIND_ORDER) {
       if (k === 'consult') {
         if (!st.compareTab && (st.dirty && st.kind === k || consultBusy())) continue;
         restoreConsults(kept);
+        const w = st.work.consult;
+        if (w && !w.files && (personal || (!st.compareTab && k === st.kind && before !== w.card.id))) {
+          loadFiles('consult', w).then(() => {
+            if (cur() === w && w.files) { paintDraft(); paintIntake(); }
+          });
+        }
         repaint ||= k === st.kind;
         continue;
       }
-      if (st.dirty && k === st.kind) continue;
+      if (personal || (st.dirty && k === st.kind)) continue;
       const w = kept[k];
       if (!w?.draft || typeof w.draft !== 'object') {
         if (st.work[k]) {
@@ -545,17 +559,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       st.work[k] = restoreWork(k, w, st.work[k]);
       repaint = repaint || k === st.kind;
     }
-    if (typeof kept.lastProject === 'string') st.lastProject = kept.lastProject;
+    if (!personal && typeof kept.lastProject === 'string') st.lastProject = kept.lastProject;
     if (!repaint) return;
-    if (before !== cardId()) {
-      resetCardView();
-      if (!st.compareTab && cur() && !cur().files) {
-        const w = cur();
-        loadFiles('consult', w).then(() => {
-          if (cur() === w && w.files) { paintDraft(); paintIntake(); }
-        });
-      }
-    }
+    if (before !== cardId()) resetCardView();
     const active = document.activeElement;
     const typing = !!active && el.workspace.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
     if (typing && cur()) for (const f of FIELDS[st.kind] || []) syncField(f.key);
@@ -1295,6 +1301,12 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   function consultBusy() {
     return st.busy || st.capturing || st.reasonBusy || st.writing || consultBox.isBusy() || mailBox.state.sending;
+  }
+
+  function personalSyncReady() {
+    const active = document.activeElement;
+    const editing = st.kind === 'consult' && el.root.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active?.tagName);
+    return !editing && !st.dirty && !consultBusy() && !fileReads && !fileWrites.size && mailBox.personalSyncReady();
   }
 
   function resetCardView() {
@@ -3847,5 +3859,5 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintIntake();
   }
 
-  return { wire, show, hide, reload, paintReady, clearConsultFiles, state: st, compareTab: st.compareTab };
+  return { wire, show, hide, reload, paintReady, clearConsultFiles, personalSyncReady, state: st, compareTab: st.compareTab };
 }

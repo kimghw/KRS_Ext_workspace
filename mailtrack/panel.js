@@ -2433,7 +2433,17 @@ export function createMailPanel({
     return { ...merged, people: people.map((p) => ({ ...p, ...(merged.people.find((m) => m.address === p.address) || { count: 0, total: 0 }) })) };
   }
 
-  return { wire, show, hide, reload, loadSettings, registerConsult, consultOpinions, state: () => st };
+  // 개인 동기화는 MCP 새로고침과 분리한다. 상세 입력과 파일 처리 중에는 적용을 미룬다.
+  const personalSyncReady = () => !st.refreshRun && !st.reg.open && !st.edit && !st.merging &&
+    !cliLock.active && !(st.shown && st.view === 'detail');
+  async function applyPersonalSync() {
+    st.cache = null;
+    experts.clear();
+    if (!st.shown) return;
+    absorb(await sync.load());
+    paint();
+  }
+  return { wire, show, hide, reload, loadSettings, registerConsult, consultOpinions, personalSyncReady, applyPersonalSync, state: () => st };
 }
 
 /* ------------------------------------------------------------ 화면 뼈대(정적 — 메일에서 온 글은 없다) */

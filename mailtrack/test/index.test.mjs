@@ -25,6 +25,20 @@ const page = () => {
 };
 
 console.log('불러오기 — chrome·indexedDB·네트워크 없이');
+await ta('개인 동기화 직후 저장소의 새 장부를 읽고 메일 목록에 반영한다', async () => {
+  const { createMailPanel } = await import('../index.js');
+  const { $ } = page();
+  const mail = createMailPanel({ root: $('mail'), $, escapeHtml, storage:{get:async()=>({
+    mailtrackBook:{items:[{id:'one',subject:'동기화한 메일'}]},
+  })} });
+  mail.wire();
+  mail.state().shown = true;
+  assert.equal(mail.personalSyncReady(),true);
+  await mail.applyPersonalSync();
+  assert.ok($('mtList').textContent.includes('동기화한 메일'));
+  mail.state().edit = {ids:['one']};
+  assert.equal(mail.personalSyncReady(),false);
+});
 await ta('import·만들기·wire() 는 아무것도 부르지 않는다 — 저장소·금고·MCP 는 처음 쓸 때 본다', async () => {
   assert.equal(typeof globalThis.chrome, 'undefined');
   assert.equal(typeof globalThis.indexedDB, 'undefined');

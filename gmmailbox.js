@@ -165,7 +165,7 @@ export function createMailBox({
     draft: $('gmMailDraft'), send: $('gmMailSend'), complete: $('gmMailComplete'), need: $('gmMailNeed'), status: $('gmMailStatus'), sent: $('gmMailSent'),
     cadence: $('gmMailCadence'), stop: $('gmMailStop'),
   };
-  if (!el.panel) return { update() {}, removeCard() {}, flush() {}, state: {} };
+  if (!el.panel) return { update() {}, removeCard() {}, flush() {}, applySynced() {}, personalSyncReady: () => true, state: {} };
   const editor = {
     panel: $('gmMailTpl'), compose: $('gmMailCompose'), open: $('gmMailTplOpen'), state: $('gmMailTplState'),
     scope: $('gmMailScope'), previous: $('gmMailTplPrevious'), previousText: $('gmMailTplPreviousText'),
@@ -195,10 +195,12 @@ export function createMailBox({
   const subjectFor = (p, c = st.composed) => consultMailSubject(c, p).trim();
   const peopleSig = (c) => (c?.people || []).map((p) => [p.key, subjectFor(p, c), p.greeting, p.rate, p.count, p.table].join('\u0001')).join('\u0002');
 
+  let saving = 0;
   function persist() {
     clearTimeout(st.saveTimer);
     st.saveTimer = null;
-    return Promise.resolve(storage?.set?.({ [MAIL_KEY]: st.all })).catch(() => {});
+    saving++;
+    return Promise.resolve(storage?.set?.({ [MAIL_KEY]: st.all })).catch(() => {}).finally(() => { saving--; });
   }
   const flush = () => st.saveTimer == null ? undefined : persist();
   // 대기만 취소한다. 이미 Outlook에 요청한 한 통은 결과를 확인한 후 기록한다.
@@ -1105,9 +1107,24 @@ export function createMailBox({
   el.complete.addEventListener('click', complete);
   el.status.addEventListener('click', (e) => { if (e.target.closest?.('[data-auth]') && st.authUrl) openTab(st.authUrl); });
 
+  const personalSyncReady = () => st.loaded && !st.sending && !st.savingTemplate && !preparingPdfs
+    && !st.armed && !saving && st.saveTimer == null && editor.panel.hidden;
+
+  function readSlots(all) {
+    return Object.fromEntries(Object.entries(all || {}).filter(([k]) => mailOf(k) || k.startsWith('consult:'))
+      .map(([k, v]) => [k, normalizeSlot(v)]));
+  }
+
+  // 저장된 제목·발송 내역은 공문 탭을 처음 열기 전부터 메모리에 있다. 개인 동기화 때 함께 교체한다.
+  function applySynced(all) {
+    if (!st.loaded) return loaded.then(() => { applySynced(all); update(); });
+    const next = readSlots(all);
+    if (st.key && !personalSyncReady() && st.all[st.key]) next[st.key] = st.all[st.key];
+    st.all = next;
+  }
+
   const loaded = Promise.resolve(storage?.get?.([MAIL_KEY, MAIL_TEMPLATES_KEY])).then((got) => {
-    const all = got?.[MAIL_KEY] && typeof got[MAIL_KEY] === 'object' ? got[MAIL_KEY] : {};
-    for (const [k, v] of Object.entries(all)) if (mailOf(k) || k.startsWith('consult:')) st.all[k] = normalizeSlot(v);
+    st.all = readSlots(got?.[MAIL_KEY]);
     for (const [key, value] of Object.entries(got?.[MAIL_TEMPLATES_KEY] || {})) {
       const kind = previousKey(key) ? 'consult' : key;
       if (mailOf(kind) && !mailTemplateProblem(kind, value)) st.templates[key] = { subject: value.subject, body: value.body };
@@ -1130,5 +1147,5 @@ export function createMailBox({
   });
   disarm();
 
-  return { update, removeCard, flush, state: st };
+  return { update, removeCard, flush, applySynced, personalSyncReady, state: st };
 }
