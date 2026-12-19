@@ -201,32 +201,56 @@ export async function buildBundles(person, files, deps = {}) {
 
 /**
  * 여러 위원의 자문의견서를 PDF 한 파일로 — 자문 후 공문의 첨부(2026-12-17 사용자 지정: "공문을 자문 후로 작성하면 메일에서 받은 자문내역을 하나의 파일로 받아서 첨부하도록 해줘").
- * 위원 차례 → 배정 건 차례. 개인 서류(이력서·동의서·신분증·통장)는 넣지 않는다 — 공문은 결재선과 참조자가 함께 본다.
+ * 위원 차례 → 배정 건 차례. 개인 서류(이력서·동의서·신분증·통장)는 의견서 파일에 넣지 않는다 — 공문은 결재선과 참조자가 함께 본다.
  * 한 위원에게 메일을 여러 번 보냈으면 의견서가 든 첫 후보(늦게 보낸 것부터)만 쓴다.
+ * deps.personal 이면(자문 전 공문이 없는 카드의 자문 후 공문 — 2026-12-19 사용자 지정: "자문전 공문이 없으면으면 수신받은 자문의견 및 개인정보를 공문에 함께 첨부해야 해.")
+ * 위원들의 개인 서류도 위원 차례 → 이력서·동의서·신분증·통장 차례(위원별 합본 buildBundles 와 같다)로 PDF 한 파일(personal.bytes)로 따로 만든다. 위원마다 개인 서류가 든 첫 후보만 쓴다.
+ * 의견서가 한 부도 없으면 둘 다 만들지 않는다(공문을 쓰지 않으니). Word 는 두 파일 것을 한 번에 바꾼다.
  * @param {{ address: string, sources: { id: string, person: object }[] }[]} people consultopinions.js opinionPeople 의 것
- * @param {{ filesOf: (id: string) => Promise<object[]>, buildPdf: Function, toPdf?: Function, progress?: Function }} deps
- * @returns {Promise<{ bytes: Uint8Array|null, people: { address: string, count: number, total: number }[], skipped: string[] }>} count 는 넣은 의견서, total 은 배정한 건
+ * @param {{ filesOf: (id: string) => Promise<object[]>, buildPdf: Function, toPdf?: Function, progress?: Function, personal?: boolean }} deps
+ * @returns {Promise<{ bytes: Uint8Array|null, people: { address: string, count: number, total: number }[], skipped: string[],
+ *   personal?: { bytes: Uint8Array|null, people: { address: string, count: number, missing: string[] }[], skipped: string[] } }>} count 는 넣은 의견서(개인 서류면 서류 파일 수), total 은 배정한 건,
+ *   missing 은 빠진 개인 서류 이름(PERSONAL 차례)
  */
 export async function mergeOpinions(people, deps) {
   if (typeof deps?.buildPdf !== 'function') throw new Error('PDF 를 묶을 수 없습니다(패널 연결 확인)');
   const all = [], out = [], skipped = [];
-  deps.progress?.('메일로 받은 자문의견서를 모으고 있습니다…');
+  const mine = [], own = [], ownSkipped = [];
+  deps.progress?.(deps.personal ? '메일로 받은 자문의견서와 개인 서류를 모으고 있습니다…' : '메일로 받은 자문의견서를 모으고 있습니다…');
   for (const p of people) {
-    let entries = [];
+    let entries = null, papers = null;
     let total = 0;
     for (const { id, person } of p.sources) {
-      const { opinion } = await sortFiles(person, await deps.filesOf(id));
+      if (entries && (papers || !deps.personal)) break;
+      const sorted = await sortFiles(person, await deps.filesOf(id));
       total ||= person.topics.length;
-      skipped.push(...opinion.filter((e) => e.other).map((e) => e.other.name));
-      entries = opinion.filter((e) => !e.other);
-      if (entries.length) { total = person.topics.length; break; }
+      if (!entries) {
+        skipped.push(...sorted.opinion.filter((e) => e.other).map((e) => e.other.name));
+        const got = sorted.opinion.filter((e) => !e.other);
+        if (got.length) { entries = got; total = person.topics.length; }
+      }
+      if (deps.personal && !papers) {
+        const got = sorted.personal.filter((e) => !e.other);
+        ownSkipped.push(...sorted.personal.filter((e) => e.other).map((e) => e.other.name));
+        if (got.length) papers = got;
+      }
     }
+    entries ||= [];
     all.push(...entries);
     out.push({ address: p.address, count: entries.length, total });
+    if (deps.personal) {
+      mine.push(...(papers || []));
+      const groups = new Set((papers || []).map((e) => e.place.group));
+      own.push({ address: p.address, count: (papers || []).length, missing: PERSONAL.filter((_, i) => !groups.has(i)) });
+    }
   }
-  if (!all.length) return { bytes: null, people: out, skipped };
-  const pdfOf = await wordsToPdf(all, deps);
+  const personal = (bytes) => (deps.personal ? { personal: { bytes, people: own, skipped: ownSkipped } } : {});
+  if (!all.length) return { bytes: null, people: out, skipped, ...personal(null) };
+  const pdfOf = await wordsToPdf([...all, ...mine], deps);
   deps.progress?.(`자문의견서 ${all.length}부를 한 파일로 합치고 있습니다…`);
   const { bytes } = await deps.buildPdf(all.map((e) => pdfInput(e, pdfOf)), { title: '전문가 자문의견서' });
-  return { bytes, people: out, skipped };
+  if (!mine.length) return { bytes, people: out, skipped, ...personal(null) };
+  deps.progress?.(`개인 서류 ${mine.length}부를 한 파일로 합치고 있습니다…`);
+  const made = await deps.buildPdf(mine.map((e) => pdfInput(e, pdfOf)), { title: '전문가 개인 서류' });
+  return { bytes, people: out, skipped, ...personal(made.bytes) };
 }

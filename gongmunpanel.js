@@ -54,7 +54,7 @@ import { cutBoxes, cutDrop, cutName, cutQuote, CUT_PAD, PAD_STEP, MAX_PAD } from
 import { createWebPick, pickButton } from './webpick.js';
 import { createMailBox, MAIL_KEY } from './gmmailbox.js';
 import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
-import { addedName, createConsultCards, newCard, restoreCardRounds, savedConsults } from './gmconsultcards.js';
+import { addedName, createConsultCards, docStateLabel, newCard, restoreCardRounds, savedConsults, STAGE_LABEL } from './gmconsultcards.js';
 import { addExpertsWork, mailFilesOf } from './src/consult.js';
 import { consultAttachments, packConsultAttachments, toBase64 } from './src/consultattach.js';
 import { expertOf, mailOf, sameAssignments } from './src/gmmail.js';
@@ -134,7 +134,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     viewMail: $('gmViewMail'), mail: $('gmMail'),
     // 자문위원 탭·자문 파일 탭 — 자문 건 표를 읽는 갈래(자문)에서만(2026-12-14 사용자 지정: "여기에 자문위원을 넣는 탭 하고 자문 파일을 올려 놓는 탭 이 있어야 할거 같아"). 안은 gmconsultbox.js 가 그린다.
     viewExperts: $('gmViewExperts'), experts: $('gmExperts'), viewWorks: $('gmViewWorks'), works: $('gmWorks'),
-    stage: $('gmStage'), stageBefore: $('gmStageBefore'), stageAfter: $('gmStageAfter'), opinions: $('gmOpinions'), opinionsText: $('gmOpinionsText'), opinionsFresh: $('gmOpinionsFresh'),
+    stage: $('gmStage'), stageBefore: $('gmStageBefore'), stageAfter: $('gmStageAfter'), stageNote: $('gmStageNote'), opinions: $('gmOpinions'), opinionsText: $('gmOpinionsText'), opinionsFresh: $('gmOpinionsFresh'),
     doc: $('gmDoc'), formName: $('gmFormName'), title: $('gmTitle'), body: $('gmBody'), edited: $('gmEdited'), regen: $('gmRegen'),
     // 공문 작성·공문 보기 단추 한 줄과 그 아래 상태 줄(쓰는 중·다 씀) — 2026-10-12 사용자 지정("작성 중인지 완료인지 알 수가 없음").
     write: $('gmWrite'), done: $('gmDone'), showDoc: $('gmShowDoc'), writeState: $('gmWriteState'), writeLog: $('gmWriteLog'), savePdf: $('gmSavePdf'), steps: $('gmSteps'),
@@ -215,7 +215,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   const usesProject = (kind = st.kind) => KINDS[kind]?.project !== false;
   const projectOf = (w, kind = st.kind) => (usesProject(kind) && choices().find((p) => p.name === w?.project)) || null;
   const ctxOf = (w) => ({ me: me(), preset: st.preset, project: projectOf(w), today: today() });
-  const docCtxOf = (w) => ({ ...ctxOf(w), consult: w.consult?.edited ? w.consult : null });
+  const docCtxOf = (w) => ({ ...ctxOf(w), consult: w.consult?.edited ? w.consult : null, origin: originOf(w) });
   /** 결재선의 맥락 — 갈래·초안(금액·출장 구분)·이 공문에서 고른 전결권자까지(위임전결). */
   const lineCtx = (w) => ({ ...ctxOf(w), kind: st.kind, draft: w?.draft || {}, rank: w?.rank || '' });
   /** 자문을 마친 뒤의 공문을 쓰는가(공문작성 탭의 자문 후 — 카드마다, 2026-12-17). */
@@ -224,8 +224,13 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   const tplKey = () => templateKey(st.kind, isAfter() ? 'after' : '');
   let tplShown = '';
   const tplOf = () => templateOf(tplKey(), st.templates);
-  /** 공문에 쓰는 초안 — 자문 후면 첨부가 메일로 받은 자문의견서 한 파일이다. 카드의 첨부 목록(보고서·의견서 양식)은 자문 전의 것이라 그대로 둔다. */
-  const docDraft = (w) => (isAfter(w) ? { ...w.draft, attach: afterAttach('consult') } : w.draft);
+  /**
+   * 자문 후 공문에 개인 서류(이력서·동의서·신분증·통장 사본)도 붙이는가 — 이 카드에 자문 전 공문이 기록돼 있지 않으면(2026-12-19 사용자 지정: "자문전 공문이 없으면으면
+   * 수신받은 자문의견 및 개인정보를 공문에 함께 첨부해야 해."). 위원 추가 카드도 그 카드 자신의 기록으로 본다(원 카드가 자문 전 공문을 했어도).
+   */
+  const needsPersonal = (w = cur()) => isAfter(w) && !w.card?.docs?.before;
+  /** 공문에 쓰는 초안 — 자문 후면 첨부가 메일로 받은 자문의견서 한 파일(자문 전 공문이 없으면 개인 서류 한 파일도)이다. 카드의 첨부 목록(보고서·의견서 양식)은 자문 전의 것이라 그대로 둔다. */
+  const docDraft = (w) => (isAfter(w) ? { ...w.draft, attach: afterAttach('consult', { personal: needsPersonal(w) }) } : w.draft);
   /** 작성 결과(공문 창·완료)를 두는 열쇠 — 카드마다, 자문 전·후마다. */
   const docKey = () => cardId() + (isAfter() ? ':after' : '');
   // 행위 디스패처(actions/dispatch.js) — sidepanel 이 만들어 근태·공문 패널이 같이 쓰는 것을 받고, 없으면(단독 테스트) 여기서 만든다.
@@ -325,13 +330,58 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   const cards = createConsultCards({
     $, escapeHtml, project: w => projectOf(w, 'consult'),
     select: id => chooseConsult(id), add: label => addExpertsCard(label), remove: id => chooseConsult(id, true),
+    docState: no => histDoc(no),
     change: patch => {
       if (!cardId()) return;
-      Object.assign(cur().card, patch);
+      const w = cur();
+      const { docs, ...rest } = patch;
+      Object.assign(w.card, rest);
+      // 공문 — 사람이 카드에서 고른 것(이미 나간 자문). 바뀌면 둘 중 하나 안내·자문 후의 첨부 줄·위원 추가 카드의 원 카드 사본이 따라간다.
+      if ('docs' in patch && JSON.stringify(docs || null) !== JSON.stringify(w.card.docs || null)) {
+        if (docs) w.card.docs = docs;
+        else delete w.card.docs;
+        shareDocs(w.card);
+        paintLive();
+        paintStage(w);
+        paintWrite();
+      }
       paintCards();
       saveWork();
     },
   });
+
+  /** 읽어 둔 공문 이력에서 문서번호가 같은 줄 — { state(src/gmlist.js stateOf), date }. 새로 읽지 않는다(이력을 펴거나 새로고침하면 따라간다). */
+  function histDoc(no) {
+    const key = String(no || '').trim().toUpperCase();
+    const row = key ? (st.hist.rows || []).find((r) => r.id.toUpperCase() === key) : null;
+    return row ? { state: stateOf(row), date: row.date } : null;
+  }
+
+  /** 카드의 공문 기록이 바뀌면 그 카드에서 만든 위원 추가 카드의 원 카드 사본(card.from.docs)도 맞춘다 — 원 카드를 지운 뒤에도 원 공문을 밝히게. */
+  function shareDocs(card) {
+    for (const x of consultWorks()) {
+      if (x.card?.from?.id !== card.id) continue;
+      if (card.docs) x.card.from.docs = structuredClone(card.docs);
+      else delete x.card.from.docs;
+    }
+  }
+
+  /**
+   * 위원 추가 카드의 원 자문 — 공문 본문의 {위원추가?}(src/gongmun.js consultOrigin). 원 카드가 아직 있으면 그 카드의 지금 이름·공문 기록이 먼저, 지웠으면 새 카드에 적어 둔 것.
+   * 원 공문은 자문 전이 먼저(둘 다 했으면). 문서번호를 모르면 doc 없이(주제·문건만). 위원 추가 카드가 아니면 null.
+   */
+  function originOf(w) {
+    const from = w?.card?.from;
+    if (!from) return null;
+    const live = consultWorks().find((x) => x !== w && x.card.id === from.id);
+    const docs = live ? live.card.docs : from.docs;
+    const stage = docs?.before ? 'before' : docs?.after ? 'after' : '';
+    const rec = stage ? docs[stage] : null;
+    return {
+      name: live?.card.name || from.name, subject: from.subject, works: from.works,
+      doc: rec?.docNo ? { stage, docNo: rec.docNo, date: rec.at || histDoc(rec.docNo)?.date || '' } : null,
+    };
+  }
 
   function paintCards() {
     cards.paint(st.kind === 'consult' ? consultWorks() : null, !!st.compareTab);
@@ -1369,7 +1419,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (cur() !== from) return;
     const names = consultWorks().map((w) => w.card.name);
     await chooseConsult('', false, () => {
-      const w = addExpertsWork(from, { ...newCard(consultWorks(), from.card), name: addedName(label, names) });
+      const w = addExpertsWork(from, { ...newCard(consultWorks(), from.card), name: addedName(label, names) }, { title: label });
       w.draft.attach = attachOf('consult', w.files, null, null, w.consult);
       return w;
     });
@@ -1378,7 +1428,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const have = new Set(w.files.map((f) => f.name));
     const lost = new Set(w.consult.files.map((f) => f.src).filter((src) => !have.has(src)));
     const edited = (from.stage === 'after' ? from.otherDoc?.body : from.body) != null;
-    setStatus('같은 내용으로 카드를 만들었습니다. 추가할 자문위원을 넣으면 메일과 공문을 따로 씁니다.'
+    setStatus('같은 내용으로 카드를 만들었습니다. 추가할 자문위원을 넣으면 메일과 공문을 따로 씁니다 — 공문에는 원 자문에 추가로 참여한다고 적습니다.'
       + (edited ? ' 앞 카드에서 직접 고친 공문 본문은 위원 명단이 들어 있어 가져오지 않았습니다.' : '')
       + (lost.size ? ` 자문 파일 ${lost.size}개는 앞 카드에 남아 있지 않아 다시 넣어야 합니다.` : ''));
     el.experts.querySelector('[data-act="add-expert"]')?.focus();
@@ -2218,6 +2268,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   function paintHist() {
     const h = st.hist;
     paintHistState();
+    // 카드의 공문 칩과 둘 중 하나 안내는 읽어 둔 이력에서 결재 상태를 찾는다.
+    paintCards();
+    if (st.kind === 'consult' && cur()) paintStageNote(cur());
     const at = h.at ? new Date(h.at) : null;
     el.histRange.textContent = h.at
       ? `기안일 기준 · ${rangeText()} ${inRange().length}건 · ${pad(at.getHours())}:${pad(at.getMinutes())} 읽음`
@@ -2309,7 +2362,35 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       saveHist();
       paintHist();
     }
+    dropPanelDocs(id);
     return res;
+  }
+
+  /**
+   * 임시보관함에서 지운 공문 — 패널이 그 문서번호로 남긴 자문 카드의 공문 기록(by panel)도 걷는다. 사람이 고른 기록(by user)은 둔다(2026-12-19 fable·astra 협의 —
+   * 쓰다 버린 자문 전 공문이 카드에 남아 자문 후 공문의 개인 서류를 말없이 막지 않게). 걷으면 칩·둘 중 하나 안내·자문 후 첨부 줄이 따라간다.
+   */
+  function dropPanelDocs(id) {
+    const key = String(id || '').trim().toUpperCase();
+    if (!key) return;
+    let dropped = false;
+    for (const x of consultWorks()) {
+      const docs = x.card?.docs;
+      const stages = ['before', 'after'].filter((k) => docs?.[k]?.by === 'panel' && docs[k].docNo.toUpperCase() === key);
+      if (!stages.length) continue;
+      for (const k of stages) delete docs[k];
+      if (!docs.before && !docs.after) delete x.card.docs;
+      shareDocs(x.card);
+      dropped = true;
+    }
+    if (!dropped) return;
+    paintCards();
+    saveWork();
+    if (st.kind === 'consult' && cur()) {
+      paintStage(cur());
+      paintLive();
+      paintWrite();
+    }
   }
 
   /** 임시보관 카드의 '삭제' — 처음 누르면 붉어지고(3초) 그 안에 다시 누르면 지운다(2026-10-27). */
@@ -2699,7 +2780,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       const key = [name, e.org, e.email].join('|');
       if (!name || rows.has(key)) return;
       const hit = people.find((p) => p.order === i);
-      rows.set(key, { name, hit, why: !hit ? '등록된 자문 메일 없음' : OPINION_STATE[hit.state] || '' });
+      // 개인 서류 — 메일 탭의 서류 검사가 받았다고 본 수(consultopinions.js personal). 검사 전이면 checked 가 false.
+      const own = hit?.personal;
+      const personal = !own ? '' : own.received >= own.total ? 'all' : !own.checked && hit.state === 'ready' ? 'unchecked' : `${own.received}/${own.total}`;
+      rows.set(key, { name, hit, why: !hit ? '등록된 자문 메일 없음' : OPINION_STATE[hit.state] || '', personal });
     });
     return [...rows.values()];
   }
@@ -2731,14 +2815,36 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.stageBefore.setAttribute('aria-pressed', String(!after));
     el.stageAfter.setAttribute('aria-pressed', String(after));
     el.opinions.hidden = !after;
+    if (on) paintStageNote(w);
     if (!after) return;
     if (op.key !== opinionKey(w)) { loadOpinions(); return; }
     const rows = opinionRows(w, op.people);
     const left = rows.filter((r) => r.why);
+    // 자문 전 공문이 없는 카드는 개인 서류도 붙인다 — 몇 명분을 받았는지(메일 탭 서류 검사 기준)와 덜 받은 위원(회신이 온 위원만 — 회신이 없는 위원은 위 줄에 있다).
+    const personal = needsPersonal(w);
+    const own = personal ? rows.filter((r) => r.personal === 'all') : [];
+    const short = personal ? rows.filter((r) => !r.why && r.personal !== 'all')
+      .map((r) => `${r.name} — 개인 서류 ${r.personal === 'unchecked' ? '확인 전' : r.personal ? `${r.personal}종` : '없음'}`) : [];
+    const notes = [...left.map((r) => `${r.name} — ${r.why}`), ...short];
     el.opinionsFresh.disabled = op.busy;
     el.opinionsText.classList.toggle('error', !!op.error);
     el.opinionsText.innerHTML = op.busy ? '메일로 받은 자문의견서를 확인하는 중…' : op.error ? escapeHtml(op.error)
-      : `회신 첨부를 받은 위원 <b>${rows.length - left.length}/${rows.length}명</b>${left.length ? `<small>${left.map((r) => escapeHtml(`${r.name} — ${r.why}`)).join('<br>')}</small>` : ''}`;
+      : `회신 첨부를 받은 위원 <b>${rows.length - left.length}/${rows.length}명</b>${personal ? ` · 개인 서류 <b>${own.length}/${rows.length}명</b>` : ''}`
+        + (notes.length ? `<small>${notes.map((t) => escapeHtml(t)).join('<br>')}</small>` : '');
+  }
+
+  /** 둘 중 하나만(2026-12-19 사용자 지정: "2개중 하나 만 하면 되거든") — 카드에 다른 쪽 공문이 기록돼 있으면 한 줄. 막지는 않는다. */
+  // 자문 후 쪽에서는 그 자문 전 기록 때문에 개인 서류를 붙이지 않는다는 것과 고치는 자리까지 적는다(2026-12-19 fable·astra 협의 — 쓰다 버린 자문 전 공문이 개인 서류를
+  // 말없이 막지 않게). 상태는 읽어 둔 이력만 본다(docStateLabel — 패널이 남겼는데 이력에 없으면 상신 미확인).
+  function paintStageNote(w) {
+    const after = isAfter(w);
+    const other = after ? 'before' : 'after';
+    const rec = st.kind === 'consult' ? w?.card?.docs?.[other] : null;
+    el.stageNote.hidden = !rec;
+    if (!rec) { el.stageNote.textContent = ''; return; }
+    const said = [rec.docNo, docStateLabel(rec, histDoc)].filter(Boolean).join(' · ');
+    el.stageNote.textContent = `이 카드는 ${STAGE_LABEL[other]}을 했습니다${said ? `(${said})` : ''} — 둘 중 하나만 하면 됩니다.`
+      + (after ? ' 그래서 개인 서류는 붙이지 않습니다 — 상신하지 않은 공문이면 카드의 ⋯ 공문 칸에서 고치세요.' : '');
   }
 
   /** 자문 전 ↔ 자문 후 — 직접 고친 제목·본문은 시점마다 따로 남긴다(otherDoc 이 보이지 않는 쪽의 것). */
@@ -2970,13 +3076,14 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     let text = '';
     let cls = '';
     if (busy) [text, cls] = [`작성 중 — ${now || '뒤 탭에서 쓰고 있습니다'}`, 'busy'];
-    else if (!done) [text, cls] = ['', ''];
+    // 쓰기 전 — 자문 전 공문이 없는 카드의 자문 후 공문은 개인 서류(신분증·통장 사본 …)도 붙인다. 공개 범위는 바꾸지 않고 알리기만 한다(첫 안).
+    else if (!done) [text, cls] = st.kind === 'consult' && needsPersonal() ? ['자문 전 공문이 없어 위원들의 개인 서류도 한 파일로 첨부합니다 — 문서설정의 공개 범위를 확인하세요', ''] : ['', ''];
     else if (done.cancelled) [text, cls] = [`작성을 취소했습니다${done.closedTab ? ' — 쓰던 공문 창을 닫았습니다' : ''}`, ''];
     else if (done.closed) [text, cls] = ['공문 창이 닫혔습니다 — 다시 작성하세요', 'bad'];
     // 쓰기 전에 막힌 것(before — writeFail)은 접두 없이 까닭 그대로, 쓰다가 실패한 것은 "작성 실패 — 까닭".
     else if (done.why) [text, cls] = [done.before ? done.why : `작성 실패 — ${done.why}`, 'bad'];
-    else if (done.ok) [text, cls] = [`작성 완료${done.docId ? ` — 문서 ${done.docId}` : ''} · 공문 보기로 창을 열어 임시저장 뒤 상신하세요`, 'ok'];
-    else [text, cls] = [`작성 끝 — 안 된 것: ${done.bad.join(' · ')} · 공문 보기로 창을 열어 확인하세요`, 'bad'];
+    else if (done.ok) [text, cls] = [`작성 완료${done.docId ? ` — 문서 ${done.docId}` : ''} · 공문 보기로 창을 열어 임시저장 뒤 상신하세요${done.note ? ` · ${done.note}` : ''}`, 'ok'];
+    else [text, cls] = [`작성 끝 — 안 된 것: ${done.bad.join(' · ')} · 공문 보기로 창을 열어 확인하세요${done.note ? ` · ${done.note}` : ''}`, 'bad'];
     el.writeState.className = `gm-write-state${cls ? ` ${cls}` : ''}${text ? '' : ' hidden'}`;
     // 글이 같으면 다시 쓰지 않는다 — writeFail 이 글 뒤에 세운 빈 곳으로 가는 단추(.jumps)가 같은 상태의 다시 그리기에 걷히지 않게. 글이 바뀌면 단추도 같이 사라진다.
     if (el.writeState.firstChild?.nodeValue !== text) el.writeState.textContent = text;
@@ -3012,13 +3119,15 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 자문 후 공문은 카드의 파일(보고서·의견서 양식)을 쓰지 않는다 — 메일로 받은 의견서만 붙는다.
     const after = isAfter(w);
     const order = after ? orderOf(w) : null;
+    // 자문 전 공문이 없는 카드의 자문 후 공문은 개인 서류도(누른 순간의 기록으로 정한다).
+    const personal = after && needsPersonal(w);
     const attachmentIssue = st.kind === 'consult' && !after && consultBox.attachmentIssue();
     if (attachmentIssue) return writeFail(attachmentIssue);
     // 누른 순간의 것을 잡아 둔다 — 첨부 PDF 를 묶는 동안(await) 갈래·과제·양식을 바꿔도 기록은 누를 때 보던 공문이다(2026-10-17 Codex 검토: 전에는 st.kind·el.title 을
     // 나중에 읽어 구매 초안에 교육 행위 ID·양식이 섞일 수 있었다). 초안(w)은 그 갈래의 것이라 그대로다.
     const kind = st.kind;
     const title = String(el.title.value ?? '');
-    const body = String(el.body.value ?? '');
+    let body = String(el.body.value ?? '');
     const form = tplOf().form;
     const p = projectOf(w);
     if (!title.trim()) return writeFail('제목이 비어 있습니다 — 공문 칸의 제목을 적어 주세요.');
@@ -3057,16 +3166,21 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     let pdfFail = '';
     const originals = after ? [] : originalFiles(w, kind);
     let draft = draftForRecord(kind, w.draft);
-    // 의견서를 붙이지 못한 위원 — 끝의 상태 줄에 적는다.
+    // 의견서를 붙이지 못한 위원 — 끝의 상태 줄에 적는다. note 는 공문 작성 단추 아래 줄에 남길 한 마디(개인 서류를 붙였다).
     let short = '';
+    let note = '';
     try {
       if (after) {
-        const got = await packOpinions(w, order);
-        files = [got.file];
+        const got = await packOpinions(w, order, personal);
+        files = [got.file, ...(got.personal ? [got.personal] : [])];
         short = got.short;
-        const [{ label }] = afterAttach(kind);
-        attach = [{ name: got.file.name, kind: label }];
-        draft = draftForRecord(kind, { ...w.draft, attach: [{ label, files: [got.file.name] }] });
+        note = got.note;
+        const lines = afterAttach(kind, { personal: !!got.personal });
+        attach = files.map((f, i) => ({ name: f.name, kind: lines[i].label }));
+        draft = draftForRecord(kind, { ...w.draft, attach: lines.map((x, i) => ({ label: x.label, files: [files[i].name] })) });
+        // 개인 서류를 하나도 찾지 못했으면 본문의 ※ 첨부에서 그 줄을 뺀다 — 틀로 만든 본문만(직접 고친 본문은 그대로 두고 알린다).
+        if (personal && !got.personal && w.body == null) body = compose(kind, { ...w.draft, attach: lines }, docCtxOf(w), tplOf()).body;
+        else if (personal && !got.personal) short += ' · 본문 ※ 첨부의 개인 서류 줄은 창에서 지우세요';
       } else if (kind === 'consult') {
         const groups = consultAttachments(w.consult, w.files);
         files = await packConsultAttachments(groups, w.files);
@@ -3125,7 +3239,15 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       });
       const bad = res.steps.filter((x) => x.ok === false);
       st.lastTab = res.tabId;
-      st.writeDone = { ok: !bad.length, docId: res.docId || '', bad: bad.map((x) => x.label) };
+      st.writeDone = { ok: !bad.length, docId: res.docId || '', bad: bad.map((x) => x.label), ...(note ? { note } : {}) };
+      // 자문 카드 — 이 카드가 어느 쪽 공문을 했는지 남긴다(2026-12-19 "공문을 받은 건 인지 안받은 건 인지 확인이 가능해야함"). 창을 열지 못했으면 남기지 않는다.
+      if (kind === 'consult' && w.card && (res.docId || !bad.some((x) => x.key === 'open'))) {
+        w.card.docs = { ...(w.card.docs || {}), [after ? 'after' : 'before']: { at: today(), docNo: res.docId || '', by: 'panel' } };
+        shareDocs(w.card);
+        paintCards();
+        saveWork();
+        if (cur() === w) { paintStage(w); paintLive(); }
+      }
       setStatus((bad.length ? `뒤 탭에 공문을 썼습니다 — ${bad.map((x) => x.label).join('·')}은(는) 공문 보기로 열어 확인하세요.`
         : `뒤 탭에 공문을 썼습니다${files.length ? '(첨부까지)' : ''} — 공문 보기로 열어 확인하고 임시저장 뒤 상신하세요.`) + left, bad.length || over || pdfFail || short ? 'error' : '');
       // 쓴 공문은 창에서 임시저장·상신해야 기안함에 선다 — 읽어 둔 이력을 묵은 것으로 두어 다음에 펴면 다시 읽는다.
@@ -3147,20 +3269,37 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   /**
    * 자문 후 공문의 첨부 — 메일로 받은 위원들의 자문의견서를 PDF 한 파일로(2026-12-17 사용자 지정: "메일에서 받은 자문내역을 하나의 파일로 받아서 첨부하도록 해줘"). 한 부도 없으면
    * 던진다. short 는 의견서가 빠지거나 모자란 위원과 합치지 못한 파일의 글(없으면 '').
+   * personal 이면(자문 전 공문이 없는 카드 — 2026-12-19) 위원들의 개인 서류도 위원 차례로 PDF 한 파일(personal)로. 개인 서류는 한 부도 없어도 던지지 않고(의견서만 붙인다)
+   * 빠진 위원과 함께 short 에 적는다. note 는 붙였을 때 공문 작성 단추 아래 줄에 남길 한 마디(공개 범위 확인).
    */
-  async function packOpinions(w, order) {
+  async function packOpinions(w, order, personal = false) {
     if (!consultOpinions) throw new Error('메일 탭과 이어지지 않았습니다.');
-    const got = await consultOpinions(order, { merge: true, progress: (text) => paintWrite(text) });
+    const got = await consultOpinions(order, { merge: true, personal, progress: (text) => paintWrite(text) });
     const rows = opinionRows(w, got.people);
     const ready = rows.filter((r) => r.hit?.count);
     const left = rows.filter((r) => !r.hit?.count || r.hit.count < r.hit.total)
       .map((r) => (r.hit?.count ? `${r.name} ${r.hit.count}/${r.hit.total}건` : `${r.name}(${r.why || '첨부에서 의견서를 찾지 못함'})`));
     const skipped = got.skipped?.length ? ` · 합치지 못한 파일: ${got.skipped.join(', ')}` : '';
     if (!got.bytes) throw new Error(`메일로 받은 의견서가 없습니다 — ${left.join(', ') || '자문위원이 없습니다'}${skipped}`);
-    return {
+    const out = {
       file: { name: `전문가자문의견서_통합본_${ready.length}명.pdf`, type: 'application/pdf', base64: toBase64(got.bytes) },
-      short: (left.length ? ` · 의견서가 빠진 위원: ${left.join(', ')}` : '') + skipped,
+      short: (left.length ? ` · 의견서가 빠진 위원: ${left.join(', ')}` : '') + skipped, personal: null, note: '',
     };
+    if (!personal) return out;
+    // 위원 줄(같은 사람은 한 번)마다 메일 탭이 합친 개인 서류 — count 는 넣은 서류 수, missing 은 빠진 서류 이름.
+    const own = rows.map((r) => ({ name: r.name, hit: r.hit && got.personal?.people?.find((p) => p.address === r.hit.address) }));
+    const have = own.filter((r) => r.hit?.count);
+    const lack = own.filter((r) => !r.hit?.count || r.hit.missing?.length)
+      .map((r) => (r.hit?.count ? `${r.name}(${r.hit.missing.join('·')} 없음)` : `${r.name}(개인 서류 없음)`));
+    const pskipped = got.personal?.skipped?.length ? ` · 합치지 못한 개인 서류: ${got.personal.skipped.join(', ')}` : '';
+    if (got.personal?.bytes) {
+      out.personal = { name: `전문가개인정보_통합본_${have.length}명.pdf`, type: 'application/pdf', base64: toBase64(got.personal.bytes) };
+      out.note = `개인 서류 ${have.length}명분을 첨부했습니다 — 공개 범위를 확인하세요`;
+      out.short += (lack.length ? ` · 개인 서류가 빠진 위원: ${lack.join(', ')}` : '') + pskipped;
+    } else {
+      out.short += ` · 개인 서류를 한 부도 찾지 못해 자문의견서만 첨부했습니다${lack.length ? `(${lack.join(', ')})` : ''}${pskipped}`;
+    }
+    return out;
   }
 
   /**

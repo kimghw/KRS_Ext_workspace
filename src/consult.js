@@ -422,16 +422,23 @@ export function consultFromCases(cases) {
  * 잇는 것: 과제, 자문 주제·일자·방식·장소·단가·목적·사유, 자문 파일과 건, 의견서 문항, 문서설정·전결권자, 고친 공문 제목.
  * 잇지 않는 것: 위원과 배정, 위원에서 센 칸(자문위원·소속직위·전체 예산), 위원 이력 파일, 읽은 문서(다시 읽으면 앞 카드의 위원이 되살아난다), 고친 공문 본문(앞 카드의 위원 명단과 표가 들어 있다).
  * 앞 카드는 건드리지 않는다.
+ * 새 카드(card.from)에는 원 카드를 적어 둔다(2026-12-19 사용자 지정: "추가로 참여하는 사람 어떤 자문문서인지 공문을 작성할 수 있도록") — 원 카드 id·이름(title — 화면의 카드 이름)·
+ * 자문 주제·문건 목록('[자문1] 문건' …)·원 카드의 공문 기록(card.docs). 원 카드를 지워도 새 카드의 공문이 원 자문을 밝힐 수 있게. 위원 추가 카드에서 또 만들면 같은 원 카드를 잇는다.
  */
-export function addExpertsWork(work, card) {
+export function addExpertsWork(work, card, { title = '' } = {}) {
   const model = structuredClone(work.consult?.edited ? normalizeConsult(work.consult) : consultFromCases(work.draft?.cases));
+  const from = work.card?.from ? structuredClone(work.card.from) : {
+    id: String(work.card?.id || ''), name: trim(title) || trim(work.card?.name), subject: trim(work.draft?.subject),
+    works: model.works.map((w, i) => `[자문${i + 1}] ${trim(w.topic) || consultReportTitle(w.report)}`),
+    ...(work.card?.docs ? { docs: structuredClone(work.card.docs) } : {}),
+  };
   model.edited = true;
   model.experts = [];
   model.files = model.files.filter((f) => f.tab === 'works');
   const draft = { ...structuredClone(work.draft), cases: [], expert: '', affiliation: '', fee: null };
   const counted = ['expert', 'affiliation', 'fee', 'cases'];
   return {
-    card, draft, consult: model, project: work.project, title: (work.stage === 'after' ? work.otherDoc?.title : work.title) ?? null, body: null, notes: [], text: '',
+    card: { ...card, from }, draft, consult: model, project: work.project, title: (work.stage === 'after' ? work.otherDoc?.title : work.title) ?? null, body: null, notes: [], text: '',
     touched: [...(work.touched || []).filter((k) => !counted.includes(k)), 'cases'],
     files: (work.files || []).filter((f) => f.consult === 'works').map((f) => ({ ...f })),
     source: { label: '직접 입력', from: '', via: '', summary: '' },

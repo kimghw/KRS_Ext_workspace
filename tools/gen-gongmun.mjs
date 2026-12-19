@@ -44,7 +44,7 @@ const READ_TYPES = new Set([...FIELD_TYPES, 'list']);
 const FROMS = new Set(['document', 'write', 'me', 'user', 'auto', 'setup']);
 /** 틀 자리의 꼴 — purchase/body_spec.yaml 머리말. 두 칸을 쓰는 꼴(period·qty·clock·duration·rate)은 from 이 [앞, 뒤] 다. */
 const PAIR_SHOWS = new Set(['period', 'qty', 'clock', 'duration', 'rate', 'consultType', 'consultPlace', 'consultRoster']);
-const SHOWS = new Set(['text', 'won', 'date', 'count', 'join', 'first', 'numbered', 'consultTopics', ...PAIR_SHOWS]);
+const SHOWS = new Set(['text', 'won', 'date', 'count', 'join', 'first', 'numbered', 'consultTopics', 'consultOrigin', ...PAIR_SHOWS]);
 /** 틀의 공통 자리 — src/gongmun.js 의 varsFor 가 채우는 이름. registries/vars.yaml 의 common 이 이것과 같아야 한다. */
 export const COMMON_VARS = ['부서', '기안자', '과제명', '과제별명', '과제번호', '연구기간', '과제책임자', '과제개요', '계정', '오늘', '첨부'];
 const TPL_MARKS = new Set(['차례', '세부차례']);
@@ -502,6 +502,8 @@ export function checkRecipe({ delegation, settings, reading, writing, setup, var
       if ('after' in b) {
         if (!isObj(b.after) || !['title', 'body', 'attach'].every((k) => isStr(b.after[k]))) at(`${bw} after`, 'title·body·attach 가 있어야 합니다');
         else for (const part of ['title', 'body']) for (const bad of templateProblems(b.after[part], outer, lists)) at(`${bw} after.${part}`, bad);
+        // personal — 앞 공문(자문 전)이 없을 때 더하는 첨부 한 줄(자문 후 공문의 개인 서류 통합본, 2026-12-19). 있으면 글이어야 한다.
+        if (isObj(b.after) && 'personal' in b.after && !isStr(b.after.personal)) at(`${bw} after.personal`, '첨부 한 줄의 이름(글)이어야 합니다');
       }
       // 사유 쓰기 — write 가 있는 칸이 있으면 '품의할 것' 줄(writing.context — 틀과 같은 꼴, 자리 이름도 같다)이 있어야 하고, 사유 칸(from: write)은 하나다.
       const writes = fields.filter((x) => x && 'write' in x);
@@ -662,7 +664,7 @@ export function buildRecipe(raw) {
       out.purposes[id] = {
         id, form: m.form_id, ...rest, fields, reads, reading, quote_crop: crop, writing,
         template: { title: p.body.title, body: p.body.body },
-        ...(p.body.after ? { after: { title: p.body.after.title, body: p.body.after.body, attach: p.body.after.attach } } : {}),
+        ...(p.body.after ? { after: { title: p.body.after.title, body: p.body.after.body, attach: p.body.after.attach, ...(p.body.after.personal ? { personal: p.body.after.personal } : {}) } } : {}),
         vars: p.body.vars, lists: p.body.lists || {},
         attach: { doc: p.attach.doc, ask: p.attach.ask, more: p.attach.more, need: p.attach.need, parts: p.attach.parts, who: p.attach.who },
         // 메일 틀(mail.yaml)이 있는 목적만 — 고정 첨부는 저장소 안의 경로(path — 이 PC 의 저장소 위치를 앞에 붙여 Outlook MCP 에 넘긴다)와 크기.

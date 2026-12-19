@@ -10,7 +10,7 @@ import { JSDOM } from 'jsdom';
 import {
   blankConsult, normalizeConsult, addFiles, removeSource, setFileWork, mergeAll, splitAll, addWork, removeWork, setWork, addExpert, removeExpert, setExpert,
   toggleExpertWork, toggleWorkForAll, absorb, consultFromCases, casesFrom, consultStats, peopleFromText, looksLikeForm, junkEntry, stem, baseName, reportName, mailAssignments, mailAttachmentList,
-  bodyPart, partName, partRenames,
+  bodyPart, partName, partRenames, addExpertsWork, mailFilesOf,
 } from '../src/consult.js';
 import { casesOf, consultAuto } from '../src/gongmun.js';
 import { zipList, unzipEntries } from '../src/officetext.js';
@@ -1043,4 +1043,29 @@ test('자문위원 탭 — 사람마다 등급을 고르면 표의 금액이 따
   work.draft.method = '온라인';
   env.box.update();
   assert.equal(work.draft.cases[0].fee, 800000);
+});
+
+// 2026-12-19 사용자 지정: "사람만 다르고 동일한 자문 카드를 그대로 생성할 수 있게 해줘. 그럴경우 자문서류나, 자문의견서 등이 동일하고 추가로 참여하는 사람 어떤 자문문서인지 공문을 작성할 수 있도록"
+test('위원 추가 카드(addExpertsWork)는 원 카드를 적어 둔다 — id · 이름 · 주제 · [자문N] 문건 · 원 카드의 공문 기록(사본). 위원 추가 카드에서 또 만들면 같은 원 카드. 자문 파일·메일 첨부는 원 카드와 같다', () => {
+  const consult = { ...blankConsult(), edited: true };
+  addFiles(consult, 'works', [{ src: '선적 전 점검.pdf' }, { src: '화재 예방.pdf' }]);
+  consult.works[1].topic = '화재 예방 검토';
+  addFiles(consult, 'experts', [{ src: '이력.pdf' }]);
+  addExpert(consult, { name: '김위원' });
+  const docs = { before: { at: '2026-12-14', docNo: 'HER-1', by: 'user' } };
+  const files = [
+    { name: '선적 전 점검.pdf', consult: 'works', dataUrl: 'data:,a' }, { name: '화재 예방.pdf', consult: 'works', dataUrl: 'data:,b' },
+    { name: '이력.pdf', consult: 'experts', dataUrl: 'data:,c' },
+  ];
+  const work = { card: { id: 'consult:a', name: '', docs }, consult, draft: { subject: '선적 전 점검\n화재 예방', cases: casesFrom(consult) }, files };
+  const w = addExpertsWork(work, { id: 'consult:b', name: '선적 전 점검 외 1건 (위원 추가)' }, { title: '선적 전 점검 외 1건' });
+  assert.deepEqual(w.card, { id: 'consult:b', name: '선적 전 점검 외 1건 (위원 추가)', from: {
+    id: 'consult:a', name: '선적 전 점검 외 1건', subject: '선적 전 점검\n화재 예방', works: ['[자문1] 선적 전 점검', '[자문2] 화재 예방 검토'], docs,
+  } });
+  assert.notEqual(w.card.from.docs, docs, '사본 — 원 카드를 고쳐도 따로');
+  assert.deepEqual(w.consult.works.map((x) => [x.report, x.topic]), consult.works.map((x) => [x.report, x.topic]), '자문 문건(자문 서류)은 그대로');
+  assert.deepEqual(mailFilesOf(w).map((f) => f.name), mailFilesOf(work).map((f) => f.name), '메일 첨부도 원 카드와 같다(위원 이력은 원래 메일에 붙지 않는다)');
+  const again = addExpertsWork(w, { id: 'consult:c' }, { title: '선적 전 점검 외 1건 (위원 추가)' });
+  assert.deepEqual(again.card.from, w.card.from, '위원 추가 카드에서 또 만들면 같은 원 카드');
+  assert.equal(addExpertsWork({ draft: { cases: [] } }, { id: 'x' }).card.from.id, '', '카드가 없는 옛 작업도 던지지 않는다');
 });
