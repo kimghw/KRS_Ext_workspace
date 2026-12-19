@@ -1569,7 +1569,9 @@ button.danger:hover { filter: brightness(1.08); }
 /* 카드의 공문 칩(2026-12-19) — 공문 없음은 옅게, 자문 전·후 공문은 고른 색으로. 메타 줄 첫 칸의 앞에 선다. */
 .gm-card-doc { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; font-style: normal; font-size: 11px; line-height: 16px; color: var(--muted); }
 .gm-card-doc:not([data-doc="none"]) { border-color: var(--pick); color: var(--pick); }
-.gm-card-doc-edit { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.gm-card-doc-edit, .gm-card-proj-edit { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.gm-card-proj-edit[hidden] { display: none; }
+.gm-card-proj-edit select { flex: 1; min-width: 0; min-height: 32px; padding: 4px 6px; font-size: 13px; }
 .gm-card-doc-edit select { min-height: 32px; padding: 4px 6px; font-size: 13px; }
 .gm-card-doc-edit input#gmCardDocNo { flex: 1; min-width: 0; min-height: 32px; padding: 6px 9px; font-size: 13px; }
 .gm-card-tools { position: absolute; top: 5px; right: 5px; min-height: 30px; width: 32px; padding: 5px; background: transparent; color: var(--pick); }
@@ -1581,7 +1583,7 @@ button.danger:hover { filter: brightness(1.08); }
 #gmCardConfirm { text-align: right; }
 #gmCardConfirm p { text-align: left; margin: 0 0 8px; overflow-wrap: anywhere; }
 #gmCardRemove { background: var(--danger); color: white; }
-.gm-card-edit:has(#gmCardConfirm:not([hidden])) > :is(label, .gm-card-actions, .gm-card-doc-edit) { display: none; }
+.gm-card-edit:has(#gmCardConfirm:not([hidden])) > :is(label, .gm-card-actions, .gm-card-doc-edit, .gm-card-proj-edit) { display: none; }
 
 .gongmun .gm-say { margin-top: 5px; padding: 7px 10px; border-radius: 10px; font-size: 13px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
 .gongmun .gm-say.me { margin-left: 18%; background: var(--pick-soft); color: var(--fg); }

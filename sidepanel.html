@@ -169,6 +169,12 @@
         <div id="gmCardList" class="gm-card-list" role="group" aria-label="자문 선택"></div>
         <div id="gmCardEdit" class="gm-card-edit card" hidden>
           <label>카드 이름<input type="text" id="gmCardName" maxlength="100" autocomplete="off" /></label>
+          <!-- 카드의 과제 — 자문은 과제가 카드마다 고정이라(2026-12-19 사용자 지정: "자문은 과제가 픽스되어야 하는데 이건 연결과제를 다른걸 선택하면 이게 변경이 되네")
+               연결 과제 줄은 과제가 정해진 카드를 바꾸지 않는다. 잘못 고른 과제는 여기서 고르고 저장해야 바뀐다(gmconsultcards.js). -->
+          <div id="gmCardProjRow" class="gm-card-proj-edit">
+            <label for="gmCardProject">과제</label>
+            <select id="gmCardProject"></select>
+          </div>
           <!-- 이 카드의 공문(2026-12-19 사용자 지정: "자문이 이미 하나 나갔어. 이건 공문을 받은 건 인지 안받은 건 인지 확인이 가능해야함") — 패널로 쓰면 저절로 남고,
                이미 나간 자문은 여기서 고른다. 문서번호는 적어도 되고 비워도 된다(gmconsultcards.js). -->
           <div class="gm-card-doc-edit">

@@ -170,11 +170,13 @@ export function addedName(base, taken) {
   }
 }
 
-export function createConsultCards({ $, escapeHtml: esc, project, select, add, change, remove, docState = () => null }) {
+export function createConsultCards({ $, escapeHtml: esc, project, projects = () => [], select, add, change, remove, docState = () => null }) {
   const root = $('gmConsultCards');
   const list = $('gmCardList');
   const edit = $('gmCardEdit');
   const name = $('gmCardName');
+  const projRow = $('gmCardProjRow');
+  const projSel = $('gmCardProject');
   const docStage = $('gmCardDocStage');
   const docNo = $('gmCardDocNo');
   const confirm = $('gmCardConfirm');
@@ -245,11 +247,24 @@ export function createConsultCards({ $, escapeHtml: esc, project, select, add, c
     btn.setAttribute('aria-expanded', 'true');
     name.value = active.card.name;
     name.placeholder = '자동 · ' + caption(active);
+    paintProjEdit();
     paintDocEdit();
     $('gmCardDone').textContent = active.card.done ? '완료 해제' : '완료 표시';
     name.focus();
     name.select();
   });
+  // 과제 — 카드의 과제를 바꾸는 단 하나의 길이다(2026-12-19 사용자 지정: "자문은 과제가 픽스되어야 하는데 …" — 연결 과제 줄은 과제가 정해진 카드를 바꾸지 않는다).
+  // 저장을 눌러야 바뀐다. 목록에 없는 지금 과제(R&D 탭에서 뺀 과제)는 그대로 남게 앞에 둔다. 고를 과제가 없으면 칸을 숨긴다.
+  function paintProjEdit() {
+    const list = projects() || [];
+    const now = active.project || '';
+    const opts = list.map(p => [p.name, p.alias && p.alias !== p.name ? '[' + p.alias + '] ' + p.name : p.name]);
+    if (now && !list.some(p => p.name === now)) opts.unshift([now, now + ' (목록에 없음)']);
+    if (!now) opts.unshift(['', '미선택']);
+    projSel.innerHTML = opts.map(([value, text]) => '<option value="' + esc(value) + '">' + esc(text) + '</option>').join('');
+    projSel.value = now;
+    projRow.hidden = !list.length;
+  }
   // 공문 — 이미 나간 자문(패널로 쓰지 않은 카드)도 사람이 고른다(2026-12-19). 자문 전·후 둘 다 있는 카드(패널로 둘 다 썼다)에만 '자문 전·후 공문' 이 선다.
   // 문서번호는 한쪽만 고른 때 그 쪽의 것 — 비워도 된다.
   function paintDocEdit() {
@@ -272,7 +287,7 @@ export function createConsultCards({ $, escapeHtml: esc, project, select, add, c
     return { [stage]: { ...(was?.[stage] || { at: '', by: 'user' }), docNo: docNo.value.trim().slice(0, 60) } };
   }
   function save(done) {
-    change({ name: name.value.trim(), done, docs: docsPicked() });
+    change({ name: name.value.trim(), done, docs: docsPicked(), ...(projRow.hidden ? {} : { project: projSel.value }) });
     cancel();
   }
   docStage.addEventListener('change', () => {

@@ -31,6 +31,7 @@ import {
   mergeDraft, applyReason, REASON_KEYS, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, projectRefs, moreLead,
   docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase,
   consultAuto, consultTotal, refreshConsultOverview, varsFor, casesOf, caseFee, draftForRecord, tableHtml, isTableLine, cellsOf, consultDetail, CONSULT_DETAIL,
+  josa, hasBatchim,
 } from './src/gongmun.js';
 import {
   HIST_KEY, SPANS, SPAN_LABEL, spanFrom, OUTSIDE_FORM, RESEARCH_FORM, BOXES, normalizeHist, listMine, listBoxes, readOutsideReport, kindOf, stateOf, outsideSummary, outsideHistory, viewUrl,
@@ -216,6 +217,22 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   /** 갈래가 과제를 고르는가 — 외부활동(외부강의등 신고서)은 고르지 않는다(KINDS.project). */
   const usesProject = (kind = st.kind) => KINDS[kind]?.project !== false;
   const projectOf = (w, kind = st.kind) => (usesProject(kind) && choices().find((p) => p.name === w?.project)) || null;
+  /**
+   * 아직 아무것도 넣지 않은 카드인가 — 고친 칸·파일·위원·문건·제목·본문·공문 기록이 하나도 없다(＋ 새 자문으로 막 연 그대로).
+   */
+  const blankWork = (w) => !(w.touched || []).length && !w.files?.length && !w.hasFiles && !w.consult?.experts?.length && !w.consult?.works?.length
+    && w.title == null && w.body == null && !w.card?.docs;
+  /**
+   * 자문 카드의 과제는 카드마다 고정된다(2026-12-19 사용자 지정: "자문은 과제가 픽스되어야 하는데 이건 연결과제를 다른걸 선택하면 이게 변경이 되네") — 과제가 정해진
+   * 카드는 연결 과제 줄의 칩이 바꾸지 않고 카드의 ⋯(과제 칸)에서만 바꾼다. 정해지지 않은 것은 과제가 없는 카드, 그리고 ＋ 새 자문이 기억해 둔 과제로 막 연 빈 카드
+   * (projectAuto — 칩을 한 번 누르거나 무엇이든 넣으면 정해진다). 다른 갈래는 늘 칩으로 바뀐다.
+   */
+  const projectFixed = (w) => st.kind === 'consult' && !!w?.project && !(w.projectAuto && blankWork(w));
+  /** 과제를 부르는 이름 — 별칭(없으면 과제명)에 받침에 맞는 '으로/로'(영문 별칭은 띄어 '로'). */
+  const projectRo = (w) => {
+    const word = projectOf(w)?.alias || w.project;
+    return hasBatchim(word) == null ? `${word} 로` : josa(word, '로');
+  };
   const ctxOf = (w) => ({ me: me(), preset: st.preset, project: projectOf(w), today: today() });
   const docCtxOf = (w) => ({ ...ctxOf(w), consult: w.consult?.edited ? w.consult : null, origin: originOf(w) });
   /** 결재선의 맥락 — 갈래·초안(금액·출장 구분)·이 공문에서 고른 전결권자까지(위임전결). */
@@ -330,14 +347,16 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   });
 
   const cards = createConsultCards({
-    $, escapeHtml, project: w => projectOf(w, 'consult'),
+    $, escapeHtml, project: w => projectOf(w, 'consult'), projects: () => choices(),
     select: id => chooseConsult(id), add: label => addExpertsCard(label), remove: id => chooseConsult(id, true),
     docState: no => histDoc(no),
     change: patch => {
       if (!cardId()) return;
       const w = cur();
-      const { docs, ...rest } = patch;
+      const { docs, project, ...rest } = patch;
       Object.assign(w.card, rest);
+      // 과제 — 카드의 과제를 바꾸는 단 하나의 길(과제 칩은 정해진 카드를 바꾸지 않는다, projectFixed). 과제 칩을 눌렀을 때처럼 따라 정해지는 것이 다시 정해진다.
+      if (typeof project === 'string' && project !== (w.project || '')) setProject(w, project);
       // 공문 — 사람이 카드에서 고른 것(이미 나간 자문). 바뀌면 둘 중 하나 안내·자문 후의 첨부 줄·위원 추가 카드의 원 카드 사본이 따라간다.
       if ('docs' in patch && JSON.stringify(docs || null) !== JSON.stringify(w.card.docs || null)) {
         if (docs) w.card.docs = docs;
@@ -1127,7 +1146,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       if (kind === 'consult' && (st.work[kind] || null) !== prev) return;
       st.work[kind] = {
         ...(kind === 'consult' ? { ...prev, card: prev?.card || newCard(consultWorks()) } : {}),
-        draft: prev ? mergeDraft(prev.draft, fresh, touched) : fresh, notes, touched, project: defaultProject(prev),
+        // 자문 카드의 과제는 고정이다 — 문서를 더 넣어 다시 읽어도 카드의 과제(목록에서 빠졌어도)를 둔다(projectFixed).
+        draft: prev ? mergeDraft(prev.draft, fresh, touched) : fresh, notes, touched, project: kind === 'consult' && prev?.project ? prev.project : defaultProject(prev),
         title: prev?.title ?? null, body: prev?.body ?? null, files: all, text: allText, parts: rec.parts, cut,
         source: { label: what, from: all.length ? filesLine(all) : '붙여 넣은 글', via: got.via, summary: rec.summary },
         // 자문위원·자문 파일 탭의 원본(src/consult.js)은 다시 읽어도 잇는다 — 새로 읽은 자문 건 줄의 사람만 얹는다(absorbRead).
@@ -1331,9 +1351,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   }
 
   function manualWork() {
+    const project = defaultProject(null);
     return {
-      ...(st.kind === 'consult' ? { card: newCard(consultWorks()) } : {}),
-      draft: blankDraft(st.kind, { me: me() }), notes: [], touched: [], project: defaultProject(null), title: null, body: null, files: [],
+      // 새 자문은 기억해 둔 과제(마지막에 고른 과제)로 시작하되, 빈 카드인 동안은 칩으로 바꿀 수 있다(projectAuto — projectFixed).
+      ...(st.kind === 'consult' ? { card: newCard(consultWorks()), ...(project ? { projectAuto: true } : {}) } : {}),
+      draft: blankDraft(st.kind, { me: me() }), notes: [], touched: [], project, title: null, body: null, files: [],
       text: '', source: { label: '직접 입력', from: '', via: '', summary: '' },
     };
   }
@@ -1884,10 +1906,32 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       paintProjects();
       return;
     }
-    // 과제 줄은 하나를 고르는 곳이라 켜진 칩을 다시 눌러도 그대로다. 카드 안의 목록은 다시 누르면 고른 것을 푼다.
+    // 자문 — 과제가 정해진 카드는 그대로 두고(켜진 칩도 카드의 과제), 누른 과제는 다음 ＋ 새 자문의 과제로 기억한다. 바꾸는 길은 카드의 ⋯.
+    if (projectFixed(w) && p.name !== w.project) {
+      st.lastProject = p.name;
+      saveWork();
+      setStatus(`이 자문 카드의 과제는 ${projectRo(w)} 정해져 있습니다 — 다른 과제의 자문은 ＋ 새 자문으로 만드세요`);
+      return;
+    }
+    // 과제 줄은 하나를 고르는 곳이라 켜진 칩을 다시 눌러도 그대로다(기억해 둔 과제로 연 새 자문이면 그 과제로 정한다). 카드 안의 목록은 다시 누르면 고른 것을 푼다.
     const next = first || w.project !== p.name ? p.name : '';
-    if (next === w.project) return;
+    if (next === w.project) {
+      if (w.projectAuto) {
+        delete w.projectAuto;
+        saveWork();
+      }
+      return;
+    }
+    setProject(w, next);
+  }
+
+  /**
+   * 초안의 과제를 바꾼다 — 과제 칩(projectFixed 가 아닐 때)과 자문 카드의 ⋯ 과제 칸이 같이 쓴다. 과제를 따라 정해지는 것(과제 기본 내용·참조자·결재선의 합의자·
+   * 남은 것·사유)이 다시 정해진다. 바꾼 과제는 다음에 넣는 문서·새 자문의 과제로도 기억한다.
+   */
+  function setProject(w, next) {
     w.project = next;
+    delete w.projectAuto;
     if (w.project) st.lastProject = w.project;
     saveWork();
     paintProjects();
