@@ -47,6 +47,8 @@ const PRIVATE_TASKS = new Map([
   ['consultReceipt', 'Claude CLI로 서류를 확인하지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.'],
   ['mailAsk', 'Claude CLI로 받을 것을 제안받지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.'],
   ['mailReceipt', 'Claude CLI로 회신을 확인하지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.'],
+  // 회신 한 통의 수락·거부(2026-12-18) — 회신 본문의 앞부분이 가므로 같은 길.
+  ['mailReply', 'Claude CLI로 회신을 판정하지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.'],
 ]);
 const TASKS = Object.fromEntries(Object.keys(SPEC_TASKS).map((name) =>
   [name, { system: systemPrompt(name, { jsonOnly: true }), tune: tuneOf(name) }]));

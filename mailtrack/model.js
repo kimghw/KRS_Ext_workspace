@@ -216,7 +216,25 @@ export function normalizeReply(raw) {
     hasAttachments: o.hasAttachments === true, kind: REPLY_KINDS.includes(o.kind) ? o.kind : 'reply', score: intIn(o.score, 0, 3, 0),
     counted: o.counted === true && o.via !== 'block', manual: o.manual === true, attachments: attachmentsOf(o.attachments), bodyStored: o.bodyStored === true, webLink: str(o.webLink),
     review: REVIEW_STATES.includes(o.review) ? o.review : 'pending', reviewedAt: str(o.reviewedAt),
+    ...(o.judge && typeof o.judge === 'object' ? { judge: normalizeJudge(o.judge) } : {}),
     ...(o.via === 'block' ? { via: 'block' } : {}),
+  };
+}
+
+/**
+ * 회신의 저절로 한 판정(2026-12-18 사용자 지정: "확인 필요는 수신하면 열어서 사용자의 필요 요구사항을 만족했는지 확인 하고 LLM이 결정하도록 해줘") — match.js judgeReply 가 적는다.
+ * decision: 'accepted'·'rejected'·''(정하지 못함) · reason: 까닭 코드(judge.js JUDGE_REASONS — 모델의 글이 아니다) · covers: 회신이 담은 받을 것의 이름(우리 목록의 이름)
+ * · by: 'claude'(Claude CLI) · 'rule'(이 PC 의 규칙 — 자동 회신·배달 실패) · at · rules: 판정 규칙의 판 · applied: 확인 상태(review)에 반영했는가(설정 requireAccept 면 제안만)
+ * · error: 정하지 못한 까닭(이 PC 가 정한 글).
+ */
+export function normalizeJudge(raw) {
+  const o = obj(raw);
+  return {
+    decision: o.decision === 'accepted' || o.decision === 'rejected' ? o.decision : '',
+    reason: /^[a-z]{1,16}$/.test(str(o.reason)) ? str(o.reason) : '',
+    covers: arr(o.covers).map((x) => str(x).replace(/\s+/g, ' ').trim().slice(0, 80)).filter(Boolean).slice(0, 20),
+    by: o.by === 'rule' ? 'rule' : 'claude', at: str(o.at), rules: intIn(o.rules, 0, 99, 0), applied: o.applied === true,
+    error: str(o.error).slice(0, 160),
   };
 }
 

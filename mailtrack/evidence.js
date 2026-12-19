@@ -70,7 +70,7 @@ function opinionSignals(raw, title, checked, form = {}) {
     if (n !== null && total > 0 && n >= 0 && n <= total) fields.push('응답 ' + n + '/' + total);
     if (!n || n < 0 || n > total) fields.push('빈 양식 또는 응답 확인 필요');
     else if (n < total) fields.push('작성 중');
-    // 자문의견서는 서명·작성일·평가 점수만 본다(2026-12-16 사용자 지정). PDF는 그린 서명이 글자로 나오지 않아 서명을 알 수 없다.
+    // 자문의견서는 서명·작성일·평가 점수만 본다(2026-12-16 사용자 지정). PDF는 그린 서명이 글자로 나오지 않아, 읽는 쪽이 서명란을 재어 준 값(form.sign)이 없으면 알 수 없다.
     const date = form.date ?? (/작성일'?\d/.test(s) ? true : /작성일년월일/.test(s) ? false : null);
     fields.push(date ? '작성일 기재' : date === false ? '작성일 없음' : '작성일 확인 불가');
     fields.push(form.sign ? '서명 있음' : form.sign === false ? '서명 없음' : '서명 확인 불가');
@@ -134,7 +134,7 @@ function summarize(raw, title = '', checked = null, form = {}) {
  * unread는 바이트는 받았는데 글자를 읽지 못한 첨부(판독 불가)다 — 바이트를 받지 못한 첨부에는 없다.
  * @param {{name:string, bytes:Uint8Array|null}[]} files
  * @param {(file:{name:string, bytes:Uint8Array}) => Promise<string>} readText 로컬 PDF 글자·OCR
- * @returns {Promise<{documents:{name:string, text:string, unread?:true}[], warnings:string[]}>}
+ * @returns {Promise<{documents:{name:string, text:string, unread?:true, from:number}[], warnings:string[]}>}
  */
 export async function collectEvidence(files, readText) {
   const documents = [], warnings = new Set();
@@ -149,7 +149,13 @@ export async function collectEvidence(files, readText) {
   async function scan(name, bytes) {
     if (!readText || scans-- <= 0 || bytes.length > 16 * MiB) return '';
     // PDF 엔진이 넘겨받은 ArrayBuffer를 가져가도 같은 ZIP의 다음 첨부는 남아야 한다.
-    return summarize(await readText({ name, bytes: new Uint8Array(bytes) }));
+    // PDF 는 자문의견서 서명란에 서명이 있는지도 달라고 한다(sign — 2026-12-18 fable·astra 와 정함: 이 PC 에서 재고 그림은 보내지 않는다).
+    // 읽는 쪽이 { text, sign } 으로 답하면 sign(true·false)을 글과 따로 받는다 — 본문에 같은 글을 넣어 속일 수 없게. 글만 돌려주면(옛 읽기·그림) 지금처럼 모른다.
+    const pdf = /\.pdf$/i.test(name);
+    const got = await readText({ name, bytes: new Uint8Array(bytes), ...(pdf ? { sign: true } : {}) });
+    const text = got && typeof got === 'object' ? String(got.text || '') : got;
+    const sign = pdf && got && typeof got === 'object' && typeof got.sign === 'boolean' ? got.sign : null;
+    return summarize(text, '', null, sign === null ? {} : { sign });
   }
   async function officeText(bytes, name) {
     const parts = await unpack(bytes, true);
@@ -179,7 +185,8 @@ export async function collectEvidence(files, readText) {
     }
     return lines.filter(Boolean).join('\n');
   }
-  async function visit(file, depth) {
+  // from 은 그 문서가 나온 첨부(files 의 차례) — ZIP 안의 것은 그 ZIP 의 차례. 서류 확인이 어느 회신의 첨부인지 적는 데만 쓴다(Claude 에는 보내지 않는다).
+  async function visit(file, depth, from) {
     if (documents.length >= MAX_DOCS) {
       warnings.add('첨부는 수신자별로 24개까지 확인합니다.');
       return;
@@ -193,7 +200,7 @@ export async function collectEvidence(files, readText) {
       if (bytes.length && bytes.length <= 25 * MiB) {
         if (/\.zip$/i.test(filename) && depth < 2 && archives-- > 0) {
           const parts = await unpack(bytes, false);
-          for (const [path, data] of parts) await visit({ name: path, bytes: data }, depth + 1);
+          for (const [path, data] of parts) await visit({ name: path, bytes: data }, depth + 1, from);
           if (parts.size) return;
         } else if (/\.(docx|hwpx)$/i.test(filename)) text = await officeText(bytes, name);
         else if (/\.pdf$/i.test(filename) || IMAGE.test(filename)) text = await scan(filename, bytes);
@@ -201,8 +208,8 @@ export async function collectEvidence(files, readText) {
       }
     } catch { /* 암호·손상·글자 추출 오류. 원문이나 예외 메시지를 밖으로 내보내지 않는다. */ }
     if (!text) warnings.add(name + ' — 내용을 확인하지 못했습니다.');
-    documents.push({ name, text: text.slice(0, 500), ...(!text && size ? { unread: true } : {}) });
+    documents.push({ name, text: text.slice(0, 500), ...(!text && size ? { unread: true } : {}), from });
   }
-  for (const file of files || []) await visit(file, 0);
+  for (const [i, file] of (files || []).entries()) await visit(file, 0, i);
   return { documents, warnings: [...warnings] };
 }

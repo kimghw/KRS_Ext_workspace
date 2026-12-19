@@ -567,3 +567,8 @@
 @media (prefers-reduced-motion: reduce) {
   :is(.mail, .mt-conn) *, :is(.mail, .mt-conn) *::before, :is(.mail, .mt-conn) *::after { animation: none !important; transition: none !important; }
 }
+/* 회신 판정(2026-12-18 — judge.js): 카드의 "Claude 판정 — …" 한 줄과 판정으로 정한 칩. 정하지 못했으면 주의 색. */
+.mail .mt-judge { margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.mail .mt-judge.failed { color: var(--danger); }
+.mail .mt-judge.suggested { color: var(--fg); }
+.mail .mt-chip.judged { border-style: dotted; }

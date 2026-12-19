@@ -11,6 +11,17 @@ export async function askMailAsks(input) {
   return result.data;
 }
 
+/**
+ * 새로 이어진 회신 한 통(바란 것·요청·회신의 제목·본문·첨부 이름 — JSON 글, mailtrack/judge.js judgeInput) → { decision, reason, covers }.
+ * 2026-12-18 사용자 지정: "확인 필요는 수신하면 열어서 사용자의 필요 요구사항을 만족했는지 확인 하고 LLM이 결정하도록 해줘". 자문 회신도 이 길이다(본문이 가므로 CLI 만).
+ * 칸 하나라도 틀리면 던진다 — 메일 탭은 확인 필요로 남기고 까닭을 보인다.
+ */
+export async function askMailReply(input) {
+  const result = await askClaude('mailReply', input, { useNative: true });
+  if (!result.data || result.via !== 'cli' || result.notes.length) throw new Error('Claude CLI의 회신 판정을 읽지 못했습니다.');
+  return result.data;
+}
+
 /** 받을 곳 한 곳의 회신(요청 목록·본문·첨부 단서 — JSON 글) → { checks: [{ slot, state, source }] }. 칸 하나라도 틀리면 던진다(자문 서류 확인과 같다). */
 export async function askMailReceipt(input) {
   const result = await askClaude('mailReceipt', input, { useNative: true });

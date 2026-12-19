@@ -48,7 +48,8 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
 | `panel.js` · `panel.css` | 화면(모든 id·class 는 `mt` 접두). 메일 본문 HTML 은 태그를 떼어 **글자로만**(`htmlToText` → textContent), 메일에서 온 글은 전부 escape. 내려받기는 `chrome.downloads`(없으면 `<a download>`) |
 | `sync.js` | `probe`·`listSent`·`register`(메일마다 실패는 `failed:[{id,message}]`)·`refresh`·`remove`·`expect`·`link`·`unlink`·`review`(수락/거부)·`counted`(= review 의 옛 이름)·`close`·`bodies`·`files`·`fetchServerCopy`·`mergeFiles`·`settings`·`book`·`load`, 받을 것 `saveAsks`(사람의 목록 — `askAuto.human`)·`autoAsks`(Claude 가 저절로 만든 목록 — 더하기만)·`saveAskReview`·`markAsk`, 메일 더하기·고치기 `addMail`·`detachMail`·`editExpect`·`addExpect` |
 | `model.js` | `normalizeBook`·`expectOf`·`newItem`·`statusOf`·`sinceOf`·`sourceOf`·`templateKind`·`normalizeSubject`·`domainOf`, `REVIEW_STATES`(pending·accepted·rejected), 받을 것 `normalizeAsks`·`hasAsks`·`ASK_KINDS`, 저절로 만들기 `normalizeAskAuto`·`askAutoDue`·`armAskAuto`·`mergeAsks`, 더한 메일 `normalizeFollowup`·`mailIdsOf`, 내가 뒤에 보낸 회신 `normalizeSentReply`(항목의 `sentReplies`·`sentScan`) |
-| `match.js` | `classify`·`keyOf`·`scoreOf`·`matchAll`(opts.autoCount)·`applyReplies`·`setExpect`·`linkReply`·`unlinkReply`·`setReview`·`setCounted`(= setReview), 메일 더하기·고치기 `headsOf`·`attachMail`·`detachMail`·`editExpect`·`addExpect`·`relatedOf`, 내가 뒤에 보낸 회신 `sentKeysOf`·`sentScoreOf`·`matchSent`·`applySent` |
+| `match.js` | `classify`·`keyOf`·`scoreOf`·`matchAll`(opts.autoCount)·`applyReplies`·`setExpect`·`linkReply`·`unlinkReply`·`setReview`·`setCounted`(= setReview)·`judgeReply`(저절로 한 수락·거부), 메일 더하기·고치기 `headsOf`·`attachMail`·`detachMail`·`editExpect`·`addExpect`·`relatedOf`, 내가 뒤에 보낸 회신 `sentKeysOf`·`sentScoreOf`·`matchSent`·`applySent` |
+| `judge.js` | 회신의 수락·거부 판정(아래 **회신 판정**) — `wantedOf`(그 곳에 바란 것)·`judgeInput`(Claude 에 보낼 글)·`readVerdict`(답 검증 — 코드만)·`ruleVerdict`(자동 회신·배달 실패)·`judgeable`·`judgeLine`(카드의 한 줄)·`JUDGE_REASONS`, 차례 `createJudge`(Claude CLI 차례 `lock` 을 서류 확인과 같이 쓰고 먼저 돈다) |
 | `block.js` | `BLOCK_FROM`·`isBlockFrom`·`isNotice`(스팸 리포트 빼고)·`noticeSubject`(꼬리 `[인증 요청] …` 떼기)·`mayMatch`(본문을 받아 볼 알림)·`parseNotice`(본문 표)·`unwrapNotice`·`acceptLink`(`[인증 허용+수신]` 링크와 인증 만료 시각 — `BLOCK_HOST` 의 것만) |
 | `mcp/outlook.js` | `createOutlook({ url, userEmail, fetch })` → `probe`·`run(api => …)`(세션 하나에 여러 도구)·`listSent`·`fetchDetails`·`fetchSent`(내가 뒤에 보낸 회신 찾기)·`fetchInbox`·`attachmentMeta`·`downloadAll`·`saveOnServer`, `describe(e)` |
 | `store/book.js` · `store/vault.js` | 장부(줄 세운 `update`, `onChange`) · 금고(`idbBackend`·`memoryBackend`, `putBody`·`putFile`·`bodies`·`files`·`removeItem`·`usage`) |
@@ -92,7 +93,9 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
   - 머리 숫자는 무엇의 수인지 붙인다: 배지 `위원 n/m 회신`(자문 — 회신한 위원 수, 상세 머리도 같은 글자. 일반 메일은 `n/m`), 둘째 줄 `회신 n통`(받은 회신 메일 수 — 메일 보안 알림은 빼고).
 - 첨부는 파일 아이콘·전체 이름·용량·내려받기로 구분한다. 회신 카드의 칩은 종류(회신·후보·자동 회신·배달 실패·대상 아님) 옆에 **확인 상태**(확인 필요 · 수락 · 거부)가 서고,
   저절로 센 것은 **집계됨**. 단추 **수락**(센다 — 받을 곳 완료)·**거부**(세지 않는다 — 받을 곳은 다시 기다림, 병합 칸에서는 잠긴 줄)는 지금 상태가 아닌 쪽만 보인다.
-  머리의 요약과 목록의 메일 줄에 **확인 필요 n** 이 선다(닫은 메일은 빼고). 메일 보안이 붙잡아 둔 회신(아래 규칙 8)은 회신 카드가 아니다 — 받은 회신 맨 위에
+  새 회신은 사람이 누르기 전에 **판정**(아래 **회신 판정**)이 수락·거부를 정하고 카드에 `Claude 판정 — 수락: 까닭(담은 것)` 한 줄과 `수락 · Claude` 칩이 선다(사람이 뒤집을 수 있다).
+  머리의 요약과 목록의 메일 줄의 **확인 필요 n** 은 상태가 `확인 필요` 인 **받을 곳 수**다 — 위원 줄·칩·상세 상태 칸과 같은 셈(`keyViews` 하나로, 2026-12-18). 받을 곳에 없는 사람의
+  정하지 않은 회신은 **연결 필요 n** 으로 따로 센다(닫은 메일은 빼고). 메일 보안이 붙잡아 둔 회신(아래 규칙 8)은 회신 카드가 아니다 — 받은 회신 맨 위에
   **보안 인증 필요** 알림 한 줄(누가 · 언제 · `Outlook에서 열기` — 알림 메일을 연다, 거기서 `[수신]`)로만 서고, 받은 회신 수·확인 필요에 들지 않으며, 받을 곳 줄은 `기다림` 대신 **인증**(배지 자체가 단추 — 누르면, Tab·Enter 로도, Outlook 에서 그 알림 메일을 새 탭으로 바로 연다. 2026-12-17 부터 줄의 `알림 열기` 단추 대신, 칸의 title 첫 줄이 "누르면 … 엽니다 — 거기서 [수신]". 배달 실패 통지면 상태 칸이 `배달 실패` 이고 누르면 그 통지 메일 — 2026-12-17 부터 따로 있던 칩 대신, 뒤에 `· 기다림`/`· 서류 부족`. 알림 메일 링크가 없으면 누를 수 없는 글자, 다른 상태도 글자),
   머리 요약과 목록 줄에 **보안 인증 필요 n**(2026-12-16 사용자 지정: "일단 보완메일은 인증 필요하다는 알림 정도만 주면 좋을듯 해"). 원 메일이 이어지면 알림은 사라진다(`block.js` `heldOpen`).
   요약.txt 와 `메일ID.json`(`via: "block"`)에는 기록으로 남는다.
@@ -242,12 +245,42 @@ Outlook에서 직접 보낸 뒤 **메일 보내기 완료**를 누르면 `regist
 
 회신 첨부가 들어오면 **바로** 위원별로 검사한다(2026-12-16 사용자 지정: "검사는 수신하면 바로 진행하도록 해줘") — 패널이 그릴 때마다 `consultview.js` 의 `auto` 가 첨부가 있는데 결과가 없는 위원(새 회신·거부로 stamp 가 바뀐 위원 포함)을 찾아 한 메일씩 차례로 검사한다. 닫은 메일은 건너뛰고, 같은 회신(stamp)은 이 패널이 열려 있는 동안 저절로는 한 번만 검사한다(실패해도 되풀이하지 않고 `검사 실패` 로 둔다). **Claude로 서류 확인**·**이 위원만 확인**은 다시 검사할 때 쓴다. DOCX·HWPX·TXT·PDF·사진 및 ZIP 안의 서류를 로컬에서 읽는다. 위원당 24개 문서와 두 단계 ZIP, 누적 해제 용량 48 MiB가 한도다.
 자문의견서는 **서명 유무·작성일·평가 점수(모든 문항 응답)** 세 가지만 이 PC에서 본다(2026-12-16 사용자 지정: "서명유무, 날짜, 평가 점수만 확인해줘") —
-DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 칸(서명은 글자나 그린 그림)을, PDF는 응답 문구와 작성일을 글에서 읽는다. PDF는 그린 서명이 글자로 나오지 않아 `서명 확인 불가` 다.
+DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 칸(서명은 글자나 그린 그림)을, PDF는 응답 문구와 작성일을 글에서 읽는다.
+PDF 의 서명은 **이 PC 에서 서명란을 재어** 본다(2026-12-18 fable·astra 와 정함 — 서명 그림은 Claude 에 보내지 않는다). 공문 탭의 자문의견서 양식이 만든 PDF(`…_평가결과.pdf` —
+`recipes/gongmun/…/consult/opinion/review.js` reportPdf)는 점수 요약 쪽에 `자문위원 성명 | 이름 | 서명 | 칸(201×51pt)` 줄이 있고, 그린 서명은 칸 안의 그림, 친 서명은 칸 안의 글자다.
+`src/consultreceipt.js` `readConsultText` 가 `sign` 을 달라는 부름(evidence.js — PDF 만)에 `{ text, sign }` 으로 답한다 — `doctext/browser.js` `pdfLayout`(pdf.js 의 글자 조각 좌표와
+그림 그리기 연산의 자리)으로 그 줄의 `서명` 오른쪽 칸(가로 240pt · 위아래 30pt)에 그림(긴 변 16pt 넘음 — 글꼴에 없는 글자를 그린 작은 그림은 빼고)이나 `(인)` 이 아닌 글자가 있으면
+`서명 있음`, 없으면 `서명 없음`(`signatureMark`). 값은 글과 따로 넘겨 PDF 본문에 같은 글을 넣어 속일 수 없다. 그 줄을 찾지 못한 PDF(스캔본·다른 양식)와 재다가 실패한 것은
+지금처럼 `서명 확인 불가 — 서명란을 찾지 못함(스캔본·다른 양식)` 으로 남는다. 이 규칙으로 판정 판(`RULES`)을 3 으로 올려, 전에 검사한 위원은 다음에 그릴 때 한 번 다시 검사된다.
+스캔본·다른 양식의 서명 쪽 그림을 Claude CLI 에 보내는 길은 사용자가 정할 일이라 만들지 않았다.
 문서 속성의 제목이 배정 건과 맞는 의견서는 Claude 의 답과 상관없이 셋이 다 있으면 수신, 아니면 확인 필요이고 빠진 것(`서명 없음`·`작성일 없음`·`미응답 n문항` …)을 파일 이름 뒤에 적는다.
 같은 건이 DOCX·PDF로 함께 오면 셋이 다 확인되는 쪽을 쓴다. 제목으로 건을 알 수 없는 의견서만 Claude 가 짚은 파일을 같은 셋으로 본다. 지급 서류는 이름·번호 등 값 대신 기재 여부를 추린다.
 파일 이름에 신분증 종류(신분증·주민등록증·면허증·여권·외국인등록증)와 `사본` 이 있는 PDF·그림은 글자를 읽지 못해도 신분증 수신이다(2026-12-16 사용자 지정: "파일이름에 사본이라고 써있으면 그냥 주민등록증으로 처리 하자").
 바이트는 받았는데 글자를 읽지 못한 첨부(스캔 OCR 실패·지원하지 않는 형식)가 그 서류이면 `판독 불가` 다 — Claude 가 그 파일을 짚었거나, 근거가 없을 때 파일 이름(통장·동의서·이력서·건 제목)이 그 서류일 때. 위원 상태로는 확인 필요다. 원본 파일과 회신 본문은 모델에 전달하지 않는다. `consultReceipt`는 도구·세션 저장을 끈 CLI만 사용하고 입력·결과·오류 원문은 다리 로그에서 뺀다.
 근거 문서가 없거나 판독하지 못한 서류는 수신 완료로 처리하지 않는다. 항목별 상태와 근거 파일명은 `item.consult.review`에 남기며, 새 회신·거부 등으로 검사한 자료가 달라지면 이전 결과 표시를 중단한다.
+확인 필요로 남는 줄에는 무엇을 왜 못 봤는지 파일 이름 뒤에 적는다(2026-12-18) — 의견서의 `서명 확인 불가` 따위, `내용을 읽지 못함`, `다른 건의 의견서이거나 이미 센 문서`, `작성 근거를 찾지 못함`,
+`근거 문서가 없음`, `읽지 못한 첨부가 있어 미수신으로 단정하지 않음`, `Claude 가 정하지 못함 — 형식이 모호하거나 일부만 작성`.
+
+**여러 통으로 나눠 받기**(2026-12-18 사용자 지정: "2건 이성의 메일을 수락해서 자료를 나눠받는 경우도 고려해줘") — 같은 대화로 온 두 번째 회신도 그 위원에게 이어지고(이미 완료·회신인 곳이어도) 판정을 받는다.
+서류는 그 위원의 **거부하지 않은 회신을 모두 합쳐** 센다(`consultPeople`). 검사 결과는 줄마다 어느 회신의 어느 첨부인지(`origins` — 회신 id · 첨부 id, Claude 에는 보내지 않는다)를 남기고,
+회신이 더 와서 다시 검사하기 전에도, 다시 검사한 결과가 그 서류를 찾지 못해도 앞서 수신이던 서류는 **그 파일이 남아 있으면 수신 그대로**다(`carried` — 거부한 회신의 것은 빠진다).
+같은 서류가 두 통에 오면 **뒤에 온 회신의 것**을 쓴다(의견서·신분증 사본 — 같은 통 안에서는 셋이 다 확인되는 쪽). 회신이 둘 이상이면 서류 줄 밑 파일 이름 뒤에 그 회신의 받은 때(`2026-12-18 09:12 회신`)를 붙인다.
+합본도 거부하지 않은 모든 회신의 첨부로 만들고, 같은 이름의 파일은 뒤에 온 것을 쓴다. 제목을 바꿔 **새 메일**로 보낸 서류는 잇지 않는다(다른 일의 메일과 섞이지 않게 — fable·astra 와 정함, `consultreg.test` 의 '다른 요청').
+후보로 이은 메일(점수 1 — 보낸 제목을 품은 다른 제목, 메일 보안이 붙잡았던 원 메일)은 판정에 `separate` 표시와 함께 간다.
+
+### 회신 판정 — 확인 필요는 회신을 열어 Claude 가 정한다
+
+2026-12-18 사용자 지정: "확인 필요는 수신하면 열어서 사용자의 필요 요구사항을 만족했는지 확인 하고 LLM이 결정하도록 해줘". `judge.js`·`match.js judgeReply`·input.yaml `mailReply`.
+
+- **언제**: 패널이 그릴 때마다 정하지 않은 회신(확인 필요 · 사람이 손대지 않음 · 메일 보안 알림이 아님)을 찾아, 같은 Claude CLI 차례에서 **서류 확인보다 먼저** 정한다(거부한 회신의 첨부는 서류 확인에서 빠진다). 한 회신은 한 화면 세션에 한 번만 저절로 묻는다 — 실패해도. 다시는 카드의 `Claude로 판정`.
+- **규칙**: 자동 회신·배달 실패는 묻지 않고 이 PC 에서 거부(`자동 판정 — 거부: 자동 응답·부재 안내`). 받을 곳에 없는 사람의 회신(대상 아님)은 정하지 않는다(사람이 연결 — `연결 필요 n`).
+- **보내는 것**: 그 곳에 바란 것(자문이면 위원의 받을 서류 이름 — 서류 확인과 같은 이름, 일반 메일이면 받을 것, 둘 다 없으면 보낸 메일의 제목·본문 앞 3000자), 회신의 제목·본문 앞 4000자(인용한 원문은 떼고 주소·긴 숫자는 가림)·첨부 **이름**, 같은 곳에서 먼저 수락한 회신 수. 첨부의 내용은 보내지 않는다. CLI 만(본문이 가므로 API 키 길은 쓰지 않는다) — 다리는 도구 없는 단일 호출, 입력·결과·오류 원문을 기록에 남기지 않는다.
+- **답**: `decision`(accept·reject·unsure)·`reason`(asked·partial·answer / auto·unrelated·empty / unclear)·`covers`(담은 것의 번호). 화면·장부의 까닭은 이 코드로 고른 우리 글이다(모델의 글은 넣지 않는다). 둘이 맞지 않으면 받지 않는다.
+- **기준**(fable·astra 와 정함 — 2026-12-18): 바란 것을 하나라도 담으면 수락(일부만이면 `partial` — 서류 확인이 나머지를 `서류 부족` 으로 센다), 자동 응답·관계없는 메일·인사·"나중에 보내겠습니다" 는 거부, 근거가 모자라면 정하지 않음.
+- **보이는 것**: 카드에 `Claude 판정 — 수락: 바란 것 가운데 일부를 담은 회신(이력서·개인정보 이용 동의서) — 수락·거부로 바꿀 수 있습니다`, 칩 `수락 · Claude`(규칙이면 `· 자동`). 사람이 바꾸면 사람의 칩이 서고 판정은 칩 title 에 남는다.
+- **정하지 못하면**(CLI 없음·오류·한도·답을 읽지 못함·unsure): 확인 필요로 남고 카드에 `Claude 판정 — 정하지 못함: Claude CLI 가 답하지 못했습니다 — …`, 그 받을 곳은 `확인 필요`(정하는 동안은 `검사 중`)이고 title 에 `정하지 않은 회신 n통 — 까닭`.
+- **requireAccept**: 켜져 있으면 판정은 제안으로만 적는다(`Claude 판정 — 수락: … — 설정에서 수락해야 세도록 해 두어 제안만 했습니다`) — 확인 필요 그대로.
+- **판정을 꽂지 않은 패널**(askMailReply 없음): 지금처럼 사람이 정한다. 그때 받을 곳을 확인 필요로 세우는 것은 세지 않은 회신(후보·requireAccept)뿐이다.
 
 ### 자문 서류 합본
 
@@ -277,6 +310,7 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 4. **잇기(matchAll)** — 메일 하나는 항목 하나에만(점수 높은 것, 같으면 그 전에 보낸 가장 늦은 항목). 이미 어느 항목에든 이은 id 는 건너뛴다(닫은 항목 것도).
    점수 ≥ 2 인 `reply` → 셈(`counted`, 받을 곳이 없으면 "대상 아님"), 점수 1 → `candidate`, `auto`·`ndr` → 저장만(사람이 `수락` 으로 바꿀 수 있다).
    새로 이어진 회신은 모두 `review: 'pending'`(확인 필요). 설정 `requireAccept` 를 켜면(`matchAll` 의 `autoCount:false`) 사람의 답도 세지 않고 수락을 기다린다.
+   그 다음 **판정**(judge.js — 아래 **회신 판정**)이 수락·거부를 정한다(`judgeReply` — `manual` 은 false 그대로라 사람이 뒤집을 수 있고, 사람이 정한 회신은 덮지 않는다).
    이은 메일은 다시 잇지 않으므로 갱신마다 장부의 후보를 지금 규칙으로 다시 견준다(`rescore`) — 점수 2 이상이 된 후보(사람이 손대지 않은 것)는 회신으로 올라 위와 같이 센다
    (2026-12-17: `[RE][원 제목]` 꼴 자문 회신이 후보로만 남아 위원이 기다림이었다).
 5. **완료** — `expected` = 제외 아닌 받을 곳 수, `responded` = 그중 완료, `done = expected > 0 && responded === expected`. 센 회신의 키는 완료(누가·언제).
@@ -360,6 +394,7 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 | `sidepanel.js` | `import { createMailPanel } from './mailtrack/index.js'`, `el.tabMail`, `isMail`·`isPanelTab`, `const mail = createMailPanel({...})`, `load()` 의 `mail.reload()`, `applyMode` 의 탭·제목·`mail.show/hide`, `mail.wire()`, 복원할 모드 목록의 `'mail'` |
 | `sidepanel.js` · `gongmunpanel.js` · `gmmailbox.js` · `src/gmmail.js` | 발송 성공 또는 **메일 보내기 완료** 시 `registerConsultMail`로 위원별 배정을 전달한다(위원별로 보냈으면 한 통마다, 묶음 표시 `batch` 와 함께). 공문 탭은 장부에 직접 쓰지 않는다. |
 | `src/consultreceipt.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` | `sidepanel.js`가 `readConsultText`와 `askConsultReceipt`를 주입한다. 로컬 OCR과 Claude CLI 전용 판독 작업이다. |
+| `src/consultreceipt.js` · `doctext/browser.js` · `test/consultreceipt.test.mjs` | 자문의견서 PDF 의 서명란 재기(2026-12-18) — `readConsultText({ name, bytes, sign: true })` → `{ text, sign }`(`signatureMark`), 자리는 `pdfLayout`·`pageLayout`(pdf.js 글자 좌표·그림 연산). 메일 탭은 `evidence.js` 가 그 값을 `form.sign` 으로 받는다 |
 | `gongmunpanel.js` · `src/gmmail.js` · `sidepanel.js` · `test/gmconsultcards.test.mjs` | 완료할 때 자문 카드의 파일 지우기 — `clearConsultFiles(done, open)`(배정으로 카드를 찾음, 2026-12-16) |
 | `src/consultreceipt.js` · `src/wordpdf.js` · `native/topdf.mjs` · `native/topdf.ps1` · `native/host.mjs` · `sidepanel.js` · `test/consultbundle.test.mjs` | 자문 서류 합본에 `consultBundle: consultBundleDeps`(PDF 묶기 `src/pdf.js buildPdf` · 워드 → PDF `wordToPdf`(다리 작업 `topdf`·`stashRead`) · 위원 성명·소속 `consultExpert`)를 주입한다. 모두 쓸 때 불러온다. |
 | `sidepanel.js` · `gongmunpanel.js` · `src/gmmail.js` · `test/gmconsultcards.test.mjs` | 자문 후 공문의 첨부(2026-12-17) — `consultOpinions(order, { fresh, merge, personal, progress })`: 공문 탭이 위원 주소·맡은 문건 → 위원 차례(`expertOf`)를 주면 `consultopinions.js` 가 장부에서 의견서가 왔는지(와 서류 검사가 본 개인 서류 수 — personal) 찾고, merge 면 `consultbundle.js mergeOpinions` 가 PDF 한 파일로 합친다(의견서 파일에 개인 서류는 넣지 않는다). `personal` 이면(2026-12-19 — 자문 전 공문이 없는 카드) 위원들의 개인 서류를 위원 차례·이력서·동의서·신분증·통장 차례로 따로 PDF 한 파일(`got.personal`)로 더 합친다 |
@@ -367,6 +402,7 @@ DOCX는 점수 선택 칸과 이름표(`작성일`·`서명`) 바로 오른쪽 �
 | `src/consultshare.js` · `rndpanel.js` · `sidepanel.html` · `test/consultshare.test.mjs` | 자문·메일 내역 공유(2026-12-16) — 장부(`mailtrackBook`)를 읽기만 하고 `status.js consultProgress` 로 위원별 상태를 얻어 과제 공유 폴더의 자문 파일에 싣는다. 모두 완료되면 그 파일을 지운다 |
 | `src/personal*.js` · `native/personal-sync.mjs` · `sidepanel.js` · `sidepanel.html` | 개인 동기화(2026-12-19) — 동일 Windows 사용자가 선택한 프로필에서 장부의 항목과 금고 본문·첨부를 맞춘다. `panel.js`의 `personalSyncReady()`가 편집 중 적용을 미루고 `applyPersonalSync()`가 목록 캐시를 다시 읽는다. 다운로드 ID와 설정은 각 프로필에 남는다. |
 | `src/mailasks.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` · `sidepanel.js` · `test/mailasks.test.mjs` · `test/host.test.mjs` | 일반 메일의 받을 것(2026-12-17) — `sidepanel.js` 가 `askMailAsks`·`askMailReceipt`(작업 `mailAsk`·`mailReceipt`, 로컬 Claude CLI 만)를 주입한다. 다리는 두 작업을 `consultReceipt` 처럼 도구 없는 단일 호출로 부르고 입력·결과를 기록하지 않는다(`PRIVATE_TASKS`) |
+| `src/mailasks.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` · `sidepanel.js` · `test/mailasks.test.mjs` · `test/host.test.mjs` | 회신의 수락·거부 판정(2026-12-18) — `askMailReply`(작업 `mailReply`, CLI 만 — `PRIVATE_TASKS` 에 더해 도구 없는 단일 호출·기록에 원문 없음)를 `sidepanel.js` 가 `createMailPanel` 에 꽂는다 |
 | `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음) |
 | `package.json` | `npm test` 에 `"mailtrack/test/*.test.mjs"` |
 | `README.md` | `## 메일 탭` · `## 구조` 의 한 줄 · `## 테스트` 의 한 줄 |
@@ -383,6 +419,7 @@ node mailtrack/test/<파일>.test.mjs        # 하나만
 |---|---|
 | `mcp.test.mjs` | 어댑터 — 가짜 Streamable HTTP 서버(`fixtures/mcpfake.mjs`, Graph 꼴 원본 `fixtures/graph.mjs`)로 도구 이름·인자·정규화·첨부 짝짓기·큰 파일 missing·auth/notool/offline · 보낸 편지함 찾기(`fetchSent` — 아는 id 는 상세를 묻지 않음, 한도에 닿으면 capped) |
 | `model.test.mjs` · `match.test.mjs` | 받을 곳·N/M·조회 창·출처 · 분류·점수·잇기·수동 덮어쓰기 · 더한 메일의 점수(그 메일을 보낸 뒤만)·옮겨 온 회신·떼기·주소 고치기(그 줄에서 · 도메인 줄 나누기 · 자문 문건 잇기)·관련 정도 · 내가 뒤에 보낸 회신(받을 곳 키·닿는 정도·관계없는 것 버림·한 사람 한 항목·세지 않음·더한 메일과 겹치지 않음) |
+| `judge.test.mjs` | 회신 판정 — `judgeReply`(정한 것 적기·덮지 않기·제안만·정하지 못함·후보 수락), 보낼 글(바란 것·요청·인용 떼기·가리기), 답 검증·규칙, 차례(한 번씩·실패 되풀이 없음·Claude 없으면 안 함), **두 통으로 나눠 받은 서류 2/8 → 8/8 완료**(첫 통의 수신 유지·거부하면 빠짐)·뒤에 온 서류를 씀, 패널의 판정 줄·칩·확인 필요 수 |
 | `asks.test.mjs` | 받을 것 — 장부 꼴(`normalizeAsks`·자문에는 붙지 않음·`sinceOf`)·인용 떼기·가리기·id·받을 곳마다 세기·판정과 사람 표시·`stageOf` 상태·일반 문서 글 읽기·제안과 판정(근거 없는 받음은 확인 필요)·sync 의 저장·표시·등록의 메일마다 실패 · 저절로 만들기(`askAuto` 꼴·읽을 차례·더하기만·`sync.autoAsks` 의 받을 것 없음·실패·사람이 저장한 뒤에는 쓰지 않음) |
 | `block.test.mjs` | 메일 보안 알림 — 가리기(스팸 리포트 빼고)·제목 꼬리·본문 표(HTML)와 글 본문·풀기·본문을 받아 볼 알림 고르기, 푼 알림은 점수 2 로 잇되 세지 않는다, 원 메일이 오면 풀림(heldOpen)·옛 장부 다시 맞춤·수락/거부/연결 안 받음(sync.test 에는 갱신 한 바퀴) · `acceptLink`(한·영 단추, `&amp;` 풀기, 만료 시각, 다른 단추·다른 서버·http(s) 아닌 링크는 아님, 글 본문) |
 | `sync.test.mjs` | 등록(한 세션·주의/오류 나누기)·갱신(창·새로 이어진 것만·던지지 않음)·수동 조작·지우기·서버에 저장·병합 호출 · 메일 더하기(본문 받기·더한 메일의 회신 세기·따로 등록 옮기기·묶음은 받는 사람의 위원에게만)·받을 곳 고치기 · 내가 뒤에 보낸 회신(같은 세션의 보낸 편지함·본문은 금고·세지 않음·못 읽으면 주의만·이 기능 전에 훑은 항목은 보낸 때부터·같은 새로고침의 새 회신 대화·한도에 닿으면 주의) — 기록은 금고 정리 실패만 |

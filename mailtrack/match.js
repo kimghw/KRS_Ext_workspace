@@ -10,7 +10,7 @@
 // 거부('rejected')하면 세지 않아 그 받을 곳은 다시 기다림이 된다(같은 메일은 taken 이라 다시 잇지 않고, 다음 회신이 오면 새로 선다). 둘 다 manual.
 // matchAll 의 autoCount(설정 requireAccept 의 반대)가 false 면 새 회신을 세지 않고 수락을 기다린다.
 
-import { toAddr, domainOf, expectOf, normalizeSubject, normalizeReply, normalizeFollowup, normalizeSentReply, mailIdsOf, withStatus, timeOf, isoTime, REVIEW_STATES } from './model.js';
+import { toAddr, domainOf, expectOf, normalizeSubject, normalizeReply, normalizeFollowup, normalizeSentReply, normalizeJudge, mailIdsOf, withStatus, timeOf, isoTime, REVIEW_STATES } from './model.js';
 
 /** 시스템이 보낸 주소(로컬 부분) — 배달 실패 알림을 보내는 곳. Exchange 의 NDR 은 MicrosoftExchange<32자리 16진> 로도 온다. */
 export const SYSTEM_FROM = [/^(postmaster|mailer-daemon|no-?reply|do-?not-?reply|noreply|bounce)/i, /^microsoftexchange[0-9a-f]{32}/i];
@@ -138,7 +138,7 @@ export function scoreOf(mail, item, { me = '', held } = {}) {
     best = Math.max(best, headScore(m, it, head, key, mine));
     if (best === 3) return 3;
   }
-  // 제목이 닿지 않는 자문 메일 — 메일 보안에 붙잡힌 것과 그 원 메일만 후보로 잇는다.
+  // 제목이 닿지 않는 자문 메일 — 메일 보안에 붙잡힌 것과 그 원 메일만 후보로 잇는다(위원이 제목을 바꿔 따로 보낸 메일은 잇지 않는다 — consultreg.test '다른 요청').
   return best || (heldKeyOf(m, it, held) ? 1 : 0);
 }
 
@@ -565,6 +565,28 @@ export function setReview(item, replyId, state, { now = null } = {}) {
     ...r, key: r.key || (on ? keyOf(r, item) : null), counted: on, manual: true, kind: on && r.kind === 'candidate' ? 'reply' : r.kind,
     review: state, reviewedAt: now == null ? '' : isoTime(now),
   };
+  return settle(replaceReply(item, next), on ? [next] : []);
+}
+
+/**
+ * 저절로 한 수락·거부(2026-12-18 사용자 지정: "확인 필요는 수신하면 열어서 사용자의 필요 요구사항을 만족했는지 확인 하고 LLM이 결정하도록 해줘") — judge.js 가 Claude CLI 나
+ * 이 PC 의 규칙으로 정한 것(verdict = { decision: 'accepted'|'rejected'|'', reason, covers, by, rules, error })을 회신의 judge 에 적는다.
+ * apply 면(설정 requireAccept 가 꺼져 있으면) 확인 상태도 정한다 — 수락은 센다(후보는 회신으로, 키가 없으면 보낸 사람으로 찾고 못 찾으면 정하지 않는다), 거부는 세지 않는다
+ * (그 받을 곳의 유일한 센 회신이었으면 수동 아닌 받을 곳은 다시 기다림). manual 은 false 그대로라 사람이 수락·거부로 뒤집을 수 있다.
+ * 사람이 정한 회신(manual)·이미 정한 회신(pending 이 아님)·메일 보안 알림·없는 회신이면 그대로(같은 item). decision 이 '' 면 까닭(error)만 적는다(확인 필요로 남는다).
+ */
+export function judgeReply(item, replyId, verdict, { now = null, apply = true } = {}) {
+  const r = (item?.replies || []).find((x) => x.id === replyId);
+  if (!r || r.manual || r.via === 'block' || r.review !== 'pending') return item;
+  const v = verdict && typeof verdict === 'object' ? verdict : {};
+  const decision = v.decision === 'accepted' || v.decision === 'rejected' ? v.decision : '';
+  const at = now == null ? '' : isoTime(now);
+  const key = r.key || (decision === 'accepted' ? keyOf(r, item) : null);
+  const go = apply !== false && !!decision && !(decision === 'accepted' && !key);
+  const judge = normalizeJudge({ ...v, decision, at, applied: go });
+  if (!go) return withStatus(replaceReply(item, { ...r, judge }));
+  const on = decision === 'accepted';
+  const next = { ...r, key, counted: on, kind: on && r.kind === 'candidate' ? 'reply' : r.kind, review: decision, reviewedAt: at, judge };
   return settle(replaceReply(item, next), on ? [next] : []);
 }
 

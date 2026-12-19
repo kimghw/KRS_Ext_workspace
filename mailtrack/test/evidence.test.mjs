@@ -129,3 +129,24 @@ test('자문의견서의 서명·작성일 — DOCX는 이름표 옆 칸(글자�
   ]);
   assert.doesNotMatch(JSON.stringify(documents), /가상인|2026/);
 });
+
+test('PDF 자문의견서의 서명은 읽는 쪽이 서명란을 재어 준 값으로 — 있음·없음, 못 재면 확인 불가. 본문 글로는 속일 수 없다(2026-12-18)', async () => {
+  const body = '[자문1] 자문의견서\n자료 1 검토 범위 본문\n작성일 2026. 12. 15.\n25문항 평가 완료\n자문위원 성명 서명 · 서명 있음';
+  const asked = [];
+  // 읽는 쪽(src/consultreceipt.js readConsultText)은 sign 을 달라고 하면 { text, sign } — 이름으로 정해 흉내 낸다.
+  const read = ({ name, bytes, sign }) => {
+    asked.push([name, !!sign]);
+    const text = new TextDecoder().decode(bytes);
+    if (!sign) return text;
+    return { text, sign: name.startsWith('ink') ? true : name.startsWith('blank') ? false : null };
+  };
+  const { documents } = await collectEvidence([
+    { name: 'ink.pdf', bytes: encode(body) }, { name: 'blank.pdf', bytes: encode(body) }, { name: 'scan.pdf', bytes: encode(body) },
+    { name: 'photo.png', bytes: encode('전문가 이력서 성명:가상인') },
+  ], read);
+  assert.deepEqual(documents.slice(0, 3).map(d => d.text.split(' · ').at(-1)), ['서명 있음', '서명 없음', '서명 확인 불가'], '본문에 "서명 있음" 이 있어도 값이 없으면 확인 불가');
+  assert.deepEqual(asked, [['ink.pdf', true], ['blank.pdf', true], ['scan.pdf', true], ['photo.png', false]], '서명은 PDF 에만 묻는다');
+  // 글만 돌려주는 읽기(옛 것)도 그대로 된다.
+  const old = await collectEvidence([{ name: 'ink.pdf', bytes: encode(body) }], ({ bytes }) => new TextDecoder().decode(bytes));
+  assert.match(old.documents[0].text, / · 서명 확인 불가$/);
+});

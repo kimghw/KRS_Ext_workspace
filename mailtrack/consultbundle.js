@@ -95,7 +95,9 @@ async function unpack(person, files) {
     }
     out.push({ path, name: leaf(path), bytes, ext: extOf(path) });
   }
-  for (const a of person.attachments || []) {
+  // 늦게 온 회신의 첨부부터 — 같은 이름의 서류가 두 통에 오면 뒤에 온 것을 쓴다(2026-12-18, 나눠 받기). 거부한 회신의 첨부는 person 에 없다(consult.js consultPeople).
+  const at = (a) => { const t = Date.parse(String(a?.receivedAt || '')); return Number.isFinite(t) ? t : 0; };
+  for (const a of [...(person.attachments || [])].sort((x, y) => at(y) - at(x))) {
     const raw = files.find((f) => f.messageId === a.messageId && f.attachmentId === a.id)?.bytes;
     if (raw) await visit(a.name || '첨부', asBytes(raw), 0);
   }

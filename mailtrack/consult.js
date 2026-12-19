@@ -7,10 +7,34 @@ const answers = ['received', 'missing', 'review'];
 const states = [...answers, 'unreadable'];
 const lower = s => String(s || '').trim().toLowerCase();
 // 판정 규칙의 판 — 올리면 이전 규칙의 결과는 보이지 않고 회신 첨부를 저절로 다시 검사한다
-// (2: 2026-12-16 의견서는 서명·작성일·점수로, 신분증 사본은 파일 이름으로, 읽지 못한 첨부는 판독 불가).
-const RULES = 2;
+// (2: 2026-12-16 의견서는 서명·작성일·점수로, 신분증 사본은 파일 이름으로, 읽지 못한 첨부는 판독 불가.
+//  3: 2026-12-18 PDF 의견서의 서명은 이 PC 에서 서명란을 재어 본다 — 서명 확인 불가로 남았던 위원을 한 번 다시 검사한다).
+const RULES = 3;
 
-// 검사한 회신과 첨부가 바뀌면 이전 판정은 표시하지 않는다. 수락한 뒤에도 같은 첨부는 다시 읽을 필요가 없다.
+const timeOf = x => { const t = Date.parse(String(x || '')); return Number.isFinite(t) ? t : 0; };
+
+/** 위원 한 사람에게 받을 서류의 이름 — 배정 건마다 자문의견서, 그리고 공통 서류 넷. 회신 판정(judge.js)도 같은 이름을 쓴다. */
+export const consultLabels = topics => [...topics.map((t, i) => '자문의견서 ' + (i + 1) + (t === '자문 ' + (i + 1) ? '' : ' · ' + t)), ...common];
+
+/**
+ * 앞선 검사에서 수신으로 본 서류 가운데 그 파일(회신 id · 첨부 id)이 아직 이 위원의 (거부하지 않은) 회신에 있는 것 — 회신이 더 와서(나눠 보내기) 다시 검사하기 전에도,
+ * 다시 검사한 결과가 그 서류를 찾지 못해도 미수신으로 돌아가지 않게 한다(2026-12-18 사용자 지정: "2건 이성의 메일을 수락해서 자료를 나눠받는 경우도 고려해줘").
+ * 판정 규칙의 판·배정 건이 같을 때만. → 줄마다 { state:'received', name, note, origin } | null, 없으면 null.
+ */
+function carried(prior, topics, attachments) {
+  if (!prior || !Array.isArray(prior.checks) || !Array.isArray(prior.origins) || prior.checks.length !== topics.length + common.length) return null;
+  let head = null;
+  try { head = JSON.parse(prior.stamp); } catch { return null; }
+  if (!Array.isArray(head) || head[0] !== RULES || JSON.stringify(head[1]) !== JSON.stringify(topics)) return null;
+  return prior.checks.map((c, i) => {
+    const o = prior.origins[i];
+    if (c?.state !== 'received' || !o || !attachments.some(a => a.messageId === o.messageId && a.id === o.attachmentId)) return null;
+    return { state: 'received', name: c.name || '', note: c.note || '', origin: o };
+  });
+}
+
+// 검사한 회신과 첨부가 바뀌면 이전 판정은 표시하지 않는다(앞서 수신으로 본 서류는 그 파일이 남아 있으면 수신 그대로 — carried). 수락한 뒤에도 같은 첨부는 다시 읽을 필요가 없다.
+// 한 위원이 여러 통으로 나눠 보낸 서류는 그 위원의 거부하지 않은 회신을 모두 합쳐 센다. 회신이 둘 이상이면 줄마다 그 서류가 온 회신의 받은 때(at)를 붙인다.
 export function consultPeople(item) {
   if (!item?.consult) return [];
   const { assignments, review } = item.consult;
@@ -22,18 +46,25 @@ export function consultPeople(item) {
     if (!entry) continue;
     const replies = (item.replies || []).filter(r => r.key === e.key && r.kind === 'reply' && r.review !== 'rejected'
       && r.via !== 'block' && (lower(r.from?.address) === address || (r.manual && r.review === 'accepted')));
-    const attachments = replies.flatMap(r => r.attachments.filter(a => !a.isInline).map(a => ({ ...a, messageId: r.id })));
+    const attachments = replies.flatMap(r => r.attachments.filter(a => !a.isInline).map(a => ({ ...a, messageId: r.id, receivedAt: r.receivedAt || '' })));
     const unavailable = replies.some(r => r.hasAttachments && !r.attachments.length);
     const topics = entry.topics;
-    const labels = [...topics.map((t, i) => '자문의견서 ' + (i + 1) + (t === '자문 ' + (i + 1) ? '' : ' · ' + t)), ...common];
+    const labels = consultLabels(topics);
     const stamp = JSON.stringify([RULES, topics, replies.map(r => [r.id, r.hasAttachments]),
       attachments.map(a => [a.id, a.size, a.stored, a.missing])]);
     const prior = Array.isArray(review?.people) && review.people.find(p => p?.address === address);
     const result = prior?.stamp === stamp && prior.checks?.length === labels.length ? prior : null;
+    const kept = result ? null : carried(prior, topics, attachments);
     const initial = !replies.length ? 'waiting' : attachments.length ? 'ready' : unavailable ? 'review' : 'missing';
+    const when = new Map(replies.map(r => [r.id, r.receivedAt || '']));
     const rows = labels.map((label, i) => {
-      const check = result?.checks[i];
-      return { label, state: states.includes(check?.state) ? check.state : initial, name: check?.name || '', note: check?.note || '' };
+      const check = result?.checks[i] || kept?.[i];
+      const origin = result ? result.origins?.[i] : kept?.[i]?.origin;
+      const state = states.includes(check?.state) ? check.state : initial;
+      const row = { label, state, name: check?.name || '', note: check?.note || '' };
+      // 어느 회신의 서류인지 — 회신이 둘 이상일 때만(2026-12-18 사용자 지정: 여러 통으로 나눠 받기).
+      if (replies.length > 1 && origin && state !== 'missing' && when.get(origin.messageId)) row.at = when.get(origin.messageId);
+      return row;
     });
     people.push({ address, label: e.label, topics, attachments, unavailable, stamp, rows, result,
       stale: !!prior && !result && attachments.length > 0, received: rows.filter(row => row.state === 'received').length });
@@ -113,6 +144,9 @@ function supported(text, slot, count) {
 const PERSONAL = /^(?:전문가 이력서|개인정보 동의서|신분증|통장 사본)(?: · |$)/;
 const opinionLine = text => String(text || '').split('\n').find(line => line && !PERSONAL.test(line)) || '';
 
+/** 서명란을 찾지 못한 의견서의 까닭 — 자문의견서 양식이 만든 PDF·DOCX 는 이 PC 에서 서명란을 재고(2026-12-18), 스캔본·다른 양식만 여기에 남는다. */
+const SIGN_UNKNOWN = '서명 확인 불가 — 서명란을 찾지 못함(스캔본·다른 양식)';
+
 /**
  * 자문의견서는 서명 유무·작성일·평가 점수(모든 문항 응답) 세 가지만 본다(2026-12-16 사용자 지정: "서명유무, 날짜, 평가 점수만 확인해줘").
  * 빠진 것을 돌려준다 — 비었으면 수신.
@@ -123,7 +157,7 @@ function opinionGaps(line) {
   if (!score) gaps.push('평가 점수 확인 불가');
   else if (+score[1] < +score[2]) gaps.push(+score[1] ? '미응답 ' + (score[2] - score[1]) + '문항' : '평가 점수 없음');
   if (!/ · 작성일 기재(?= · |$)/.test(line)) gaps.push(/ · 작성일 없음/.test(line) ? '작성일 없음' : '작성일 확인 불가');
-  if (!/ · 서명 있음(?= · |$)/.test(line)) gaps.push(/ · 서명 없음/.test(line) ? '서명 없음' : '서명 확인 불가');
+  if (!/ · 서명 있음(?= · |$)/.test(line)) gaps.push(/ · 서명 없음/.test(line) ? '서명 없음' : SIGN_UNKNOWN);
   return gaps;
 }
 
@@ -153,7 +187,7 @@ function slotOfName(name, topics) {
 }
 
 /** 한 위원의 검사 결과만 반환한다. 모델의 자유 텍스트는 장부와 화면에 넣지 않는다. */
-export async function checkConsult(person, files, { readText, ask, now = Date.now }) {
+export async function checkConsult(person, files, { readText, ask, now = Date.now, prior = null }) {
   const { address, topics, attachments, stamp, unavailable } = person;
   const inputs = attachments.map(a => ({
     name: a.name,
@@ -186,6 +220,19 @@ export async function checkConsult(person, files, { readText, ask, now = Date.no
     return number ? '자문' + Number(number) : '파일' + compact(doc.name.replace(/\.[^.]+$/, ''));
   };
   const titleTopic = doc => topicIn(compact(opinionLine(doc.text).split(' · ')[0]), topics);
+  // 문서가 온 회신의 받은 때 — 같은 서류가 두 통에 오면 뒤의 것을 쓴다(2026-12-18).
+  const recency = doc => timeOf(attachments[doc.from]?.receivedAt);
+  const latestOf = docs => {
+    const top = Math.max(...docs.map(recency));
+    return docs.filter(d => recency(d) === top);
+  };
+  // 줄 → 그 근거 문서가 온 첨부(회신 id · 첨부 id) — 결과의 origins(같은 차례)로 남는다. Claude 에는 보내지 않는다.
+  const origin = new Map();
+  const pick = (check, doc) => {
+    const a = attachments[doc?.from];
+    if (a) origin.set(check, { messageId: a.messageId, attachmentId: a.id });
+    return check;
+  };
   const used = new Set();
   const judged = doc => {
     used.add(keyOf(doc));
@@ -196,29 +243,40 @@ export async function checkConsult(person, files, { readText, ask, now = Date.no
     if (slot <= count) {
       // 제목이 이 건인 의견서는 이 PC에서 정한다. 같은 건이 여러 부(DOCX·PDF)면 세 가지가 다 확인되는 것.
       const mine = documents.filter(d => opinionLine(d.text) && titleTopic(d) === slot - 1);
-      const best = mine.find(d => !opinionGaps(opinionLine(d.text)).length) || mine[0];
-      if (best) return judged(best);
+      // 같은 건이 여러 통에 왔으면 가장 늦게 온 회신의 것, 그 안에서 세 가지가 다 확인되는 것.
+      const pool = mine.length ? latestOf(mine) : [];
+      const best = pool.find(d => !opinionGaps(opinionLine(d.text)).length) || pool[0];
+      if (best) return pick(judged(best), best);
     } else if (slot === count + 1) {
-      const copy = documents.find(d => idCopy(d.name));
-      if (copy) return { state: 'received', name: copy.name };
+      const copies = documents.filter(d => idCopy(d.name));
+      const copy = copies.length ? latestOf(copies)[0] : null;
+      if (copy) return pick({ state: 'received', name: copy.name }, copy);
     }
     const row = list?.find(c => c.slot === slot);
     const doc = row && documents[row.source - 1];
-    if (doc && !doc.text) return { state: doc.unread ? 'unreadable' : 'review', name: doc.name };
+    // 확인 필요로 남기는 줄에는 무엇을 왜 못 봤는지 note 로 적는다(2026-12-18 사용자 지정: "확인 필요는 … LLM이 결정하도록" — 정하지 못한 것만 남기고 까닭을 보인다).
+    if (doc && !doc.text) return pick(doc.unread ? { state: 'unreadable', name: doc.name } : { state: 'review', name: doc.name, note: '내용을 읽지 못함' }, doc);
     if (doc && slot <= count && row.state !== 'missing') {
       // 제목으로 건을 알 수 없는 의견서만 Claude 가 짚은 대로 — 다른 건의 제목이거나 이미 센 문건이면 확인 필요.
-      if (opinionLine(doc.text) && titleTopic(doc) < 0 && !used.has(keyOf(doc))) return judged(doc);
-      return { state: 'review', name: doc.name };
+      if (opinionLine(doc.text) && titleTopic(doc) < 0 && !used.has(keyOf(doc))) return pick(judged(doc), doc);
+      return pick({ state: 'review', name: doc.name, note: opinionLine(doc.text) ? '다른 건의 의견서이거나 이미 센 문서' : '자문의견서로 보이지 않음' }, doc);
     }
     if (doc && slot > count && row.state === 'received') {
-      return { state: supported(doc.text, slot, count) ? 'received' : 'review', name: doc.name };
+      return pick(supported(doc.text, slot, count) ? { state: 'received', name: doc.name } : { state: 'review', name: doc.name, note: '작성 근거를 찾지 못함' }, doc);
     }
     // 근거 문서가 없다 — 글자를 읽지 못한 첨부의 이름이 이 서류면 판독 불가.
     const unread = documents.find(d => d.unread && slotOfName(d.name, topics) === slot);
-    if (unread) return { state: 'unreadable', name: unread.name };
+    if (unread) return pick({ state: 'unreadable', name: unread.name }, unread);
     // 근거 없는 수신은 확인 필요, 읽지 못한 것이 있으면 미수신도 확인 필요.
     const state = !row ? (uncertain ? 'review' : 'missing') : row.state === 'missing' && !uncertain ? 'missing' : 'review';
-    return { state, ...(doc && state !== 'missing' ? { name: doc.name } : {}) };
+    if (state === 'missing') return { state };
+    const note = row?.state === 'review' ? 'Claude 가 정하지 못함 — 형식이 모호하거나 일부만 작성' : row?.state === 'received' && !doc ? '근거 문서가 없음'
+      : '읽지 못한 첨부가 있어 미수신으로 단정하지 않음';
+    return doc ? pick({ state, name: doc.name, note }, doc) : { state, note };
   });
-  return { address, stamp, checks, checkedAt: now(), warnings: warnings.slice(0, 24) };
+  // 앞선 검사에서 수신이던 서류는 이번에 그 서류를 찾지 못했어도(파일이 남아 있으면) 수신 그대로 — 나눠 받은 뒤 다시 검사해도 미수신으로 돌아가지 않는다.
+  const kept = carried(prior, topics, attachments);
+  const final = checks.map((c, i) => (c.state !== 'received' && !c.name && kept?.[i] ? { state: 'received', name: kept[i].name, ...(kept[i].note ? { note: kept[i].note } : {}) } : c));
+  const origins = checks.map((c, i) => (final[i] !== c ? kept[i].origin : origin.get(c) || null));
+  return { address, stamp, checks: final, origins, checkedAt: now(), warnings: warnings.slice(0, 24) };
 }

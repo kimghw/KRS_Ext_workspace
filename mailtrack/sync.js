@@ -11,7 +11,7 @@
 // refresh 는 던지지 않는다 — 오류는 장부의 lastSync 와 돌려주는 { ok:false, error:{ kind, message, authUrl? } } 로 말한다(패널이 kind 'auth' 면 "Microsoft 로그인 필요").
 
 import { normalizeBook, normalizeConsultRequest, normalizeAsks, hasAsks, armAskAuto, mergeAsks, mailIdsOf, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
-import { matchAll, matchSent, applyReplies, applySent, rescore, setExpect, addExpect, attachMail, detachMail, editExpect, keyOf, linkReply, unlinkReply, setCounted, setReview } from './match.js';
+import { matchAll, matchSent, applyReplies, applySent, rescore, setExpect, addExpect, attachMail, detachMail, editExpect, keyOf, linkReply, unlinkReply, setCounted, setReview, judgeReply } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
 
@@ -683,6 +683,11 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     unlink: (itemId, replyId) => updateItem(itemId, (it) => unlinkReply(it, replyId)),
     /** 수락/거부(state: accepted·rejected) — 수락은 센다(받을 곳 완료), 거부는 세지 않고 그 받을 곳은 다시 기다림. 모르는 상태는 그대로. → 고친 항목 | null */
     review: (itemId, replyId, state) => updateItem(itemId, (it) => setReview(it, replyId, state, { now: now() })),
+    /**
+     * 저절로 한 수락·거부(judge.js — Claude CLI 나 이 PC 의 규칙)를 적는다. 설정 requireAccept 가 켜져 있으면 제안으로만 적고 확인 필요로 둔다(사람이 수락해야 센다).
+     * 사람이 정한 회신·이미 정한 회신은 그대로(match.js judgeReply). → 고친 항목 | null
+     */
+    judge: (itemId, replyId, verdict) => updateItem(itemId, (it) => judgeReply(it, replyId, verdict, { now: now(), apply: !last.settings.requireAccept })),
     /** 세기/빼기 = 수락/거부(옛 이름). → 고친 항목 | null */
     counted: (itemId, replyId, on) => updateItem(itemId, (it) => setCounted(it, replyId, on, { now: now() })),
     /** (계약 밖 덧붙임) 추적 끝내기/다시 열기 — 닫은 항목은 갱신 조회와 잇기에서 빠진다. → 고친 항목 | null */
