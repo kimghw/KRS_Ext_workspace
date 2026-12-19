@@ -210,7 +210,7 @@ test('자문 카드 한 장에 주제·위원·첨부·메일·공문을 보존�
   assert.deepEqual(snapshot(reopened), original);
 });
 
-test('자문 카드마다 연결한 과제의 별명과 정식 이름을 보여 주고 과제를 바꾸면 해당 카드만 갱신한다', async t => {
+test('자문 카드마다 연결한 과제의 별명과 정식 이름을 보여 주고 과제를 고르면 해당 카드만 갱신한다', async t => {
   const { open, save, store } = fixture(t);
   const name = '전력망 <안전> 검토';
   store.gongmunProjects = [{ name, alias: 'SOC' }, { name: '설비 연구' }];
@@ -222,8 +222,10 @@ test('자문 카드마다 연결한 과제의 별명과 정식 이름을 보여 
   await click('#gmPick [data-proj="0"]');
   assert.equal(project(first), '과제 [SOC] ' + name);
   assert.ok($(first).title.includes(name));
-  await click('#gmCardNew');
+  // 과제가 정해진 카드에서 누른 과제는 다음 새 자문의 과제가 된다(2026-12-19 — 자문 카드의 과제는 고정).
   await click('#gmPick [data-proj="1"]');
+  assert.equal(project(first), '과제 [SOC] ' + name);
+  await click('#gmCardNew');
   assert.equal(project(picked), '과제 설비 연구');
   assert.equal(project(first), '과제 [SOC] ' + name);
   await save();
@@ -262,44 +264,40 @@ test('자문 카드의 과제는 고정 — 과제가 있는 카드를 고른 �
   assert.equal($('[data-card="consult"] .gm-card-project').textContent, '과제 [SOC] ' + SOC, '앞 카드는 그대로');
 });
 
-test('과제 없는 자문 카드는 처음 고른 과제가 들고 그 뒤로는 바뀌지 않는다 — ＋ 새 자문이 기억해 둔 과제로 연 빈 카드는 한 번 고를 수 있고, 무엇이든 넣으면 정해진다', async t => {
+test('과제 없는 자문 카드는 처음 고른 과제가 들고 그 뒤로는 바뀌지 않는다 — ＋ 새 자문은 기억해 둔 과제로 시작해 아무것도 넣기 전부터 고정이다', async t => {
   const { open, save, store } = fixture(t);
   twoProjects(store);
   const view = await open();
-  const { $, click, input, state } = view;
+  const { $, click, state } = view;
+  // 기억해 둔 과제가 없고 과제가 둘이면 새 자문은 과제 없이 연다.
+  await click('#gmCardNew');
+  const picked = view.selected();
   assert.equal(cardProject(view), '과제 미선택');
+  assert.deepEqual(litChips(view), []);
   await click('#gmPick [data-proj="1"]');
   assert.equal(state.work.consult.project, MMC, '처음 고른 과제가 카드의 과제');
   await click('#gmPick [data-proj="0"]');
   assert.equal(state.work.consult.project, MMC, '그 뒤로는 칩이 바꾸지 않는다');
   assert.deepEqual(litChips(view), ['MMC']);
   assert.equal($('#gmStatus').textContent, FIXED('MMC'));
-  // 기억해 둔 과제(SOC)로 연 새 자문 — 아직 아무것도 넣지 않았으니 한 번 고를 수 있고, 고른 뒤로는 고정이다.
+  // 기억해 둔 과제(SOC — 바로 앞에서 누른 것)로 연 새 자문은 아무것도 넣지 않았어도 고정이다(2026-12-19 fable·astra 협의).
   await click('#gmCardNew');
-  const picked = view.selected();
+  const fresh = view.selected();
   assert.equal(cardProject(view), '과제 [SOC] ' + SOC);
   await click('#gmPick [data-proj="1"]');
-  assert.equal(state.work.consult.project, MMC, '빈 새 카드는 처음 고른 과제로');
-  await click('#gmPick [data-proj="0"]');
-  assert.equal(state.work.consult.project, MMC, '고른 뒤로는 고정');
-  // 기억해 둔 과제로 연 새 자문에 주제를 적으면 그 과제로 정해진다.
-  await click('#gmCardNew');
-  const typed = view.selected();
-  assert.equal(cardProject(view), '과제 [SOC] ' + SOC);
-  input('#gongmun [data-key="subject"]', '선적 전 점검');
-  await click('#gmPick [data-proj="1"]');
-  assert.equal(state.work.consult.project, SOC, '주제를 적은 카드는 기억해 둔 과제로 정해졌다');
+  assert.equal(state.work.consult.project, SOC, '빈 새 카드도 칩이 바꾸지 않는다');
+  assert.deepEqual(litChips(view), ['SOC']);
   assert.equal($('#gmStatus').textContent, FIXED('SOC'));
   await save();
   const reopened = await open();
-  for (const [id, project] of [[typed, SOC], [picked, MMC], ['consult', MMC]]) {
+  for (const [id, project] of [[fresh, SOC], [picked, MMC]]) {
     await reopened.click(`.gm-card-pick[data-card="${id}"]`);
     await reopened.click(`#gmPick [data-proj="${project === SOC ? 1 : 0}"]`);
     assert.equal(reopened.state.work.consult.project, project, '다시 열어도 고정');
   }
 });
 
-test('카드 고치기 줄(⋯)의 과제 — 저장해야 바뀌고(취소하면 그대로), 과제를 따라 정해지는 것이 따라가며, 목록에서 빠진 지금 과제는 그대로 남는다', async t => {
+test('카드 고치기 줄(⋯)의 과제 — 저장해야 바뀌고(취소·완료 표시는 그대로), 과제를 따라 정해지는 것이 따라가며, 목록에서 빠진 지금 과제는 그대로 남는다', async t => {
   const { open, save, store } = fixture(t);
   twoProjects(store);
   store.gongmunDraft.consult.project = SOC;
@@ -319,6 +317,12 @@ test('카드 고치기 줄(⋯)의 과제 — 저장해야 바뀌고(취소하�
   assert.equal(state.work.consult.project, SOC, '취소하면 그대로');
   await click('.gm-card-tools');
   assert.equal($('#gmCardProject').value, SOC, '다시 펴면 카드의 과제');
+  choose(view, MMC);
+  await click('#gmCardDone');
+  assert.equal(state.work.consult.card.done, true);
+  assert.equal(state.work.consult.project, SOC, '완료 표시는 과제를 바꾸지 않는다 — 저장으로만');
+  await click('.gm-card-tools');
+  assert.equal($('#gmCardProject').value, SOC);
   choose(view, MMC);
   await click('#gmCardSave');
   assert.equal(state.work.consult.project, MMC);

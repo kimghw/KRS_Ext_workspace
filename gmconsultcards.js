@@ -286,8 +286,9 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
     if (stage !== 'before' && stage !== 'after') return undefined;
     return { [stage]: { ...(was?.[stage] || { at: '', by: 'user' }), docNo: docNo.value.trim().slice(0, 60) } };
   }
-  function save(done) {
-    change({ name: name.value.trim(), done, docs: docsPicked(), ...(projRow.hidden ? {} : { project: projSel.value }) });
+  // 과제는 저장(칸에서 Enter 도 저장)으로만 바꾼다 — 완료 표시는 과제 칸에서 고른 것을 쓰지 않는다(2026-12-19 fable·astra 협의).
+  function save(done, withProject = true) {
+    change({ name: name.value.trim(), done, docs: docsPicked(), ...(withProject && !projRow.hidden ? { project: projSel.value } : {}) });
     cancel();
   }
   docStage.addEventListener('change', () => {
@@ -299,7 +300,7 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
   });
   $('gmCardCancel').addEventListener('click', cancel);
   $('gmCardSave').addEventListener('click', () => save(active.card.done));
-  $('gmCardDone').addEventListener('click', () => save(!active.card.done));
+  $('gmCardDone').addEventListener('click', () => save(!active.card.done, false));
   $('gmCardDelete').addEventListener('click', () => {
     $('gmCardWarning').textContent = '「' + activeLabel + '」 카드를 삭제할까요? 이 브라우저에 저장한 자문 내역, 첨부 파일, 메일 작성 내용이 함께 삭제됩니다.';
     confirm.hidden = false;
