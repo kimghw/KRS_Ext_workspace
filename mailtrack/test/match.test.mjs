@@ -388,6 +388,22 @@ t('rescore — 옛 규칙으로 후보가 된 것(손대지 않은 것)만 회�
   const loose = applyReplies(consultItem(), [{ ...stored, subject: '[RE][서면 자문 요청] 주제 가 외 1건 — 질문' }]);
   assert.equal(rescore(loose, { me: ME }), loose, '제목이 같지 않은 후보는 그대로');
 });
+t('matchAll — 자문 위원이 첨부를 달아 보낸 메일은 제목·대화가 달라도 후보(세지 않음); 첨부가 없거나 위원이 아니거나 자동 응답·보내기 전이면 잇지 않는다(2026-12-20 한혁수)', () => {
+  const it = consultItem();
+  // 단체로 먼저 보낸 요청 메일에 답장으로 서류를 보냈다 — 메일 보안에 붙잡혔다 풀려 이 메일을 보낸 뒤에 들어왔다.
+  const earlier = (id, extra = {}) => mail(id, 'park@inst.re.kr', { subject: 'Re: 한국선급 서면 자문 요청_ 가 외 1건', conversationId: 'conv-단체', hasAttachments: true, ...extra });
+  const one = (m) => matchAll([m], [it], { me: ME }).linked.map((l) => [l.reply.kind, l.reply.score, l.reply.counted, l.reply.key, l.reply.review]);
+  assert.deepEqual(one(earlier('e1')), [['candidate', 1, false, 'addr:park@inst.re.kr', 'pending']]);
+  assert.deepEqual(one(earlier('e2', { hasAttachments: false })), [], '첨부가 없으면 잇지 않는다');
+  assert.deepEqual(one(earlier('e3', { from: A('other@inst.re.kr') })), [], '위원이 아닌 사람');
+  assert.deepEqual(one(earlier('e4', { subject: '자동 회신: 부재 중' })), [], '자동 응답');
+  assert.deepEqual(one(earlier('e5', { receivedAt: at(SENT1, -10) })), [], '이 메일을 보내기 전에 받은 것');
+  const plain = mkItem('p1', { subject: '실적 자료 요청' });
+  assert.deepEqual(matchAll([mail('e6', 'park@bar.org', { subject: '다른 일', conversationId: 'conv-o', hasAttachments: true })], [plain], { me: ME }).linked, [], '자문이 아닌 메일은 전처럼');
+  // 이 찾기 전에 훑은 자문은 보낸 때부터 한 번 더 훑는다(fileScan).
+  assert.deepEqual([consultItem().synced, normalizeItem({ ...consultItem(), synced: true, heldScan: true }).synced,
+    normalizeItem({ ...consultItem(), synced: true, heldScan: true, fileScan: true }).synced], [false, false, true]);
+});
 
 console.log('메일 더하기·받을 곳 고치기(2026-12-17)');
 /** 같은 자문으로 뒤에 보낸 정정 안내 — 한 위원에게만 보냈다. */

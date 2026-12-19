@@ -138,8 +138,12 @@ export function scoreOf(mail, item, { me = '', held } = {}) {
     best = Math.max(best, headScore(m, it, head, key, mine));
     if (best === 3) return 3;
   }
-  // 제목이 닿지 않는 자문 메일 — 메일 보안에 붙잡힌 것과 그 원 메일만 후보로 잇는다(위원이 제목을 바꿔 따로 보낸 메일은 잇지 않는다 — consultreg.test '다른 요청').
-  return best || (heldKeyOf(m, it, held) ? 1 : 0);
+  // 제목이 닿지 않는 자문 메일 — 메일 보안에 붙잡힌 것과 그 원 메일은 후보로 잇는다.
+  if (best || heldKeyOf(m, it, held)) return best || 1;
+  // 위원이 첨부를 달아 보낸 메일도 제목·대화가 달라도 후보로 잇는다 — 앞서 보낸 다른 요청 메일(단체로 먼저 보낸 것)에 답장으로 서류를 보낸 위원(2026-12-20 사용자 지정:
+  // "왜 한혁수 건은 메일이 왔는데 서류부족으로 잡히지? 이거 확인했었는데"). 세지 않고, Claude 판정(judge.js — separate)이 바란 서류를 담았으면 수락, 다른 일의 메일이면 거부한다.
+  // 첨부 없는 다른 제목의 메일은 전처럼 잇지 않는다(consultreg.test '다른 요청').
+  return it.consult && key && m.hasAttachments === true && classify(m) === 'reply' ? 1 : 0;
 }
 
 /** 받은 때(got)보다 앞서 보낸 항목의 메일 가운데 가장 늦은 때 — 같은 사람에게 여러 번 보냈으면 늦게 보낸 것에 대한 답(matchAll 의 동점 가르기). 없으면 원 메일의 때. */

@@ -151,13 +151,17 @@ test('늦게 반영된 메일은 대기에서 복구하고 첫 회신 이후에�
     reply(G.IDS.x, a, { conversationId: 'new-thread' }),
     reply(G.IDS.y, b, { subject: '제목을 바꾼 회신' }),
     reply(G.IDS.auto, 'cc@foo.com'),
-    reply(G.IDS.news, a, { subject: '다른 요청', conversationId: 'another' }),
+    // 제목·대화가 다른 위원의 메일 — 첨부가 없으면 잇지 않는다.
+    reply(G.IDS.news, a, { subject: '다른 요청', conversationId: 'another', hasAttachments: false }),
+    // 첨부가 있으면 후보로 잇는다(세지 않음 — Claude 판정이 정한다). 앞서 단체로 보낸 요청 메일에 답장으로 서류를 보낸 위원(2026-12-20 한혁수).
+    reply(G.IDS.self, b, { subject: 'Re: 한국선급 서면 자문 요청_ 화재 예방 외 3건', conversationId: 'earlier-group-mail' }),
   ];
   const first = await restored.refresh();
-  assert.equal(first.linked, 2);
+  assert.equal(first.linked, 3);
   assert.ok(restored.book().items[0].status.done);
   assert.equal(restored.book().pendingConsults, undefined);
-  assert.deepEqual(restored.book().items[0].replies.map((r) => r.key), ['addr:' + a, 'addr:' + b]);
+  assert.deepEqual(restored.book().items[0].replies.map((r) => [r.key, r.kind, r.counted]),
+    [['addr:' + a, 'reply', true], ['addr:' + b, 'reply', true], ['addr:' + b, 'candidate', false]]);
   const review = { at: data.now, results: [{ address: a, docs: ['resume'] }] };
   await restored.saveConsultReview(sent.id, review);
   data.inbox.push(reply(G.IDS.ndr, b, { subject: '보완 송부' }));

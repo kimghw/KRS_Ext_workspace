@@ -465,8 +465,10 @@ export function normalizeItem(raw) {
     attachments: attachmentsOf(o.attachments),
     templates: uniqBy(arr(o.templates).map(normalizeTemplate).filter(Boolean), 'attachmentId'),
     // 제목이 다른 메일 보안 알림까지 찾기(2026-12-16, match.js heldKeyOf) 전에 훑은 자문은 보낸 때부터 한 번 더 훑는다 — heldScan 은 그렇게 훑었다는 표시.
-    status: null, synced: o.synced === true && (!Array.isArray(consult.assignments) || o.heldScan === true), closed: o.closed === true, note: str(o.note),
+    // 위원이 첨부를 달아 보낸 제목이 다른 메일까지 찾기(2026-12-20, match.js scoreOf) 전에 훑은 자문도 같다 — fileScan.
+    status: null, synced: o.synced === true && (!Array.isArray(consult.assignments) || (o.heldScan === true && o.fileScan === true)), closed: o.closed === true, note: str(o.note),
     ...(o.heldScan === true ? { heldScan: true } : {}),
+    ...(o.fileScan === true ? { fileScan: true } : {}),
     // 완료해 파일을 지운 때와, 다운로드 폴더에 저장한 기록(완료할 때 지운다 — panel.js complete).
     ...(str(o.cleanedAt) ? { cleanedAt: str(o.cleanedAt) } : {}),
     ...(downloadsOf(o.downloads).length ? { downloads: downloadsOf(o.downloads) } : {}),

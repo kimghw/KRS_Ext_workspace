@@ -437,7 +437,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
           let x = byItem.has(it.id) ? applyReplies(it, byItem.get(it.id)) : it;
           // 이은 메일은 다시 잇지 않으므로 장부에 남은 후보를 지금 규칙으로 다시 견준다(제목 머리표 규칙이 바뀐 뒤의 "[RE][원 제목]" 후보 — match.js rescore).
           if (!x.closed) x = rescore(x, { me, autoCount: !cur.settings.requireAccept });
-          if (scanned.has(it.id) && !x.synced) x = { ...x, synced: true, ...(x.consult ? { heldScan: true } : {}) };
+          if (scanned.has(it.id) && !x.synced) x = { ...x, synced: true, ...(x.consult ? { heldScan: true, fileScan: true } : {}) };
           if (sentBy.has(it.id)) x = applySent(x, sentBy.get(it.id));
           if (got.mine && scanned.has(it.id) && !x.sentScan) x = { ...x, sentScan: true };
           return x;
