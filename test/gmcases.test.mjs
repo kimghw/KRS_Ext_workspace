@@ -100,16 +100,18 @@ test('읽은 기록 → 초안 — 자문 건을 옮기고 전체 예산을 세�
   assert.deepEqual(mergeDraft({ cases: [CASES[1]] }, { cases: CASES }, ['cases']).cases, [CASES[1]]);
 });
 
-test('공문 본문 — 자문 내용 표에는 대상 보고서·건별 금액을 넣고 자 문 료 줄에는 합계와 건당 × 건수를 넣는다', () => {
+test('공문 본문 — 자문 내용 표는 위원마다 한 줄(자문 건수·자문료 합 — 2026-12-19), 자 문 료 줄에는 합계와 건당 × 건수를 넣는다', () => {
   const draft = consultAuto({ ...fromRecord('consult', { cases: CASES, unit: 500000 }, { me: '김기안' }).draft, purpose: '검증', reason: '필요함', from: '2026-12-20', to: '2026-12-20' }).draft;
   const c = compose('consult', draft, CTX);
   const lines = c.body.split('\n');
   const table = lines.filter(isTableLine).map(cellsOf);
-  assert.deepEqual(table[0], ['연번', '자문위원', '소속', '직위', '대상 보고서', '자문료']);
-  assert.deepEqual(table[1], ['1', '백준식', 'HD한국조선해양', '팀장', '절연 설계 보고서', '500,000원']);
-  assert.deepEqual(table[3], ['3', '백준식', 'HD한국조선해양', '팀장', '시험 계획서', '500,000원']);
-  assert.deepEqual(table.at(-1), ['합계', '', '', '', '', '1,500,000원']);
-  assert.ok(lines.some((l) => l.includes('자문 내용 (3건)')));
+  assert.deepEqual(table, [
+    ['연번', '자문위원', '소속', '직위', '자문 건수', '자문료'],
+    ['1', '백준식', 'HD한국조선해양', '팀장', '2건', '1,000,000원'],
+    ['2', '전현진', '현대글로비스', '책임', '1건', '500,000원'],
+    ['합계', '', '', '', '3건', '1,500,000원'],
+  ], '흩어진 건도 처음 나온 위원 차례로 묶는다 — 보고서는 세부내역 첨부로');
+  assert.ok(lines.some((l) => l.includes('자문 내용 (3건, 세부내역 첨부)')));
   assert.ok(lines.some((l) => /자 문 료 : 1,500,000원 \(건당 500,000원 × 3건\)$/.test(l)), c.body);
   // 건마다 금액이 다르면 합계만
   const mixed = consultAuto({ ...draft, cases: [{ ...CASES[0], fee: 300000 }, CASES[1]] }).draft;
@@ -125,11 +127,11 @@ test('공문의 위원 명단, 건수, 산식, 합계와 전자결재 기록은 
   const { body } = compose('consult', draft, CTX);
   assert.match(body, /자문위원 : 백준식\(HD한국조선해양 팀장\) · 전현진\(현대글로비스 책임\)\n/);
   assert.match(body, /자 문 료 : 600,000원 \(건당 200,000원 × 3건\)/);
-  assert.match(body, /자문 내용 \(3건\)/);
+  assert.match(body, /자문 내용 \(3건, 세부내역 첨부\)/);
   const rows = body.split('\n').filter(isTableLine).map(cellsOf);
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 4, '머리 · 위원 둘 · 합계');
   assert.equal(rows.at(-1).at(-1), '600,000원');
-  assert.match(body, /1\. 자문 대상 보고서 4부\.\n {4}2\. 자문의견서 4부\.  끝\.$/);
+  assert.match(body, /1\. 자문 세부내역 1부\.\n {4}2\. 자문 대상 보고서 4부\.\n {4}3\. 자문의견서 4부\.  끝\.$/);
   const record = draftForRecord('consult', draft);
   assert.equal(record.fee, 600000);
   assert.deepEqual(record.attach[0], { label: '자문 대상 보고서', files: ['자문.zip'] });
@@ -146,7 +148,7 @@ test('공문 개요에 소속과 직책을 위원별로 한 번씩 적고 부분
   const line = '자문위원 : 김위원(가대학교 교수) · 박위원 · 이위원(나연구원) · 정위원(팀장) · 김위원(다공사 실장)';
   assert.ok(body.includes(line + '\n'));
   assert.ok(writePlan('consult', { body, draft }, CTX).values.html.includes(line));
-  assert.match(body, /자문 내용 \(2건\)/);
+  assert.match(body, /자문 내용 \(2건, 세부내역 첨부\)/);
   assert.equal(compose('consult', draft, CTX, { title: '{자문위원}', body: '{자문위원명단}' }).title, draft.expert);
   assert.equal(compose('consult', { expert: '갑 · 을', affiliation: '한 기관 교수' }, CTX, { title: '', body: '{자문위원명단}' }).body, '갑 · 을');
 });
@@ -213,10 +215,13 @@ test('기관명에 구분점이 있는 동명이인은 위원별 원본의 소�
     '김위원(기술 · 안전원 책임) · 김위원(해양 · 연구소 실장)');
 });
 
-test('공문 표 — 흩어진 건도 자문위원 순서로 묶고 보고서·자문료는 건별로 남긴다', () => {
+// 보고서마다 한 줄인 예전 표({{#자문건}} — 내 양식·예전 본문)는 미리보기·전자결재 표에서 위원별로 앞 네 칸을 합친다(2026-12-19 기본 틀은 위원마다 한 줄).
+const OLD_TABLE = { title: '', body: '| 연번 | 자문위원 | 소속 | 직위 | 대상 보고서 | 자문료 |\n{{#자문건}}\n| {번호} | {성명} | {소속~} | {직위~} | {보고서~} | {금액~} |\n{{/자문건}}\n| 합계 |  |  |  |  | {자문료~} |' };
+
+test('공문 표 — 예전 꼴(보고서마다 한 줄)은 흩어진 건도 자문위원 순서로 묶고 보고서·자문료는 건별로 남긴다', () => {
   const cases = [CASES[0], CASES[1], { ...CASES[2], fee: 300000, report: '시험 계획서 <검토>' }];
   const { draft } = consultAuto({ cases, unit: 200000 });
-  const { body } = compose('consult', draft, CTX);
+  const { body } = compose('consult', draft, CTX, OLD_TABLE);
   const rows = body.split('\n').filter(isTableLine).map(cellsOf);
   const preview = tableHtml(rows, cases);
   const { values } = writePlan('consult', { body, draft }, CTX);
@@ -260,7 +265,7 @@ test('이전 공문 표는 비어 있는 자문 내역 열만 숨기고 직접 �
 
 test('공문 표 — 동명이인이나 다른 양식은 합치지 않는다', () => {
   const cases = [CASES[0], { ...CASES[2], email: 'other@example.org' }, { ...CASES[0], org: '다른 기관' }, { ...CASES[2], title: '이사' }];
-  const { body } = compose('consult', { cases, unit: 200000 }, CTX);
+  const { body } = compose('consult', { cases, unit: 200000 }, CTX, OLD_TABLE);
   const { values } = writePlan('consult', { body, draft: { cases } }, CTX);
   assert.doesNotMatch(values.html, /rowspan|@/);
   assert.doesNotMatch(bodyHtml(body.replace('| 자문위원 |', '| 담당자 |')), /rowspan/);
@@ -268,7 +273,7 @@ test('공문 표 — 동명이인이나 다른 양식은 합치지 않는다', (
 
 test('공문 표 — 본문에서 고친 보고서와 합계를 유지하고, 직접 매긴 연번은 덮어쓰지 않는다', () => {
   const cases = ['가', '나', '다', '라'].map((report) => ({ name: '홍길동', report }));
-  const { body } = compose('consult', { cases, unit: 200000, fee: 800000 }, CTX);
+  const { body } = compose('consult', { cases, unit: 200000, fee: 800000 }, CTX, OLD_TABLE);
   const edited = body.replace('| 다 |', '| 수정 보고서 |').replace('| 800,000원 |', '| 750,000원 |');
   const table = JSDOM.fragment(bodyHtml(edited)).querySelector('table');
   assert.equal(table.querySelectorAll('td[rowspan="4"]').length, 4);

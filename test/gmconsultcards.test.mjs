@@ -52,7 +52,10 @@ function fixture(t) {
     Object.assign(globalThis, { window, document, Element, HTMLElement, chrome: { storage: { local, onChanged } } });
     const $ = selector => document.querySelector(selector);
     const panel = createGongmunPanel({
-      $: id => document.getElementById(id), filesBackend, compareTab, ai: () => ({}), logEvent() {}, ...deps,
+      $: id => document.getElementById(id), filesBackend, compareTab, ai: () => ({}), logEvent() {},
+      // 세부내역 PDF 는 캔버스로 그린다 — jsdom 에는 없으니 위원 이름을 적은 가짜 PDF(2026-12-19).
+      detailPdf: async d => ({ name: '자문세부내역.pdf', bytes: new TextEncoder().encode('%PDF-detail ' + d.groups.map(g => g.name).join(',')), pages: 1 }),
+      ...deps,
       escapeHtml: s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
     });
     panel.wire();
@@ -72,6 +75,13 @@ function fixture(t) {
       ready: panel.personalSyncReady, show: panel.show };
   }
   return { open, save, files, store };
+}
+
+/** 자문 공문의 첨부 맨 앞은 세부내역 PDF(2026-12-19) — 그것을 확인하고 나머지를 돌려준다. 가짜 PDF 는 위원 이름을 적는다. */
+function detailFirst(files) {
+  assert.equal(files[0]?.name, '자문세부내역.pdf');
+  assert.match(new TextDecoder().decode(Uint8Array.from(atob(files[0].base64), c => c.charCodeAt(0))), /^%PDF-detail /);
+  return files.slice(1);
 }
 
 test('개인 동기화 — 열린 카드의 새 파일과 메일을 반영하고 다른 공문은 그대로 둔다', async t => {
@@ -382,7 +392,7 @@ test('위원 추가 카드 — 같은 내용에 위원만 비운 카드를 만�
   assert.match($('#gmBody').value, joined, '공문 본문에 추가로 참여하는 위원과 원 자문');
   await click('#gmStageAfter');
   assert.match($('#gmBody').value, joined, '자문 후 공문에도');
-  assert.match($('#gmBody').value, /2\. 전문가 개인 서류\(통합본\) 1부\./, '원 카드가 자문 전 공문을 했어도 이 카드에 없으면 개인 서류까지');
+  assert.match($('#gmBody').value, /3\. 전문가 개인 서류\(통합본\) 1부\./, '원 카드가 자문 전 공문을 했어도 이 카드에 없으면 개인 서류까지');
   await click('#gmStageBefore');
   await save();
   assert.equal(files.get(id).files[0].dataUrl, data('A'));
@@ -531,7 +541,7 @@ test('자문 후 공문 — 제목 · 본문 · 양식을 따로 두고, 쓸 때
   await click('#gmStageAfter');
   await settle();
   assert.match($('#gmBody').value, /완료되어 자문의견서를 첨부/);
-  assert.match($('#gmBody').value, /1\. 전문가 자문의견서\(통합본\) 1부\.\n {4}2\. 전문가 개인 서류\(통합본\) 1부\. {2}끝\./, '자문 전 공문이 없는 카드 — 개인 서류 줄도');
+  assert.match($('#gmBody').value, /1\. 자문 세부내역 1부\.\n {4}2\. 전문가 자문의견서\(통합본\) 1부\.\n {4}3\. 전문가 개인 서류\(통합본\) 1부\. {2}끝\./, '자문 전 공문이 없는 카드 — 개인 서류 줄도');
   assert.match($('#gmTitle').value, /자문 완료 및 자문료 지급 품의$/);
   assert.match($('#gmOpinionsText').textContent, /1\/2명.*이위원 — 회신 없음/);
   input('#gmTitle', '고친 후 제목');
@@ -552,9 +562,9 @@ test('자문 후 공문 — 제목 · 본문 · 양식을 따로 두고, 쓸 때
   assert.equal(runs.length, 1);
   const { record, files } = runs[0];
   assert.equal(record.input.stage, 'after');
-  assert.deepEqual(files.map(f => [f.name, f.type, atob(f.base64)]), [['전문가자문의견서_통합본_1명.pdf', 'application/pdf', '%PDF']]);
-  assert.deepEqual(record.input.attach.map(a => a.name), ['전문가자문의견서_통합본_1명.pdf']);
-  assert.deepEqual(record.input.draft.attach.map(a => a.files), [['전문가자문의견서_통합본_1명.pdf']]);
+  assert.deepEqual(detailFirst(files).map(f => [f.name, f.type, atob(f.base64)]), [['전문가자문의견서_통합본_1명.pdf', 'application/pdf', '%PDF']]);
+  assert.deepEqual(record.input.attach.map(a => a.name), ['자문세부내역.pdf', '전문가자문의견서_통합본_1명.pdf'], '세부내역 PDF 가 맨 앞(2026-12-19)');
+  assert.deepEqual(record.input.draft.attach.map(a => a.files), [['자문세부내역.pdf'], ['전문가자문의견서_통합본_1명.pdf']]);
   assert.equal(asked.at(-1).personal, true, '자문 전 공문이 없으니 개인 서류도 달라고 한다');
   assert.doesNotMatch(record.input.body, /개인 서류/, '개인 서류를 하나도 못 찾으면 틀로 만든 본문의 첨부 줄에서 뺀다');
   assert.match($('#gmStatus').textContent, /의견서가 빠진 위원: 이위원\(회신 없음\).*개인 서류를 한 부도 찾지 못해 자문의견서만 첨부했습니다/);
@@ -570,7 +580,7 @@ test('자문 후 공문 — 제목 · 본문 · 양식을 따로 두고, 쓸 때
   await click('#gmWrite');
   await settle();
   assert.equal(runs[1].record.input.stage, 'before');
-  assert.deepEqual(runs[1].files.map(f => f.name), [name]);
+  assert.deepEqual(runs[1].files.map(f => f.name), ['자문세부내역.pdf', name], '자문 전 공문도 세부내역 PDF 가 맨 앞');
   assert.equal(chip(), '자문 전·후 공문 · 상신 미확인', '둘 다 써도 막지 않는다 — 둘 다 남긴다');
   await save();
   assert.deepEqual(Object.keys(store.gongmunDraft.consult.card.docs), ['after', 'before']);
@@ -619,7 +629,7 @@ test('자문 카드마다 공문 칩 — 이미 나간 자문은 카드 고치�
   await click('#gmCardSave');
   assert.equal(chip(view), '공문 없음');
   assert.ok($('#gmStageNote').hidden);
-  assert.match($('#gmBody').value, /2\. 전문가 개인 서류\(통합본\) 1부\./, '자문 전 공문이 없어졌으니 개인 서류 줄');
+  assert.match($('#gmBody').value, /3\. 전문가 개인 서류\(통합본\) 1부\./, '자문 전 공문이 없어졌으니 개인 서류 줄');
   assert.match($('#gmWriteState').textContent, /개인 서류도 한 파일로 첨부합니다 — 문서설정의 공개 범위를 확인하세요/);
   await save();
   assert.equal(store.gongmunDraft.consult.card.docs, undefined);
@@ -656,12 +666,12 @@ test('자문 전 공문이 없는 카드의 자문 후 공문 — 의견서 통�
   await settle();
   assert.equal(asked.at(-1).personal, true);
   const { record, files } = runs[0];
-  assert.deepEqual(files.map(f => [f.name, atob(f.base64)]), [['전문가자문의견서_통합본_2명.pdf', '%PDF O'], ['전문가개인정보_통합본_2명.pdf', '%PDF P']]);
+  assert.deepEqual(detailFirst(files).map(f => [f.name, atob(f.base64)]), [['전문가자문의견서_통합본_2명.pdf', '%PDF O'], ['전문가개인정보_통합본_2명.pdf', '%PDF P']]);
   assert.deepEqual(record.input.attach.map(a => [a.name, a.kind]), [
-    ['전문가자문의견서_통합본_2명.pdf', '전문가 자문의견서(통합본)'], ['전문가개인정보_통합본_2명.pdf', '전문가 개인 서류(통합본)']]);
+    ['자문세부내역.pdf', '자문 세부내역'], ['전문가자문의견서_통합본_2명.pdf', '전문가 자문의견서(통합본)'], ['전문가개인정보_통합본_2명.pdf', '전문가 개인 서류(통합본)']]);
   assert.deepEqual(record.input.draft.attach.map(a => [a.label, a.files]), [
-    ['전문가 자문의견서(통합본)', ['전문가자문의견서_통합본_2명.pdf']], ['전문가 개인 서류(통합본)', ['전문가개인정보_통합본_2명.pdf']]]);
-  assert.match(record.input.body, /1\. 전문가 자문의견서\(통합본\) 1부\.\n {4}2\. 전문가 개인 서류\(통합본\) 1부\. {2}끝\./);
+    ['자문 세부내역', ['자문세부내역.pdf']], ['전문가 자문의견서(통합본)', ['전문가자문의견서_통합본_2명.pdf']], ['전문가 개인 서류(통합본)', ['전문가개인정보_통합본_2명.pdf']]]);
+  assert.match(record.input.body, /1\. 자문 세부내역 1부\.\n {4}2\. 전문가 자문의견서\(통합본\) 1부\.\n {4}3\. 전문가 개인 서류\(통합본\) 1부\. {2}끝\./);
   assert.match($('#gmWriteState').textContent, /작성 완료.*개인 서류 2명분을 첨부했습니다 — 공개 범위를 확인하세요/);
   assert.match($('#gmStatus').textContent, /개인 서류가 빠진 위원: 이위원\(신분증 사본·통장 사본 없음\)/);
   assert.deepEqual([state.work.consult.card.docs.after.docNo, state.work.consult.card.docs.after.by], ['D2', 'panel']);
@@ -677,7 +687,7 @@ test('자문 전 공문이 없는 카드의 자문 후 공문 — 의견서 통�
   await click('#gmWrite');
   await settle();
   assert.equal(asked.at(-1).personal, false);
-  assert.deepEqual(runs[1].files.map(f => f.name), ['전문가자문의견서_통합본_2명.pdf']);
+  assert.deepEqual(runs[1].files.map(f => f.name), ['자문세부내역.pdf', '전문가자문의견서_통합본_2명.pdf']);
   assert.doesNotMatch(runs[1].record.input.body, /개인 서류/);
 });
 
@@ -726,13 +736,52 @@ test('패널이 남긴 자문 전 공문을 임시보관함에서 지우면 그 
   assert.equal(chip(), '공문 없음', '패널이 남긴 기록은 걷힌다');
   assert.equal(state.work.consult.card.docs, undefined);
   assert.ok($('#gmStageNote').hidden);
-  assert.match($('#gmBody').value, /2\. 전문가 개인 서류\(통합본\) 1부\./, '자문 전 공문이 없어졌으니 개인 서류 줄');
+  assert.match($('#gmBody').value, /3\. 전문가 개인 서류\(통합본\) 1부\./, '자문 전 공문이 없어졌으니 개인 서류 줄');
   assert.match($('#gmOpinionsText').textContent, /개인 서류 1\/1명/);
   assert.deepEqual(state.consultOthers.find(w => w.card.id === 'consult:u').card.docs, user, '사람이 고른 같은 번호의 기록은 남는다');
   await click('#gmWrite');
   await settle();
-  assert.deepEqual(runs.at(-1).files.map(f => f.name), ['전문가자문의견서_통합본_1명.pdf', '전문가개인정보_통합본_1명.pdf'], '자문 후 공문에 개인 서류가 다시 붙는다');
+  assert.deepEqual(runs.at(-1).files.map(f => f.name), ['자문세부내역.pdf', '전문가자문의견서_통합본_1명.pdf', '전문가개인정보_통합본_1명.pdf'], '자문 후 공문에 개인 서류가 다시 붙는다');
   await save();
   assert.equal(store.gongmunDraft.consult.card.docs.before, undefined);
   assert.deepEqual(store.gongmunDraft.consultOthers.find(w => w.card.id === 'consult:u').card.docs, user);
+});
+
+// 2026-12-19 사용자 지정: "공문 내용에 자문 세부내역을 넣지 말고 저건 PDF 첨부파일로 넣도록 하고 각 위원별 자문 건수 및 비용/소속/직위 정도만 테이블로 넣도록 해줘"
+test('자문 공문 — 본문 표는 위원마다 한 줄(미리보기도), 쓸 때 세부내역 PDF 를 맨 앞에 붙이고, 못 만들면 쓰지 않는다', async t => {
+  const { open, store } = fixture(t);
+  store.gongmunPreset = { dept: '친환경연구팀', head: '부서장' };
+  addExpert(store.gongmunDraft.consult.consult, { name: '이위원', email: 'lee@example.org' });
+  store.gongmunDraft.consult.draft.cases = casesFrom(store.gongmunDraft.consult.consult);
+  store.gongmunDraft.consult.body = null;
+  const runs = [];
+  const actions = createDispatcher({ log() {} });
+  actions.run = async (record, ctx) => { runs.push({ record, files: ctx.files }); return { tabId: 7, docId: 'D5', steps: [] }; };
+  let fail = true;
+  const seen = [];
+  const detailPdf = async d => {
+    seen.push(d);
+    if (fail) throw new Error('캔버스가 없습니다');
+    return { name: '자문세부내역.pdf', bytes: new TextEncoder().encode('%PDF-detail'), pages: 1 };
+  };
+  const { $, click } = await open('', true, { actions, detailPdf, me: () => '김거화' });
+  await click('#gmViewDoc');
+  const body = $('#gmBody').value;
+  assert.match(body, /\| 연번 \| 자문위원 \| 소속 \| 직위 \| 자문 건수 \| 자문료 \|\n\| 1 \| 김위원 \|[^\n]*\| 1건 \|[^\n]*\n\| 2 \| 이위원 \|[^\n]*\| 1건 \|/);
+  assert.doesNotMatch(body, /\| 대상 보고서 \|/, '표에 대상 보고서 칸이 없다');
+  assert.match(body, /※ 첨 부\n {4}1\. 자문 세부내역 1부\./);
+  const head = [...document.querySelectorAll('table th')].map(c => c.textContent);
+  assert.ok(head.includes('자문 건수') && !head.includes('대상 보고서'), '본문 표 미리보기도 위원별 표');
+  await click('#gmWrite');
+  await settle();
+  assert.equal(runs.length, 0, '세부내역 PDF 를 못 만들면 본문(※ 첨부 1. 자문 세부내역)과 어긋나므로 쓰지 않는다');
+  assert.match($('#gmWriteState').textContent, /자문 세부내역 PDF 를 만들지 못해 공문을 쓰지 않았습니다\. 캔버스가 없습니다/);
+  fail = false;
+  await click('#gmWrite');
+  await settle();
+  assert.equal(runs.length, 1);
+  assert.deepEqual(seen.at(-1).groups.map(g => [g.no, g.name, g.items.length]), [[1, '김위원', 1], [2, '이위원', 1]]);
+  assert.equal(runs[0].files[0].name, '자문세부내역.pdf');
+  assert.deepEqual(runs[0].record.input.attach[0], { name: '자문세부내역.pdf', kind: '자문 세부내역' });
+  assert.deepEqual(runs[0].record.input.draft.attach[0], { label: '자문 세부내역', files: ['자문세부내역.pdf'] });
 });

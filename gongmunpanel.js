@@ -30,7 +30,7 @@ import {
   overLimit, approvalLine, lineText, compose, needs, attachName, whoOf, DOC_NAMES, won, moneyOf, docNoCandidates, ROLE_LABEL,
   mergeDraft, applyReason, REASON_KEYS, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, projectRefs, moreLead,
   docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase,
-  consultAuto, consultTotal, refreshConsultOverview, varsFor, casesOf, caseFee, draftForRecord, tableHtml, isTableLine, cellsOf,
+  consultAuto, consultTotal, refreshConsultOverview, varsFor, casesOf, caseFee, draftForRecord, tableHtml, isTableLine, cellsOf, consultDetail, CONSULT_DETAIL,
 } from './src/gongmun.js';
 import {
   HIST_KEY, SPANS, SPAN_LABEL, spanFrom, OUTSIDE_FORM, RESEARCH_FORM, BOXES, normalizeHist, listMine, listBoxes, readOutsideReport, kindOf, stateOf, outsideSummary, outsideHistory, viewUrl,
@@ -116,7 +116,9 @@ const formLabel = (id) => FORMS.find((f) => f.id === id)?.label || id;
  *   actions 는 행위 디스패처(actions/dispatch.js — sidepanel 이 만들어 근태·공문 패널이 같이 쓴다). 없으면(단독 테스트) 여기서 만든다
  */
 export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '', flash = () => {}, webcap = {}, compareTab = '', actions: given = null, openSetting = null, suggest = memoSuggest,
-  registerConsultMail, consultOpinions = null, acct = { get: (year, io) => fetchAcct(year, io) }, filesBackend = idbBackend({ name: FILES_DB, store: 'files' }) }) {
+  registerConsultMail, consultOpinions = null, acct = { get: (year, io) => fetchAcct(year, io) }, filesBackend = idbBackend({ name: FILES_DB, store: 'files' }),
+  // 자문 세부내역 PDF(2026-12-19 — 본문 표에서 뺀 위원 × 대상 보고서). 캔버스로 그리므로 검사는 갈아 끼운다.
+  detailPdf = async (detail) => (await import('./src/consultdetail.js')).detailPdf(detail) }) {
   const el = {
     root: $('gongmun'), kinds: $('gmKinds'), projBar: $('gmProjBar'), pick: $('gmPick'), projLabel: $('gmProjLabel'),
     intake: $('gmIntake'), evidenceCount: $('gmEvidenceCount'), evidenceToggle: $('gmEvidenceToggle'), evidenceBody: $('gmEvidenceBody'), file: $('gmFile'), dropLead: $('gmDropLead'), capture: $('gmCapture'),
@@ -3198,6 +3200,24 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       }
       pdfFail = err.message;
       setStatus(`첨부 PDF 를 만들지 못해 첨부 없이 씁니다 — ${err.message}`, 'error');
+    }
+    // 자문 공문 — 본문 표에서 뺀 세부내역(위원 × 대상 보고서)을 PDF 한 파일로 첨부 맨 앞에(2026-12-19 사용자 지정: "공문 내용에 자문 세부내역을 넣지 말고 저건 PDF
+    // 첨부파일로 넣도록"). 본문의 ※ 첨부 맨 앞 줄(varsFor 의 withDetail)과 짝이다. 못 만들면 본문과 첨부가 어긋나므로 쓰지 않는다.
+    if (kind === 'consult' && !abort.signal.aborted) {
+      const detail = consultDetail(w.draft, docCtxOf(w));
+      if (detail.groups.length) {
+        try {
+          const pdf = await detailPdf(detail);
+          const file = { name: pdf.name, type: 'application/pdf', base64: toBase64(pdf.bytes) };
+          files = [file, ...files];
+          attach = [{ name: file.name, kind: CONSULT_DETAIL }, ...attach];
+          draft = { ...draft, attach: [{ label: CONSULT_DETAIL, files: [file.name] }, ...(draft.attach || []).filter((a) => a?.label !== CONSULT_DETAIL)] };
+        } catch (err) {
+          if (abort.signal.aborted) return writeCancelled(abort);
+          st.writeAbort = null;
+          return writeFail(`자문 세부내역 PDF 를 만들지 못해 공문을 쓰지 않았습니다. ${err.message}`);
+        }
+      }
     }
     // 첨부를 묶는 동안 작성 취소를 눌렀으면 창을 열지 않고 멈춘다.
     if (abort.signal.aborted) return writeCancelled(abort);

@@ -1627,10 +1627,70 @@ const slotValue = (slot, row, me, parent = null) => {
   return from.length === 1 ? SHOW[slot.show || 'text'](v) : SHOW.text(v);
 };
 
-/** 틀의 목록({{#이름}} … {{/이름}})마다 줄의 값 — 레시피 body_spec.yaml 의 lists. */
+/**
+ * 묶은 목록(lists 의 group)의 줄 — group 의 키 값이 같은 줄을 처음 나온 차례로 모은다(자문 건 → 자문위원마다, 2026-12-19 사용자 지정: "각 위원별 자문 건수 및
+ * 비용/소속/직위 정도만 테이블로"). 값은 앞뒤 빈칸을 떼고 대소문자를 가리지 않는다(메일).
+ */
+function groupRows(rows, keys) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = JSON.stringify(keys.map((k) => String(row?.[k] ?? '').trim().toLowerCase()));
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return [...groups.values()];
+}
+
+/** 묶인 줄들의 값 — rows 는 줄 수, sum 은 금액의 합(줄의 금액이 비면 or 칸 — 줄에 없으면 초안의 칸, 한 줄이라도 모르면 빈 값), 그 밖은 첫 줄의 값. */
+function groupValue(slot, rows, me, parent) {
+  if (slot.show === 'rows') return String(rows.length);
+  if (slot.show === 'sum') {
+    const fees = rows.map((r) => moneyOf(r?.[slot.from]) ?? (slot.or ? moneyOf(blank(r?.[slot.or]) && parent ? parent[slot.or] : r?.[slot.or]) : null));
+    return fees.every((f) => f != null) ? won(sum(fees)) : '';
+  }
+  return slotValue(slot, rows[0], me, parent);
+}
+
+/** 틀의 목록({{#이름}} … {{/이름}})마다 줄의 값 — 레시피 body_spec.yaml 의 lists. group 이 있으면 묶은 줄마다 한 줄이다. */
 const listsFor = (kind, draft = {}, me = '') => Object.fromEntries(Object.entries((RECIPE.purposes[kind] || RECIPE.purposes.purchase).lists)
-  .map(([name, l]) => [name, (Array.isArray(draft?.[l.from]) ? draft[l.from] : [])
-    .map((row) => Object.fromEntries(Object.entries(l.vars).map(([n, slot]) => [n, slotValue(slot, row, me, draft)])))]));
+  .map(([name, l]) => {
+    const rows = Array.isArray(draft?.[l.from]) ? draft[l.from] : [];
+    const slots = Object.entries(l.vars);
+    if (l.group) return [name, groupRows(rows, l.group).map((g) => Object.fromEntries(slots.map(([n, slot]) => [n, groupValue(slot, g, me, draft)])))];
+    return [name, rows.map((row) => Object.fromEntries(slots.map(([n, slot]) => [n, slotValue(slot, row, me, draft)])))];
+  }));
+
+/** 자문 공문의 ※ 첨부 맨 앞 한 줄 — 본문 표에서 뺀 세부내역(레시피 consult/body_spec.yaml 의 detail, 2026-12-19). */
+export const CONSULT_DETAIL = RECIPE.purposes.consult?.detail || '';
+
+/** 자문 공문이면 첨부 목록 맨 앞에 세부내역 줄을 더한다 — 성명이 있는 자문 건이 있을 때만, 이미 있으면 그대로. */
+export function withDetail(kind, attach, draft) {
+  const list = Array.isArray(attach) ? attach : [];
+  if (kind !== 'consult' || !CONSULT_DETAIL || !namedCases(draft?.cases).length || list.some((a) => a?.label === CONSULT_DETAIL)) return list;
+  return [{ label: CONSULT_DETAIL, files: [] }, ...list];
+}
+
+/**
+ * 자문 세부내역 — 공문 본문 표에서 뺀 자문위원 × 대상 보고서(2026-12-19 사용자 지정: "공문 내용에 자문 세부내역을 넣지 말고 저건 PDF 첨부파일로 넣도록").
+ * 위원은 본문 표의 자문위원별과 같은 차례·연번이고, 줄의 값은 {{#자문건}} 과 같다(금액이 비면 건당 자문료). 첨부 PDF 는 src/consultdetail.js 가 그린다.
+ * @returns {{title: string, info: string[][], head: string[], groups: {no: number, name: string, org: string, title: string, items: {report: string, fee: string}[]}[], count: number, total: string}}
+ */
+export function consultDetail(draft = {}, ctx = {}) {
+  const lists = RECIPE.purposes.consult.lists;
+  const slots = Object.entries(lists.자문건.vars);
+  const value = (row) => Object.fromEntries(slots.map(([n, slot]) => [n, slotValue(slot, row, ctx.me || '', draft)]));
+  const groups = groupRows(namedCases(draft.cases), lists.자문위원별?.group || ['name', 'org', 'title', 'email']).map((rows, i) => {
+    const first = value(rows[0]);
+    return { no: i + 1, name: first.성명, org: first.소속, title: first.직위, items: rows.map((r) => ({ report: value(r).보고서, fee: value(r).금액 })) };
+  });
+  const vars = varsFor('consult', draft, ctx);
+  return {
+    title: CONSULT_DETAIL,
+    info: [['과제명', vars.과제명], ['자문주제', vars.자문주제], ['자문일자', vars.자문기간]].filter(([, v]) => String(v ?? '').trim()),
+    head: ['연번', '자문위원', '소속', '직위', '대상 보고서', '자문료'],
+    groups, count: groups.reduce((n, g) => n + g.items.length, 0), total: vars.자문료 || '',
+  };
+}
 
 /**
  * 틀에 넣을 값. 공통 자리(부서·과제·계정·첨부 — 레시피 registries/vars.yaml)는 여기서 채우고, 갈래의 자리는 레시피 body_spec.yaml 의 vars
@@ -1645,7 +1705,8 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
     과제개요: project?.about || (name ? `「${name}」 과제를 수행하고 있습니다` : ''),
     계정: String(draft.account || '').trim() || project?.account || KINDS[kind]?.account || '',
     오늘: dotDate(today),
-    첨부: attachBlock(draft.attach?.length ? draft.attach : attachList(kind)),
+    // 자문은 본문 표에서 뺀 세부내역 PDF 가 ※ 첨부 맨 앞에 선다(withDetail).
+    첨부: attachBlock(withDetail(kind, draft.attach?.length ? draft.attach : attachList(kind), draft)),
   };
   // 교육 구분(제목)은 칸이 비었거나 예전 초안이어도 교육장소·교육기관으로 정한다(eduModeOf — 고른 것이 먼저).
   let d = kind === 'edu' ? { ...draft, mode: eduModeOf(draft) } : draft;
@@ -1797,6 +1858,8 @@ export const cellsOf = (line) => String(line ?? '').trim().replace(/^\|/, '').re
 
 const CONSULT_HEADER = '연번|자문위원|소속|직위|대상 보고서|자문료';
 const OLD_CONSULT_HEADER = '연번|자문위원|소속|직위|자문 내역|대상 보고서|자문료';
+/** 위원마다 한 줄인 자문 내용 표(2026-12-19 — 세부내역은 첨부 PDF). 인적 사항은 가운데, 건수는 가운데, 금액은 오른쪽이다. */
+const CONSULT_SUMMARY_HEADER = '연번|자문위원|소속|직위|자문 건수|자문료';
 
 /**
  * 자문 내용 표만 사람별로 묶는다. 본문에서 고칠 수 있는 건별 원문은 그대로 두고, 처음 나온 사람 순서와 각 사람의 보고서 순서를 지킨다.
@@ -1843,17 +1906,18 @@ export function tableHtml(rows, cases) {
   }
   const n = Math.max(...rows.map((r) => r.length));
   const consult = consultGroups(rows, cases);
+  const summary = rows[0]?.join('|') === CONSULT_SUMMARY_HEADER;
   // 자문위원의 첫 줄에서 앞 네 칸을 합치고, 이어지는 줄(span = 0)은 건별 내역부터 쓴다.
   const tr = (row, head = false, span = 1) => {
     const tag = head ? 'th' : 'td';
     const bg = head ? 'background-color:#f2f2f2;font-weight:bold;' : '';
     const cells = Array.from({ length: n }, (_, i) => {
-      const who = consult && i < 4;
+      const who = (consult || summary) && i < 4;
       if (who && span === 0) return '';
       const t = String(row[i] ?? '');
-      const align = head || who || /^\d{1,3}$/.test(t) ? 'center' : /^[\d,]+원?$/.test(t) ? 'right' : 'left';
+      const align = head || who || /^\d{1,3}건?$/.test(t) ? 'center' : /^[\d,]+원?$/.test(t) ? 'right' : 'left';
       const merge = who && span > 1 ? ` rowspan="${span}"` : '';
-      const wrap = consult ? consultWrap(rows[0][i], t) : '';
+      const wrap = consult || summary ? consultWrap(rows[0][i], t) : '';
       return `<${tag}${merge} style="border:1px solid #000000;padding:3px ${consult ? 4 : 6}px;text-align:${align};vertical-align:middle;${bg}${wrap}">${t ? esc(t) : '&nbsp;'}</${tag}>`;
     });
     return `<tr>${cells.join('')}</tr>`;

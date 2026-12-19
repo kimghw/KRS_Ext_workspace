@@ -5748,7 +5748,7 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
   await settle();
   t('한 명에게만 한 건을 맡기면 그 한 건의 자문료만 합산하고 메일 수신자는 두 명을 유지한다', () => {
     assert.match($('gmCases').textContent, /자문 건 1건전체 예산 200,000원/);
-    assert.match($('gmBody').value, /자문 내용 \(1건\)/);
+    assert.match($('gmBody').value, /자문 내용 \(1건, 세부내역 첨부\)/);
     assert.equal($('gmBodyTables').querySelector('tr:last-child').lastElementChild.textContent, '200,000원');
     assert.equal($('gmMailTo').value, 'bjs@hd.com, jhj@glovis.net');
   });
@@ -5760,14 +5760,17 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
     assert.match($('gmCases').textContent, /자문 건 3건전체 예산 600,000원/);
     assert.match($('gmBody').value, /자문위원 : 백준식\(HD한국조선해양 팀장\) · 전현진\(현대글로비스 책임\)\n/);
     assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '600,000');
-    const [head, first, next, other, total] = doc.querySelectorAll('#gmBodyTables tr');
-    assert.deepEqual([...head.cells].map((c) => c.textContent), ['연번', '자문위원', '소속', '직위', '대상 보고서', '자문료']);
-    assert.deepEqual([...first.cells].slice(0, 4).map((c) => [c.textContent, c.rowSpan]), [['1', 2], ['백준식', 2], ['HD한국조선해양', 2], ['팀장', 2]]);
-    assert.equal(first.cells[4].textContent, '화재 위험성 평가 보고서');
-    assert.deepEqual([...next.cells].map((c) => c.textContent.trim()), ['소화 설비 검토 보고서', '200,000원']);
-    assert.deepEqual([...other.cells].slice(0, 2).map((c) => c.textContent), ['2', '전현진']);
-    assert.equal(total.lastElementChild.textContent, '600,000원');
-    assert.match($('gmBody').value, /소화 설비 검토 보고서/);
+    // 본문 표는 위원마다 한 줄(2026-12-19 사용자 지정: "공문 내용에 자문 세부내역을 넣지 말고 저건 PDF 첨부파일로 넣도록 하고 각 위원별 자문 건수 및 비용/소속/직위 정도만
+    // 테이블로") — 위원 × 대상 보고서는 ※ 첨부 맨 앞의 자문 세부내역 PDF 로 간다.
+    const rows = [...doc.querySelectorAll('#gmBodyTables tr')].map((tr) => [...tr.cells].map((c) => c.textContent.trim()));
+    assert.deepEqual(rows, [
+      ['연번', '자문위원', '소속', '직위', '자문 건수', '자문료'],
+      ['1', '백준식', 'HD한국조선해양', '팀장', '2건', '400,000원'],
+      ['2', '전현진', '현대글로비스', '책임', '1건', '200,000원'],
+      ['합계', '', '', '', '3건', '600,000원'],
+    ]);
+    assert.doesNotMatch($('gmBody').value, /소화 설비 검토 보고서/);
+    assert.match($('gmBody').value, /※ 첨 부\n {4}1\. 자문 세부내역 1부\.\n {4}2\. 자문 대상 보고서 2부\./);
     assert.equal($('gmMailTo').value, 'bjs@hd.com, jhj@glovis.net');
     assert.equal($('gmMailSubject').value, '[서면 자문 요청] 전기차 화재 보고서 검토', '자문위원에게 건을 맡겨도 직접 입력한 주제가 우선이다');
     assert.match($('gmMailBody').value, /1\. 자문 주제\n\{검토요청문건표\}\n2\. 자문 일자/);
@@ -5820,7 +5823,8 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
   attach.dispatchEvent(new window.Event('change', { bubbles: true }));
   await settle();
   t("'공문 첨부' 를 끄면 그 ZIP 이 첨부 목록(※ 첨 부)에서 빠진다 — 줄과 건은 그대로", () => {
-    assert.doesNotMatch($('gmBody').value, /※ 첨 부|자문 의뢰서|전기차화재 자문보고서 및 작성양식|자문 대상 보고서 2부|자문의견서 1부/);
+    assert.doesNotMatch($('gmBody').value, /자문 의뢰서|전기차화재 자문보고서 및 작성양식|자문 대상 보고서 2부|자문의견서 1부/);
+    assert.match($('gmBody').value, /※ 첨 부\n {4}1\. 자문 세부내역 1부\. {2}끝\.$/, '세부내역 한 줄만 남는다(2026-12-19)');
     assert.equal($('gmWorks').querySelectorAll('.gmc-works li').length, 2);
   });
   await settle(500);

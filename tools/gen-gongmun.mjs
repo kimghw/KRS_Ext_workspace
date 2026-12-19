@@ -44,7 +44,9 @@ const READ_TYPES = new Set([...FIELD_TYPES, 'list']);
 const FROMS = new Set(['document', 'write', 'me', 'user', 'auto', 'setup']);
 /** 틀 자리의 꼴 — purchase/body_spec.yaml 머리말. 두 칸을 쓰는 꼴(period·qty·clock·duration·rate)은 from 이 [앞, 뒤] 다. */
 const PAIR_SHOWS = new Set(['period', 'qty', 'clock', 'duration', 'rate', 'consultType', 'consultPlace', 'consultRoster']);
-const SHOWS = new Set(['text', 'won', 'date', 'count', 'join', 'first', 'numbered', 'consultTopics', 'consultOrigin', ...PAIR_SHOWS]);
+/** 묶은 목록(lists 의 group)의 줄에서만 쓰는 꼴 — rows 는 묶인 줄 수, sum 은 묶인 줄의 금액 합(2026-12-19 자문 공문 본문의 위원별 표). */
+const GROUP_SHOWS = new Set(['rows', 'sum']);
+const SHOWS = new Set(['text', 'won', 'date', 'count', 'join', 'first', 'numbered', 'consultTopics', 'consultOrigin', ...PAIR_SHOWS, ...GROUP_SHOWS]);
 /** 틀의 공통 자리 — src/gongmun.js 의 varsFor 가 채우는 이름. registries/vars.yaml 의 common 이 이것과 같아야 한다. */
 export const COMMON_VARS = ['부서', '기안자', '과제명', '과제별명', '과제번호', '연구기간', '과제책임자', '과제개요', '계정', '오늘', '첨부'];
 const TPL_MARKS = new Set(['차례', '세부차례']);
@@ -493,8 +495,16 @@ export function checkRecipe({ delegation, settings, reading, writing, setup, var
         if (!isStr(l.desc)) at(lw, 'desc 가 비어 있습니다');
         const itemKeys = new Set(list(reads.find((k) => k.key === l.from).item).map((x) => x?.key));
         if (!isObj(l.vars) || !Object.keys(l.vars).length) at(lw, 'vars(줄 안의 자리)가 비어 있습니다');
-        for (const [n, v] of Object.entries(isObj(l.vars) ? l.vars : {})) checkVar(at, `${lw}.vars.${n}`, v, itemKeys, new Set(), { needDesc: false, orKeys: new Set([...itemKeys, ...draftKeys]) });
+        // group — 같은 값의 줄을 한 줄로 묶는다(자문 건 → 자문위원마다 한 줄, 2026-12-19). 줄의 키 목록이고, 묶은 목록에서만 rows·sum 을 쓴다.
+        if ('group' in l && !(Array.isArray(l.group) && l.group.length && l.group.every((k) => itemKeys.has(k)))) at(`${lw}.group`, 'group 은 그 줄의 키(item) 목록이어야 합니다');
+        for (const [n, v] of Object.entries(isObj(l.vars) ? l.vars : {})) {
+          checkVar(at, `${lw}.vars.${n}`, v, itemKeys, new Set(), { needDesc: false, orKeys: new Set([...itemKeys, ...draftKeys]) });
+          if (GROUP_SHOWS.has(v?.show) && !('group' in l)) at(`${lw}.vars.${n}`, `show ${v.show} 는 group 이 있는 목록에서만 씁니다`);
+        }
       }
+      for (const [name, v] of Object.entries(isObj(b.vars) ? b.vars : {})) if (GROUP_SHOWS.has(v?.show)) at(`${bw} vars.${name}`, `show ${v.show} 는 group 이 있는 목록에서만 씁니다`);
+      // detail — 본문 표에서 뺀 세부내역을 붙이는 첨부 한 줄의 이름(자문 세부내역, 2026-12-19). 있으면 글이어야 한다.
+      if ('detail' in b && !isStr(b.detail)) at(`${bw} detail`, '첨부 한 줄의 이름(글)이어야 합니다');
       const outer = new Set([...COMMON_VARS, ...Object.keys(isObj(b.vars) ? b.vars : {})]);
       const lists = Object.fromEntries(Object.entries(isObj(b.lists) ? b.lists : {}).map(([n, l]) => [n, { vars: isObj(l?.vars) ? l.vars : {} }]));
       for (const part of ['title', 'body']) for (const bad of templateProblems(b[part] || '', outer, lists)) at(`${bw} ${part}`, bad);
@@ -665,7 +675,7 @@ export function buildRecipe(raw) {
         id, form: m.form_id, ...rest, fields, reads, reading, quote_crop: crop, writing,
         template: { title: p.body.title, body: p.body.body },
         ...(p.body.after ? { after: { title: p.body.after.title, body: p.body.after.body, attach: p.body.after.attach, ...(p.body.after.personal ? { personal: p.body.after.personal } : {}) } } : {}),
-        vars: p.body.vars, lists: p.body.lists || {},
+        vars: p.body.vars, lists: p.body.lists || {}, ...(p.body.detail ? { detail: p.body.detail } : {}),
         attach: { doc: p.attach.doc, ask: p.attach.ask, more: p.attach.more, need: p.attach.need, parts: p.attach.parts, who: p.attach.who },
         // 메일 틀(mail.yaml)이 있는 목적만 — 고정 첨부는 저장소 안의 경로(path — 이 PC 의 저장소 위치를 앞에 붙여 Outlook MCP 에 넘긴다)와 크기.
         ...(p.mail ? { mail: {
