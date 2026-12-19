@@ -5,7 +5,7 @@ import { setImmediate as settle } from 'node:timers/promises';
 import { JSDOM } from 'jsdom';
 import { createGongmunPanel } from '../gongmunpanel.js';
 import { createDispatcher } from '../actions/dispatch.js';
-import { addedName } from '../gmconsultcards.js';
+import { addedName, newCard } from '../gmconsultcards.js';
 import { blankDraft } from '../src/gongmun.js';
 import { consultMailAssignments, expertOf } from '../src/gmmail.js';
 import { addExpert, addExpertsWork, addFiles, blankConsult, casesFrom } from '../src/consult.js';
@@ -376,6 +376,77 @@ test('위원 추가 카드 — 같은 내용에 위원만 비운 카드를 만�
   const old = store.gongmunDraft.consultOthers[0];
   assert.deepEqual([old.card.id, old.consult.experts[0].name, old.body], ['consult', '김위원', '기존 공문']);
   assert.equal(addedName('주제 (위원 추가)', ['주제 (위원 추가)']), '주제 (위원 추가 2)');
+});
+
+test('위원 추가 차수는 같은 자문 안에서만 센다 — 다른 자문, 재추가, 이름 변경, 다시 열기, 중간 카드 삭제', async t => {
+  const { open, save } = fixture(t);
+  const { $, click, input, selected } = await open();
+  const pick = id => '.gm-card-pick[data-card="' + id + '"]';
+  const round = (view, id) => view(pick(id) + ' strong .gm-card-round')?.textContent;
+  assert.equal(round($, 'consult'), undefined);
+  await click('#gmCardNew');
+  const separate = selected();
+  input('#gongmun [data-key="subject"]', '기존 주제');
+  await click(pick('consult'));
+  await click('#gmCardAdd');
+  const second = selected();
+  assert.equal(round($, separate), undefined);
+  assert.equal(round($, 'consult'), '1차');
+  assert.equal(round($, second), '2차');
+  assert.match($(pick(second)).title, /^2차 기존 주제/);
+  assert.match($('.gm-card-tools').getAttribute('aria-label'), /^2차 /);
+  await click('.gm-card-tools');
+  input('#gmCardName', '외부 위원');
+  await click('#gmCardSave');
+  await click('#gmCardAdd');
+  const third = selected();
+  assert.equal(round($, third), '3차');
+  await save();
+  const reopened = await open();
+  assert.deepEqual(['consult', second, third].map(id => round(reopened.$, id)), ['1차', '2차', '3차']);
+  await reopened.click(pick(second));
+  await reopened.click('.gm-card-tools');
+  await reopened.click('#gmCardDelete');
+  assert.match(reopened.$('#gmCardWarning').textContent, /2차 외부 위원/);
+  await reopened.click('#gmCardRemove');
+  assert.equal(round(reopened.$, third), '3차');
+  await reopened.click(pick('consult'));
+  await reopened.click('#gmCardAdd');
+  assert.equal(round(reopened.$, reopened.selected()), '4차');
+});
+
+test('새 자문을 따로 만들면 문건과 이름이 예전 위원 추가 카드와 같아도 차수를 붙이지 않는다', async t => {
+  const { open, store } = fixture(t);
+  const original = store.gongmunDraft.consult;
+  const card = newCard([{ card: { id: 'consult', no: 1 } }]);
+  card.name = '기존 주제 (위원 추가)';
+  store.gongmunDraft.consultOthers = [{ ...original, card }];
+  assert.equal((await open()).$('.gm-card-round'), null);
+});
+
+test('예전 위원 추가 카드는 긴 이름이 잘려도 원본과 연결하고, 다른 과제와 원본이 모호한 카드는 제외한다', async t => {
+  const { open, store } = fixture(t);
+  const original = store.gongmunDraft.consult;
+  const subject = '선적 전 점검과 화재 예방 '.repeat(8).trim();
+  original.draft.subject = subject;
+  original.project = '전기차 해상운송';
+  const added = (no, name) => addExpertsWork(original, { id: 'consult:c' + no, no, name });
+  const second = added(4, addedName(subject, []));
+  const third = added(5, addedName(subject, [second.card.name]));
+  store.gongmunDraft.consult = third;
+  store.gongmunDraft.consultOthers = [
+    second, { ...original, project: '별도 과제', card: { id: 'consult:c2', no: 2 } }, original,
+  ];
+  const { $ } = await open();
+  const badge = id => $('.gm-card-pick[data-card="' + id + '"] .gm-card-round');
+  assert.equal(badge('consult')?.textContent, '1차');
+  assert.equal(badge('consult:c2'), null);
+  assert.equal(badge('consult:c4')?.textContent, '2차');
+  assert.equal(badge('consult:c5')?.textContent, '3차');
+  assert.equal(badge('consult:c5').nextElementSibling.tagName, 'SPAN', '제목 말줄임 바깥에서 보인다');
+  assert.equal((await open('consult')).$('.gm-card-round')?.textContent, '3차');
+  store.gongmunDraft.consultOthers.push({ ...original, card: { id: 'consult:c3', no: 3 } });
+  assert.equal((await open()).$('.gm-card-round'), null);
 });
 
 test('위원 추가 카드는 앞 카드의 위원이 되살아날 것을 잇지 않는다 — 읽은 문서 · 위원 이력 · 위원에서 센 금액', () => {

@@ -54,7 +54,7 @@ import { cutBoxes, cutDrop, cutName, cutQuote, CUT_PAD, PAD_STEP, MAX_PAD } from
 import { createWebPick, pickButton } from './webpick.js';
 import { createMailBox, MAIL_KEY } from './gmmailbox.js';
 import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
-import { addedName, createConsultCards, newCard, savedConsults } from './gmconsultcards.js';
+import { addedName, createConsultCards, newCard, restoreCardRounds, savedConsults } from './gmconsultcards.js';
 import { addExpertsWork, mailFilesOf } from './src/consult.js';
 import { consultAttachments, packConsultAttachments, toBase64 } from './src/consultattach.js';
 import { expertOf, mailOf, sameAssignments } from './src/gmmail.js';
@@ -499,6 +499,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 다른 프로필의 파일은 이미 IndexedDB에 들어왔다. 같은 카드·같은 파일명이어도 바이트가 달라질 수 있다.
     if (personal) for (const id of previous.keys()) delete st.filed[id];
     const incoming = savedConsults(kept);
+    restoreCardRounds(incoming);
     setConsults(incoming.map(w => {
       const keep = previous.get(w.card.id);
       if (keep && keep === current && st.dirty && st.kind === 'consult') {
@@ -1368,7 +1369,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (cur() !== from) return;
     const names = consultWorks().map((w) => w.card.name);
     await chooseConsult('', false, () => {
-      const w = addExpertsWork(from, { ...newCard(consultWorks()), name: addedName(label, names) });
+      const w = addExpertsWork(from, { ...newCard(consultWorks(), from.card), name: addedName(label, names) });
       w.draft.attach = attachOf('consult', w.files, null, null, w.consult);
       return w;
     });

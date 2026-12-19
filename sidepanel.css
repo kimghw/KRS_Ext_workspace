@@ -1551,6 +1551,11 @@ button.danger:hover { filter: brightness(1.08); }
 .gm-card-pick strong { display: flex; align-items: center; gap: 6px; width: 100%; font-size: 14px; font-weight: 650; }
 .gm-card-pick[aria-pressed="true"] strong { padding-right: 34px; }
 .gm-card-pick strong svg { width: 16px; height: 16px; color: var(--pick); stroke-width: 2; }
+.gm-card-round {
+  flex: none; padding: 0 5px; border-radius: 5px; font-size: 12px; line-height: 18px; white-space: nowrap;
+  color: color-mix(in srgb, var(--pick) 68%, var(--fg)); background: var(--pick-soft);
+}
+.gm-card-pick[aria-pressed="true"] .gm-card-round { background: var(--surface); }
 .gm-card-pick strong span, .gm-card-pick small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gm-card-pick small { max-width: 100%; color: var(--muted); font-size: 12px; }
 .gm-card-pick .gm-card-project { color: var(--fg); }

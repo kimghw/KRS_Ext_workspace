@@ -6,6 +6,7 @@ import { createPersonalFiles } from '../src/personalfiles.js';
 import { syncPersonal } from '../src/personalsync.js';
 import { normalizeBook } from '../mailtrack/model.js';
 import { projectSources } from '../src/consultshare.js';
+import { newCard, restoreCardRounds, savedConsults } from '../gmconsultcards.js';
 
 function host() {
   let rev = 0, root = null;
@@ -75,6 +76,28 @@ test('개인 프로필 사이 자문·보낸 내역·메일·회신·실제 파�
   assert.deepEqual(projectSources(b.state).items,[]);
   assert.equal(projectSources(a.state).works.length,1);
   assert.equal(projectSources(a.state).items.length,1);
+});
+
+test('같은 자문에 두 프로필이 각각 위원을 추가해도 양쪽에서 같은 카드에 같은 차수를 붙인다', async () => {
+  const send = host(), a = profile(send), b = profile(send);
+  a.state.gongmunDraft.consult = { ...card, hasFiles: false };
+  await a.run();
+  await b.run();
+  for (const p of [a, b]) {
+    const draft = p.state.gongmunDraft;
+    const extra = newCard([draft.consult], draft.consult.card);
+    draft.consultOthers = [{ card: extra, draft: { subject: '자문' } }];
+  }
+  await a.run();
+  await b.run();
+  await a.run();
+  const rounds = p => {
+    const works = savedConsults(p.state.gongmunDraft);
+    restoreCardRounds(works);
+    return new Map(works.filter(w => w.card.rootId === 'consult').map(w => [w.card.id, w.card.round]));
+  };
+  assert.deepEqual([...rounds(a).values()].sort(), [2, 3]);
+  assert.deepEqual(rounds(a), rounds(b));
 });
 
 test('빈 목록은 다른 프로필을 지우지 않고 이곳에서 지운 건은 명시적으로 다시 받는다',async()=>{
