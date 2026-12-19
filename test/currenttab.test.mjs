@@ -112,3 +112,113 @@ test('재사용한 HR 탭이 미인증이면 그 탭을 about:blank/SSO로 이�
   await assert.rejects(hr.hrListDocs({ from: '2026-11-01', to: '2026-11-07' }), (error) => error instanceof AuthError && /현재 HR 탭/.test(error.message));
   assert.equal(f.calls.some(([kind]) => ['create', 'navigate', 'remove'].includes(kind)), false);
 });
+
+const range = { from: '2026-11-01', to: '2026-11-07' };
+const HR = 'https://hr.krs.co.kr';
+const account = ORIGIN + '/eClassVer4/Account/Login?ReturnUrl=%2F';
+
+test('현재 HR 탭에서 주입이 한 번 실패하거나 목록이 일시적으로 503이면 조회만 한 번씩 다시 한다', async t => {
+  const f = hrChrome(t), hr = await hrModule();
+  const run = chrome.scripting.executeScript;
+  let shell = 0, list = 0;
+  chrome.scripting.executeScript = async cmd => {
+    if (cmd.func.name === 'pageShell' && ++shell === 1) throw Error('Frame not ready');
+    if (cmd.args[0]?.includes('/search?') && ++list === 1) return [{ result: { status: 503, text: '<html>Busy</html>' } }];
+    return run(cmd);
+  };
+  assert.deepEqual((await hr.hrListDocs(range)).rows, []);
+  assert.deepEqual([shell, list], [2, 2]);
+  assert.equal(f.calls.some(([kind]) => ['create', 'navigate', 'remove'].includes(kind)), false);
+});
+
+test('현재 HR 탭에서 계속 로딩 중이거나 응답이 끊겨도 로그아웃으로 단정하지 않는다', async t => {
+  const f = hrChrome(t), hr = await hrModule();
+  const run = chrome.scripting.executeScript;
+  let tries = 0;
+  chrome.scripting.executeScript = async () => [{ result: ++tries === 1 ? { loading: true } : null }];
+  await assert.rejects(hr.hrSession(), hr.HrError);
+  assert.equal(tries, 2);
+  chrome.scripting.executeScript = run;
+  await hr.hrSession();
+  for (const response of [{ status: 0, text: '' }, { status: 500, text: '<html>Error</html>' }, { status: 403, text: 'Forbidden' }]) {
+    chrome.scripting.executeScript = async cmd => cmd.args[0]?.includes('/search?') ? [{ result: response }] : run(cmd);
+    await assert.rejects(hr.hrListDocs(range), hr.HrError);
+  }
+  assert.equal(f.calls.some(([kind]) => ['create', 'navigate', 'remove'].includes(kind)), false);
+});
+
+test('현재 HR 탭의 로그인 폼과 401·419는 HR 인증 안내만 하고 e-Class 만료로 처리하지 않는다', async t => {
+  const f = hrChrome(t), hr = await hrModule();
+  const run = chrome.scripting.executeScript;
+  for (const reply of [{ login: true }, { status: 401 }, { status: 419 }]) {
+    chrome.scripting.executeScript = async cmd => cmd.func.name === 'pageShell' && !reply.login ? run(cmd) : [{ result: reply }];
+    await assert.rejects(hr.hrSession(), e => e instanceof AuthError && e.portal === 'unknown' && /현재 HR 탭/.test(e.message));
+  }
+  assert.equal(globalThis.fetch.mock.callCount(), 0);
+  assert.equal(f.calls.some(([kind]) => ['create', 'navigate', 'remove'].includes(kind)), false);
+});
+
+// SSO를 거치는 확장 전용 작업 탭. 홈을 직접 읽는 것과 HR 탭 안에서 실행하는 요청을 구분한다.
+function hrWorker(t, urls, states = []) {
+  const store = {}, navigations = [], posts = [];
+  const tab = { id: 33, status: 'complete', url: HR + '/' };
+  const api = {
+    storage: { local: { get: async () => store, set: async patch => Object.assign(store, patch) } },
+    tabs: {
+      query: async () => [],
+      get: async () => ({ ...tab, url: urls.shift() ?? tab.url }),
+      create: async ({ url }) => { navigations.push(url); return tab; },
+      update: async (id, { url }) => { assert.equal(id, tab.id); navigations.push(url); },
+    },
+    scripting: { executeScript: async ({ func, args }) => {
+      if (func.name === 'pageShell') return [{ result: { shell: true, login: false } }];
+      if (args[0] === '/api/user') return [{ result: { status: 200, text: '{"loginUserId":"33"}' } }];
+      if (args[1]?.method === 'POST') posts.push(args[0]);
+      return [{ result: { status: 401, text: '' } }];
+    } },
+  };
+  globals(t, api, async () => {
+    const state = states.shift();
+    if (state === 'expired') return { status: 0, type: 'opaqueredirect' };
+    if (state === 'unknown') throw Error('offline');
+    return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(HTML).buffer };
+  });
+  return { navigations, posts };
+}
+
+test('SSO 중 쿼리·다른 출처·비슷한 경로에 로그인 문구가 있어도 HR 연결을 기다린다', async t => {
+  const f = hrWorker(t, [ORIGIN + '/continue?next=/Account/Login', 'https://example.org/eClassVer4/Account/Login', ORIGIN + '/eClassVer4/Account/LoginHelp']);
+  const hr = await hrModule();
+  assert.equal((await hr.hrSession()).user.emplNo, '33');
+  assert.deepEqual(f.navigations, [hr.HR_SSO_URL]);
+});
+
+test('SSO 로그인 경로에 도달해도 e-Class가 살아 있으면 한 번만 재연결한다', async t => {
+  const f = hrWorker(t, [account]);
+  const hr = await hrModule();
+  assert.equal((await hr.hrSession()).user.emplNo, '33');
+  assert.deepEqual(f.navigations, [hr.HR_SSO_URL, hr.HR_SSO_URL]);
+});
+
+test('SSO 재연결 실패는 HR 오류이며 포털까지 만료됐을 때만 로그인 안내를 한다', async t => {
+  const f = hrWorker(t, [account, account]);
+  const hr = await hrModule();
+  await assert.rejects(hr.hrSession(), hr.HrError);
+  assert.deepEqual(f.navigations, [hr.HR_SSO_URL, hr.HR_SSO_URL]);
+});
+
+test('SSO 중 포털 로그아웃이 확인되면 재연결을 멈춘다', async t => {
+  const f = hrWorker(t, [ORIGIN + '/eClassVer4/Account/Logout'], ['alive', 'expired']);
+  const hr = await hrModule();
+  await assert.rejects(hr.hrSession(), e => e instanceof AuthError && e.portal === 'expired');
+  assert.equal(globalThis.fetch.mock.callCount(), 2);
+  assert.deepEqual(f.navigations, [hr.HR_SSO_URL]);
+});
+
+test('작업 탭에서 삭제 요청에 401이 와도 삭제를 다시 보내지 않는다', async t => {
+  const f = hrWorker(t, []);
+  const hr = await hrModule();
+  await assert.rejects(hr.hrDeleteDoc({ docNo: 'TEST', status: 'draft' }), hr.HrError);
+  assert.deepEqual(f.posts, [hr.HR_LIST_API + '/delete']);
+  assert.deepEqual(f.navigations, [hr.HR_SSO_URL]);
+});

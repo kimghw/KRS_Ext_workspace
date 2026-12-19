@@ -54,6 +54,7 @@ async function boot(saved, { fetchImpl = null, search = '' } = {}) {
       session: {
         get: async () => session,
         set: async (obj) => { Object.assign(session, obj); },
+        remove: async key => { delete session[key]; },
       },
       // 저장소 변화 — 검사가 리스너를 직접 불러 다른 창(사이드패널·비교작성 탭)이 쓴 것을 흉내 낸다.
       onChanged: { addListener: (fn) => { calls.storageListeners.push(fn); } },
@@ -66,7 +67,10 @@ async function boot(saved, { fetchImpl = null, search = '' } = {}) {
     windows: { update: async () => {} },
     tabs: {
       query: async () => [],
-      create: async (opts) => { calls.tabs.push(opts); },
+      create: async (opts) => {
+        calls.tabs.push(opts);
+        if (opts.url?.includes('/eClassVer4/Account/Login')) return { ...opts, id: 2, status: 'loading' };
+      },
       update: async (id, opts) => { calls.tabUpdates.push([id, opts]); },
       // 로그인 복귀 신호. 테스트가 리스너를 직접 불러 "eclass 탭이 다 읽혔다" 를 흉내 낸다.
       onUpdated: { addListener: (fn) => { calls.tabListeners.push(fn); } },
@@ -1501,7 +1505,7 @@ console.log('WORKSPACE 현황 — 내 출장·휴가도 회의실·차량 예약
     assert.match(window.document.getElementById('status').textContent, /근태는 읽지 못했습니다/));
 }
 
-console.log('로그인이 풀렸을 때 — 만료라고 말하고, 홈 링크를 달고, 로그인이 돌아오면 스스로 다시 조회한다');
+console.log('로그인이 풀렸을 때 — 로그인 탭 하나를 열고, 홈으로 돌아오면 스스로 다시 조회한다');
 {
   const SIGN_IN = '<script>alert("You must sign in.");</script>';
   const page = (html) => ({
@@ -1514,9 +1518,13 @@ console.log('로그인이 풀렸을 때 — 만료라고 말하고, 홈 링크�
   });
   const isHome = (u) => /eClassVer4\/Home\/Index/.test(String(u));
   const homeCalls = [];
+  let signedIn = false;
   const { window, calls, store } = await boot({ mode: 'room' }, {
     fetchImpl: async (url, init = {}) => {
-      if (isHome(url)) { homeCalls.push(init.redirect); return redirect(); }
+      if (isHome(url)) {
+        homeCalls.push(init.redirect);
+        return signedIn ? page('<img id="id-navbar-user-image">') : redirect();
+      }
       return page(SIGN_IN);
     },
   });
@@ -1534,28 +1542,35 @@ console.log('로그인이 풀렸을 때 — 만료라고 말하고, 홈 링크�
   t('기록에 로그인 문제와 포털 상태가 남는다', () =>
     assert.ok((store.activityLog || []).some((e) => e.kind === 'load' && e.data?.auth && e.data?.portal === 'expired')));
 
-  doc.getElementById('openLogin').click();
-  t('링크는 껍데기가 아니라 포털 홈을 연다', () => {
+  t('포털 만료를 확인하면 곧바로 로그인 탭을 하나만 연다', () => {
     assert.equal(calls.tabs.length, 1);
-    assert.match(calls.tabs[0].url, /eClassVer4\/Home\/Index/);
-    assert.doesNotMatch(calls.tabs[0].url, /GAPSU/);
+    assert.equal(new URL(calls.tabs[0].url).pathname, '/eClassVer4/Account/Login');
+    assert.equal(calls.tabs[0].active, true);
   });
 
   t('eclass 탭 로딩을 듣고 있다', () => assert.equal(calls.tabListeners.length, 1));
   const before = calls.urls.filter((u) => /MeetingRoom\/List\.aspx/.test(u)).length;
   // 다른 사이트 탭이 다 읽힌 것은 신호가 아니다.
   calls.tabListeners[0](1, { status: 'complete' }, { url: 'https://www.example.com/' });
+  calls.tabListeners[0](2, { status: 'complete' }, { id: 2, active: true, url: calls.tabs[0].url });
+  calls.tabListeners[0](2, { status: 'complete' }, { id: 2, active: true, url: 'https://eclass.krs.co.kr/eClassVer4/Account/Verify' });
+  // 홈 주소가 남아 있어도 실제 세션이 아직 만료된 상태라면 복귀로 보지 않는다.
+  calls.tabListeners[0](2, { status: 'complete' }, { id: 2, url: 'https://eclass.krs.co.kr/eClassVer4/Home/Index' });
   await new Promise((r) => setTimeout(r, 1100));
-  t('eclass 가 아닌 탭에는 반응하지 않는다', () =>
+  t('다른 사이트, 로그인과 추가 인증 화면, 만료된 홈은 복귀 신호가 아니다', () =>
     assert.equal(calls.urls.filter((u) => /MeetingRoom\/List\.aspx/.test(u)).length, before));
   // 로그인 폼을 거쳐 홈으로 돌아왔다.
-  calls.tabListeners[0](2, { status: 'complete' }, { url: 'https://eclass.krs.co.kr/eClassVer4/Home/Index' });
-  calls.tabListeners[0](2, { status: 'complete' }, { url: 'https://eclass.krs.co.kr/eClassVer4/Home/Index' });
+  signedIn = true;
+  calls.tabListeners[0](2, { status: 'complete' }, { id: 2, url: 'https://eclass.krs.co.kr/eClassVer4/Home/Index' });
+  calls.tabListeners[0](2, { status: 'complete' }, { id: 2, url: 'https://eclass.krs.co.kr/eClassVer4/Home/Index' });
   await new Promise((r) => setTimeout(r, 1100));
   t('eclass 탭이 다 읽히면 ↻ 없이 다시 조회한다 (몰려온 신호는 한 번으로)', () => {
     const after = calls.urls.filter((u) => /MeetingRoom\/List\.aspx/.test(u)).length;
-    // 다시 조회 한 번 = 직접 요청 + (sign in 이라) 없는 탭 확인 뒤 포털 확인. 목록 주소는 한 번 늘어야 한다.
-    assert.equal(after, before + 1, `목록 요청 ${before} → ${after}`);
+    // 로그인은 됐지만 앱이 아직 sign in 을 보내면 그 앱만 한 번 더 조회한다.
+    assert.equal(after, before + 2, `목록 요청 ${before} → ${after}`);
+    assert.equal(calls.tabs.length, 1);
+    assert.doesNotMatch(status.textContent, /만료|로그인이 필요/);
+    assert.match(status.textContent, /로그인돼 있습니다/);
   });
   t('복귀 신호가 기록에 남는다', () =>
     assert.ok((store.activityLog || []).some((e) => e.kind === 'auth' && /다시 조회/.test(e.text))));
@@ -4524,6 +4539,8 @@ console.log('근태 탭');
   await new Promise((r) => setTimeout(r, 80));
   t('eclass 로그인이 풀렸으면 HR 탭을 열지 않고 만료라고 말한다', () => {
     assert.ok(!calls.tabs.some((x) => /SSOMessage/.test(x.url || '')), JSON.stringify(calls.tabs));
+    assert.equal(calls.tabs.filter(x => /eClassVer4\/Account\/Login/.test(x.url)).length, 1);
+    assert.match(window.document.getElementById('atStatus').textContent, /추가 인증/);
     assert.match(window.document.getElementById('atStatus').textContent, /로그인이 필요합니다.*만료/);
     assert.ok(window.document.getElementById('atOpenLogin'));
   });

@@ -1,5 +1,6 @@
-import { DEFAULT_HOURS, ORIGIN, PORTAL_HOME_URL, TEAMS_NOTES_URL, TEAMS_NOTES_KEY } from './src/config.js';
+import { DEFAULT_HOURS, PORTAL_HOME_URL, TEAMS_NOTES_URL, TEAMS_NOTES_KEY } from './src/config.js';
 import { AuthError } from './src/net.js';
+import { createPortalLogin, isPortalHome, loginNotice } from './src/portallogin.js';
 import { captureRaw } from './src/site.js';
 import { RUNNERS, runnerOf } from './src/runners.js';
 import { describeModifyResult } from './src/modify.js';
@@ -234,11 +235,8 @@ function setStatusHtml(html, kind = '') {
   el.status.innerHTML = html;
 }
 
-/**
- * 로그인 안내의 링크. 회의실 껍데기가 아니라 **포털 홈**을 연다 — 로그아웃 상태의 껍데기는 로그인 폼이
- * 아니라 gate 로 튕겨 버린다. 홈은 로그인 폼을 거쳐 다시 홈으로 돌아오고, 그 탭이 다 읽히면 이 패널이
- * 그것을 보고(tabs.onUpdated) 스스로 다시 조회한다.
- */
+const portalLogin = createPortalLogin(chrome, { onAlive: () => recoverAfterLogin(true) });
+
 function openSiteOn(linkId) {
   $(linkId)?.addEventListener('click', (e) => {
     e.preventDefault();
@@ -247,9 +245,13 @@ function openSiteOn(linkId) {
 }
 
 /** 로그인 안내 한 줄. 포털이 풀린 것이면 "다시 로그인", 그 외엔 "eclass 열기". */
-function loginHtml(err, extra = '') {
+function showLogin(err, extra = '') {
   const label = err.portal === 'expired' ? 'eclass 다시 로그인' : 'eclass 열기';
-  return `${escapeHtml(err.message)}${extra} <a href="#" id="openLogin">${label}</a>`;
+  setStatusHtml(`${escapeHtml(loginNotice(err))}${extra} <a href="#" id="openLogin">${label}</a>`, 'error');
+  $('openLogin')?.addEventListener('click', e => {
+    e.preventDefault();
+    portalLogin.open(err, true);
+  });
 }
 
 /**
@@ -258,14 +260,19 @@ function loginHtml(err, extra = '') {
  * 조회가 되면 한 달 훑기도 이어서 한다 — 로그인이 풀린 채 열렸으면 그것도 비어 있다.
  */
 let recoverTimer = null;
-function recoverAfterLogin() {
+let loginEpoch = 0;
+const needsRecovery = () => state.authFailed || (isAttend() && attend.authFailed()) || (isMineMode() && state.plans.authError);
+function recoverAfterLogin(verified = false) {
   clearTimeout(recoverTimer);
   recoverTimer = setTimeout(async () => {
-    if (!state.authFailed) return;
+    if (!verified && await portalLogin.check() !== 'alive') return;
+    if (!needsRecovery()) return;
+    loginEpoch++;
     state.authFailed = false;
+    if ($('openLogin')) setStatus('');
     logEvent('auth', true, 'eclass 로그인이 돌아온 신호 — 다시 조회');
     await load().catch(() => {});
-    if (!state.authFailed) prefetchMonth();
+    if (!state.authFailed && !(isAttend() && attend.authFailed())) prefetchMonth();
   }, 800);
 }
 
@@ -1026,28 +1033,21 @@ async function runScan(dates) {
  * **그래도 빈 날만** 다시 훑는다(탭을 옮기거나 기간을 늘렸을 때).
  */
 async function ensureDays(dates, { force = false } = {}) {
-  const out = { failed: [], authError: null };
+  const empty = { failed: [], authError: null };
   if (force) store.drop(dates);
 
-  const absorb = (got) => {
-    if (!got) return;
-    out.failed.push(...got.failed);
-    out.authError = out.authError || got.authError;
-  };
-
-  // 이미 도는 훑기가 있으면 그쪽이 채워 주기를 먼저 기다린다.
-  while (scanning) absorb(await scanning.catch(() => null));
+  // 이전 훑기의 실패는 그 실행에만 속한다. 기다린 뒤에도 빠진 날은 아래에서 다시 읽는다.
+  while (scanning) await scanning.catch(() => {});
 
   // 훑을 날은 여기서 한 번만 정한다. 한 달을 훑는 동안 앞쪽 날이 다시 묵을 수 있는데,
   // 그때마다 되돌아가면 영영 끝나지 않는다. 묵은 것은 다음에 부를 때 다시 읽는다.
   const todo = store.missing(dates);
-  if (!todo.length) return out;
+  if (!todo.length) return empty;
 
   const run = runScan(todo);
   scanning = run;
-  try { absorb(await run.catch(() => null)); }
+  try { return await run.catch(() => empty); }
   finally { if (scanning === run) scanning = null; }
-  return out;
 }
 
 /**
@@ -1055,8 +1055,10 @@ async function ensureDays(dates, { force = false } = {}) {
  * 오늘 이미 훑어 둔 날은 다시 읽지 않는다 — 하루의 첫 번째 열기만 한 달을 훑는다.
  */
 async function prefetchMonth({ force = false } = {}) {
+  const epoch = loginEpoch;
   const dates = monthDates();
   const got = await ensureDays(dates, { force });
+  if (epoch !== loginEpoch) return;
   // 불러온 것만으로 다 채워졌으면 훑기가 돌지 않아 막대가 비어 있다. 그래도 언제 읽은 것인지는 말한다.
   if (!scanView.on && !scanView.at && store.covers(dates)) {
     scanView.at = store.oldest(dates);
@@ -1064,10 +1066,8 @@ async function prefetchMonth({ force = false } = {}) {
   }
   if (got.authError) {
     state.authFailed = true;
-    if (!el.status.textContent) {
-      setStatusHtml(loginHtml(got.authError), 'error');
-      openSiteOn('openLogin');
-    }
+    portalLogin.open(got.authError);
+    if (!el.status.textContent) showLogin(got.authError);
   }
 }
 
@@ -1253,8 +1253,8 @@ async function load({ force = false } = {}) {
       { mode: state.mode, region: state.region, hours: h, auth: err instanceof AuthError, portal: err.portal, preview: !!preview });
     if (err instanceof AuthError) {
       state.authFailed = true;
-      setStatusHtml(loginHtml(err, escapeHtml(stale)), 'error');
-      openSiteOn('openLogin');
+      portalLogin.open(err);
+      showLogin(err, escapeHtml(stale));
     } else {
       setStatus(`조회 실패: ${err.message}${stale}`, 'error');
     }
@@ -2023,7 +2023,7 @@ const dwr = createDwrBox({ fillStaff: () => rnd.fillStaff(), workPlan: (range) =
 
 /** 근태 탭. 화면 조각은 attendpanel.js 가 들고 있고, 여기서는 탭을 오갈 때 보이고 숨기기만 한다. */
 const attend = createAttendPanel({
-  $, escapeHtml, logEvent, actions, openSetting: jumpToSetting,
+  $, escapeHtml, logEvent, actions, openSetting: jumpToSetting, portalLogin,
   ai: () => ({ apiKey: state.apiKey, cli: state.cli }),
   // 근태를 올리거나 거둬들였으면 현황이 담아 둔 근태는 낡았다. 다음에 현황을 볼 때 다시 읽게 한다.
   onChanged: () => chrome.storage.local.remove(PLANS_KEY),
@@ -2661,9 +2661,10 @@ async function loadMine(sequence, { force = false } = {}) {
     repaint();
   };
   applyRule().catch(() => {});
-  loadPlans(start, { force }).then((plans) => {
+  loadPlans(start, { force: force || !!state.plans.authError }).then((plans) => {
     if (sequence !== loadSequence || stopped) return;
     state.plans = plans;
+    if (plans.authError) portalLogin.open(plans.authError);
     repaint();
     applyRule().catch(() => {});
   });
@@ -2683,13 +2684,13 @@ async function loadMine(sequence, { force = false } = {}) {
   // 한 날도 못 읽었는데 로그인이 끊긴 것이면, 목록이 아니라 그 사실을 보여줘야 한다.
   const read = store.list(dates);
   state.authFailed = !!scan.authError;
+  if (scan.authError) portalLogin.open(scan.authError);
   if (scan.authError && !read.length) {
     stopped = true;
     el.mineList.innerHTML = '';
     el.mineEmpty.classList.add('hidden');
     el.roomCount.textContent = '';
-    setStatusHtml(loginHtml(scan.authError), 'error');
-    openSiteOn('openLogin');
+    showLogin(scan.authError);
     return;
   }
 
@@ -3605,17 +3606,15 @@ async function init() {
     takeHomeJump().then((j) => { if (j) applyHomeJump(j); });
   });
 
-  // eclass 에 다시 로그인하고 돌아오면 ↻ 없이 이어받는다. 로그인 폼은 끝나면 홈으로 돌아오므로
-  // eclass 탭이 다 읽힌 순간이 신호다. 로그인이 풀린 상태일 때만 움직인다(평소 탭 로딩에는 조용히).
+  // 로그인 폼과 추가 인증은 복귀 신호가 아니다. 홈으로 돌아온 뒤 조회만 한 번 이어 간다.
   chrome.tabs.onUpdated?.addListener((tabId, info, tab) => {
-    if (info.status !== 'complete' || !(tab?.url || '').startsWith(ORIGIN)) return;
-    if (isAttend() && attend.authFailed()) attend.reload();
-    if (!state.authFailed) return;
-    recoverAfterLogin();
+    if (info.status !== 'complete') return;
+    portalLogin.loaded(tab);
+    if (isPortalHome(tab?.url) && (needsRecovery() || portalLogin.pending)) recoverAfterLogin();
   });
   // 패널이 가려져 있는 사이에 로그인했을 수도 있다. 다시 보이면 한 번 확인한다.
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && state.authFailed) recoverAfterLogin();
+    if (!document.hidden && needsRecovery()) recoverAfterLogin();
   });
 
   // 보고 있는 탭을 먼저 띄운 다음, 오늘부터 한 달을 미리 훑는다.

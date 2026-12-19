@@ -10,6 +10,7 @@
 
 import { listItems, plansIn, cancellingOf } from './attend.js';
 import { todayStr } from './parse.js';
+import { AuthError } from './net.js';
 
 /** 읽어 둔 근태를 담는 storage 키. { day, since, items } */
 export const PLANS_KEY = 'hrPlans';
@@ -55,7 +56,7 @@ export function plansFresh(saved, start, today = todayStr()) {
  * 현황에 보여줄 근태를 읽는다. 던지지 않는다 — 근태를 못 읽어도 예약 목록은 보여야 한다.
  * @param {string} start 보여줄 기간의 첫 날
  * @param {{force?: boolean, listDocs: Function}} opts listDocs 는 src/hr.js 의 hrListDocs
- * @returns {Promise<{items: object[], error: string}>}
+ * @returns {Promise<{items: object[], error: string, authError?: AuthError}>}
  */
 export async function loadPlans(start, { force = false, listDocs } = {}) {
   const today = todayStr();
@@ -70,6 +71,7 @@ export async function loadPlans(start, { force = false, listDocs } = {}) {
     return { items, error: '' };
   } catch (err) {
     // 오늘 읽어 둔 것이 있으면 그것이라도 보여준다.
-    return { items: saved?.day === today ? saved.items || [] : [], error: err.message };
+    return { items: saved?.day === today ? saved.items || [] : [], error: err.message,
+      ...(err instanceof AuthError ? { authError: err } : {}) };
   }
 }

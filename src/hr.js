@@ -37,6 +37,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function pageShell() {
   return {
     href: location.href,
+    loading: document.readyState === 'loading',
     shell: !!document.querySelector('iframe[name=mainframe]'),
     login: !!document.querySelector('#username') && !!document.querySelector('#password'),
   };
@@ -384,15 +385,33 @@ async function knownTab() {
   }
 }
 
-/** 응답이 "로그인 풀림"인가. HR 은 401·419 를 주거나 로그인 화면(HTML)으로 돌린다. */
-const sessionDead = (r) => !r || [0, 401, 403, 419].includes(r.status)
-  || /loggedout|\/login/i.test(r.url || '') || /^\s*</.test(r.text || '');
+function siteUrl(url) {
+  try { return new URL(url); } catch { return null; }
+}
+
+/** 주입 실패, HTTP 오류 화면, 로딩 중인 문서와 실제 HR 로그인 화면을 구분한다. */
+function sessionDead(r) {
+  if (r?.status === 401 || r?.status === 419) return true;
+  if (!r?.status || r.status >= 400) return false;
+  const url = siteUrl(r.url);
+  if (url?.origin === HR_ORIGIN && /^\/(login|loggedout)\/?$/i.test(url.pathname)) return true;
+  return /^\s*</.test(r.text) && /<input\b[^>]*\bid=["']username["']/i.test(r.text)
+    && /<input\b[^>]*\bid=["']password["']/i.test(r.text);
+}
+
+const hrLogin = () => new AuthError('현재 HR 탭에서 로그인을 완료한 뒤 다시 조회해 주세요.');
 
 async function whoAmI(tabId, { requireShell = true } = {}) {
   const shell = await firstResult(exec(tabId, pageShell)).catch(() => null);
-  if (!shell || shell.login || (requireShell && !shell.shell)) return null;
+  if (!shell || shell.loading) return null;
+  if (shell.login && !requireShell) throw hrLogin();
+  if (shell.login || (requireShell && !shell.shell)) return null;
   const r = await firstResult(exec(tabId, pageFetch, ['/api/user', null])).catch(() => null);
-  if (sessionDead(r)) return null;
+  if (sessionDead(r)) {
+    if (!requireShell) throw hrLogin();
+    return null;
+  }
+  if (!r?.status || r.status >= 400) return null;
   try {
     const u = JSON.parse(r.text);
     return u?.loginUserId ? { emplNo: String(u.loginUserId), name: u.loginUserNm || '', dept: u.loginDeptName || '' } : null;
@@ -418,18 +437,22 @@ export async function hrSession({ onStage = () => {} } = {}) {
   const current = await currentSiteTab(HR_ORIGIN);
   if (current) {
     if (session?.tabId === current.id && session.borrowed && Date.now() - session.at < SESSION_TRUST_MS) return session;
-    const user = await whoAmI(current.id, { requireShell: false });
-    if (!user) throw new AuthError('현재 HR 탭에서 로그인을 완료한 뒤 다시 조회해 주세요.', { portal: 'unknown' });
     // 사용 중인 탭은 패널 종료 때 닫는 작업 탭으로 기록하지 않는다.
     const saved = (await chrome.storage.local.get(TAB_KEY))?.[TAB_KEY];
     if (saved?.id === current.id) await rememberTab(null);
     if (workerTabId === current.id) workerTabId = null;
+    let user = await whoAmI(current.id, { requireShell: false });
+    if (!user) {
+      await sleep(250);
+      if ((await currentSiteTab(HR_ORIGIN))?.id === current.id) user = await whoAmI(current.id, { requireShell: false });
+    }
+    if (!user) throw new HrError('현재 HR 탭에서 사용자 정보를 읽지 못했습니다. 화면이 열린 뒤 다시 조회해 주세요.');
     return (session = { tabId: current.id, user, at: Date.now(), borrowed: true });
   }
   // 방금 확인한 세션은 다시 묻지 않는다. 한 번의 조작이 요청 서너 개로 이어지기 때문이다.
   if (session && Date.now() - session.at < SESSION_TRUST_MS) return session;
   const tab = await knownTab();
-  if (tab && (tab.url || '').startsWith(HR_ORIGIN)) {
+  if (tab && siteUrl(tab.url)?.origin === HR_ORIGIN) {
     const user = await whoAmI(tab.id);
     if (user) {
       workerTabId = tab.id;
@@ -449,13 +472,22 @@ export async function hrSession({ onStage = () => {} } = {}) {
   workerTabId = tabId;
 
   const t0 = Date.now();
+  let reconnected = false;
   while (Date.now() - t0 < SSO_WAIT_MS) {
     await sleep(500);
     let now;
     try { now = await chrome.tabs.get(tabId); } catch { throw new HrError('HR 작업 탭이 닫혔습니다. 다시 시도하세요.'); }
-    const url = now.url || '';
-    if (/\/Account\/Log(in|out)/i.test(url)) throw new AuthError(LOGIN_EXPIRED, { portal: 'expired' });
-    if (url.startsWith(HR_ORIGIN) && !/sso-proc/i.test(url) && now.status === 'complete') {
+    if (now.status !== 'complete') continue;
+    const url = siteUrl(now.url);
+    if (url?.origin === ORIGIN && /^\/eClassVer4\/Account\/Log(in|out)\/?$/i.test(url.pathname)) {
+      const state = await portalState();
+      if (state === 'expired') throw new AuthError(LOGIN_EXPIRED, { portal: state });
+      if (state !== 'alive' || reconnected) throw new HrError('HR 연결에 실패했습니다. 잠시 뒤 다시 조회해 주세요.');
+      reconnected = true;
+      await chrome.tabs.update(tabId, { url: HR_SSO_URL });
+      continue;
+    }
+    if (url?.origin === HR_ORIGIN && !/sso-proc/i.test(url.pathname)) {
       const user = await whoAmI(tabId);
       if (user) return (session = { tabId, user, at: Date.now() });
     }
@@ -493,20 +525,25 @@ const serial = (fn) => {
 
 async function request(path, init, opts) {
   let s = await hrSession(opts);
-  let r = await firstResult(exec(s.tabId, pageFetch, [path, init || null])).catch(() => null);
+  const read = !init?.method || init.method === 'GET';
+  const send = () => firstResult(exec(s.tabId, pageFetch, [path, init || null])).catch(() => null);
+  let r = await send();
+  if (read && s.borrowed && !sessionDead(r) && (!r?.status || r.status >= 500 || /^\s*</.test(r.text))) {
+    await sleep(250);
+    if ((await currentSiteTab(HR_ORIGIN))?.id === s.tabId) r = await send();
+  }
   if (sessionDead(r)) {
-    if (s.borrowed) {
-      session = null;
-      throw new AuthError('현재 HR 탭의 로그인이 만료됐습니다. 그 탭에서 다시 로그인한 뒤 조회해 주세요.', { portal: 'unknown' });
-    }
-    // 세션이 그 사이 풀렸다. 한 번만 다시 들어가 본다.
+    // 세션이 그 사이 풀렸다. 작업 탭의 조회만 다시 한다. 쓰기는 재전송하지 않는다.
     session = null;
+    if (s.borrowed) throw hrLogin();
+    if (!read) throw new HrError('HR 세션이 끊겼습니다. 처리 결과를 문서함에서 확인해 주세요.');
     await chrome.tabs.update(s.tabId, { url: 'about:blank' }).catch(() => {});
     s = await hrSession(opts);
-    r = await firstResult(exec(s.tabId, pageFetch, [path, init || null])).catch(() => null);
+    r = await send();
   }
+  if (!r?.status) throw new HrError('HR 응답을 받지 못했습니다. 잠시 뒤 다시 확인해 주세요.');
   if (sessionDead(r)) throw new HrError('HR 로그인이 유지되지 않습니다. 잠시 뒤 다시 시도하세요.');
-  if (r.status < 200 || r.status >= 300) throw new HrError(`HR 응답 오류 (HTTP ${r.status})`, { status: r.status, body: r.text.slice(0, 500) });
+  if (r.status < 200 || r.status >= 300) throw new HrError(`HR 응답 오류 (HTTP ${r.status})`, { status: r.status, body: (r.text || '').slice(0, 500) });
   return { text: r.text, session: s };
 }
 

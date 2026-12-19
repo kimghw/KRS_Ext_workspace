@@ -47,6 +47,29 @@ await ta('직접 요청이 되면 그대로 돌려준다', async () => {
   assert.match(r.html, /RG_MAIN/);
   assert.equal(globalThis.fetch.calls.length, 1, '로그인돼 있으면 포털을 확인하지 않는다');
 });
+await ta('정상 앱의 목록 제목이나 실행되지 않은 로그인 안내 함수는 미인증이 아니다', async () => {
+  for (const html of [
+    '<table id="RG_MAIN_ctl00"><tr><td>점검 후 다시 로그인이 필요합니다</td></tr></table>',
+    '<table id="RG_MAIN_ctl00"></table><script>function expired(){ alert("다시 로그인하세요"); }</script>',
+    '<main>조회 완료</main><script>function go(){ location.href = "/Account/Login"; }</script>',
+    '<main>조회 완료</main><script>const message = "You must sign in.";</script>',
+  ]) {
+    const f = globalThis.fetch = fakeFetch({ app: page(html), home: redirect() });
+    assert.equal((await siteFetch('https://eclass.krs.co.kr/x')).html, html);
+    assert.equal(f.calls.length, 1);
+  }
+});
+await ta('단독 로그인 안내와 로그인 페이지로 이동시키는 응답은 여전히 실패한다', async () => {
+  for (const html of [
+    '<html><body>You must sign in.</body></html>',
+    '<script language="javascript">alert("올바른 로그인 정보가 없습니다. 다시 로그인하여 주시기 바랍니다!");history.back();</script>',
+    '<html><script>window.location.replace("/Account/Login")</script></html>',
+    '<form method="post"><input id="tbUserId" name="UserId"><input id="tbPassword" type="password"></form>',
+  ]) {
+    globalThis.fetch = fakeFetch({ app: page(html), home: redirect() });
+    await assert.rejects(siteFetch('https://eclass.krs.co.kr/x'), err => err instanceof AuthError && err.portal === 'expired');
+  }
+});
 await ta('미인증 응답이면 TypeError 가 아니라 AuthError', async () => {
   globalThis.fetch = fakeFetch({ app: page(SIGN_IN), home: redirect() });
   await assert.rejects(siteFetch('https://eclass.krs.co.kr/x'),
@@ -72,17 +95,23 @@ await ta('포털은 살아 있는데 앱만 sign in 이면 한 번 더 해 보�
 await ta('다시 해도 sign in 이면 포털은 살아 있다고 말하고, 앱은 두 번까지만 두드린다', async () => {
   const f = globalThis.fetch = fakeFetch({ app: page(SIGN_IN), home: page(HOME) });
   await assert.rejects(siteFetch('https://eclass.krs.co.kr/x'),
-    (err) => err instanceof AuthError && err.portal === 'alive' && /eclass 는 로그인돼 있는데/.test(err.message));
+    (err) => err instanceof AuthError && err.portal === 'alive' && /로그인돼/.test(err.message)
+      && !/로그인이 필요|다시 로그인/.test(err.message));
   assert.equal(f.calls.filter((c) => !isHome(c.url)).length, 2);
 });
 await ta('홈이 200 으로 로그인 폼을 그려 줘도 만료로 본다', async () => {
   globalThis.fetch = fakeFetch({ app: page(SIGN_IN), home: page(LOGIN_FORM) });
   await assert.rejects(siteFetch('https://eclass.krs.co.kr/x'), (err) => err.portal === 'expired');
 });
-await ta('포털 확인이 실패하면 모른다고 하고 예전 문구로 안내한다', async () => {
+await ta('포털 확인이 실패하면 로그아웃으로 단정하지 않는다', async () => {
   globalThis.fetch = fakeFetch({ app: page(SIGN_IN), home: () => { throw new Error('Failed to fetch'); } });
   await assert.rejects(siteFetch('https://eclass.krs.co.kr/x'),
-    (err) => err instanceof AuthError && err.portal === 'unknown' && /eclass 에 로그인한 뒤/.test(err.message));
+    (err) => err instanceof AuthError && err.portal === 'unknown' && /확인하지 못/.test(err.message) && !/로그인이 필요|만료/.test(err.message));
+});
+await ta('포털이 살아 있어도 인증 오류가 났던 쓰기는 재전송하지 않는다', async () => {
+  const f = globalThis.fetch = fakeFetch({ app: page(SIGN_IN), home: page(HOME) });
+  await assert.rejects(siteFetch('https://eclass.krs.co.kr/save', { method: 'POST' }), err => err.portal === 'alive');
+  assert.equal(f.calls.filter(c => !isHome(c.url)).length, 1);
 });
 await ta('직접 요청이 실패하면 그 실패를 그대로 말한다', async () => {
   globalThis.fetch = async () => { throw new Error('Failed to fetch'); };
@@ -100,6 +129,20 @@ console.log('portalState 만');
 await ta('200 홈 → alive', async () => {
   globalThis.fetch = async () => page(HOME);
   assert.equal(await portalState(), 'alive');
+});
+await ta('홈의 숨은 사용자 ID와 로그인 폼 예시는 만료 신호가 아니다', async () => {
+  for (const fields of [
+    '<input type="hidden" name="UserId">',
+    '<input id="tbUserId" name="UserId" type=hidden>',
+    '<script>const example = \'<input id="tbUserId">\';</script>',
+  ]) {
+    globalThis.fetch = async () => page(HOME.replace('</body>', fields + '</body>'));
+    assert.equal(await portalState(), 'alive');
+  }
+});
+await ta('홈에 로그인 입력칸이 보이면 만료로 판정한다', async () => {
+  globalThis.fetch = async () => page("<form><input type='text' name='UserId'><input type='password'></form>");
+  assert.equal(await portalState(), 'expired');
 });
 await ta('리다이렉트 → expired', async () => {
   globalThis.fetch = async () => redirect();

@@ -41,6 +41,7 @@ import {
   BACK_KEY, BACK_DEFAULT, BACK_MAX_DAYS, STAGES_KEY, backWeeksOf, settledBy, stagesFresh, itemsToShow, dropSettled, noteStages,
 } from './src/settling.js';
 import { AuthError } from './src/net.js';
+import { loginNotice } from './src/portallogin.js';
 import { PORTAL_HOME_URL } from './src/config.js';
 // 행위 층(actions/) — HR 에 올리고 여비계산서를 쓰는 일은 전부 기록(record)으로 지어 디스패처로 돌린다(사람의 누름이 확인이다). 읽기(hrListDocs·tripList·tripPreDetail …)는 행위가 아니다.
 import { createDispatcher } from './actions/dispatch.js';
@@ -146,6 +147,7 @@ const CAR_STATE = { free: '비어 있음', unknown: '확인 불가' };
  */
 export function createAttendPanel({
   $, escapeHtml, logEvent, ai, onChanged = () => {}, evidence = createEvidenceStore(), actions: shared = null, openSetting = null,
+  portalLogin = null,
   cars = { scan: (dates) => scanCarDays(dates) },
   onCar = async () => ({ ok: false, submitted: false, message: '차량 신청이 연결되지 않았습니다.' }),
   webcap = {},
@@ -341,11 +343,13 @@ export function createAttendPanel({
   function setError(err, what) {
     st.authFailed = err instanceof AuthError;
     if (st.authFailed) {
+      portalLogin?.open(err);
       el.status.className = 'status error';
-      el.status.innerHTML = `${escapeHtml(err.message)} <a href="#" id="atOpenLogin">eclass 열기</a>`;
+      el.status.innerHTML = `${escapeHtml(portalLogin ? loginNotice(err) : err.message)} <a href="#" id="atOpenLogin">eclass 열기</a>`;
       $('atOpenLogin')?.addEventListener('click', (e) => {
         e.preventDefault();
-        chrome.tabs.create({ url: PORTAL_HOME_URL });
+        if (portalLogin) portalLogin.open(err, true);
+        else chrome.tabs.create({ url: PORTAL_HOME_URL });
       });
     } else {
       setStatus(`${what}: ${err.message}`, 'error');

@@ -17,15 +17,38 @@ export class AuthError extends Error {
 /** 탭 경유를 하려 했지만 eclass 탭이 하나도 없다. 로그인 문제가 아니라 폴백이 없다는 뜻이다. */
 class NoTabError extends Error {}
 
+// 홈의 숨은 UserId나 스크립트에 들어 있는 예시는 로그인 입력칸이 아니다.
+function loginFields(html) {
+  const fields = html.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '').match(/<input\b[^>]*>/gi) || [];
+  return fields.filter(field => !/\s(?:hidden\b|type\s*=\s*["']?hidden\b)/i.test(field));
+}
+const userField = field => /\s(?:id\s*=\s*["']?tbUserId|name\s*=\s*["']?UserId)\b/i.test(field);
+
 /**
  * ASP.NET 쪽은 미인증이면 200 으로 alert 스크립트 한 줄만 돌려준다.
  * ("You must sign in.") 상태 코드로는 구분할 수 없어 본문으로 판정한다.
  */
 function looksUnauthenticated(html) {
   if (!html) return true;
-  if (/You must sign in|다시 로그인|로그인이 필요/i.test(html)) return true;
-  // 본문이 거의 없고 Login 페이지로 튕기는 스크립트만 있는 경우
-  return html.length < 1500 && /location\.(href|replace)[^;]*Login/i.test(html);
+  if (/tbPassword/i.test(html)) {
+    const fields = loginFields(html);
+    if (fields.some(userField) && fields.some(field => /\sid\s*=\s*["']?tbPassword\b/i.test(field))) return true;
+  }
+  const notice = /You must sign in|다시 로그인|로그인이 필요/i;
+  const jump = /location\.(href|replace)[^;]*Login/i;
+  const short = html.length < 1500;
+  if (!notice.test(html) && !(short && jump.test(html))) return false;
+
+  // 정상 목록의 제목이나 오류 처리 함수에 들어 있는 문구와, 즉시 실행되는 안내를 구별한다.
+  const immediate = code => /^\s*(?:window\.)?alert\s*\(/i.test(code) && notice.test(code)
+    || short && /^\s*(?:(?:window|top|parent|self)\.)*location\./i.test(code) && jump.test(code);
+  let blocked = false;
+  const page = html.replace(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi, (_, code) => {
+    blocked ||= immediate(code);
+    return '';
+  });
+  if (blocked || immediate(page)) return true;
+  return !/<(?:table|form)\b/i.test(page) && notice.test(page.replace(/<[^>]*>/g, ' '));
 }
 
 /**
@@ -150,7 +173,7 @@ async function readHead(res, limit) {
  * 당일 쿠키는 로그인 시각 기준으로 한꺼번에 만료되고, 홈을 다시 불러도 연장되지 않는다(2026-09-27 관찰).
  * 그래서 이 함수는 되살리는 것이 아니라 **어떤 상태인지 정확히 말하기 위한** 것이다.
  */
-export async function portalState(url = PORTAL_HOME_URL) {
+async function directPortalState(url) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), PORTAL_PROBE_TIMEOUT_MS);
   try {
@@ -160,8 +183,7 @@ export async function portalState(url = PORTAL_HOME_URL) {
     if (res.type === 'opaqueredirect' || res.status === 0 || (res.status >= 300 && res.status < 400)) return 'expired';
     if (!res.ok) return 'unknown';
     const head = await readHead(res, PORTAL_PROBE_HEAD_BYTES).catch(() => '');
-    // 홈이 200 으로 로그인 폼을 그려 줄 때를 대비한다(지금은 302 지만 바뀔 수 있다).
-    if (/id="tbUserId"|name="UserId"/i.test(head)) return 'expired';
+    if (loginFields(head).some(userField)) return 'expired';
     return 'alive';
   } catch {
     return 'unknown';
@@ -170,11 +192,11 @@ export async function portalState(url = PORTAL_HOME_URL) {
   }
 }
 
-/** 포털 상태별 안내. 모두 "로그인이 필요합니다" 로 시작해 화면·기록이 같은 말로 걸러 낼 수 있게 한다. */
+/** 포털이 살아 있으면 앱 연결 방법만 안내한다. */
 const LOGIN_MESSAGE = {
   expired: '로그인이 필요합니다. eclass 로그인이 만료됐습니다(로그인한 뒤 18시간쯤 지나면 풀립니다). eclass 에 다시 로그인하면 자동으로 이어집니다.',
-  alive: '로그인이 필요합니다. eclass 는 로그인돼 있는데 회의실·차량 화면이 로그인 정보를 받지 못했습니다. eclass 의 회의실 메뉴를 한 번 열거나 다시 로그인해 주세요.',
-  unknown: '로그인이 필요합니다. eclass 에 로그인한 뒤 다시 조회하세요.',
+  alive: 'e-Class에는 로그인돼 있습니다. 요청한 화면에 연결되지 않았습니다. e-Class에서 해당 메뉴를 한 번 연 뒤 다시 조회해 주세요.',
+  unknown: 'e-Class 로그인 상태를 확인하지 못했습니다. 연결을 확인하고 다시 조회해 주세요.',
 };
 
 /* ------------------------------------------------------------ 탭 경유 */
@@ -225,6 +247,34 @@ async function tabFetch(url, init, current = null) {
 /** 탭 경유 폴백을 쓸 수 있는 문맥인가. 콘텐츠 스크립트에는 tabs·scripting 이 없다(그쪽은 직접 요청이 곧 탭 안 요청이다). */
 export const canTabFetch = () =>
   typeof chrome !== 'undefined' && !!chrome.tabs?.query && !!chrome.scripting?.executeScript;
+
+// 확장의 요청과 사용자가 보고 있는 e-Class의 세션이 다를 수 있다. 이미 열린 탭의
+// 오래된 화면은 근거로 삼지 않고, 그 창에서 홈을 새로 조회해 로그인 여부만 돌려받는다.
+export async function portalState(url = PORTAL_HOME_URL) {
+  const state = await directPortalState(url);
+  if (state !== 'expired' || url !== PORTAL_HOME_URL || !canTabFetch()) return state;
+  try {
+    const tabs = await chrome.tabs.query({ currentWindow: true, url: ORIGIN + '/*' });
+    const candidates = tabs.filter(t => t.status === 'complete' && t.url?.startsWith(ORIGIN + '/')
+      && !/^\/eclassver4\/account\//i.test(new URL(t.url).pathname));
+    const tab = candidates.find(t => t.active) || candidates[0];
+    if (!tab) return state;
+    const [check] = await withTimeout(chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: async (home, ms) => {
+        if (location.origin !== new URL(home).origin) return false;
+        const res = await fetch(home, { credentials: 'include', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(ms) });
+        if (!res.ok) return false;
+        const html = await res.text();
+        return /<img\b[^>]*\bid=["']id-navbar-user-image["']/i.test(html)
+          && !/<input\b[^>]*\bid=["']tbPassword["']/i.test(html);
+      },
+      args: [PORTAL_HOME_URL, PORTAL_PROBE_TIMEOUT_MS],
+    }), PORTAL_PROBE_TIMEOUT_MS, 'e-Class 탭 확인');
+    if (check?.result === true) return 'alive';
+  } catch { /* 탭이 닫혔거나 이동했으면 직접 확인한 결과를 유지한다. */ }
+  return state;
+}
 
 /* ------------------------------------------------------------ 쓰기 요청(저장·삭제·확정) */
 
@@ -308,7 +358,7 @@ export async function siteFetch(url, init) {
   }
 
   // 탭 경유. 탭이 없으면 그냥 다음으로 넘어간다 — 없는 것은 실패가 아니다.
-  if (canTabFetch() && !usedCurrent) {
+  if (canTabFetch() && !usedCurrent && (read || !unauthenticated)) {
     try {
       const r = await tabFetch(url, init);
       if (!looksUnauthenticated(r.html)) return { ...r, via: 'tab' };
@@ -325,7 +375,7 @@ export async function siteFetch(url, init) {
   if (!unauthenticated) throw directError || new Error('요청에 실패했습니다.');
 
   const portal = await portalState();
-  if (portal === 'alive') {
+  if (read && portal === 'alive') {
     try {
       const r = await directFetch(url, init);
       if (!looksUnauthenticated(r.html)) return { ...r, via: 'retry' };
