@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildZip } from '../../src/zip.js';
-import { isHwp, readHwp } from '../ooxml/hwp.js';
+import { hwpBlocks, isHwp, readHwp } from '../ooxml/hwp.js';
 import { collectEvidence } from '../evidence.js';
 import { checkConsult, consultLabels } from '../consult.js';
 import { readDocs } from '../asks.js';
-import { cfb, hwpFile, para, png, table } from './fixtures/hwp.mjs';
+import { binData, cfb, hwpFile, para, pictureOf, png, record, table } from './fixtures/hwp.mjs';
 
 const readText = ({ bytes }) => new TextDecoder().decode(bytes);
 /** 자문의견서 꼴 — 첫 표 작성일, 끝 표 서명(칸은 sign). */
@@ -36,6 +36,46 @@ test('본문·표 칸 글자를 문서 차례로 읽고, 작은 흐름(미니 �
   // 압축하지 않은 문서(속성 bit0 꺼짐)도.
   const plain = await readHwp(hwpFile({ body: para(0, '누르지 않은 본문'), flags: 0 }));
   assert.equal(plain.text, '누르지 않은 본문');
+});
+
+test('미리보기 덩이(hwpBlocks, 2026-12-20 "탭에서 미리 보기 해주고") — 문단·표(합친 칸 cs)·그림은 자리 그대로(DocInfo 의 그림 목록으로 저장소 번호), 머리말은 빼고, 자리 없는 그림은 끝에', async () => {
+  const u32 = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+  // 머리말(컨트롤 'head')의 문단 — 미리보기에서 뺀다.
+  const header = [...para(0, '', { extended: 1 }), ...record(71, 1, [...u32(0x68656164), ...Array(8).fill(0)]), ...record(72, 2, Array(8).fill(0)), ...para(2, '머리말 글')];
+  // 그림 번호 1 → DocInfo 의 첫 그림 → BIN0003(저장소 번호가 번호와 다르다).
+  const inline = [...para(0, '', { extended: 1 }), ...pictureOf(1, 1)];
+  const bytes = hwpFile({
+    body: [...header, ...para(0, '개인정보 수집·이용 동의서'), ...table(0, [['성명', '가상인'], [{ text: '신분증 사본', span: 2 }]]), ...inline, ...para(0, '끝 문단')],
+    info: [...binData(3)],
+    bin: { 'BIN0001.png': png('배경 그림', 200), 'BIN0003.png': png('신분증 그림', 300), 'BIN0004.wmf': [1, 2, 3, 4, 5, 6] },
+  });
+  const { blocks, images, cut, locked } = await hwpBlocks(bytes);
+  assert.equal(locked, false);
+  assert.equal(cut, false);
+  const text = JSON.stringify(blocks);
+  assert.ok(!text.includes('머리말 글'), '머리말은 뺀다');
+  const ps = blocks.filter((b) => b.t === 'p').map((b) => b.text).filter(Boolean);
+  assert.deepEqual(ps, ['개인정보 수집·이용 동의서', '끝 문단']);
+  const tbl = blocks.find((b) => b.t === 'table');
+  assert.equal(tbl.rows.length, 2);
+  assert.deepEqual(tbl.rows[0].map((c) => [c.cs, c.rs, c.blocks[0].text]), [[1, 1, '성명'], [1, 1, '가상인']]);
+  assert.deepEqual(tbl.rows[1].map((c) => [c.cs, c.blocks[0].text]), [[2, '신분증 사본']], '합친 칸');
+  const imgs = blocks.filter((b) => b.t === 'img').map((b) => b.path);
+  assert.deepEqual(imgs, ['BIN0003.png', 'BIN0001.png'], '자리를 아는 그림은 그 자리(끝 문단 앞), 자리 없는 그림은 끝에, WMF 는 뺀다');
+  assert.ok(blocks.findIndex((b) => b.t === 'img') < blocks.findIndex((b) => b.t === 'p' && b.text === '끝 문단'));
+  assert.match(new TextDecoder().decode(images.get('BIN0003.png')), /신분증 그림/);
+  assert.deepEqual([...images.keys()].sort(), ['BIN0001.png', 'BIN0003.png']);
+  // DocInfo 가 없으면 그림 번호를 저장소 번호로 본다.
+  const bare = await hwpBlocks(hwpFile({ body: inline, bin: { 'BIN0001.png': png('첫 그림', 200) } }));
+  assert.deepEqual(bare.blocks.filter((b) => b.t === 'img').map((b) => b.path), ['BIN0001.png']);
+  // 잠긴 문서는 미리보기 글만, 한도에 닿으면 cut.
+  const shut = await hwpBlocks(hwpFile({ body: para(0, '본문'), flags: 1 | 4, prv: '<배포용 앞부분>\r\n둘째 줄' }));
+  assert.equal(shut.locked, true);
+  assert.deepEqual(shut.blocks.map((b) => b.text), ['배포용 앞부분 ', '둘째 줄']);
+  const many = await hwpBlocks(hwpFile({ body: Array.from({ length: 20 }, (_, i) => para(0, '문단 ' + i)).flat() }), { maxBlocks: 5 });
+  assert.equal(many.cut, true);
+  assert.ok(many.blocks.length <= 5);
+  await assert.rejects(hwpBlocks(new Uint8Array(2048)), /한글\(hwp 5\.x\) 파일이 아닙니다/);
 });
 
 test('작성일·서명 이름표 오른쪽 칸 — 글자·그린 서명(그림·곡선)은 있음, 빈 칸·(인)·작은 그림·사각형은 없음, 뜬 그림이 따로 있으면 모름', async () => {

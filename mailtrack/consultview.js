@@ -1,10 +1,10 @@
 // 메일 상세의 자문 서류 확인. 회신 첨부가 들어오면 바로 검사하고(2026-12-16 사용자 지정: "검사는 수신하면 바로 진행하도록 해줘"),
 // 단추(Claude로 서류 확인 · 이 위원만 확인)는 다시 검사할 때 쓴다. 검사를 시작한 시점의 첨부만 위원별로 읽는다.
-import { checkConsult, consultPeople, consultStates } from './consult.js';
+import { checkConsult, consultPeople, consultStates, rowConfirmable, rowLabels } from './consult.js';
 import { buildBundles, fileOfRow, newestFirst, previewGroups } from './consultbundle.js';
 import { linkFailLine, linkFailsOf, linkNameTest } from './links.js';
 
-const labels = { received: '수신', review: '확인 필요', unreadable: '판독 불가', missing: '미수신', ready: '검사 전', waiting: '회신 대기' };
+const labels = rowLabels;
 const who = (id, p) => id + '\u0001' + p.address;
 const keyOf = (id, p) => who(id, p) + '\u0001' + p.stamp;
 /** 읽을 첨부가 있는 위원인가 — 완료할 때 지운 첨부(gone)는 읽을 수 없다. */
@@ -15,7 +15,9 @@ const readable = p => p.attachments.some(a => !a.gone);
  * openTab 은 새 탭 열기(url). bundle·download 가 없으면 합본 단추를 그리지 않는다.
  * preview 는 미리보기 덮개(preview.js createPreview) — 있으면 서류 줄의 파일 이름이 그 파일의 미리보기다.
  * docs 는 서류 탭(docstab.js createDocsTabs) — 받은 서류 전체(서류 보기 · 목록 위원 줄의 서류 아이콘)를 브라우저 탭에서 연다(2026-12-20 사용자 지정: "보내온 전체 서류는 열린 탭에서 보면 될듯").
- *   docs 가 없거나 확장 밖(검사)이면 받은 서류 전체도 미리보기 덮개로 연다.
+ *   서류 줄의 파일 하나도 탭에서 연다(2026-12-20 사용자 지정: "탭에서 미리 보기 해주고") — 탭 머리에 그 서류 줄의 확인.
+ *   docs 가 없거나 확장 밖(검사)이면 둘 다 미리보기 덮개로 연다.
+ * 서류 줄마다 확인(2026-12-20 사용자 지정: "여기서 확인할 수 있는 기능도 버튼도 추가해줘") — 사람이 그 서류를 보고 수신으로 정한다(sync.confirmConsultRow, consult.js rowConfirmable).
  * nameOf(item, 받을 곳) 은 덮개 제목에 쓸 위원의 보이는 이름(panel.js nameOf — 성명(소속)).
  * 위원 블록의 동작 줄(2026-12-19 사용자 지정: "다운로드는 수신처별 회신/자문 서류에서 다운 받으면 될거 같고, 여기에 서 본문/첨부 모두 받기를 넣으면 될거 같아" ·
  * "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘") — 서류 보기(받은 서류 전체 — 새 탭) · 확인(sync.confirmConsult) · 본문·첨부 모두 받기(saveAll(id, 주소, 단추) — panel.js 의
@@ -75,15 +77,15 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
       // 파일 이름(문서+돋보기 아이콘과 함께 — 2026-12-20 astra)이 그 파일의 미리보기 단추다(2026-12-18 사용자 지정: "미리보기 기능을 넣어줘, 전체 합본 미리보기 각각 파일 미리 보기.") — 한 파일이 여러 서류에 걸치면 같은 파일을 연다.
       const viewable = !!preview && readable(p);
       const fileOf = (row, k) => viewable
-        ? `<button type="button" class="mt-doc-file" data-preview="${i}:${k}" aria-label="${esc(row.name)} 미리보기" title="미리보기 — 저장하지 않고 이 패널에서 봅니다">${icon('preview')}<span>${esc(row.name)}</span></button>`
+        ? `<button type="button" class="mt-doc-file" data-preview="${i}:${k}" aria-label="${esc(row.name)} 미리보기" title="${esc(rowTip())}">${icon('preview')}<span>${esc(row.name)}</span></button>`
         : esc(row.name);
-      const tail = row => [row.link ? '링크' : '', row.at ? fmtTime(row.at) + ' 회신' : '', row.note].filter(Boolean).join(' · ');
+      const tail = row => [row.link ? '링크' : '', row.at ? fmtTime(row.at) + ' 회신' : '', row.manual ? ('직접 확인 ' + md(row.manual.at)).trim() : row.note].filter(Boolean).join(' · ');
       // 파일 하나 받기(2026-12-19 — 한글(hwp)처럼 미리보기가 안 되는 파일도 여기서 받는다, 받은 회신은 접혀 있다).
       const saveOf = (row, k) => viewable && typeof download === 'function'
         ? `<button type="button" class="mt-doc-save" data-save-row="${i}:${k}" aria-label="${esc(row.name)} 내려받기" title="이 파일을 내려받습니다">${icon('download')}</button>` : '';
       const sub = (row, k) => row.name || tail(row) ? `<small>${row.name ? fileOf(row, k) + saveOf(row, k) : ''}${row.name && tail(row) ? ' · ' : ''}${esc(tail(row))}</small>` : '';
       const rows = p.rows.map((row, k) => `<li><span>${esc(row.label)}${sub(row, k)}</span>`
-        + `<span class="mt-chip ${row.state}">${labels[row.state]}</span></li>`).join('');
+        + `<span class="mt-ask-state">${rowButton(item, p, row, i, k)}<span class="mt-chip ${row.state}">${labels[row.state]}</span></span></li>`).join('');
       const warnings = (p.result?.warnings || []).map(w => `<li>${esc(w)}</li>`).join('');
       const button = people.length > 1 && readable(p)
         ? `<button class="small ghost" type="button" data-check="${i}"${lock.active ? ' disabled' : ''}>이 위원만 확인</button>` : '';
@@ -112,6 +114,22 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   }
 
   const md = at => { const d = new Date(at); return Number.isFinite(d.getTime()) ? (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : ''; };
+
+  /**
+   * 서류 줄의 확인 단추(2026-12-20 사용자 지정: "여기서 확인할 수 있는 기능도 버튼도 추가해줘") — 확인 필요·판독 불가·미수신 줄에서 사람이 그 서류를 보고 수신으로 정한다.
+   * 정한 줄은 '확인함 ✓'(누르면 풀고 검사 결과대로), 정한 파일이 회신에서 빠졌으면 '다시 확인'. 위원의 확인(동작 줄)과는 따로다.
+   */
+  const rowAct = row => (row.manual
+    ? { label: '확인함 ✓', pressed: true, title: (md(row.manual.at) + ' 직접 확인함 — 누르면 풀고 검사 결과(' + (labels[row.auto] || '') + ')대로 봅니다').trim() }
+    : { label: row.manualStale ? '다시 확인' : '확인', head: '이 서류 확인', pressed: false,
+      title: '이 서류를 보고 수신으로 정합니다 — 다시 검사해도 그대로이고, 새 회신이 와도 이 파일이 남아 있으면 그대로입니다' + (row.manualStale ? '\n앞서 확인한 파일이 회신에서 빠졌습니다' : '') });
+  const headAct = row => { const a = rowAct(row); return { label: a.head || a.label, pressed: a.pressed, title: a.title }; };
+  function rowButton(item, p, row, i, k) {
+    if (!rowConfirmable(item, p, row)) return '';
+    const a = rowAct(row);
+    return `<button type="button" class="small mt-confirm mt-row-confirm${a.pressed ? ' on' : ''}" data-row-confirm="${i}:${k}" aria-pressed="${a.pressed}"`
+      + ` aria-label="${esc(row.label + ' ' + (a.pressed ? '확인 풀기' : '확인'))}" title="${esc(a.title)}">${a.label}</button>`;
+  }
   const WAY = { teams: 'Teams', memo: '쪽지' };
 
   /**
@@ -136,6 +154,9 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     return `<div class="mt-doc-acts">${view}${confirm}${save}${send}${log}</div>`;
   }
 
+  /** 서류 줄의 파일 이름(미리보기)의 설명 — 탭으로 여는가(확장 안)에 따라. */
+  const rowTip = () => (docs?.can?.() ? '미리보기 — 새 탭에서 보고 이 서류를 확인할 수 있습니다. 저장하지 않습니다' : '미리보기 — 저장하지 않고 이 패널에서 봅니다');
+
   /** 서류 보기의 설명 — 탭으로 여는가(확장 안)에 따라. */
   const allTip = () => (docs?.can?.()
     ? '받은 서류 전체를 새 탭에서 봅니다 — 합본 차례(자문의견서 → 이력서·동의서·신분증·통장), 보면서 확인을 누를 수 있습니다. 파일을 만들거나 저장하지 않습니다'
@@ -152,6 +173,21 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     if (!person) return false;
     await sync.confirmConsult(id, address, on ? person.sign : null);
     log('mail', true, on ? '자문 서류 확인' : '자문 서류 확인 풂', { people: 1 });
+    changed();
+    return on;
+  }
+
+  /**
+   * 서류 줄 하나를 사람이 보고 수신으로 정하거나 푼다(2026-12-20) — 그 줄의 파일(첨부)과 지금 받은 서류의 지문으로(consult.js consultPeople 이 살아 있는지 정한다).
+   * 돌려주는 것은 정했는가. 서류 탭 머리의 확인도 포트로 여기에 온다(docstab.js).
+   */
+  async function setRowConfirm(id, address, label, on) {
+    const item = items().find(it => it.id === id);
+    const person = item?.consult && consultPeople(item).find(p => p.address === address);
+    const row = person?.rows.find(r => r.label === label);
+    if (!row) return false;
+    await sync.confirmConsultRow(id, address, label, on ? { name: row.name, file: row.origin || null, stamp: person.sign } : null);
+    log('mail', true, on ? '자문 서류 줄 확인' : '자문 서류 줄 확인 풂', { people: 1 });
     changed();
     return on;
   }
@@ -339,17 +375,53 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
 
   /**
    * 서류 줄의 파일 하나를 미리 본다 — 검사가 짚은 이름(row.name)의 파일을 회신 첨부(ZIP 안까지)에서 찾아 그 파일만. Word 에 같은 이름의 PDF 짝이 있으면 PDF 로 보인다.
-   * 여러 회신에서 같은 이름으로 받은 다른 파일이면 모두를 늦게 받은 것부터(newestFirst).
+   * 여러 회신에서 같은 이름으로 받은 다른 파일이면 모두를 늦게 받은 것부터(newestFirst). 확장 안이면 브라우저 탭(docstab.js — 2026-12-20 사용자 지정: "탭에서 미리 보기 해주고"),
+   * 탭을 열 수 없으면 미리보기 덮개. 둘 다 머리에 그 서류 줄의 확인.
    */
   function previewRow(id, address, k, button) {
+    const item = items().find(it => it.id === id);
+    const people = item?.consult ? consultPeople(item) : [];
+    const person = people.find(p => p.address === address);
+    const row = person?.rows[k];
+    if (!row?.name || !readable(person)) return;
+    if (docs?.can?.()) {
+      docs.open({ id, address, title: personName(item, person), label: row.label })
+        .then(ok => { if (!ok) overlayRow(id, address, k, button); })
+        .catch(e => {
+          notices.set(id, { text: '서류 탭을 열지 못해 이 패널에서 보입니다 — ' + String(e?.message || e).slice(0, 120), failed: true });
+          if (current()?.id === id) paintStatus(current());
+          overlayRow(id, address, k, button);
+        });
+      return;
+    }
+    overlayRow(id, address, k, button);
+  }
+
+  /** 서류 줄의 파일 하나를 패널 덮개에서(탭을 열 수 없을 때) — 머리에 그 서류 줄의 확인(rowAct). */
+  function overlayRow(id, address, k, button) {
     const item = items().find(it => it.id === id);
     const people = item?.consult ? consultPeople(item) : [];
     const i = people.findIndex(p => p.address === address);
     const person = people[i];
     const row = person?.rows[k];
     if (!preview || !row?.name || !readable(person)) return;
+    const label = row.label;
+    const nowRow = () => {
+      const it = items().find(x => x.id === id);
+      const p = it?.consult && consultPeople(it).find(x => x.address === address);
+      return { it, p, row: p?.rows.find(r => r.label === label) || null };
+    };
     preview.open({
       owner: id, title: row.name, sub: personName(item, person) + ' · ' + row.label, trigger: refind(button, `[data-preview="${i}:${k}"]`),
+      // 덮개 머리에서는 '이 서류 확인'(줄의 단추는 '확인') — 서류 탭(docstab.js)과 같은 글자.
+      action: rowConfirmable(item, person, row) ? {
+        ...headAct(row),
+        run: async () => {
+          await setRowConfirm(id, address, label, !nowRow().row?.manual);
+          const now = nowRow();
+          return now.row && rowConfirmable(now.it, now.p, now.row) ? headAct(now.row) : null;
+        },
+      } : null,
       load: async () => {
         const found = await fileOfRow(person, await sync.files(id), row.name);
         if (!found) return { notes: ['받아 둔 회신 첨부에서 이 파일을 찾지 못했습니다 — 새로고침한 뒤 다시 누르세요.'] };
@@ -420,6 +492,19 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     if (it) run(it.id);
   });
   list.addEventListener('click', event => {
+    const rowConfirm = event.target.closest('[data-row-confirm]');
+    if (rowConfirm) {
+      event.preventDefault();
+      const it = current();
+      if (!it || rowConfirm.disabled) return;
+      const [i, k] = rowConfirm.dataset.rowConfirm.split(':').map(Number);
+      const person = consultPeople(it)[i];
+      const row = person?.rows[k];
+      if (!row) return;
+      rowConfirm.disabled = true;
+      setRowConfirm(it.id, person.address, row.label, !row.manual).finally(() => { rowConfirm.disabled = false; });
+      return;
+    }
     const acted = event.target.closest('[data-confirm], [data-save-all], [data-handoff], [data-save-row]');
     if (acted) {
       event.preventDefault();
@@ -478,5 +563,5 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   /** 목록(묶음 카드의 위원 줄)에서 그 위원의 받은 서류 전체를 연다 — 탭(또는 덮개) 머리의 확인 단추까지(2026-12-19 · 12-20). trigger 는 덮개를 닫을 때 초점을 돌릴 단추(또는 그것을 찾는 함수). */
   const previewPerson = (id, address, trigger) => previewAll(id, address, trigger);
 
-  return { paint, states, auto: schedule, busy, forget, previewPerson, setConfirm };
+  return { paint, states, auto: schedule, busy, forget, previewPerson, setConfirm, setRowConfirm };
 }

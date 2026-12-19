@@ -8,10 +8,13 @@
 //   확인                 — 장부를 고치는 것은 패널뿐이다(gmopinionbox.js 의 검토 탭과 같은 꼴): 탭은 포트(mail-docs:<토큰>)로 '확인' 을 보내고 패널이 consultview.js
 //                          setConfirm 으로 남긴다. 탭은 장부가 바뀌는 것(storage.onChanged)을 보고 단추를 다시 그린다 — 패널에서 확인해도 따라간다.
 //                          탭을 연 뒤 새 회신으로 서류가 바뀌었으면 확인 대신 '다시 읽기'(본 것과 다른 서류를 확인하지 않게).
+//   서류 줄 하나         — 서류 줄의 파일 이름도 이 탭으로 연다(2026-12-20 사용자 지정: "탭에서 미리 보기 해주고, 여기서 확인할 수 있는 기능도 버튼도 추가해줘"). 열쇠에 서류 줄
+//                          이름(label)이 더 붙고, 탭은 그 줄의 파일만 그리며 머리에 그 줄의 상태와 '이 서류 확인'(consultview.js setRowConfirm — 사람이 보고 수신으로 정한다).
+//                          포트가 무엇을 확인하는지는 패널이 연 열쇠로 정한다(탭이 보낸 줄 이름을 믿지 않는다).
 //
 // import·생성 때는 chrome 을 보지 않는다 — 패널 쪽은 open()·listen() 을 부를 때, 탭 쪽은 mount 할 때.
-import { consultPeople } from './consult.js';
-import { previewGroups } from './consultbundle.js';
+import { consultPeople, rowConfirmable, rowLabels } from './consult.js';
+import { fileOfRow, newestFirst, previewGroups } from './consultbundle.js';
 import { createPreview } from './preview.js';
 
 /** 탭 문서(확장 안의 경로). */
@@ -32,12 +35,13 @@ const readable = (p) => !!p?.attachments?.some((a) => !a.gone);
 /* ------------------------------------------------------------ 패널 쪽 */
 
 /**
- * 패널이 서류 탭을 연다. setConfirm(id, 주소, on) 은 consultview.js 의 것(장부에 남기고 확인했는지 돌려준다).
+ * 패널이 서류 탭을 연다. setConfirm(id, 주소, on) · setRowConfirm(id, 주소, 서류 줄, on) 은 consultview.js 의 것(장부에 남기고 확인했는지 돌려준다).
  * runtime·session·tabs 는 부를 때 보는 chrome API(검사는 흉내를 준다), openTab 은 tabs.create 가 없을 때.
- * @returns {{ can: () => boolean, open: (spec: { id: string, address: string, title: string }) => Promise<boolean>, listen: () => void, forget: (id: string) => void }}
+ * @returns {{ can: () => boolean, open: (spec: { id: string, address: string, title: string, label?: string }) => Promise<boolean>, listen: () => void, forget: (id: string) => void }}
  */
 export function createDocsTabs({
   setConfirm,
+  setRowConfirm = null,
   runtime = () => globalThis.chrome?.runtime,
   session = () => globalThis.chrome?.storage?.session,
   tabs = () => globalThis.chrome?.tabs,
@@ -45,7 +49,7 @@ export function createDocsTabs({
   openTab = null,
   newToken = () => globalThis.crypto.randomUUID(),
 } = {}) {
-  // 토큰 → { id, address, title, tab, ports }. 패널을 다시 열면 비어 있다 — 그 전에 연 탭은 보기만 하고 확인은 '패널에서 다시 여세요'.
+  // 토큰 → { id, address, title, label, tab, ports } — label 이 있으면 서류 줄 하나의 탭. 패널을 다시 열면 비어 있다 — 그 전에 연 탭은 보기만 하고 확인은 '패널에서 다시 여세요'.
   const opened = new Map();
   let listening = false;
 
@@ -60,15 +64,16 @@ export function createDocsTabs({
     listening = true;
   }
 
-  /** 위원의 서류 탭을 연다(이미 열어 둔 탭이면 그 탭으로 가서 다시 읽게). 열었으면 true — 확장 밖이거나 열지 못하면 false. */
-  async function open({ id, address, title }) {
+  /** 위원의 서류 탭(label 이 있으면 그 서류 줄의 파일 하나)을 연다 — 이미 열어 둔 탭이면 그 탭으로 가서 다시 읽게. 열었으면 true — 확장 밖이거나 열지 못하면 false. */
+  async function open({ id, address, title, label = '' }) {
     if (!can() || !id || !address) return false;
     listen();
-    let token = [...opened].find(([, r]) => r.id === id && r.address === address)?.[0];
-    if (!token) opened.set((token = newToken()), { id, address, title, tab: null, ports: new Set() });
+    label = String(label || '');
+    let token = [...opened].find(([, r]) => r.id === id && r.address === address && r.label === label)?.[0];
+    if (!token) opened.set((token = newToken()), { id, address, title, label, tab: null, ports: new Set() });
     const r = opened.get(token);
     r.title = title;
-    await session().set({ [docsKey(token)]: { id, address, title: String(title || '') } });
+    await session().set({ [docsKey(token)]: { id, address, title: String(title || ''), ...(label ? { label } : {}) } });
     const url = runtime().getURL(DOCS_PAGE) + '#' + token;
     const t = tabs();
     if (r.tab != null && t?.get) {
@@ -111,7 +116,9 @@ export function createDocsTabs({
     if (msg?.op !== 'confirm') return;
     let reply;
     try {
-      const on = await setConfirm(r.id, r.address, !!msg.on);
+      // 서류 줄의 탭은 그 줄만, 위원의 탭은 위원만 — 패널이 연 열쇠(r)로 정한다.
+      if (r.label && typeof setRowConfirm !== 'function') throw new Error('이 패널은 서류 줄을 확인할 수 없습니다');
+      const on = r.label ? await setRowConfirm(r.id, r.address, r.label, !!msg.on) : await setConfirm(r.id, r.address, !!msg.on);
       reply = { op: 'done', rid: msg.rid, ok: true, on: !!on };
     } catch (e) {
       reply = { op: 'done', rid: msg.rid, ok: false, error: `확인을 남기지 못했습니다 — ${short(e)}` };
@@ -146,7 +153,7 @@ const receivedOf = (item) => (src) => {
   return r ? { at: Date.parse(r.receivedAt) || 0, text: r.receivedAt ? fmtTime(r.receivedAt) : '' } : null;
 };
 
-/** 볼 수 없게 된 까닭(없으면 ''). */
+/** 볼 수 없게 된 까닭(없으면 '') — 메일·위원·받아 둔 첨부. 줄 탭의 까닭(그 줄이 없음 · 파일을 짚지 못함)은 mountDocsTab 의 rowWhy. */
 function goneWhy(item, person) {
   if (!item) return '이 메일을 장부에서 찾지 못했습니다 — 등록을 지웠을 수 있습니다.';
   if (item.cleanedAt) return '이 메일을 완료하면서 받아 둔 파일을 지웠습니다.';
@@ -172,74 +179,129 @@ export async function mountDocsTab({ doc, token, session, connect, book, vault, 
   let rec = null;
   try { rec = (await session.get(docsKey(token)))?.[docsKey(token)] || null; } catch { rec = null; }
   if (!rec?.id || !rec.address) return plain('열 서류를 찾지 못했습니다 — 브라우저를 다시 열었다면 사이드 패널 메일 탭에서 ‘서류 보기’를 다시 눌러 주세요.');
-  const title = `${rec.title || rec.address.split('@')[0]} — 받은 서류 전체`;
-  doc.title = title;
+  const who = rec.title || rec.address.split('@')[0];
+  // 서류 줄 하나의 탭(2026-12-20 사용자 지정: "탭에서 미리 보기 해주고, 여기서 확인할 수 있는 기능도 버튼도 추가해줘") — 그 줄의 파일만 그리고 머리의 확인은 그 줄의 것.
+  const rowMode = !!rec.label;
+  const allTitle = `${who} — 받은 서류 전체`;
+  // 머리 제목 — 줄 탭은 읽은 뒤 그 줄의 파일 이름.
+  let head = rowMode ? rec.label : allTitle;
+  doc.title = rowMode ? `${rec.label} — ${who}` : allTitle;
   const preview = createPreview({ host: app, icon, openTab, renderPdf, page: true, pageLimit: TAB_PAGES });
 
-  // shown: 그려 둔 서류의 위원(지문 stamp 포함), person: 장부의 지금 위원.
-  let shown = null, person = null, gone = '';
+  // shown: 그려 둔 서류(위원의 지문 stamp, 줄 탭이면 그 줄이 짚은 파일 이름 name). item·person·row: 장부의 지금 것.
+  let shown = null, item = null, person = null, row = null, gone = '';
 
   async function read(b = null) {
     const got = b || (await book.load());
-    const item = (got?.items || []).find((it) => it.id === rec.id) || null;
-    const p = item?.consult ? consultPeople(item).find((x) => x.address === rec.address) || null : null;
-    return { item, p };
+    const it = (got?.items || []).find((x) => x.id === rec.id) || null;
+    const p = it?.consult ? consultPeople(it).find((x) => x.address === rec.address) || null : null;
+    const r = p && rowMode ? p.rows.find((x) => x.label === rec.label) || null : null;
+    return { item: it, p, row: r };
   }
+  const take = (now) => { item = now.item; person = now.p; row = now.row; };
 
-  /** 머리 단추 — 볼 서류가 있을 때만. 탭을 연 뒤 서류가 바뀌었으면 '다시 읽기', 아니면 확인 / 확인함 ✓ / 다시 확인. */
+  /** 줄 탭에서 볼 수 없는 까닭 — 그 줄이 없어졌거나 검사가 파일을 짚지 못했다. */
+  const rowWhy = (r) => (!r ? '이 서류 줄을 찾지 못했습니다 — 받을 서류가 바뀌었을 수 있습니다. 패널에서 다시 눌러 주세요.'
+    : !r.name ? '검사가 이 서류의 파일을 짚지 못했습니다 — 패널의 서류 보기로 받은 서류 전체를 보세요.' : '');
+  /** 줄 탭 머리의 상태 한 줄 — 수신 · 확인 필요 — 까닭 · 수신 — 2026-12-20 02:15 직접 확인. */
+  const rowLine = () => (!row ? '' : `${rowLabels[row.state] || ''}${row.manual ? ` — ${fmtTime(row.manual.at)} 직접 확인` : row.note ? ` — ${row.note}` : ''}`);
+  /** 그려 둔 뒤 볼 서류가 바뀌었는가 — 위원의 받은 서류(stamp), 줄 탭이면 그 줄이 짚은 파일도. */
+  const moved = () => person.stamp !== shown.stamp || (rowMode && (row?.name || '') !== shown.name);
+
+  const reloadAct = (title) => ({ label: '다시 읽기', pressed: false, title, run: async () => { void reload(); } });
+  /** 확인을 패널에 보내고(포트) 장부를 다시 읽어 머리를 고친다. */
+  const confirmRun = (on) => async () => {
+    const got = await ask(on);
+    if (!got.ok) { preview.say(got.error || PANEL_GONE, true); return null; }
+    take(await read());
+    paint();
+    return null;
+  };
+
+  /**
+   * 머리 단추 — 볼 서류가 있을 때만. 탭을 연 뒤 서류가 바뀌었으면 '다시 읽기'. 위원의 탭은 확인 / 확인함 ✓ / 다시 확인(위원),
+   * 줄 탭은 이 서류 확인 / 확인함 ✓ / 다시 확인(그 줄 — 확인 필요·판독 불가·미수신 줄과 이미 정한 줄만, consult.js rowConfirmable).
+   */
   function action() {
-    if (!shown || gone || !person) return null;
-    if (person.stamp !== shown.stamp) {
-      return { label: '다시 읽기', pressed: false, title: '이 탭을 연 뒤 새 회신으로 받은 서류가 바뀌었습니다 — 다시 읽은 뒤 확인하세요', run: async () => { reload(); } };
+    if (!person) return null;
+    if (!shown) {
+      // 줄 탭을 열 때 검사가 파일을 짚지 못했는데 그 뒤(다시 검사) 짚었다.
+      return rowMode && gone && !goneWhy(item, person) && row?.name ? reloadAct('검사가 이 서류의 파일을 짚었습니다 — 다시 읽으세요') : null;
+    }
+    if (gone) return null;
+    if (moved()) return reloadAct('이 탭을 연 뒤 새 회신으로 받은 서류가 바뀌었습니다 — 다시 읽은 뒤 확인하세요');
+    if (rowMode) {
+      if (!rowConfirmable(item, person, row)) return null;
+      const on = !!row.manual;
+      return {
+        label: on ? '확인함 ✓' : row.manualStale ? '다시 확인' : '이 서류 확인', pressed: on,
+        title: on ? '직접 확인함 — 누르면 풀고 검사 결과대로 봅니다' : '이 서류를 보고 수신으로 정합니다 — 다시 검사해도 그대로이고, 새 회신이 와도 이 파일이 남아 있으면 그대로입니다',
+        run: confirmRun(!on),
+      };
     }
     const on = !!person.confirm;
     return {
       label: on ? '확인함 ✓' : person.confirmStale ? '다시 확인' : '확인', pressed: on,
       title: on ? '확인함 — 누르면 확인을 풉니다' : '보내온 서류를 보고 확인했다고 표시합니다 — 확인한 위원만 행정지원에게 송부할 수 있습니다',
-      run: async () => {
-        const got = await ask(!on);
-        if (!got.ok) { preview.say(got.error || PANEL_GONE, true); return null; }
-        preview.say('');
-        const now = await read();
-        person = now.p;
-        return action();
-      },
+      run: confirmRun(!on),
     };
   }
-  const paintAct = () => preview.act(action());
+  /** 머리를 다시 그린다 — 줄 탭은 상태 한 줄도. */
+  function paint() {
+    if (rowMode && !gone && shown) preview.say(rowLine());
+    preview.act(action());
+  }
 
-  function reload() {
+  async function reload() {
     shown = null;
     gone = '';
-    preview.open({
-      owner: rec.id, title, sub: '합본 차례(자문의견서 → 이력서·동의서·신분증·통장) · 파일을 만들거나 저장하지 않습니다',
+    if (rowMode) {
+      try { take(await read()); } catch { /* load 가 다시 읽고 알린다 */ }
+      head = row?.name || rec.label;
+      doc.title = `${head} — ${who}`;
+    }
+    await preview.open({
+      owner: rec.id, title: head,
+      sub: rowMode ? `${who} · ${rec.label} · 저장하지 않고 이 탭에서만 봅니다` : '합본 차례(자문의견서 → 이력서·동의서·신분증·통장) · 파일을 만들거나 저장하지 않습니다',
       load: async () => {
-        const { item, p } = await read();
-        person = p;
-        gone = goneWhy(item, p);
-        if (gone) return { notes: [gone] };
+        const now = await read();
+        take(now);
+        gone = goneWhy(now.item, now.p) || (rowMode ? rowWhy(now.row) : '');
+        if (gone) {
+          preview.act(action());
+          return { notes: [gone] };
+        }
         const files = await vault.files(rec.id);
-        const got = await previewGroups(p, files, { received: receivedOf(item) });
-        shown = { stamp: p.stamp };
-        // preview.open 은 머리 단추를 비우고 연다 — 읽은 뒤에 세운다.
-        paintAct();
+        let got;
+        if (rowMode) {
+          // 서류 줄의 파일 하나 — 패널 덮개(consultview.js overlayRow)와 같은 파일: 같은 이름의 PDF 짝이 있으면 PDF, 여러 회신에서 받은 판은 늦게 받은 것부터.
+          const found = await fileOfRow(person, files, row.name);
+          if (!found) return { notes: ['받아 둔 회신 첨부에서 이 파일을 찾지 못했습니다 — 패널에서 새로고침한 뒤 다시 누르세요.'] };
+          const versions = found.versions.map(({ file, twin }) => (twin ? { ...twin, note: '같은 이름의 PDF 를 보입니다 — Word 원본은 글·표·그림만 볼 수 있습니다.' } : file));
+          got = { groups: [{ files: newestFirst(versions, receivedOf(item)) }] };
+        } else {
+          got = await previewGroups(person, files, { received: receivedOf(item) });
+        }
+        shown = { stamp: person.stamp, name: row?.name || '' };
+        // preview.open 은 머리 단추·알림을 비우고 연다 — 읽은 뒤에 세운다.
+        paint();
         return got;
       },
     });
   }
 
-  // 장부가 바뀌면(이 위원의 확인 · 새 회신 · 완료 · 지우기) 단추를 다시 그리고, 볼 수 없게 됐으면 그려 둔 것을 비운다.
+  // 장부가 바뀌면(이 위원·줄의 확인 · 새 회신 · 완료 · 지우기) 머리를 다시 그리고, 볼 수 없게 됐으면 그려 둔 것을 비운다.
   book.onChange?.((b) => {
-    void read(b).then(({ item, p }) => {
-      person = p;
-      const why = goneWhy(item, p);
+    void read(b).then((now) => {
+      take(now);
+      const why = goneWhy(now.item, now.p);
       if (why && shown) {
         shown = null;
         gone = why;
-        preview.open({ owner: rec.id, title, sub: '', load: async () => ({ notes: [why] }) });
+        preview.open({ owner: rec.id, title: head, sub: '', load: async () => ({ notes: [why] }) });
         return;
       }
-      paintAct();
+      paint();
     }).catch(() => {});
   });
 
@@ -251,7 +313,7 @@ export async function mountDocsTab({ doc, token, session, connect, book, vault, 
     try { port = connect(DOCS_PORT + token); } catch { port = null; return; }
     const mine = port;
     mine.onMessage.addListener((m) => {
-      if (m?.op === 'reload') reload();
+      if (m?.op === 'reload') void reload();
       else if (m?.op === 'done') { const f = waits.get(m.rid); waits.delete(m.rid); f?.(m); }
     });
     mine.onDisconnect.addListener(() => {
@@ -279,6 +341,6 @@ export async function mountDocsTab({ doc, token, session, connect, book, vault, 
   });
 
   link();
-  reload();
-  return { reload, state: () => ({ shown, person, gone, linked: !!port }) };
+  void reload();
+  return { reload, state: () => ({ shown, person, row, gone, linked: !!port }) };
 }

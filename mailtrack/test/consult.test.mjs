@@ -126,7 +126,11 @@ test('파일 이름이 신분증 사본이면 읽지 못해도 수신, 읽지 �
   ]);
   const item = sample().items[0];
   item.consult.review = { people: [result] };
-  assert.deepEqual(consultPeople(item)[0].rows[4], { label: '신분증 사본', state: 'unreadable', name: '신분증.pdf', note: '' });
+  // 줄에는 그 서류의 파일이 온 첨부(origin)도 붙는다 — 사람의 줄 확인이 그 파일에 묶인다(2026-12-20).
+  const { origin, ...idRow } = consultPeople(item)[0].rows[4];
+  assert.deepEqual(idRow, { label: '신분증 사본', state: 'unreadable', name: '신분증.pdf', note: '' });
+  assert.deepEqual(origin, result.origins[4]);
+  assert.ok(origin?.messageId && origin.attachmentId);
 });
 
 test('과대 판정 차단 — 같은 의견서 두 부·미작성·미수신·지원하지 않는 첨부·근거 없는 답', async () => {

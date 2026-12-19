@@ -11,6 +11,7 @@ import { normalizeBook } from '../model.js';
 import { createMailPanel } from '../index.js';
 import { memoryBackend, createVault } from '../store/vault.js';
 import { createMcpFake } from './fixtures/mcpfake.mjs';
+import { hwpFile, para as hwpPara, pictureOf, table as hwpTable } from './fixtures/hwp.mjs';
 
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
 const enc = (s) => new TextEncoder().encode(s);
@@ -52,9 +53,9 @@ function fakePdf(pages = 2) {
   return { calls, renderPdf };
 }
 
-test('갈래 — PDF·그림·Word·한글(hwpx)·글·ZIP 은 볼 수 있고, hwp·엑셀·HTML·SVG 는 볼 수 없다', () => {
-  assert.deepEqual(['a.PDF', 'b.jpg', 'c.png', 'd.docx', 'e.hwpx', 'f.txt', 'g.zip'].map(kindOf), ['pdf', 'image', 'image', 'word', 'hwpx', 'text', 'zip']);
-  assert.deepEqual(['a.hwp', 'b.xlsx', 'c.html', 'd.svg', 'e', 'f.exe'].map(kindOf), ['', '', '', '', '', '']);
+test('갈래 — PDF·그림·Word·한글(hwpx·hwp)·글·ZIP 은 볼 수 있고, 엑셀·HTML·SVG 는 볼 수 없다', () => {
+  assert.deepEqual(['a.PDF', 'b.jpg', 'c.png', 'd.docx', 'e.hwpx', 'f.txt', 'g.zip', 'h.HWP'].map(kindOf), ['pdf', 'image', 'image', 'word', 'hwpx', 'text', 'zip', 'hwp']);
+  assert.deepEqual(['a.xls', 'b.xlsx', 'c.html', 'd.svg', 'e', 'f.exe'].map(kindOf), ['', '', '', '', '', '']);
 });
 
 test('Word 의 글·표·그림 — 단락 속성의 탭 멈춤·지운 글은 빼고, 체크 상자 기호·내용 컨트롤 안의 글, 표 안의 그림은 그 칸에, EMF 는 뺀다', async () => {
@@ -84,6 +85,30 @@ test('한글(hwpx)의 글과 표', async () => {
   assert.deepEqual(blocks[1], { t: 'table', rows: [[[{ t: 'p', text: '동의합니다' }], [{ t: 'p', text: '☑' }]]] });
 });
 
+test('한글 옛 형식(.hwp)도 덮개에 — 글·표(합친 칸은 colSpan)·그림(blob), 한글이 아니면 까닭 한 줄(2026-12-20 "탭에서 미리 보기 해주고")', async (t) => {
+  const { window } = new JSDOM('<section id="mail"></section>');
+  t.after(() => window.close());
+  const host = window.document.getElementById('mail');
+  const urls = spyUrls(t);
+  const pv = createPreview({ host });
+  const hwp = hwpFile({
+    body: [...hwpPara(0, '<img src=x onerror=alert(1)> 동의서'), ...hwpTable(0, [['성명', '가상인'], [{ text: '사본', span: 2 }]]), ...hwpPara(0, '', { extended: 1 }), ...pictureOf(1, 1)],
+    bin: { 'BIN0001.png': [...PNG] },
+  });
+  await pv.open({ owner: 'm1', title: '지급 서류.hwp', load: async () => ({ groups: [{ files: [{ name: '지급 서류.hwp', bytes: hwp }, { name: '깨진 것.hwp', bytes: enc('hwp 아님') }] }] }) });
+  const box = host.querySelector('.mt-preview');
+  await until(() => box.getAttribute('aria-busy') === 'false', '그림');
+  const [ok, bad] = [...box.querySelectorAll('.mt-pv-sheet[data-kind="hwp"]')];
+  assert.equal(ok.querySelector('.mt-pv-meta').textContent, '한글 — 글·표·그림만');
+  const doc = ok.querySelector('.mt-pv-doc');
+  assert.equal(doc.querySelector('p').textContent, '<img src=x onerror=alert(1)> 동의서');
+  assert.deepEqual([...doc.querySelectorAll('tr')].map((tr) => [...tr.children].map((td) => [td.textContent, td.colSpan])), [[['성명', 1], ['가상인', 1]], [['사본', 2]]]);
+  assert.ok(doc.querySelector('img.mt-pv-docimg').src.startsWith('blob:'));
+  assert.ok(urls.made.some((m) => m.type === 'image/png'));
+  assert.equal(box.querySelectorAll('img[onerror], script').length, 0);
+  assert.match(bad.textContent, /보이지 못했습니다 — 한글\(hwp 5\.x\) 파일이 아닙니다/);
+});
+
 test('덮개 — 파일마다 쪽 그림·그림·Word 글·볼 수 없는 형식, 파일 목록, 이름과 글은 글자로만, Esc 로 닫으면 blob URL 을 풀고 연 단추로 초점. 새 탭으로 넘긴 것은 forget 이 푼다', async (t) => {
   const { window } = new JSDOM('<section id="mail"><button id="opener">열기</button></section>');
   t.after(() => window.close());
@@ -102,7 +127,7 @@ test('덮개 — 파일마다 쪽 그림·그림·Word 글·볼 수 없는 형�
       { label: '개인 서류', files: [
         { name: '신분증 사본.png', bytes: PNG },
         { name: '동의서.docx', bytes: docx(para('&lt;img src=x onerror=alert(1)&gt; 동의합니다')) },
-        { name: '<img src=x onerror=alert(1)>.hwp', bytes: enc('hwp') },
+        { name: '<img src=x onerror=alert(1)>.xlsx', bytes: enc('xlsx') },
       ] },
     ] }),
   });
@@ -121,7 +146,7 @@ test('덮개 — 파일마다 쪽 그림·그림·Word 글·볼 수 없는 형�
   assert.ok(box.querySelector('.mt-pv-sheet[data-kind="image"] img.mt-pv-image').src.startsWith('blob:'));
   const word = box.querySelector('.mt-pv-sheet[data-kind="word"] .mt-pv-doc');
   assert.equal(word.textContent, '<img src=x onerror=alert(1)> 동의합니다');
-  assert.match(box.querySelector('.mt-pv-sheet[data-kind="none"]').textContent, /미리 볼 수 없는 형식\(\.hwp\)/);
+  assert.match(box.querySelector('.mt-pv-sheet[data-kind="none"]').textContent, /미리 볼 수 없는 형식\(\.xlsx\)/);
   assert.equal(box.querySelectorAll('img[onerror], script, iframe').length, 0, '파일의 이름·글은 요소가 되지 않는다');
   assert.ok(urls.made.every((m) => ['image/jpeg', 'image/png'].includes(m.type)), '덮개의 blob URL 은 그림만');
   // 새 탭에서 크게 — PDF 로.
@@ -247,6 +272,14 @@ test('자문 서류 줄의 파일 이름을 누르면 그 파일만 덮개에 �
   assert.equal(box().querySelector('.mt-pv-title').textContent, OP1);
   assert.match(box().querySelector('.mt-pv-sub').textContent, /박혜리\(한국해양수산개발원\) · 자문의견서 1/);
   assert.equal(box().querySelectorAll('img.mt-pv-page').length, 1);
+  // 확장 밖(탭을 열 수 없음)이라 덮개 — 머리에 그 서류 줄(확인 필요)의 확인(2026-12-20 "여기서 확인할 수 있는 기능도 버튼도 추가해줘").
+  const act = box().querySelector('.mt-pv-act');
+  assert.ok(!act.classList.contains('hidden'));
+  assert.equal(act.textContent, '이 서류 확인');
+  act.click();
+  await until(() => act.textContent === '확인함 ✓', '덮개에서 줄 확인');
+  assert.equal(row().querySelector('.mt-docs [data-row-confirm="0:0"]').textContent, '확인함 ✓');
+  assert.equal(row().querySelector('.mt-docs li .mt-chip').textContent, '수신');
   // 닫기 — 연 단추로 초점.
   box().querySelector('[data-pv="close"]').click();
   assert.ok(!shown());

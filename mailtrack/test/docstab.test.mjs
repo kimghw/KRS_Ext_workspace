@@ -10,6 +10,7 @@ import { consultPeople } from '../consult.js';
 import { normalizeBook } from '../model.js';
 import { createVault, memoryBackend } from '../store/vault.js';
 import { createMcpFake } from './fixtures/mcpfake.mjs';
+import { hwpFile, para as hwpPara, pictureOf, table as hwpTable } from './fixtures/hwp.mjs';
 
 const LEE = 'lee@example.org';
 const KIM = 'kim@example.org';
@@ -55,6 +56,26 @@ const FILES = [
   ['s1', 'r2', 'a3', '자문의견서.pdf', '%PDF 서명본'], ['s1', 'r2', 'a4', '통장 사본.jpg', 'JPG 통장'],
   ['s1', 'rx', 'ax', '거부한 것.pdf', '%PDF 거부'], ['s2', 'k1', 'b1', '이력서.pdf', '%PDF 이력서'],
 ];
+
+/** 서류 줄의 파일 하나 — 신분증 사본(둘째 줄)을 Claude 가 정하지 못했고 그 파일은 지급 서류 한글(hwp)이다(2026-12-20 캡처의 꼴). */
+const HWP = '[첨부3] 지급 서류.hwp';
+const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+const hwpBytes = () => hwpFile({
+  body: [...hwpPara(0, '신분증 사본 붙임'), ...hwpTable(0, [['성명', '이가상'], [{ text: '사본', span: 2 }]]), ...hwpPara(0, '', { extended: 1 }), ...pictureOf(1, 1)],
+  bin: { 'BIN0001.png': [...PNG] },
+});
+function hwpBook() {
+  const raw = sample();
+  raw.items.find((x) => x.id === 's1').replies.find((r) => r.id === 'r2').attachments.push({ id: 'a6', name: HWP, size: 30, stored: true });
+  // 장부 꼴로 다시 — 검사 결과의 stamp 가 패널이 읽은 장부와 같게.
+  const book = normalizeBook(raw);
+  const it = book.items.find((x) => x.id === 's1');
+  const p = consultPeople(it).find((x) => x.address === LEE);
+  it.consult.review = { people: [{ address: LEE, stamp: p.stamp, checkedAt: now(), warnings: [],
+    checks: p.rows.map((r, i) => (i === 1 ? { state: 'review', name: HWP, note: 'Claude 가 정하지 못함 — 형식이 모호하거나 일부만 작성' } : { state: 'received', name: i ? '서류.pdf' : '자문의견서.pdf' })),
+    origins: p.rows.map((r, i) => (i === 1 ? { messageId: 'r2', attachmentId: 'a6' } : null)) }] };
+  return book;
+}
 
 /** chrome.runtime.connect 꼴의 포트 한 쌍 — 보낸 것은 JSON 으로 복사해 다음 틱에 건넨다(test/opinionreview.test.mjs 와 같은 꼴). */
 function portPair(name, sender) {
@@ -110,14 +131,14 @@ function fakeChrome() {
 }
 
 /** 패널(진짜 createMailPanel — 장부 저장소·메모리 금고) + 흉내 chrome. 장부를 쓰면 storage.onChanged 처럼 듣는 이들에게 알린다. */
-async function panelWith(t) {
+async function panelWith(t, { book = sample(), files = FILES } = {}) {
   const fake = fakeChrome();
   const prev = globalThis.chrome;
   globalThis.chrome = fake.chrome;
   t.after(() => { globalThis.chrome = prev; });
   const { window } = new JSDOM('<section id="mail"></section>', { pretendToBeVisual: true });
   const $ = (id) => window.document.getElementById(id);
-  const store = { mailtrackBook: sample() };
+  const store = { mailtrackBook: book };
   const changed = new Set();
   const storage = {
     get: async () => structuredClone(store),
@@ -129,7 +150,7 @@ async function panelWith(t) {
   const onChanged = (f) => { changed.add(f); return () => changed.delete(f); };
   const vaultBackend = memoryBackend();
   const vault = createVault(vaultBackend);
-  for (const [itemId, messageId, attachmentId, name, text] of FILES) await vault.putFile({ itemId, messageId, attachmentId, name, bytes: enc(text) });
+  for (const [itemId, messageId, attachmentId, name, text] of files) await vault.putFile({ itemId, messageId, attachmentId, name, bytes: typeof text === 'string' ? enc(text) : text });
   const mail = createMailPanel({
     root: $('mail'), now, storage, vaultBackend, fetch: createMcpFake().fetch, download: async () => {}, openTab: () => {},
     consultBundle: { expert: async (a) => (a === LEE ? { name: '이가상', org: '가상대학교' } : a === KIM ? { name: '김가상', org: '' } : null) },
@@ -284,6 +305,101 @@ test('서류 탭 — 패널이 없으면(닫았거나 다시 연 뒤) 보기는 
   assert.match(bad.q('#app').textContent, /서류 보기’를 눌러 열어 주세요/);
   const lost = await tabWith(t, env, '00000000-0000-4000-8000-000000000000');
   assert.match(lost.q('#app').textContent, /열 서류를 찾지 못했습니다/);
+});
+
+test('서류 줄의 파일 이름 — 그 파일 하나를 탭에서(한글 hwp 도 글·표·그림으로), 탭 머리에 그 줄의 상태와 이 서류 확인. 패널의 줄에도 확인 — 둘이 따라가고, 새 회신이 와도 그 파일이 있으면 그대로(2026-12-20)', async (t) => {
+  const env = await panelWith(t, { book: hwpBook(), files: [...FILES, ['s1', 'r2', 'a6', HWP, hwpBytes()]] });
+  const { $ } = env;
+  $('mtList').querySelector('.mt-person button.mt-person-open').click();
+  await until(() => $('mtDetail').classList.contains('mt-member'));
+  const list = $('mtConsultList');
+  const li = () => [...list.querySelectorAll('.mt-docs li')][1];
+  const btn = () => li().querySelector('[data-row-confirm="0:1"]');
+  assert.equal(li().querySelector('.mt-chip').textContent, '확인 필요');
+  assert.equal(btn().textContent, '확인');
+  assert.equal(btn().getAttribute('aria-pressed'), 'false');
+  assert.equal(list.querySelectorAll('[data-row-confirm]').length, 1, '수신 줄에는 확인 단추가 없다');
+  const file = li().querySelector('[data-preview="0:1"]');
+  assert.match(file.title, /새 탭에서 보고 이 서류를 확인할 수 있습니다/);
+  file.click();
+  await until(() => env.created.length === 1, '탭');
+  const token = tokenOf(env.created[0].url);
+  assert.deepEqual({ ...env.sess[docsKey(token)] }, { id: 's1', address: LEE, title: '이가상(가상대학교)', label: '신분증 사본' });
+  assert.equal($('mail').querySelector('.mt-preview:not(.hidden)'), null, '패널 덮개는 열지 않는다');
+  const tab = await tabWith(t, env, token);
+  await until(() => tab.q('.mt-pv-sheet[data-kind="hwp"] .mt-pv-doc') && tab.act() && !tab.act().classList.contains('hidden'), '한글 파일과 확인 단추');
+  assert.equal(tab.q('.mt-pv-title').textContent, HWP);
+  assert.equal(tab.window.document.title, `${HWP} — 이가상(가상대학교)`);
+  assert.deepEqual(tab.names(), [HWP], '그 파일 하나만');
+  const doc = tab.q('.mt-pv-doc');
+  assert.match(doc.textContent, /신분증 사본 붙임/);
+  assert.equal(doc.querySelector('td[colspan="2"]').textContent, '사본');
+  assert.ok(doc.querySelector('img.mt-pv-docimg'), '삽입된 그림(사본)');
+  assert.equal(tab.q('.mt-pv-say').textContent, '확인 필요 — Claude 가 정하지 못함 — 형식이 모호하거나 일부만 작성');
+  assert.equal(tab.act().textContent, '이 서류 확인');
+  // 탭에서 확인 → 포트 → 패널이 장부에(그 줄의 파일에 묶어).
+  tab.act().click();
+  await until(() => env.item('s1').consult.rowConfirms?.length === 1, '장부에 줄 확인');
+  const mark = env.item('s1').consult.rowConfirms[0];
+  assert.deepEqual([mark.address, mark.label, mark.name, mark.file], [LEE, '신분증 사본', HWP, { messageId: 'r2', attachmentId: 'a6' }]);
+  await until(() => tab.act().textContent === '확인함 ✓', '탭의 확인함');
+  assert.match(tab.q('.mt-pv-say').textContent, /^수신 — \d{4}-\d\d-\d\d \d\d:\d\d 직접 확인$/);
+  await until(() => btn()?.textContent === '확인함 ✓', '패널 줄도');
+  assert.equal(li().querySelector('.mt-chip').textContent, '수신');
+  assert.match(li().querySelector('small').textContent, /직접 확인 \d+\/\d+ \d\d:\d\d$/);
+  assert.equal(consultPeople(env.item('s1'))[0].received, 5);
+  assert.ok(!env.item('s1').consult.confirms, '위원의 확인과는 따로다');
+  // 패널 줄에서 풀면 탭도 따라가고, 다시 확인하면 또 따라간다.
+  btn().click();
+  await until(() => !env.item('s1').consult.rowConfirms, '패널에서 풂');
+  await until(() => tab.act().textContent === '이 서류 확인' && tab.q('.mt-pv-say').textContent.startsWith('확인 필요'), '탭도 풀림');
+  btn().click();
+  await until(() => tab.act().textContent === '확인함 ✓', '패널에서 다시 확인');
+  // 새 회신(이력서)이 와도 그 hwp 가 남아 있으면 사람이 정한 줄은 수신 그대로(검사 전이어도) — 탭은 다시 읽기.
+  await env.vault.putFile({ itemId: 's1', messageId: 'r3', attachmentId: 'a7', name: '이력서.pdf', bytes: enc('%PDF 이력서') });
+  const next = structuredClone(env.store.mailtrackBook);
+  next.items[0].replies.push({ id: 'r3', key: `addr:${LEE}`, from: { address: LEE, name: LEE }, kind: 'reply', counted: true, review: 'accepted', receivedAt: '2026-12-19T09:00:00Z',
+    subject: 'RE: 자문', attachments: [{ id: 'a7', name: '이력서.pdf', size: 20, stored: true }], hasAttachments: true });
+  await env.storage.set({ mailtrackBook: next });
+  await until(() => tab.act().textContent === '다시 읽기', '다시 읽기');
+  const kept = consultPeople(env.item('s1'))[0].rows[1];
+  assert.deepEqual([kept.state, !!kept.manual, kept.auto, kept.name], ['received', true, 'ready', HWP]);
+  tab.act().click();
+  await until(() => tab.act().textContent === '확인함 ✓', '다시 읽은 뒤');
+  // 회신을 거부해 그 파일이 빠지면 표시는 낡는다 — 검사의 상태로 돌아가고 단추는 다시 확인.
+  const off = structuredClone(env.store.mailtrackBook);
+  off.items[0].replies.find((r) => r.id === 'r2').review = 'rejected';
+  await env.storage.set({ mailtrackBook: off });
+  const stale = consultPeople(env.item('s1'))[0].rows[1];
+  assert.deepEqual([stale.state, !!stale.manual, stale.manualStale], ['ready', false, true]);
+});
+
+test('createDocsTabs — 서류 줄의 탭은 열쇠에 줄 이름이 붙고(같은 위원의 서류 전체와 다른 탭, 같은 줄은 그 탭으로), 포트의 확인은 패널이 연 그 줄만(탭이 보낸 줄 이름은 보지 않는다)', async () => {
+  const fake = fakeChrome();
+  const calls = [];
+  const tokens = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+  const docs = createDocsTabs({
+    setConfirm: async (...a) => { calls.push(['위원', ...a]); return a[2]; },
+    setRowConfirm: async (...a) => { calls.push(['줄', ...a]); return a[3]; },
+    runtime: () => fake.chrome.runtime, session: () => fake.chrome.storage.session, tabs: () => fake.chrome.tabs, windows: () => fake.chrome.windows,
+    newToken: () => tokens.shift(),
+  });
+  assert.equal(await docs.open({ id: 's1', address: LEE, title: '이가상' }), true);
+  assert.equal(await docs.open({ id: 's1', address: LEE, title: '이가상', label: '신분증 사본' }), true);
+  assert.equal(fake.created.length, 2, '서류 전체와 줄 하나는 다른 탭');
+  assert.equal(fake.sess[docsKey('11111111-1111-4111-8111-111111111111')].label, undefined);
+  assert.equal(fake.sess[docsKey('22222222-2222-4222-8222-222222222222')].label, '신분증 사본');
+  assert.equal(await docs.open({ id: 's1', address: LEE, title: '이가상', label: '신분증 사본' }), true);
+  assert.equal(fake.created.length, 2, '같은 줄은 그 탭으로');
+  assert.deepEqual(fake.updated.at(-1), [42, { active: true }]);
+  const page = fake.connect(DOCS_PORT + '22222222-2222-4222-8222-222222222222');
+  const got = [];
+  page.onMessage.addListener((m) => got.push(m));
+  await new Promise((r) => setTimeout(r, 0));
+  page.postMessage({ op: 'confirm', on: true, rid: 1, label: '통장 사본' });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls, [['줄', 's1', LEE, '신분증 사본', true]], '탭이 보낸 줄 이름이 아니라 연 줄');
+  assert.deepEqual(got[1], { op: 'done', rid: 1, ok: true, on: true });
 });
 
 test('createDocsTabs — 확장 밖이면 열지 않는다(부르는 쪽이 덮개로), 모르는 열쇠의 포트는 뗀다, 확인이 실패하면 그 까닭을 답한다, 완료하면 열쇠를 지운다', async () => {

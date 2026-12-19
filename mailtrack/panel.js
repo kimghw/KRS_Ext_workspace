@@ -215,11 +215,17 @@ export function createMailPanel({
   const port = () => portOf(settingsOf().mcpUrl);
   // Claude CLI 는 한 번에 한 메일만 — 자문 서류 확인과 받을 것 제안·확인이 같은 차례를 쓴다.
   const cliLock = { active: '' };
-  // 미리보기 덮개(2026-12-18 사용자 지정: "미리보기 기능을 넣어줘, 전체 합본 미리보기 각각 파일 미리 보기.") — 자문 서류 줄의 파일·받은 서류 전체·첨부 줄이 같이 쓴다.
+  // 미리보기 덮개(2026-12-18 사용자 지정: "미리보기 기능을 넣어줘, 전체 합본 미리보기 각각 파일 미리 보기.") — 회신·보낸 메일의 첨부 줄이 쓰고, 자문 서류 줄의 파일·받은 서류 전체는
+  // 서류 탭(아래 docsTabs)을 열 수 없을 때만(2026-12-20).
   // 다운로드 폴더에 저장하지 않는다. 완료·등록 지우기·탭 숨기기·목록으로 돌아가기에 닫는다(만든 blob URL 도 푼다).
   const preview = createPreview({ host, icon, openTab: (url) => openTab(url), renderPdf: typeof renderPdf === 'function' ? renderPdf : null });
   // 위원이 보내온 서류 전체는 브라우저 탭에서(2026-12-20 사용자 지정: "보내온 전체 서류는 열린 탭에서 보면 될듯" — docstab.js). 탭의 확인은 포트로 와서 여기서 남긴다.
-  const docsTabs = createDocsTabs({ setConfirm: (id, address, on) => consult.setConfirm(id, address, on), openTab: (url) => openTab(url) });
+  const docsTabs = createDocsTabs({
+    setConfirm: (id, address, on) => consult.setConfirm(id, address, on),
+    // 서류 줄 하나의 탭(2026-12-20 — 서류 줄의 파일 미리보기)의 '이 서류 확인'.
+    setRowConfirm: (id, address, label, on) => consult.setRowConfirm(id, address, label, on),
+    openTab: (url) => openTab(url),
+  });
   // 자문 서류 송부 팝업(2026-12-19 — 사람이 확인한 위원마다 ZIP 하나를 행정지원에게). 송부(받는 사람 찾기·보내기)를 꽂지 않았으면 없다.
   const handoffView = consultHandoff ? createHandoffView({
     host, esc, icon, sync, items, handoff: consultHandoff, expert: consultBundle?.expert || null, nameOf: (it, e) => nameOf(it, e),

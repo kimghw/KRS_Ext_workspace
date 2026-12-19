@@ -31,6 +31,16 @@ export function confirmStamp(person) {
   return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
 }
 
+/** 서류 줄의 상태 이름 — 패널(consultview.js)과 서류 탭(docstab.js)이 같이 쓴다. */
+export const rowLabels = { received: '수신', review: '확인 필요', unreadable: '판독 불가', missing: '미수신', ready: '검사 전', waiting: '회신 대기' };
+
+/**
+ * 사람이 이 서류 줄을 보고 수신으로 정할(또는 그 표시를 풀) 수 있는가(2026-12-20 사용자 지정: "여기서 확인할 수 있는 기능도 버튼도 추가해줘") —
+ * 받아 둔 첨부가 있는 위원의 확인 필요·판독 불가·미수신 줄, 또는 이미 사람이 정한 줄. 완료해 파일을 지운 메일은 아니다(볼 것이 없다).
+ */
+export const rowConfirmable = (item, person, row) => !!row && !item?.cleanedAt && !!person?.attachments?.some(a => !a.gone)
+  && (!!row.manual || ['review', 'unreadable', 'missing'].includes(row.state));
+
 /** 위원 한 사람에게 받을 서류의 이름 — 배정 건마다 자문의견서, 그리고 공통 서류 넷. 회신 판정(judge.js)도 같은 이름을 쓴다. */
 export const consultLabels = topics => [...topics.map((t, i) => '자문의견서 ' + (i + 1) + (t === '자문 ' + (i + 1) ? '' : ' · ' + t)), ...common];
 
@@ -75,17 +85,33 @@ export function consultPeople(item) {
     const kept = result ? null : carried(prior, topics, attachments);
     const initial = !replies.length ? 'waiting' : attachments.length ? 'ready' : unavailable ? 'review' : 'missing';
     const when = new Map(replies.map(r => [r.id, r.receivedAt || '']));
+    const sign = confirmStamp({ topics, attachments });
+    // 사람이 서류 줄 하나를 보고 수신으로 정한 것(rowConfirms — 2026-12-20 사용자 지정: "여기서 확인할 수 있는 기능도 버튼도 추가해줘"). 그 줄의 파일(회신 id · 첨부 id)이
+    // 아직 이 위원의 (거부하지 않은) 회신에 있으면 살아 있다 — 다시 검사해도 · 새 회신이 와도(나눠 받기). 파일을 모르고 정한 줄(미수신 줄)은 그때 받은 서류의 지문(sign)이 같을 때만.
+    // 살아 있으면 줄은 수신(manual: { at }, auto 는 검사의 상태), 아니면 검사의 상태 그대로 manualStale.
+    const marks = (item.consult.rowConfirms || []).filter(m => m?.address === address);
+    const has = f => !!f && attachments.some(a => a.messageId === f.messageId && a.id === f.attachmentId);
     const rows = labels.map((label, i) => {
       const check = result?.checks[i] || kept?.[i];
       const origin = result ? result.origins?.[i] : kept?.[i]?.origin;
       const state = states.includes(check?.state) ? check.state : initial;
       const row = { label, state, name: check?.name || '', note: check?.note || '' };
+      // 그 서류의 파일이 온 첨부 — 사람의 줄 확인이 이 파일에 묶인다.
+      if (origin?.messageId) row.origin = { messageId: origin.messageId, attachmentId: origin.attachmentId };
       // 어느 회신의 서류인지 — 회신이 둘 이상일 때만(2026-12-18 사용자 지정: 여러 통으로 나눠 받기).
       if (replies.length > 1 && origin && state !== 'missing' && when.get(origin.messageId)) row.at = when.get(origin.messageId);
-      return row;
+      const mark = marks.find(m => m.label === label);
+      if (!mark) return row;
+      if (!attachments.length || !(mark.file ? has(mark.file) : mark.stamp === sign)) return { ...row, manualStale: true };
+      const manual = { ...row, state: 'received', auto: state, name: mark.name || row.name, note: '직접 확인', manual: { at: mark.at || '' } };
+      if (mark.file) {
+        manual.origin = { messageId: mark.file.messageId, attachmentId: mark.file.attachmentId };
+        delete manual.at;
+        if (replies.length > 1 && when.get(mark.file.messageId)) manual.at = when.get(mark.file.messageId);
+      }
+      return manual;
     });
     // 사람의 확인(confirm)과 행정지원 송부(handoff) — 지금 받은 서류의 지문(confirmStamp)과 같을 때만 살아 있다. 다르면 낡은 것(…Stale — 새 회신으로 서류가 바뀜).
-    const sign = confirmStamp({ topics, attachments });
     const confirmed = (item.consult.confirms || []).find(c => c?.address === address) || null;
     const handoff = (item.consult.handoffs || []).find(h => h?.address === address) || null;
     people.push({ address, label: e.label, topics, attachments, unavailable, stamp, rows, result,

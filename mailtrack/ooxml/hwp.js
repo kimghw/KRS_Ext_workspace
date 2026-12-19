@@ -323,6 +323,184 @@ const IMAGE_MAGIC = [
 ];
 const imageKind = (b) => IMAGE_MAGIC.find(([, sig]) => b.length > sig.length && sig.every((x, i) => b[i] === x))?.[0] || '';
 
+/* ------------------------------------------------------------ 미리보기 — 문서 차례의 글·표·그림 */
+
+const PARA_HEADER = 66;
+const BIN_DATA = 18; // DocInfo 의 그림 목록
+const CTRL_SKIP = new Set([0x68656164, 0x666f6f74, 0x74636d74]); // 'head' 머리말 · 'foot' 꼬리말 · 'tcmt' 숨은 설명
+/** 그림 개체(SHAPE_COMPONENT_PICTURE)에서 BinData 를 가리키는 번호(UINT16)의 자리 — 테두리(12) · 테두리 사각형(32) · 자르기(16) · 안쪽 여백(8) · 밝기·명암·효과(3) 뒤. */
+const PIC_BIN_AT = 71;
+/** 브라우저가 그릴 수 있는 그림(tif 는 못 그린다). */
+const shownKind = (b) => {
+  const k = imageKind(b);
+  if (k && k !== 'tif') return k;
+  return b.length > 4 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38 ? 'gif' : '';
+};
+
+/** 기록들을 깊이로 나무에 건다 — 마디 { tag, level, data, kids }. */
+function recordTree(data) {
+  const root = { tag: -1, level: -1, data: null, kids: [] };
+  const stack = [root];
+  eachRecord(data, (tag, level, d) => {
+    while (stack.length > 1 && stack.at(-1).level >= level) stack.pop();
+    const node = { tag, level, data: d, kids: [] };
+    stack.at(-1).kids.push(node);
+    stack.push(node);
+  });
+  return root.kids;
+}
+
+/**
+ * 한글 5.x 파일을 미리보기 덩이로 — preview.js 의 docBlocks(Word·hwpx)와 같은 꼴: 문단 글자, 표(칸마다 덩이 · 합친 칸 cs·rs), 그림(자리 그대로).
+ * 머리말·꼬리말·숨은 설명은 뺀다. 자리를 찾지 못한 그림은 끝에 잇는다. 잠긴 문서(암호·배포용·DRM)는 미리보기 글(앞부분)만 — locked.
+ * 덮개가 textContent 로만 그린다. 한글 파일이 아니거나 깨졌으면 던진다.
+ * @returns {Promise<{ blocks: object[], images: Map<string, Uint8Array>, cut: boolean, locked: boolean }>}
+ */
+export async function hwpBlocks(bytes, { maxBytes = 48 * MiB, maxBlocks = 4000, maxText = 300_000, maxImages = 40 } = {}) {
+  const cfb = openCfb(bytes);
+  const head = cfb.read('FileHeader');
+  if (!head || new TextDecoder('latin1').decode(head.subarray(0, 17)) !== 'HWP Document File') throw new Error(NOT_HWP);
+  const props = u32of(head, 36);
+  const compressed = !!(props & 1);
+  const budget = { blocks: maxBlocks, text: maxText, images: maxImages, cut: false };
+  const paraOf = (raw) => {
+    budget.blocks--;
+    let text = raw.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/\n+$/, '');
+    if (text.length > budget.text) { text = text.slice(0, Math.max(0, budget.text)); budget.cut = true; }
+    budget.text -= text.length;
+    return { t: 'p', text };
+  };
+  const room = () => {
+    if (budget.blocks > 0 && budget.text > 0) return true;
+    budget.cut = true;
+    return false;
+  };
+  if (props & (2 | 4 | 16)) {
+    const raw = cfb.read('PrvText');
+    const text = raw ? new TextDecoder('utf-16le').decode(raw).replace(/\0/g, '').replace(/<([^<>\n]*)>/g, '$1 ') : '';
+    const blocks = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (!room()) break;
+      blocks.push(paraOf(line));
+    }
+    return { blocks, images: new Map(), cut: budget.cut, locked: true };
+  }
+  let left = maxBytes;
+  const unpack = async (raw, squeezed) => {
+    const data = squeezed ? await inflate(raw, left) : raw;
+    left -= data.length;
+    if (left < 0) throw new Error('한글(hwp) 본문을 푼 크기가 너무 큽니다 — 압축 폭탄일 수 있어 멈췄습니다.');
+    return data;
+  };
+
+  // 그림 번호(1부터 — DocInfo 의 BIN_DATA 차례) → 저장소 번호(BinData/BIN%04X.*). DocInfo 를 읽지 못하면 같은 번호로 본다.
+  const store = [];
+  try {
+    const info = cfb.read('DocInfo');
+    if (info) eachRecord(await unpack(info, compressed), (tag, level, d) => {
+      if (tag !== BIN_DATA) return;
+      const type = u16(d, 0) & 0xf;
+      store.push(type === 1 || type === 2 ? u16(d, 2) : -1);
+    });
+  } catch { /* 번호를 그대로 쓴다 */ }
+  const binPaths = cfb.paths.filter((p) => /^BinData\/[^/]+$/.test(p)).sort();
+  const pathOf = (item) => {
+    const id = store.length ? store[item - 1] : item;
+    if (!(id > 0)) return '';
+    const want = 'BIN' + id.toString(16).toUpperCase().padStart(4, '0');
+    return binPaths.find((p) => p.split('/').pop().replace(/\.[^.]*$/, '').toUpperCase() === want) || '';
+  };
+  const images = new Map();
+  const loaded = new Map(); // BinData 경로 → 그림 이름(못 그리면 '')
+  const imageOf = async (path) => {
+    if (!path) return '';
+    if (loaded.has(path)) return loaded.get(path);
+    let name = '';
+    if (budget.images <= 0) budget.cut = true;
+    else {
+      const raw = cfb.read(path);
+      let data = raw && shownKind(raw) ? raw : null;
+      if (raw?.length && !data) {
+        try {
+          const out = await unpack(raw, true);
+          if (shownKind(out)) data = out;
+        } catch { /* 그림이 아니거나(EMF·WMF·OLE) 깨졌다 */ }
+      }
+      if (data) {
+        budget.images--;
+        name = path.split('/').pop().replace(/\.[^.]*$/, '') + '.' + shownKind(data);
+        images.set(name, data);
+      }
+    }
+    loaded.set(path, name);
+    return name;
+  };
+
+  /** 문단·컨트롤 마디들 → 덩이. */
+  const walk = async (nodes) => {
+    const out = [];
+    for (const node of nodes) {
+      if (!room()) break;
+      if (node.tag === PARA_HEADER) {
+        const textNode = node.kids.find((k) => k.tag === TAG.PARA_TEXT);
+        const own = [];
+        for (const k of node.kids) if (k.tag === TAG.CTRL_HEADER) own.push(...(await control(k)));
+        const text = paraOf(textNode ? paraText(textNode.data) : '');
+        if (text.text.trim() || !own.length) out.push(text);
+        out.push(...own);
+      } else if (node.tag === TAG.PICTURE) {
+        const name = await imageOf(pathOf(u16(node.data, PIC_BIN_AT)));
+        if (name) out.push({ t: 'img', path: name });
+      } else if (node.kids.length) {
+        out.push(...(await walk(node.kids)));
+      }
+    }
+    return out;
+  };
+
+  /** 컨트롤 하나 — 표는 칸을 자리대로, 그리기 개체·글상자·각주는 안의 문단과 그림을 차례로. 머리말·꼬리말은 뺀다. */
+  const control = async (node) => {
+    const id = u32of(node.data, 0);
+    if (CTRL_SKIP.has(id)) return [];
+    if (id !== CTRL_TABLE) return walk(node.kids);
+    const shape = node.kids.find((k) => k.tag === TAG.TABLE);
+    const table = { rows: shape ? u16(shape.data, 4) : 0, cols: shape ? u16(shape.data, 6) : 0, cells: [] };
+    for (const k of node.kids) {
+      if (k.tag === TAG.LIST_HEADER) table.cells.push({ head: k.data, paras: [] });
+      else if (k.tag === PARA_HEADER && table.cells.length) table.cells.at(-1).paras.push(k);
+    }
+    budget.blocks--;
+    const placed = table.rows > 0 && table.cols > 0 && placeCells(table);
+    const rows = [];
+    for (const [i, c] of table.cells.entries()) {
+      if (!room()) break;
+      const cell = { blocks: await walk(c.paras), cs: placed ? c.cs : 1, rs: placed ? c.rs : 1 };
+      const r = placed ? c.row : Math.floor(i / Math.max(1, table.cols || 1));
+      (rows[r] ||= []).push({ ...cell, col: placed ? c.col : i });
+    }
+    // 위 행의 합친 칸이 다 덮은 행도 빈 행으로 남긴다(rs 가 맞게).
+    return [{ t: 'table', rows: Array.from({ length: rows.length }, (_, r) => (rows[r] || []).sort((a, b) => a.col - b.col).map(({ col: _col, ...cell }) => cell)) }];
+  };
+
+  const sections = cfb.paths
+    .map((p) => [p, /^BodyText\/Section(\d+)$/.exec(p)?.[1]])
+    .filter(([, n]) => n != null)
+    .sort((a, b) => a[1] - b[1]);
+  const blocks = [];
+  for (const [path] of sections) {
+    if (!room()) break;
+    blocks.push(...(await walk(recordTree(await unpack(cfb.read(path), compressed)))));
+  }
+  // 자리를 찾지 못한 그림(그림 번호를 읽지 못했거나 머리말·배경의 것) — 끝에 잇는다.
+  const placedNames = new Set(images.keys());
+  for (const path of binPaths) {
+    if (loaded.has(path) || budget.images <= 0) continue;
+    const name = await imageOf(path);
+    if (name && !placedNames.has(name)) blocks.push({ t: 'img', path: name });
+  }
+  return { blocks, images, cut: budget.cut, locked: false };
+}
+
 /** 바이트가 한글 5.x 파일(OLE 껍데기 + FileHeader 서명)인가 — 확장자만 hwp 인 다른 파일을 가린다. */
 export function isHwp(bytes) {
   try {

@@ -134,19 +134,32 @@ export function cfb(streams) {
 
 /**
  * 한글 파일 하나. body 는 Section0 의 기록 바이트(para·table 을 이어 붙인 것), bin 은 { 'BIN0001.png': 바이트 }.
- * flags 는 FileHeader 속성(1 압축 · 2 암호 · 4 배포용 · 16 DRM), prv 는 미리보기 글.
+ * flags 는 FileHeader 속성(1 압축 · 2 암호 · 4 배포용 · 16 DRM), prv 는 미리보기 글, info 는 DocInfo 의 기록 바이트(그림 목록 binData — 없으면 흐름도 없다).
  */
-export function hwpFile({ body = [], bin = {}, flags = 1, prv = '' } = {}) {
+export function hwpFile({ body = [], bin = {}, flags = 1, prv = '', info = null } = {}) {
   const sig = [...new TextEncoder().encode('HWP Document File')];
   const head = [...sig, ...Array(32 - sig.length).fill(0), ...u32(0x05010100), ...u32(flags), ...Array(256 - 40).fill(0)];
   const squeeze = (b) => (flags & 1 ? [...deflateRawSync(Uint8Array.from(b))] : [...b]);
   return cfb([
     ['FileHeader', head],
     ['BodyText/Section0', squeeze(body)],
+    ...(info ? [['DocInfo', squeeze(info)]] : []),
     ...Object.entries(bin).map(([name, b]) => ['BinData/' + name, squeeze(b)]),
     ...(prv ? [['PrvText', utf16(prv)]] : []),
   ]);
 }
+
+/**
+ * 그림 개체 하나(gso) — 그림 기록(SHAPE_COMPONENT_PICTURE)의 71 바이트 자리에 그림 번호(DocInfo 그림 목록의 차례, 1부터)를 둔다(미리보기가 자리에 그림을 넣는다).
+ * picture() 는 번호 없는 꼴(서명 판정만 본다).
+ */
+export function pictureOf(level, item, { w = 3000, h = 1200 } = {}) {
+  const head = [...u32(0x67736f20), ...u32(1), ...u32(0), ...u32(0), ...u32(w), ...u32(h), ...Array(20).fill(0)];
+  return [...record(71, level, head), ...record(76, level + 1, Array(40).fill(0)), ...record(85, level + 2, [...Array(71).fill(0), ...u16(item), ...Array(10).fill(0)])];
+}
+
+/** DocInfo 의 그림 목록 기록(BIN_DATA) — 넣어 둔 그림(attr 1)의 저장소 번호(BinData/BIN%04X). */
+export const binData = (id) => record(18, 0, [...u16(1), ...u16(id), ...u16(3), ...utf16('png')]);
 
 /** 그림 바이트 — PNG 머리 뒤에 글(가짜 OCR 이 읽는다), 한도(10 KiB)를 넘게 빈칸으로 채운다. */
 export const png = (text, size = 12 * 1024) => {

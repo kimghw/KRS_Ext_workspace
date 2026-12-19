@@ -5,8 +5,9 @@
 //                renderPdf 가 없거나 실패하면(꾸러미 없음 …) 까닭 한 줄과 '새 탭에서 크게' 아이콘.
 //   그림       — png·jpeg·gif·webp·bmp 를 그대로.
 //   Word·한글  — docx·docm·hwpx 의 글·표·그림(docBlocks — 이 PC 의 Word 를 부르지 않는다, 모양은 원본과 다를 수 있다).
+//                한글 옛 형식(.hwp)도 같은 꼴로(ooxml/hwp.js hwpBlocks — 2026-12-20 사용자 지정: "탭에서 미리 보기 해주고"). 표의 합친 칸은 colSpan·rowSpan.
 //   글         — txt·csv.
-//   그 밖      — hwp·엑셀·파워포인트·html … 은 "미리 볼 수 없는 형식" 한 줄(내려받기로 연다).
+//   그 밖      — 엑셀·파워포인트·html … 은 "미리 볼 수 없는 형식" 한 줄(내려받기로 연다).
 //
 // 받은 파일을 실행하지 않는다 — 파일의 글·이름은 textContent 로만 넣고, blob URL 은 PDF·위의 그림 형식에만 만든다(SVG·HTML 은 확장 출처에서 돌 수 있어 만들지 않는다).
 // 덮개를 닫으면 만든 blob URL 을 모두 푼다(새 탭으로 넘긴 것은 탭이 읽을 틈을 주고 TAB_KEEP_MS 뒤에). 완료(forget)는 그 메일의 덮개를 닫고 곧바로 푼다.
@@ -14,6 +15,7 @@
 
 import { asBytes, unzip } from './ooxml/zipread.js';
 import { attrAny, children, findAll, findFirst, getXml, readRels, unesc } from './ooxml/xml.js';
+import { hwpBlocks } from './ooxml/hwp.js';
 
 const MiB = 1024 * 1024;
 /** PDF 한 파일에서 패널 안에 그리는 쪽 수 — 나머지는 새 탭에서. */
@@ -31,13 +33,14 @@ const extOf = (n) => (/\.([a-z0-9]{1,5})$/i.exec(String(n || ''))?.[1] || '').to
 const leaf = (p) => String(p || '').split(/[\\/]/).pop();
 const short = (e) => String(e?.message || e || '').slice(0, 120);
 
-/** 미리보기의 갈래 — 'pdf' · 'image' · 'word' · 'hwpx' · 'text' · 'zip' · ''(볼 수 없는 형식). */
+/** 미리보기의 갈래 — 'pdf' · 'image' · 'word' · 'hwpx' · 'hwp' · 'text' · 'zip' · ''(볼 수 없는 형식). */
 export function kindOf(name) {
   const ext = extOf(name);
   if (ext === 'pdf') return 'pdf';
   if (IMAGE_MIME[ext]) return 'image';
   if (WORD.has(ext)) return 'word';
   if (ext === 'hwpx') return 'hwpx';
+  if (ext === 'hwp') return 'hwp';
   if (TEXT.has(ext)) return 'text';
   if (ext === 'zip') return 'zip';
   return '';
@@ -171,7 +174,7 @@ export async function docBlocks(bytes, kind = 'word') {
 
 /* ------------------------------------------------------------ 덮개 */
 
-const SHEET_KIND = { pdf: 'PDF', image: '그림', word: 'Word — 글·표·그림만', hwpx: '한글 — 글·표·그림만', text: '글' };
+const SHEET_KIND = { pdf: 'PDF', image: '그림', word: 'Word — 글·표·그림만', hwpx: '한글 — 글·표·그림만', hwp: '한글 — 글·표·그림만', text: '글' };
 
 /**
  * 패널 위 미리보기 덮개. 한 번에 하나만 열린다(새로 열면 앞의 것을 닫는다).
@@ -361,10 +364,11 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
       body.append(img);
       return;
     }
-    if (kind === 'word' || kind === 'hwpx') {
-      const { blocks, images, cut } = await docBlocks(bytes, kind);
+    if (kind === 'word' || kind === 'hwpx' || kind === 'hwp') {
+      const { blocks, images, cut, locked } = kind === 'hwp' ? await hwpBlocks(bytes) : await docBlocks(bytes, kind);
       if (my !== token) return;
-      body.append(note('Word·한글 파일은 글·표·그림만 보입니다 — 모양과 서명 자리는 원본과 다를 수 있습니다.'));
+      body.append(note(locked ? '암호·배포용 한글 문서라 앞부분 글만 보입니다 — 전체는 내려받아 여세요.'
+        : 'Word·한글 파일은 글·표·그림만 보입니다 — 모양과 서명 자리는 원본과 다를 수 있습니다.'));
       const shown = new Map();
       const urlOf = (path) => {
         if (!shown.has(path)) shown.set(path, blobUrl(images.get(path), IMAGE_MIME[extOf(path)]));
@@ -384,7 +388,7 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
     body.append(note(`미리 볼 수 없는 형식${ext ? `(.${ext})` : ''}입니다 — 내려받아 여세요.`));
   }
 
-  /** 덩이들을 화면 요소로 — 글은 textContent, 그림은 blob URL, 빈 단락이 이어지면 하나만. */
+  /** 덩이들을 화면 요소로 — 글은 textContent, 그림은 blob URL, 빈 단락이 이어지면 하나만. 표의 칸은 덩이 목록이거나 { blocks, cs, rs }(한글 — 합친 칸). */
   function renderBlocks(blocks, urlOf) {
     const frag = doc().createDocumentFragment();
     let blank = false;
@@ -408,7 +412,10 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
           const tr = make('tr');
           for (const cell of row) {
             const td = make('td');
-            td.append(renderBlocks(cell, urlOf));
+            const span = Array.isArray(cell) ? null : cell;
+            if (span?.cs > 1) td.colSpan = Math.min(span.cs, 1000);
+            if (span?.rs > 1) td.rowSpan = Math.min(span.rs, 65534);
+            td.append(renderBlocks(span ? span.blocks || [] : cell, urlOf));
             tr.append(td);
           }
           tbody.append(tr);

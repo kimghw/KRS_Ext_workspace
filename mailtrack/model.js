@@ -316,6 +316,27 @@ export const consultConfirmsOf = (list) => uniqBy(arr(list).map((c) => {
 }).filter(Boolean), 'address');
 
 /**
+ * 사람이 서류 줄 하나를 보고 수신으로 정한 표시(2026-12-20 사용자 지정: "여기서 확인할 수 있는 기능도 버튼도 추가해줘") — 위원·서류 줄마다 하나,
+ * { address, label(서류 줄 이름 — consult.js consultLabels), name(그때 본 파일 이름), file: { messageId, attachmentId } | null(그 서류의 파일이 온 첨부), stamp(그때 받은 서류의 지문), at }.
+ * file 이 있으면 그 첨부가 회신에 남아 있는 동안, 없으면 stamp 가 같은 동안 살아 있다(consult.js consultPeople).
+ */
+export const consultRowConfirmsOf = (list) => {
+  const seen = new Set();
+  return arr(list).map((c) => {
+    const o = obj(c);
+    const f = obj(o.file);
+    const address = lower(o.address);
+    const label = str(o.label).trim().slice(0, 200);
+    const file = str(f.messageId) && str(f.attachmentId) ? { messageId: str(f.messageId).slice(0, 1000), attachmentId: str(f.attachmentId).slice(0, 1000) } : null;
+    const stamp = str(o.stamp).slice(0, 80);
+    const key = address + '\u0001' + label;
+    if (!address || !label || (!file && !stamp) || seen.has(key)) return null;
+    seen.add(key);
+    return { address, label, name: str(o.name).slice(0, 300), file, stamp, at: str(o.at) };
+  }).filter(Boolean);
+};
+
+/**
  * 행정지원에게 송부한 기록(2026-12-19 사용자 지정: "각 위원별 확인된 자문위원의 내용을 각 zip 파일로 담당 행정지원에게 보내도록 해줘") — 위원마다 마지막 한 번,
  * { address, stamp(보낼 때의 서류 지문), at, to: { id, name }, channel: teams·memo, file(ZIP 이름) }. 주소는 위원의 것이고 받는 사람은 사내 ID·이름만.
  */
@@ -478,6 +499,8 @@ export function normalizeItem(raw) {
       ...(consult.review && typeof consult.review === 'object' && !Array.isArray(consult.review) ? { review: consult.review } : {}),
       // 사람이 위원의 서류를 보고 확인한 표시와 행정지원에게 송부한 기록(2026-12-19 — consultConfirmsOf·consultHandoffsOf). 없으면 칸이 없다.
       ...(consultConfirmsOf(consult.confirms).length ? { confirms: consultConfirmsOf(consult.confirms) } : {}),
+      // 서류 줄 하나를 사람이 보고 수신으로 정한 표시(2026-12-20 — consultRowConfirmsOf).
+      ...(consultRowConfirmsOf(consult.rowConfirms).length ? { rowConfirms: consultRowConfirmsOf(consult.rowConfirms) } : {}),
       ...(consultHandoffsOf(consult.handoffs).length ? { handoffs: consultHandoffsOf(consult.handoffs) } : {}),
     } } : {}),
     ...(asks ? { asks } : {}),

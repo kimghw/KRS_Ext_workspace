@@ -552,6 +552,19 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       return { ...it, consult: { ...consult, ...(confirms.length ? { confirms } : {}) } };
     }),
 
+    /**
+     * 사람이 서류 줄 하나를 보고 수신으로 정했다고 표시한다(2026-12-20 사용자 지정: "여기서 확인할 수 있는 기능도 버튼도 추가해줘") — 위원·서류 줄(label)마다 하나.
+     * rec 는 { name, file: { messageId, attachmentId } | null, stamp }(consult.js 의 그 줄과 위원 — consultview.js setRowConfirm), null 이면 표시를 푼다. → 고친 항목 | null
+     */
+    confirmConsultRow: (itemId, address, label, rec) => updateItem(itemId, (it) => {
+      if (!it.consult || !label) return it;
+      const key = String(address || '').trim().toLowerCase();
+      const rest = (it.consult.rowConfirms || []).filter((c) => !(c.address === key && c.label === label));
+      const rowConfirms = rec ? [...rest, { address: key, label: String(label), name: String(rec.name || ''), file: rec.file || null, stamp: String(rec.stamp || ''), at: isoTime(now()) }] : rest;
+      const { rowConfirms: _old, ...consult } = it.consult;
+      return { ...it, consult: { ...consult, ...(rowConfirms.length ? { rowConfirms } : {}) } };
+    }),
+
     /** 행정지원에게 송부한 기록을 남긴다 — 위원마다 마지막 한 번({ address, stamp, to: { id, name }, channel, file }, at 은 지금). → 고친 항목 | null */
     saveConsultHandoff: (itemId, rec) => updateItem(itemId, (it) => {
       if (!it.consult || !rec?.address) return it;
