@@ -205,9 +205,9 @@ export function createConsultCards({ $, escapeHtml: esc, project, select, add, c
     const html = visible.map(w => {
       const selected = w === active;
       const round = w.card.round || (roots.has(w.card.id) ? 1 : 0);
-      const badge = round ? '<b class="gm-card-round">' + round + '차</b>' : '';
+      const badge = round ? '<b class="gm-card-round">' + round + 'R</b>' : '';
       const text = w.card.round ? title(w).replace(addedSuffix, ' (위원 추가)') : title(w);
-      const label = round ? round + '차 ' + text : text;
+      const label = round ? round + 'R ' + text : text;
       if (selected) activeLabel = label;
       const { projectName, lines } = summary(w, project(w));
       const chip = docChip(w.card.docs, docState);
