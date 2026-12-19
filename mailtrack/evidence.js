@@ -2,6 +2,7 @@
 // PDF·사진은 연결한 로컬 글자 추출기만 사용한다. 메일이 보낸 HTML·실행 파일·외부 링크는 열지 않는다.
 import { asBytes, unzip } from './ooxml/zipread.js';
 import { attrAny, findAll, findFirst, getXml, readRels, unesc, xmlText } from './ooxml/xml.js';
+import { readHwp } from './ooxml/hwp.js';
 
 const MiB = 1024 * 1024;
 const MAX_DOCS = 24;
@@ -91,7 +92,8 @@ function personalSignals(raw) {
   const consentAt = s.search(/전문가자문료지급및개인정보|개인정보[수집및·ㆍ이용제공(),.]{0,18}동의서/);
   const cv = consentAt < 0 ? s : s.slice(0, consentAt);
   const hasCv = /이력서|curriculumvitae|resume/i.test(cv) || cv.includes('학력') && cv.includes('경력');
-  const hasName = /성명.{2,35}주민등록번호|(?:성명|이름):[가-힣a-z]{2,}/i;
+  // 다른 기관의 양식은 '성명' 대신 '이름' 칸을 쓴다(2026-12-19 — 한글로 온 이력 사항 양식). 칸이 비면 두 이름표가 붙어 있어 맞지 않는다.
+  const hasName = /(?:성명|이름).{2,35}주민등록번호|(?:성명|이름):[가-힣a-z]{2,}/i;
   if (hasCv) {
     const fields = [];
     if (hasName.test(cv)) fields.push('성명 기재');
@@ -132,13 +134,21 @@ function summarize(raw, title = '', checked = null, form = {}) {
 
 /** 한 수신자의 실제 회신들에서 모은 첨부. text가 비면 파일명만 알며 수신 판단의 근거로 쓰지 않는다.
  * unread는 바이트는 받았는데 글자를 읽지 못한 첨부(판독 불가)다 — 바이트를 받지 못한 첨부에는 없다.
+ * blank는 글자는 읽었는데 자문 서류의 기재 흔적을 찾지 못한 첨부다(다른 기관의 양식·상관없는 파일) — 판독 불가가 아니라 확인 필요로 선다.
  * @param {{name:string, bytes:Uint8Array|null}[]} files
  * @param {(file:{name:string, bytes:Uint8Array}) => Promise<string>} readText 로컬 PDF 글자·OCR
- * @returns {Promise<{documents:{name:string, text:string, unread?:true, from:number}[], warnings:string[]}>}
+ * @returns {Promise<{documents:{name:string, text:string, unread?:true, blank?:true, from:number}[], warnings:string[]}>}
  */
 export async function collectEvidence(files, readText) {
   const documents = [], warnings = new Set();
   let remaining = 48 * MiB, scans = 24, archives = 8;
+  // 문서(docx·hwpx·hwp·txt)에서 글자를 뽑은 횟수 — 읽었는데 자문 서류의 기재 흔적이 없는 문서(blank)를 판독 불가와 가른다(2026-12-19).
+  // PDF·그림의 OCR 글은 세지 않는다 — 흐릿한 사진에서 나온 글자는 읽은 것이 아니라 전처럼 판독 불가다.
+  let extracted = 0;
+  const sum = (raw, ...rest) => {
+    if (String(raw || '').trim()) extracted++;
+    return summarize(raw, ...rest);
+  };
 
   async function unpack(bytes, office) {
     const parts = await unzip(bytes, { maxEntries: office ? 1000 : 100, maxBytes: remaining,
@@ -167,7 +177,7 @@ export async function collectEvidence(files, readText) {
     const body = sections.map(xml => findAll(xml, 't', 0, xml.length, 10000).map(t => unesc(t.inner)).join('\n')).join('\n');
     const title = unesc(findFirst(getXml(parts, 'docProps/core.xml') || '', 'title')?.inner || '');
     const checked = countAnswers(doc);
-    const lines = [summarize(body, title, checked, formFields(doc || sections.join('')))];
+    const lines = [sum(body, title, checked, formFields(doc || sections.join('')))];
     // 대상 문서에 실제로 삽입된 그림만 본다. 서명은 사본이 아니므로 통합본 서명 그림은 제외한다.
     const media = new Set();
     if (doc) {
@@ -185,6 +195,22 @@ export async function collectEvidence(files, readText) {
     }
     return lines.filter(Boolean).join('\n');
   }
+  // 한글 옛 형식(.hwp — 2026-12-19 사용자 지정: "PDF 도 hwp도 docx 도 판별할 수 있게 해줘"). 본문 글자와 표의 작성일·서명 칸은 hwp.js 가 DOCX 의 formFields 와
+  // 같은 셈으로 읽고, 삽입된 그림(신분증·통장 사본)은 DOCX 처럼 이 PC 에서 OCR 한다. 의견서(작성일·서명을 본 문서)의 그림은 서명이라 보지 않는다.
+  async function hwpText(bytes, name) {
+    const doc = await readHwp(bytes, { maxBytes: remaining });
+    remaining -= doc.used;
+    if (doc.locked) warnings.add(name + ' — 암호·배포용 한글 문서라 앞부분만 읽었습니다.');
+    const head = sum(doc.text, '', null, doc.form);
+    const lines = [head];
+    if (/ · 작성일 (?:기재|없음|확인 불가)(?= · |$)/.test(head.split('\n')[0])) return head;
+    for (const image of doc.images) {
+      const result = await scan(image.name, image.bytes).catch(() => '');
+      if (result) lines.push(result);
+      else warnings.add(name + ' — 삽입된 그림의 내용을 확인해 주세요.');
+    }
+    return lines.filter(Boolean).join('\n');
+  }
   // from 은 그 문서가 나온 첨부(files 의 차례) — ZIP 안의 것은 그 ZIP 의 차례. 서류 확인이 어느 회신의 첨부인지 적는 데만 쓴다(Claude 에는 보내지 않는다).
   async function visit(file, depth, from) {
     if (documents.length >= MAX_DOCS) {
@@ -194,6 +220,7 @@ export async function collectEvidence(files, readText) {
     const filename = leaf(file?.name);
     const name = label(filename) || '첨부';
     let text = '', size = 0;
+    const before = extracted;
     try {
       const bytes = asBytes(file.bytes);
       size = bytes.length;
@@ -203,12 +230,15 @@ export async function collectEvidence(files, readText) {
           for (const [path, data] of parts) await visit({ name: path, bytes: data }, depth + 1, from);
           if (parts.size) return;
         } else if (/\.(docx|hwpx)$/i.test(filename)) text = await officeText(bytes, name);
+        else if (/\.hwp$/i.test(filename)) text = await hwpText(bytes, name);
         else if (/\.pdf$/i.test(filename) || IMAGE.test(filename)) text = await scan(filename, bytes);
-        else if (/\.txt$/i.test(filename)) text = summarize(xmlText(bytes.subarray(0, 256000)));
+        else if (/\.txt$/i.test(filename)) text = sum(xmlText(bytes.subarray(0, 256000)));
       }
     } catch { /* 암호·손상·글자 추출 오류. 원문이나 예외 메시지를 밖으로 내보내지 않는다. */ }
-    if (!text) warnings.add(name + ' — 내용을 확인하지 못했습니다.');
-    documents.push({ name, text: text.slice(0, 500), ...(!text && size ? { unread: true } : {}), from });
+    // 글자는 뽑았는데 이력서·동의서·사본·의견서의 흔적이 없으면 판독 불가가 아니다 — 다른 양식이거나 상관없는 파일이라 사람이 본다(blank).
+    const blank = !text && extracted > before;
+    if (!text) warnings.add(name + (blank ? ' — 읽었지만 자문 서류의 기재 흔적을 찾지 못했습니다.' : ' — 내용을 확인하지 못했습니다.'));
+    documents.push({ name, text: text.slice(0, 500), ...(blank ? { blank: true } : !text && size ? { unread: true } : {}), from });
   }
   for (const [i, file] of (files || []).entries()) await visit(file, 0, i);
   return { documents, warnings: [...warnings] };

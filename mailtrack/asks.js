@@ -13,6 +13,7 @@ import { stageOf } from './consult.js';
 import { ASK_KINDS, ASK_MAX, hasAsks } from './model.js';
 import { asBytes, unzip } from './ooxml/zipread.js';
 import { findAll, unesc, xmlText } from './ooxml/xml.js';
+import { readHwp } from './ooxml/hwp.js';
 
 /** 판정 규칙의 판 — 올리면 이전 판정은 보이지 않고 회신을 저절로 다시 확인한다. */
 const RULES = 1;
@@ -136,6 +137,8 @@ export function askSummary(item) {
 /* ------------------------------------------------------------ 첨부 글 읽기(일반 문서 — 자문의 evidence.js 는 자문 서류의 신호만 돌려준다) */
 
 const OFFICE = /\.(?:docx|hwpx|pptx|xlsx)$/i;
+// 한글 옛 형식은 글만 읽는다(hwp.js — 2026-12-19). 그림 OCR 은 자문 서류(evidence.js)만.
+const HWP = /\.hwp$/i;
 const OFFICE_TEXT = /^(?:word\/document\.xml|Contents\/section\d+\.xml|ppt\/slides\/slide\d+\.xml|xl\/sharedStrings\.xml)$/i;
 const SCAN = /\.(?:pdf|png|jpe?g|webp|bmp|tiff?)$/i;
 const PLAIN = /\.(?:txt|csv|md)$/i;
@@ -176,12 +179,16 @@ export async function readDocs(files, readText) {
       size = bytes.length;
       if (size && size <= 25 * MiB && budget.left > 0) {
         if (/\.zip$/i.test(filename) && depth < 1) {
-          const parts = await unzip(bytes, { maxEntries: 200, maxBytes: budget.left, want: (n) => !JUNK.test(n) && (OFFICE.test(n) || SCAN.test(n) || PLAIN.test(n)) });
+          const parts = await unzip(bytes, { maxEntries: 200, maxBytes: budget.left, want: (n) => !JUNK.test(n) && (OFFICE.test(n) || HWP.test(n) || SCAN.test(n) || PLAIN.test(n)) });
           for (const data of parts.values()) budget.left -= data.byteLength;
           for (const [path, data] of parts) await visit({ name: path, bytes: data }, depth + 1);
           if (parts.size) return;
         } else if (OFFICE.test(filename)) text = await officeText(bytes);
-        else if (SCAN.test(filename) && typeof readText === 'function' && scans-- > 0) text = String(await readText({ name: filename, bytes: new Uint8Array(bytes) }) || '');
+        else if (HWP.test(filename)) {
+          const doc = await readHwp(bytes, { maxBytes: Math.min(budget.left, 16 * MiB), images: false });
+          budget.left -= doc.used;
+          text = doc.text;
+        } else if (SCAN.test(filename) && typeof readText === 'function' && scans-- > 0) text = String(await readText({ name: filename, bytes: new Uint8Array(bytes) }) || '');
         else if (PLAIN.test(filename)) text = xmlText(bytes.subarray(0, 256000));
       }
     } catch { /* 암호·손상·글자 추출 오류 — 원문이나 예외 메시지를 밖으로 내보내지 않는다 */ }

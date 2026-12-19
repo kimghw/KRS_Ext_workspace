@@ -8,7 +8,8 @@ const states = [...answers, 'unreadable'];
 const lower = s => String(s || '').trim().toLowerCase();
 // 판정 규칙의 판 — 올리면 이전 규칙의 결과는 보이지 않고 회신 첨부를 저절로 다시 검사한다
 // (2: 2026-12-16 의견서는 서명·작성일·점수로, 신분증 사본은 파일 이름으로, 읽지 못한 첨부는 판독 불가.
-//  3: 2026-12-18 PDF 의견서의 서명은 이 PC 에서 서명란을 재어 본다 — 서명 확인 불가로 남았던 위원을 한 번 다시 검사한다).
+//  3: 2026-12-18 PDF 의견서의 서명은 이 PC 에서 서명란을 재어 본다 — 서명 확인 불가로 남았던 위원을 한 번 다시 검사한다.
+//     같은 판으로 main 에 들어간 2026-12-19 의 한글 옛 형식(.hwp) 읽기도 이 다시 검사로 반영된다).
 const RULES = 3;
 
 const timeOf = x => { const t = Date.parse(String(x || '')); return Number.isFinite(t) ? t : 0; };
@@ -255,7 +256,7 @@ export async function checkConsult(person, files, { readText, ask, now = Date.no
     const row = list?.find(c => c.slot === slot);
     const doc = row && documents[row.source - 1];
     // 확인 필요로 남기는 줄에는 무엇을 왜 못 봤는지 note 로 적는다(2026-12-18 사용자 지정: "확인 필요는 … LLM이 결정하도록" — 정하지 못한 것만 남기고 까닭을 보인다).
-    if (doc && !doc.text) return pick(doc.unread ? { state: 'unreadable', name: doc.name } : { state: 'review', name: doc.name, note: '내용을 읽지 못함' }, doc);
+    if (doc && !doc.text) return pick(doc.unread ? { state: 'unreadable', name: doc.name } : { state: 'review', name: doc.name, note: doc.blank ? '읽었지만 서류의 기재 흔적을 찾지 못함' : '내용을 읽지 못함' }, doc);
     if (doc && slot <= count && row.state !== 'missing') {
       // 제목으로 건을 알 수 없는 의견서만 Claude 가 짚은 대로 — 다른 건의 제목이거나 이미 센 문건이면 확인 필요.
       if (opinionLine(doc.text) && titleTopic(doc) < 0 && !used.has(keyOf(doc))) return pick(judged(doc), doc);
@@ -270,8 +271,10 @@ export async function checkConsult(person, files, { readText, ask, now = Date.no
     // 근거 없는 수신은 확인 필요, 읽지 못한 것이 있으면 미수신도 확인 필요.
     const state = !row ? (uncertain ? 'review' : 'missing') : row.state === 'missing' && !uncertain ? 'missing' : 'review';
     if (state === 'missing') return { state };
+    // 미수신으로 단정하지 못한 까닭이 '읽었지만 서류의 흔적이 없는 첨부(blank — 다른 기관의 양식 …)' 뿐이면 그렇게 적는다 — 읽지 못했다고 하지 않는다(2026-12-19).
+    const onlyBlank = documents.some(d => d.blank) && documents.every(d => d.text || d.blank) && warnings.every(w => w.endsWith('기재 흔적을 찾지 못했습니다.'));
     const note = row?.state === 'review' ? 'Claude 가 정하지 못함 — 형식이 모호하거나 일부만 작성' : row?.state === 'received' && !doc ? '근거 문서가 없음'
-      : '읽지 못한 첨부가 있어 미수신으로 단정하지 않음';
+      : onlyBlank ? '서류의 기재 흔적을 찾지 못한 첨부가 있어 미수신으로 단정하지 않음' : '읽지 못한 첨부가 있어 미수신으로 단정하지 않음';
     return doc ? pick({ state, name: doc.name, note }, doc) : { state, note };
   });
   // 앞선 검사에서 수신이던 서류는 이번에 그 서류를 찾지 못했어도(파일이 남아 있으면) 수신 그대로 — 나눠 받은 뒤 다시 검사해도 미수신으로 돌아가지 않는다.
