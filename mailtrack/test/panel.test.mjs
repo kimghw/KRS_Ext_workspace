@@ -892,11 +892,13 @@ await ta('회신 첨부 내려받기 — 금고(sync.files)의 바이트로 {nam
   assert.equal(downloads[0].mime, MIME_X);
   assert.deepEqual(callsOf(s, 'files'), [['files', 'A']]);
 });
-await ta('보낸 메일의 첨부 — 양식 칩, 본문 그림은 빼고, 받아 둔 것은 내려받기 · 서버가 주지 않은 것은 서버에 저장 · 파일이 아닌 것은 "받지 않음"', async () => {
+await ta('보낸 메일의 첨부 — 양식 칩, 본문 그림은 빼고, 받아 둔 것은 내려받기(볼 수 있는 형식은 미리보기도) · 서버가 주지 않은 것은 서버에 저장 · 파일이 아닌 것은 "받지 않음"', async () => {
   const rows = [...$('mtSentAtts').querySelectorAll('.mt-att')];
   assert.deepEqual(rows.map((li) => li.querySelector('.mt-att-name').textContent), ['견적양식.xlsx', '회신서.docx', '안내.pdf', '전달한 메일']);
   assert.deepEqual(rows.map((li) => !!li.querySelector('.mt-chip.tpl')), [true, true, false, false]);
-  assert.deepEqual(rows.map((li) => li.querySelector('[data-act]')?.dataset.act || li.querySelector('.mt-att-off')?.textContent), ['dl', 'dl', 'server', '받지 않음']);
+  assert.deepEqual(rows.map((li) => li.querySelector('[data-act]:not([data-act="preview"])')?.dataset.act || li.querySelector('.mt-att-off')?.textContent), ['dl', 'dl', 'server', '받지 않음']);
+  // 받아 둔 것 중 볼 수 있는 형식(Word)만 내려받기 앞에 미리보기 — 엑셀·서버가 주지 않은 것·파일이 아닌 것은 없다(2026-12-18, preview.test.mjs).
+  assert.deepEqual(rows.map((li) => !!li.querySelector('.mt-att-acts > [data-act="preview"] + [data-act="dl"]')), [false, true, false, false]);
   rows[0].querySelector('[data-act="dl"]').click();
   await until(() => downloads.length === 2);
   assert.equal(downloads[1].name, '견적양식.xlsx');

@@ -31,12 +31,13 @@ import { askPeople, askSummary } from './asks.js';
 import { createAskView } from './askview.js';
 import { heldOpen, acceptLink } from './block.js';
 import { consultCounts, consultPeople, consultStates, consultSummary, consultText, liveAssignments } from './consult.js';
-import { mergeOpinions } from './consultbundle.js';
+import { mergeOpinions, unpackFiles } from './consultbundle.js';
 import { opinionPeople } from './consultopinions.js';
 import { createConsultView } from './consultview.js';
 import { createJudge, judgeable, judgeLine } from './judge.js';
 import { LINK_MAX_BYTES, linkFailLine, linkUrl, linkWhyText } from './links.js';
 import { relatedOf, sentKeysOf } from './match.js';
+import { canPreview, createPreview, kindOf as previewKind } from './preview.js';
 import { hasAsks, mailIdsOf } from './model.js';
 import { heldNotices, shownStates as statesOf } from './status.js';
 
@@ -109,17 +110,18 @@ const UNSUPPORTED = { xlsx: /\.(xls|xlsm|xlsb|xltx|xltm)$/i, docx: /\.(doc|docm|
  *   download?: (file:{ name:string, bytes:Uint8Array, mime:string }) => Promise<void>,
  *   openTab?: (url:string) => any, copyText?: (text:string) => Promise<boolean>, now?: () => number, confirmMs?: number, heldRefreshMs?: number,
  *   askConsultReceipt?: Function, readConsultText?: Function, consultBundle?: { buildPdf?: Function, toPdf?: Function, expert?: Function },
- *   askMailAsks?: Function, askMailReceipt?: Function, askMailReply?: Function, grantLink?: (url:string) => Promise<boolean> }} deps
+ *   askMailAsks?: Function, askMailReceipt?: Function, askMailReply?: Function, grantLink?: (url:string) => Promise<boolean>, renderPdf?: Function }} deps
  *   root 은 sidepanel.html 의 <section id="mail" class="mail hidden"> — 화면 조각은 전부 이 안에 만든다(id·class 는 mt 접두).
  *   sync 는 mailtrack/sync.js createSync 의 것(검사에서는 흉내). download 는 {name, bytes, mime} 하나를 받는다.
  *   connRoot 은 (있으면) MCP 주소·내 메일 주소·연결 확인을 그릴 다른 칸 — 패널 설정의 연결 갈래(sidepanel.html #connOutlook). 없으면 메일 설정 칸 맨 위에 그린다.
  *   askMailAsks·askMailReceipt 는 일반 메일의 받을 것 제안·회신 확인(Claude CLI 만 — src/mailasks.js). 없으면 받을 것은 손으로 적고 손으로 표시한다.
  *   askMailReply 는 새 회신의 수락·거부 판정(Claude CLI 만 — judge.js, 자동 회신·배달 실패는 이 PC 의 규칙으로). 없으면 판정하지 않고 지금처럼 사람이 정한다.
  *   grantLink 는 회신 본문의 링크를 받을 사이트 접근 권한을 묻는다('다시 받기'를 누를 때만 — index.js siteAccess). 없으면 묻지 않고 다시 받아 본다.
+ *   renderPdf 는 미리보기(preview.js)가 PDF 를 쪽 그림으로 그릴 것(sidepanel.js 가 doctext/browser.js pdfPreviewPages 를 꽂는다). 없으면 PDF 는 새 탭으로만 본다.
  */
 export function createMailPanel({
   root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload, removeDownloads = defaultRemoveDownloads, clearConsultFiles = null,
-  askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null, askMailReply = null, grantLink = null,
+  askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null, askMailReply = null, grantLink = null, renderPdf = null,
   openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS, heldRefreshMs = HELD_REFRESH_MS,
 } = {}) {
   if (!sync) throw new Error('createMailPanel: sync 가 필요합니다');
@@ -207,10 +209,14 @@ export function createMailPanel({
   const port = () => portOf(settingsOf().mcpUrl);
   // Claude CLI 는 한 번에 한 메일만 — 자문 서류 확인과 받을 것 제안·확인이 같은 차례를 쓴다.
   const cliLock = { active: '' };
+  // 미리보기 덮개(2026-12-18 사용자 지정: "미리보기 기능을 넣어줘, 전체 합본 미리보기 각각 파일 미리 보기.") — 자문 서류 줄의 파일·받은 서류 전체·첨부 줄이 같이 쓴다.
+  // 다운로드 폴더에 저장하지 않는다. 완료·등록 지우기·탭 숨기기·목록으로 돌아가기에 닫는다(만든 blob URL 도 푼다).
+  const preview = createPreview({ host, icon, openTab: (url) => openTab(url), renderPdf: typeof renderPdf === 'function' ? renderPdf : null });
   const consult = createConsultView({
     root: q('mtConsult'), list: el.expectRows, esc, fmtTime, sync, now, log, ask: askConsultReceipt, readText: readConsultText,
     download: (file, itemId) => keepDownload(itemId, file), openTab: (url) => openTab(url), bundle: consultBundle, icon,
     items, current: () => itemOf(st.itemId), changed: () => { absorb(null); paint(); }, lock: cliLock,
+    preview, nameOf: (it, e) => nameOf(it, e),
   });
   // 새 회신의 수락·거부(2026-12-18) — 같은 Claude CLI 차례를 쓰고, 그릴 때 서류 확인보다 먼저 부른다(거부한 회신의 첨부는 서류 확인에서 빠진다).
   const judge = createJudge({ sync, items, ask: askMailReply, lock: cliLock, changed: () => { absorb(null); paint(); }, log, htmlToText });
@@ -479,6 +485,8 @@ export function createMailPanel({
       st.view = 'list';
       st.itemId = null;
     }
+    // 미리보기는 그 메일의 상세에서만 — 상세를 떠났으면(지운 메일·목록) 닫는다.
+    if (preview.isOpen() && (st.view !== 'detail' || preview.owner() !== st.itemId)) preview.close({ refocus: false });
     const detail = st.view === 'detail';
     el.listBox.classList.toggle('hidden', detail);
     el.detail.classList.toggle('hidden', !detail);
@@ -951,6 +959,10 @@ export function createMailPanel({
         : a.stored === false
           ? '<span class="mt-att-off" title="파일이 아닌 첨부라 받아 두지 않았습니다">받지 않음</span>'
           : `<button type="button" class="small ghost" data-act="dl" aria-label="${esc(a.name || '첨부파일')} 내려받기">${icon('download')}<span class="mt-button-label">내려받기</span></button>`;
+    // 받아 둔 첨부 중 볼 수 있는 형식(PDF·그림·Word·한글 hwpx·글·ZIP)은 내려받기 앞에 미리보기(눈 아이콘) — 저장하지 않고 패널 위 덮개에서 본다(2026-12-18).
+    const view = !path && !a.gone && !a.missing && a.stored !== false && canPreview(a.name)
+      ? `<button type="button" class="small ghost mt-att-view" data-act="preview" aria-label="${esc(a.name || '첨부파일')} 미리보기" title="미리보기 — 저장하지 않고 이 패널에서 봅니다${previewKind(a.name) === 'zip' ? '(ZIP 은 안의 파일)' : ''}">${icon('eye')}</button>`
+      : '';
     const ext = String(a.name || '').split('.').pop().toLowerCase();
     const kind = ['xlsx', 'docx', 'pptx', 'pdf'].includes(ext) ? ext : 'file';
     // 회신 본문의 링크에서 받은 파일(sync 가 링크를 받아 첨부처럼 둔 것 — 2026-12-18)은 '링크' 칩과 그 사이트, 사람이 링크를 열어 넣은 것은 '링크 · 직접 넣음'.
@@ -959,7 +971,7 @@ export function createMailPanel({
       + `<span class="mt-file-icon" data-kind="${kind}" aria-hidden="true">${icon('file')}</span>`
       + `<div class="mt-att-info"><span class="mt-att-name" title="${esc(a.name || '')}">${esc(a.name || '(이름 없음)')}</span><div class="mt-att-meta">`
       + (tpl ? '<span class="mt-chip tpl" title="회신을 이 양식으로 합칠 수 있습니다">양식</span>' : '') + link
-      + `<span class="mt-att-size">${esc(sizeText(a.size))}</span></div></div>${act}</li>`;
+      + `<span class="mt-att-size">${esc(sizeText(a.size))}</span></div></div>${view ? `<span class="mt-att-acts">${view}${act}</span>` : act}</li>`;
   }
 
   /** 회신의 종류 칩 — 회신 · 대상 아님(받을 곳에 없는 사람) · 자동 회신 · 배달 실패 · 후보(제목만 비슷한 것). */
@@ -1321,6 +1333,29 @@ export function createMailPanel({
     }
   }
 
+  /**
+   * 첨부 하나를 미리 본다(보낸 메일·회신 같이) — 금고에 받아 둔 바이트를 저장하지 않고 덮개에. ZIP 이면 안의 파일을(두 겹까지, 합본과 같은 셈) 차례로.
+   * messageId 는 회신 id, 보낸 메일의 첨부면 항목 id.
+   */
+  function previewAtt(btn, messageId, attachmentId) {
+    const it = itemOf(st.itemId);
+    if (!it) return;
+    const own = messageId === it.id;
+    const r = own ? null : arr(it.replies).find((x) => x.id === messageId);
+    const a = arr(own ? it.attachments : r?.attachments).find((x) => x.id === attachmentId);
+    const itemId = it.id;
+    const again = () => (btn.isConnected ? btn : [...host.querySelectorAll('.mt-att')].find((li) => li.dataset.msg === messageId && li.dataset.att === attachmentId)?.querySelector('[data-act="preview"]') || null);
+    preview.open({
+      owner: itemId, title: a?.name || '첨부', sub: own ? '보낸 메일 첨부' : `받은 회신 첨부 · ${shortName(r?.from?.name, r?.from?.address) || ''}`, trigger: again,
+      load: async () => {
+        const f = (await filesOf(itemId)).find((x) => x.messageId === messageId && x.attachmentId === attachmentId);
+        if (!f) return { notes: ['이 첨부는 확장에 저장되지 않았습니다 — 새로고침하거나, 큰 파일이면 서버에 저장을 쓰세요.'] };
+        if (previewKind(f.name) !== 'zip') return { groups: [{ files: [{ name: f.name, bytes: f.bytes }] }] };
+        return { groups: [{ label: 'ZIP 안의 파일', files: await unpackFiles([{ name: f.name, bytes: f.bytes }]) }] };
+      },
+    });
+  }
+
   /** 서버 PC 에 저장(sync.fetchServerCopy) — messageId 는 회신 id, 보낸 메일의 첨부면 항목 id. */
   async function serverCopy(btn, messageId, attachmentId) {
     const itemId = st.itemId;
@@ -1508,11 +1543,12 @@ export function createMailPanel({
     }
   }
 
-  /** 첨부 줄의 단추(보낸 메일·회신 같이) — 내려받기 · 서버에 저장 · 경로 복사. */
+  /** 첨부 줄의 단추(보낸 메일·회신 같이) — 미리보기 · 내려받기 · 서버에 저장 · 경로 복사. */
   function onAttClick(b) {
     const li = b.closest('.mt-att');
     if (!li || !itemOf(st.itemId)) return;
-    if (b.dataset.act === 'dl') downloadAtt(b, li.dataset.msg, li.dataset.att);
+    if (b.dataset.act === 'preview') previewAtt(b, li.dataset.msg, li.dataset.att);
+    else if (b.dataset.act === 'dl') downloadAtt(b, li.dataset.msg, li.dataset.att);
     else if (b.dataset.act === 'server') serverCopy(b, li.dataset.msg, li.dataset.att);
     else if (b.dataset.act === 'copy-path') copyPath(b, b.dataset.path || '');
   }
@@ -1700,6 +1736,7 @@ export function createMailPanel({
     btn.disabled = true;
     try {
       const ret = await sync.remove(it.id);
+      preview.forget(it.id);
       absorb(ret);
       // sync.book() 이 아직 옛 장부를 들고 있어도 지운 항목은 목록에서 뺀다.
       if (itemOf(it.id) && st.book) st.book = { ...st.book, items: st.book.items.filter((x) => x.id !== it.id) };
@@ -1752,6 +1789,8 @@ export function createMailPanel({
         const r = await sync.complete(it.id, { downloads: got.left });
         sum.files += num(r?.files);
         sum.bundles += consult.forget(it.id);
+        // 미리보기에 쓰던 것(덮개·새 탭으로 넘긴 blob URL)도 함께 버린다.
+        preview.forget(it.id);
         asks.forget(it.id);
         if (st.cache?.itemId === it.id) st.cache = null;
         absorb(null);
@@ -2536,6 +2575,7 @@ export function createMailPanel({
   }
 
   function hide() {
+    preview.close({ refocus: false });
     host.classList.add('hidden');
     st.shown = false;
     clearInterval(st.tick);
@@ -2625,6 +2665,8 @@ function icon(name) {
     sent: '<path d="m21 3-7 18-4-9-9-4Z"/><path d="M21 3 10 12"/>',
     inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/>',
     chevron: '<path d="m9 6 6 6-6 6"/>',
+    eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+    close: '<path d="M18 6 6 18M6 6l12 12"/>',
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.mail}</svg>`;
 }

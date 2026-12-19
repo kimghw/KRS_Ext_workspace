@@ -2101,11 +2101,13 @@ const rndgen = createRndGen({
  * 화면·장부·금고·Outlook MCP(:5001)는 모두 mailtrack/ 안에 있고, 여기서는 탭을 오갈 때 보이고 숨기기만 한다(mailtrack/index.js).
  * MCP 주소·내 메일 주소·연결 확인은 설정 화면의 연결 갈래(#connOutlook)에 그린다(connRoot) — 나머지 메일 설정은 메일 탭에 남는다.
  * 일반 메일의 받을 것 제안·회신 확인(askMailAsks·askMailReceipt — 2026-12-17)과 회신의 수락·거부 판정(askMailReply — 2026-12-18)은 자문 서류 확인처럼 로컬 Claude CLI 로만(src/mailasks.js).
+ * 미리보기(2026-12-18)의 PDF 쪽 그림은 브라우저 글자 뽑기 꾸러미의 pdf.js(doctext/browser.js pdfPreviewPages) — 누를 때 불러온다.
  */
 const mail = createMailPanel({
   root: $('mail'), $, escapeHtml, logEvent, connRoot: $('connOutlook'),
   flash: (btn, text, ms) => flash(btn, text, ms), copyText: (text) => copyText(text),
   askConsultReceipt, readConsultText, consultBundle: consultBundleDeps, askMailAsks, askMailReceipt, askMailReply,
+  renderPdf: (bytes, opts) => import('./doctext/browser.js').then((m) => m.pdfPreviewPages(bytes, opts)),
   clearConsultFiles: (done, open) => gongmun.clearConsultFiles(done, open),
 });
 

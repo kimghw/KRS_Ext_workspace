@@ -293,9 +293,12 @@
 .mail .mt-att-name { display: block; min-width: 0; color: var(--fg); font-size: 12px; font-weight: 550; line-height: 1.55; overflow-wrap: anywhere; }
 .mail .mt-att-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; margin-top: 3px; }
 .mail .mt-att-size { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.mail .mt-att > button { min-height: 32px; margin: 0; padding: 5px 8px; border: 1px solid var(--line); background: var(--surface); color: var(--pick); font-size: 12px; }
-.mail .mt-att > button:hover { border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); background: var(--pick-soft); }
+.mail :is(.mt-att, .mt-att-acts) > button { min-height: 32px; margin: 0; padding: 5px 8px; border: 1px solid var(--line); background: var(--surface); color: var(--pick); font-size: 12px; }
+.mail :is(.mt-att, .mt-att-acts) > button:hover { border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); background: var(--pick-soft); }
 .mail .mt-att-off { color: var(--muted); font-size: 12px; white-space: nowrap; }
+/* 첨부 줄의 미리보기(눈 아이콘) + 내려받기 — preview.js. */
+.mail .mt-att-acts { display: flex; align-items: center; gap: 4px; }
+.mail .mt-att-acts > .mt-att-view { width: 32px; padding: 0; }
 .mail .mt-path { grid-column: 1 / -1; color: var(--muted); font: 12px/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
 .mail .mt-path + button { grid-column: 2 / -1; justify-self: end; }
 /* 보낸 메일의 첨부는 얇은 줄 — 넓으면 두 칸, 좁으면 한 칸. 이름은 한 줄로 줄이고(전체는 title) 내려받기는 아이콘만
@@ -309,10 +312,10 @@
 .mail .mt-atts-thin .mt-att-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; line-height: 1.4; }
 .mail .mt-atts-thin .mt-att-meta { flex: none; flex-wrap: nowrap; margin-top: 0; }
 .mail .mt-atts-thin .mt-att-size { font-size: 11px; }
-.mail .mt-atts-thin .mt-att > button { min-height: 26px; padding: 2px 7px; border-radius: 7px; font-size: 11px; }
-.mail .mt-atts-thin .mt-att > button[data-act="dl"] { width: 26px; padding: 0; }
-.mail .mt-atts-thin .mt-att > button[data-act="dl"] .mt-button-label { display: none; }
-.mail .mt-atts-thin .mt-att > button svg { width: 14px; height: 14px; }
+.mail .mt-atts-thin :is(.mt-att, .mt-att-acts) > button { min-height: 26px; padding: 2px 7px; border-radius: 7px; font-size: 11px; }
+.mail .mt-atts-thin :is(.mt-att, .mt-att-acts) > button:is([data-act="dl"], [data-act="preview"]) { width: 26px; padding: 0; }
+.mail .mt-atts-thin :is(.mt-att, .mt-att-acts) > button[data-act="dl"] .mt-button-label { display: none; }
+.mail .mt-atts-thin :is(.mt-att, .mt-att-acts) > button svg { width: 14px; height: 14px; }
 .mail .mt-atts-thin .mt-att-off { padding-right: 4px; font-size: 11px; }
 .mail .mt-atts-thin .mt-path { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; font-size: 11px; line-height: 1.4; }
 .mail .mt-atts-thin .mt-path + button { grid-column: 3; grid-row: 1 / span 2; }
@@ -436,6 +439,14 @@
 .mail .mt-bundle-acts { display: flex; flex: none; gap: 4px; }
 .mail .mt-bundle-acts button { min-height: 26px; padding: 3px 8px; }
 .mail .mt-stale { color: var(--danger); }
+/* 받은 서류 전체 미리보기(눈 아이콘) — 요약 줄 오른쪽, 합본 보기 앞. */
+.mail .mt-expect summary .mt-preview-all { display: inline-flex; align-items: center; justify-content: center; width: 26px; min-height: 24px; margin-left: auto; padding: 0; }
+.mail .mt-expect summary .mt-preview-all + .mt-bundle { margin-left: 0; }
+.mail .mt-expect summary .mt-preview-all svg, .mail .mt-doc-file svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* 서류 줄의 파일 이름 — 누르면 그 파일의 미리보기. */
+.mail .mt-docs .mt-doc-file { display: inline; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--pick); font: inherit; text-align: left; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+.mail .mt-docs .mt-doc-file svg { margin-right: 3px; vertical-align: -2px; }
+.mail .mt-docs .mt-doc-file:hover span { text-decoration: underline; }
 .mail .mt-expect .mt-check-meta { clear: both; }
 .mail .mt-check-meta, .mail .mt-docs li { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; overflow-wrap: anywhere; }
 .mail .mt-check-meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
@@ -575,7 +586,7 @@
   :is(.mail, .mt-conn) .mt-field > span:first-child { width: 100%; }
   .mail .mt-att { grid-template-columns: 30px minmax(0, 1fr) auto; gap: 6px; padding: 8px; }
   .mail .mt-file-icon { width: 30px; height: 35px; }
-  .mail .mt-att > button { padding-left: 6px; padding-right: 6px; }
+  .mail :is(.mt-att, .mt-att-acts) > button { padding-left: 6px; padding-right: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.mail, .mt-conn) *, :is(.mail, .mt-conn) *::before, :is(.mail, .mt-conn) *::after { animation: none !important; transition: none !important; }
@@ -585,3 +596,32 @@
 .mail .mt-judge.failed { color: var(--danger); }
 .mail .mt-judge.suggested { color: var(--fg); }
 .mail .mt-chip.judged { border-style: dotted; }
+
+/* 미리보기 덮개(preview.js) — 패널 전체를 덮고, 머리(제목·닫기) · 파일 목록 · 파일마다 쪽 그림·그림·글. 파일의 글은 textContent 로만 들어온다. */
+.mail .mt-preview { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); }
+.mail .mt-pv-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); }
+.mail .mt-pv-titles { flex: 1; min-width: 0; }
+.mail .mt-pv-title { display: block; overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.mail .mt-pv-sub { display: block; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.mail .mt-pv-close { flex: none; width: 36px; padding: 0; }
+.mail .mt-preview svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mail .mt-pv-toc { display: flex; flex-wrap: wrap; gap: 4px 6px; max-height: 30vh; overflow: auto; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface-soft); }
+.mail .mt-pv-toc-item { min-height: 26px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); overflow: hidden; font-size: 11px; text-overflow: ellipsis; }
+.mail .mt-pv-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 24px; }
+.mail .mt-pv-group { margin: 12px 0 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.mail .mt-pv-group:first-child { margin-top: 0; }
+.mail .mt-pv-sheet { margin-bottom: 14px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.mail .mt-pv-sheet-head { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 6px; }
+.mail .mt-pv-name { flex: 1; min-width: 0; font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
+.mail .mt-pv-meta { flex: none; color: var(--muted); font-size: 11px; }
+.mail .mt-pv-tab { flex: none; width: 30px; min-height: 28px; padding: 0; }
+.mail .mt-pv-note { margin: 4px 0; color: var(--muted); font-size: 12px; }
+.mail .mt-pv-note.error { color: var(--danger); }
+.mail .mt-pv-page, .mail .mt-pv-image, .mail .mt-pv-docimg { display: block; max-width: 100%; height: auto; margin: 0 auto 8px; border: 1px solid var(--line); background: #fff; }
+.mail .mt-pv-doc { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.mail .mt-pv-doc p { margin: 0 0 4px; white-space: pre-wrap; }
+.mail .mt-pv-doc p.empty { min-height: 8px; }
+.mail .mt-pv-doc table { width: 100%; margin: 6px 0; border-collapse: collapse; table-layout: fixed; }
+.mail .mt-pv-doc td { padding: 3px 5px; border: 1px solid var(--line); vertical-align: top; }
+.mail .mt-pv-doc td p { margin: 0; }
+.mail .mt-pv-text { max-height: none; margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
