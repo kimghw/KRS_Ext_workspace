@@ -1,4 +1,4 @@
-// 메일 탭(회신 추적)의 조립 — sidepanel.js 가 import 하는 mailtrack/ 의 유일한 입구.
+// 메일 탭(회신 추적)의 조립 — sidepanel.js 가 import 하는 mailtrack/ 의 유일한 입구(서류 탭 mailview.js 는 mountMailDocs 만 — 2026-12-20).
 // 장부(store/book.js + model.js normalizeBook) · 금고(store/vault.js, IndexedDB krsMailtrack) · Outlook MCP 어댑터(mcp/outlook.js) 를 sync.js 에 꽂고,
 // 그 sync 를 화면(panel.js)에 넣는다. 화면은 sync·장부·금고·MCP 를 import 하지 않으므로 무엇을 쓸지는 여기서만 정한다.
 //
@@ -12,7 +12,8 @@
 //   const mail = createMailPanel({ root: $('mail'), $, escapeHtml, logEvent, flash, copyText });
 //   mail.wire();  …  mail.show() / mail.hide() / mail.reload()
 
-import { createMailPanel as createPanel } from './panel.js';
+import { createMailPanel as createPanel, icon } from './panel.js';
+import { mountDocsTab } from './docstab.js';
 import { createSync } from './sync.js';
 import { normalizeBook, DEFAULTS } from './model.js';
 import { createBook } from './store/book.js';
@@ -89,4 +90,21 @@ export function createMailPanel(deps = {}) {
     linkFetch: (url, hint = {}) => fetchLink(url, { fetch: getLink, allowed: access.has, text: hint.text || '' }),
   });
   return createPanel({ ...view, sync, grantLink: access.ask });
+}
+
+/**
+ * 위원이 보내온 서류 전체를 보는 탭(mailview.html — 2026-12-20 사용자 지정: "보내온 전체 서류는 열린 탭에서 보면 될듯")을 조립한다 — 장부·금고를 읽기만 하고
+ * 확인은 포트로 패널에 맡긴다(docstab.js). mailview.js 가 import 하는 유일한 것. 생략한 것은 확장의 진짜 것(chrome.storage.local · IndexedDB · storage.session · runtime.connect).
+ * @param {{ doc: Document, token: string, renderPdf?: Function, storage?: object, onChanged?: Function, vaultBackend?: object, session?: object,
+ *   connect?: (name: string) => object, openTab?: (url: string) => any }} deps
+ */
+export function mountMailDocs({ doc, token, renderPdf = null, storage, onChanged, vaultBackend, session, connect, openTab } = {}) {
+  const book = createBook({ normalize: normalizeBook, ...(storage ? { storage } : {}), ...(onChanged ? { onChanged } : {}) });
+  const vault = createVault(vaultBackend || undefined);
+  return mountDocsTab({
+    doc, token, book, vault, renderPdf, icon,
+    session: session || globalThis.chrome?.storage?.session,
+    connect: connect || ((name) => globalThis.chrome.runtime.connect({ name })),
+    openTab: openTab || ((url) => globalThis.chrome?.tabs?.create({ url })),
+  });
 }

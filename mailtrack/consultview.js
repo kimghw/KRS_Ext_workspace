@@ -13,13 +13,15 @@ const readable = p => p.attachments.some(a => !a.gone);
 /**
  * bundle 은 자문 서류 합본(consultbundle.js)에 꽂을 것 — { buildPdf, toPdf(워드 → PDF), expert(주소 → { name, org }) }. download 는 패널의 내려받기({ name, bytes, mime }),
  * openTab 은 새 탭 열기(url). bundle·download 가 없으면 합본 단추를 그리지 않는다.
- * preview 는 미리보기 덮개(preview.js createPreview) — 있으면 서류 줄의 파일 이름이 그 파일의 미리보기, 요약 줄의 눈 아이콘이 받은 서류 전체의 미리보기다.
+ * preview 는 미리보기 덮개(preview.js createPreview) — 있으면 서류 줄의 파일 이름이 그 파일의 미리보기다.
+ * docs 는 서류 탭(docstab.js createDocsTabs) — 받은 서류 전체(서류 보기 · 목록 위원 줄의 서류 아이콘)를 브라우저 탭에서 연다(2026-12-20 사용자 지정: "보내온 전체 서류는 열린 탭에서 보면 될듯").
+ *   docs 가 없거나 확장 밖(검사)이면 받은 서류 전체도 미리보기 덮개로 연다.
  * nameOf(item, 받을 곳) 은 덮개 제목에 쓸 위원의 보이는 이름(panel.js nameOf — 성명(소속)).
  * 위원 블록의 동작 줄(2026-12-19 사용자 지정: "다운로드는 수신처별 회신/자문 서류에서 다운 받으면 될거 같고, 여기에 서 본문/첨부 모두 받기를 넣으면 될거 같아" ·
- * "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘") — 서류 보기(받은 서류 전체 미리보기) · 확인(sync.confirmConsult) · 본문·첨부 모두 받기(saveAll(id, 주소, 단추) — panel.js 의
+ * "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘") — 서류 보기(받은 서류 전체 — 새 탭) · 확인(sync.confirmConsult) · 본문·첨부 모두 받기(saveAll(id, 주소, 단추) — panel.js 의
  * 위원 ZIP) · 송부(handoff(id, 주소, 단추) — 송부 팝업, 주입이 없으면 단추가 없다).
  */
-export function createConsultView({ root, list, esc, fmtTime, sync, items, current, changed, log, readText, ask, now, download = null, openTab = null, bundle = null, icon = () => '', lock = { active: '' }, preview = null, nameOf = null, saveAll = null, handoff = null }) {
+export function createConsultView({ root, list, esc, fmtTime, sync, items, current, changed, log, readText, ask, now, download = null, openTab = null, bundle = null, icon = () => '', lock = { active: '' }, preview = null, docs = null, nameOf = null, saveAll = null, handoff = null }) {
   const go = root.querySelector('#mtConsultGo');
   const hint = root.querySelector('#mtConsultHint');
   const message = root.querySelector('#mtConsultMsg');
@@ -70,10 +72,10 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     }
     return new Map(people.map((p, i) => {
       // 파일 이름 뒤에 그 서류가 온 회신의 받은 때(여러 통으로 나눠 받았을 때 — 2026-12-18)와 확인 필요의 까닭(의견서의 서명 없음·작성일 없음·미응답 n문항 …). 받아 둔 첨부가 있으면
-      // 파일 이름(눈 아이콘과 함께)이 그 파일의 미리보기 단추다(2026-12-18 사용자 지정: "미리보기 기능을 넣어줘, 전체 합본 미리보기 각각 파일 미리 보기.") — 한 파일이 여러 서류에 걸치면 같은 파일을 연다.
+      // 파일 이름(문서+돋보기 아이콘과 함께 — 2026-12-20 astra)이 그 파일의 미리보기 단추다(2026-12-18 사용자 지정: "미리보기 기능을 넣어줘, 전체 합본 미리보기 각각 파일 미리 보기.") — 한 파일이 여러 서류에 걸치면 같은 파일을 연다.
       const viewable = !!preview && readable(p);
       const fileOf = (row, k) => viewable
-        ? `<button type="button" class="mt-doc-file" data-preview="${i}:${k}" aria-label="${esc(row.name)} 미리보기" title="미리보기 — 저장하지 않고 이 패널에서 봅니다">${icon('eye')}<span>${esc(row.name)}</span></button>`
+        ? `<button type="button" class="mt-doc-file" data-preview="${i}:${k}" aria-label="${esc(row.name)} 미리보기" title="미리보기 — 저장하지 않고 이 패널에서 봅니다">${icon('preview')}<span>${esc(row.name)}</span></button>`
         : esc(row.name);
       const tail = row => [row.link ? '링크' : '', row.at ? fmtTime(row.at) + ' 회신' : '', row.note].filter(Boolean).join(' · ');
       // 파일 하나 받기(2026-12-19 — 한글(hwp)처럼 미리보기가 안 되는 파일도 여기서 받는다, 받은 회신은 접혀 있다).
@@ -114,7 +116,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
 
   /**
    * 위원 블록의 동작 줄 — 받아 둔 첨부가 있는 위원만(회신 대기·완료로 지운 것은 없음).
-   *  - 서류 보기: 받은 서류 전체를 합본 차례로 덮개에서(파일을 만들거나 저장하지 않는다). 덮개 머리에도 확인 단추가 선다.
+   *  - 서류 보기: 받은 서류 전체를 합본 차례로 새 탭에서(docstab.js — 파일을 만들거나 저장하지 않는다). 탭 머리에도 확인 단추가 선다.
    *  - 확인 / 확인함 ✓: 사람이 보내온 서류를 보고 확인했다는 표시(sync.confirmConsult — 그때 서류의 지문으로). 확인하면 위원은 완료('확인함')로 보이고, 새 회신으로 서류가 바뀌면 '다시 확인'.
    *  - 본문·첨부 모두 받기: 그 위원 회신의 본문·첨부 ZIP(panel.js).
    *  - 송부: 확인한 위원만 — 행정지원에게 ZIP 을 보내는 팝업(handoffview.js). 송부한 기록은 그 옆 한 줄.
@@ -122,7 +124,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   function actRow(item, p, i, viewable) {
     if (!readable(p) || item.cleanedAt) return '';
     const view = viewable
-      ? `<button type="button" class="small ghost mt-preview-all" data-preview-all="${i}" title="받은 서류 전체 미리보기 — 합본 차례(자문의견서 → 이력서·동의서·신분증·통장)로 이 패널에서 훑어봅니다. 파일을 만들거나 저장하지 않습니다">${icon('eye')}<span>서류 보기</span></button>` : '';
+      ? `<button type="button" class="small ghost mt-preview-all" data-preview-all="${i}" title="${esc(allTip())}">${icon('openDocs')}<span>서류 보기</span></button>` : '';
     const confirm = `<button type="button" class="small mt-confirm${p.confirm ? ' on' : ''}" data-confirm="${i}" aria-pressed="${!!p.confirm}" title="${esc(confirmTip(p))}">${p.confirm ? '확인함 ✓' : p.confirmStale ? '다시 확인' : '확인'}</button>`;
     const save = typeof saveAll === 'function'
       ? `<button type="button" class="small ghost" data-save-all="${i}" title="이 위원 회신의 본문(글자)과 첨부를 ZIP 하나로 내려받습니다">${icon('download')}<span>본문·첨부 모두 받기</span></button>` : '';
@@ -133,6 +135,11 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
       ? `<small class="mt-handoff-note${p.handoffStale ? ' stale' : ''}">${esc((p.handoffStale ? '송부한 뒤 서류가 바뀜 · ' : '송부함 ') + md(p.handoff.at) + ' · ' + (p.handoff.to?.name || p.handoff.to?.id || '') + ' · ' + (WAY[p.handoff.channel] || ''))}</small>` : '';
     return `<div class="mt-doc-acts">${view}${confirm}${save}${send}${log}</div>`;
   }
+
+  /** 서류 보기의 설명 — 탭으로 여는가(확장 안)에 따라. */
+  const allTip = () => (docs?.can?.()
+    ? '받은 서류 전체를 새 탭에서 봅니다 — 합본 차례(자문의견서 → 이력서·동의서·신분증·통장), 보면서 확인을 누를 수 있습니다. 파일을 만들거나 저장하지 않습니다'
+    : '받은 서류 전체 미리보기 — 합본 차례(자문의견서 → 이력서·동의서·신분증·통장)로 이 패널에서 훑어봅니다. 파일을 만들거나 저장하지 않습니다');
 
   const confirmTip = p => (p.confirm ? md(p.confirm.at) + ' 확인함 — 누르면 확인을 풉니다'
     : '보내온 서류를 보고 확인했다고 표시합니다 — 확인한 위원은 완료로 보이고 행정지원에게 송부할 수 있습니다. 새 회신으로 서류가 바뀌면 다시 확인해야 합니다'
@@ -352,8 +359,31 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     });
   }
 
-  /** 위원의 받은 서류 전체를 합본 차례로 미리 본다(consultbundle.js previewGroups) — 파일을 만들거나 저장하지 않는다. */
+  /**
+   * 위원의 받은 서류 전체를 합본 차례로 본다(consultbundle.js previewGroups) — 파일을 만들거나 저장하지 않는다. 확장 안이면 브라우저 탭(docstab.js — 2026-12-20 사용자 지정:
+   * "보내온 전체 서류는 열린 탭에서 보면 될듯"), 탭을 열 수 없으면 미리보기 덮개.
+   */
   function previewAll(id, address, button) {
+    const item = items().find(it => it.id === id);
+    const people = item?.consult ? consultPeople(item) : [];
+    const i = people.findIndex(p => p.address === address);
+    const person = people[i];
+    if (!person || !readable(person)) return;
+    if (docs?.can?.()) {
+      docs.open({ id, address, title: personName(item, person) })
+        .then(ok => { if (!ok) overlayAll(id, address, button); })
+        .catch(e => {
+          notices.set(id, { text: '서류 탭을 열지 못해 이 패널에서 보입니다 — ' + String(e?.message || e).slice(0, 120), failed: true });
+          if (current()?.id === id) paintStatus(current());
+          overlayAll(id, address, button);
+        });
+      return;
+    }
+    overlayAll(id, address, button);
+  }
+
+  /** 받은 서류 전체를 패널 덮개에서(탭을 열 수 없을 때) — 머리에 확인 단추. */
+  function overlayAll(id, address, button) {
     const item = items().find(it => it.id === id);
     const people = item?.consult ? consultPeople(item) : [];
     const i = people.findIndex(p => p.address === address);
@@ -445,7 +475,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     const person = it && consultPeople(it)[Number(b.dataset.check)];
     if (person) run(it.id, [person.address]);
   });
-  /** 목록(묶음 카드의 위원 줄)에서 그 위원의 받은 서류 전체를 연다 — 덮개 머리의 확인 단추까지(2026-12-19). trigger 는 닫을 때 초점을 돌릴 단추(또는 그것을 찾는 함수). */
+  /** 목록(묶음 카드의 위원 줄)에서 그 위원의 받은 서류 전체를 연다 — 탭(또는 덮개) 머리의 확인 단추까지(2026-12-19 · 12-20). trigger 는 덮개를 닫을 때 초점을 돌릴 단추(또는 그것을 찾는 함수). */
   const previewPerson = (id, address, trigger) => previewAll(id, address, trigger);
 
   return { paint, states, auto: schedule, busy, forget, previewPerson, setConfirm };

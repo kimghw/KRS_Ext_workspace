@@ -175,12 +175,15 @@ const SHEET_KIND = { pdf: 'PDF', image: '그림', word: 'Word — 글·표·그�
 
 /**
  * 패널 위 미리보기 덮개. 한 번에 하나만 열린다(새로 열면 앞의 것을 닫는다).
+ * page 면 덮개가 아니라 탭 한 장 전체다(2026-12-20 — 위원이 보내온 서류 전체를 브라우저 탭에서, docstab.js): 닫기 단추·Esc 닫기·초점 가두기가 없고, PDF 는 pageLimit 쪽까지 그린다.
  * @param {{ host: HTMLElement, icon?: (name: string) => string, openTab?: ((url: string) => any)|null,
- *   renderPdf?: ((bytes: Uint8Array, opts: { width: number, maxPages: number, signal: AbortSignal, onPage: (image: Blob, index: number, total: number) => void }) => Promise<{ total: number, shown: number }>)|null }} deps
+ *   renderPdf?: ((bytes: Uint8Array, opts: { width: number, maxPages: number, signal: AbortSignal, onPage: (image: Blob, index: number, total: number) => void }) => Promise<{ total: number, shown: number }>)|null,
+ *   page?: boolean, pageLimit?: number }} deps
  * @returns {{ open: (spec: { owner?: string, title?: string, sub?: string, trigger?: HTMLElement|(() => HTMLElement|null), load: () => Promise<{ groups?: { label?: string, files: { name: string, bytes: Uint8Array, note?: string }[] }[], notes?: string[] }> }) => Promise<void>,
- *   close: () => void, forget: (owner: string) => void, isOpen: () => boolean, owner: () => string }}
+ *   close: () => void, forget: (owner: string) => void, isOpen: () => boolean, owner: () => string,
+ *   say: (text: string, bad?: boolean) => void, act: (action: object|null) => void }}
  */
-export function createPreview({ host, icon = () => '', openTab = null, renderPdf = null } = {}) {
+export function createPreview({ host, icon = () => '', openTab = null, renderPdf = null, page = false, pageLimit = PAGE_LIMIT } = {}) {
   let box = null, el = null, token = 0, current = null;
   // 덮개에 쓴 blob URL(닫을 때 푼다)과 새 탭으로 넘긴 것(URL → { timer, owner } — TAB_KEEP_MS 뒤에, 완료면 곧바로 푼다).
   const urls = new Set();
@@ -190,18 +193,19 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
   function ensure() {
     if (box) return;
     box = doc().createElement('div');
-    box.className = 'mt-preview hidden';
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-modal', 'true');
+    box.className = `mt-preview${page ? ' mt-pv-page-mode' : ''} hidden`;
+    box.setAttribute('role', page ? 'main' : 'dialog');
+    if (!page) box.setAttribute('aria-modal', 'true');
     box.setAttribute('aria-labelledby', 'mtPvTitle');
-    // 고정된 뼈대만 — 파일 이름·글은 아래에서 textContent 로 넣는다.
-    box.innerHTML = '<div class="mt-pv-head"><div class="mt-pv-titles"><strong id="mtPvTitle" class="mt-pv-title"></strong><small class="mt-pv-sub"></small></div>'
+    // 고정된 뼈대만 — 파일 이름·글은 아래에서 textContent 로 넣는다. 탭 한 장(page)에는 닫기 단추가 없다(탭을 닫는다).
+    box.innerHTML = '<div class="mt-pv-head"><div class="mt-pv-titles"><strong id="mtPvTitle" class="mt-pv-title"></strong><small class="mt-pv-sub"></small>'
+      + '<small class="mt-pv-say hidden" role="status" aria-live="polite"></small></div>'
       + '<button type="button" class="small mt-pv-act hidden" data-pv="act"></button>'
-      + `<button type="button" class="mt-pv-close" data-pv="close" aria-label="미리보기 닫기" title="닫기 (Esc)">${icon('close')}</button></div>`
+      + (page ? '' : `<button type="button" class="mt-pv-close" data-pv="close" aria-label="미리보기 닫기" title="닫기 (Esc)">${icon('close')}</button>`) + '</div>'
       + '<nav class="mt-pv-toc hidden" aria-label="파일 목록"></nav><div class="mt-pv-body" tabindex="-1" aria-live="polite"></div>';
     el = {
-      title: box.querySelector('.mt-pv-title'), sub: box.querySelector('.mt-pv-sub'), close: box.querySelector('.mt-pv-close'), act: box.querySelector('.mt-pv-act'),
-      toc: box.querySelector('.mt-pv-toc'), body: box.querySelector('.mt-pv-body'),
+      title: box.querySelector('.mt-pv-title'), sub: box.querySelector('.mt-pv-sub'), say: box.querySelector('.mt-pv-say'), close: box.querySelector('.mt-pv-close'),
+      act: box.querySelector('.mt-pv-act'), toc: box.querySelector('.mt-pv-toc'), body: box.querySelector('.mt-pv-body'),
     };
     box.addEventListener('click', onClick);
     box.addEventListener('keydown', onKey);
@@ -239,9 +243,10 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
     el.toc.replaceChildren();
     el.toc.classList.add('hidden');
     el.body.replaceChildren(note('파일을 읽는 중…'));
+    say('');
     box.classList.remove('hidden');
     box.setAttribute('aria-busy', 'true');
-    el.close.focus();
+    (el.close || el.body).focus();
     let got;
     try {
       got = await load();
@@ -328,7 +333,7 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
       const width = Math.round(Math.min(1600, Math.max(600, (el.body.clientWidth || 480) * (globalThis.devicePixelRatio || 1))));
       try {
         const { total, shown } = await renderPdf(bytes, {
-          width, maxPages: PAGE_LIMIT, signal,
+          width, maxPages: pageLimit, signal,
           onPage: (image, index, count) => {
             if (my !== token) return;
             const img = make('img', 'mt-pv-page');
@@ -475,8 +480,9 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
     }
   }
 
-  /** Esc 로 닫고, Tab 은 덮개 안에서만 돈다. */
+  /** Esc 로 닫고, Tab 은 덮개 안에서만 돈다. 탭 한 장(page)은 닫지도 가두지도 않는다. */
   function onKey(e) {
+    if (page) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -514,5 +520,20 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
     for (const [url, t] of [...tabUrls]) if (t.owner === owner) drop(url);
   }
 
-  return { open, close, forget, isOpen: () => !!current, owner: () => current?.owner || '' };
+  /** 머리의 알림 한 줄(제목 밑) — 빈 글이면 숨긴다. bad 면 붉게. */
+  function say(text, bad = false) {
+    if (!el) return;
+    el.say.textContent = text || '';
+    el.say.classList.toggle('hidden', !text);
+    el.say.classList.toggle('error', !!(text && bad));
+  }
+
+  /** 열려 있는 미리보기의 머리 단추를 바꾼다(null 이면 숨긴다) — 덮개를 연 뒤에 정해지는 단추(탭의 확인)를 위해. */
+  function act(action) {
+    if (!current) return;
+    current.action = action || null;
+    paintAct(current.action);
+  }
+
+  return { open, close, forget, say, act, isOpen: () => !!current, owner: () => current?.owner || '' };
 }

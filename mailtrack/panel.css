@@ -611,6 +611,8 @@
 .mail .mt-pv-titles { flex: 1; min-width: 0; }
 .mail .mt-pv-title { display: block; overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .mail .mt-pv-sub { display: block; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.mail .mt-pv-say { display: block; color: var(--muted); font-size: 12px; }
+.mail .mt-pv-say.error { color: var(--danger); }
 .mail .mt-pv-close { flex: none; width: 36px; padding: 0; }
 .mail .mt-preview svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .mail .mt-pv-toc { display: flex; flex-wrap: wrap; gap: 4px 6px; max-height: 30vh; overflow: auto; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface-soft); }

@@ -34,6 +34,7 @@ import { consultCounts, consultPeople, consultStates, consultSummary, consultTex
 import { mergeOpinions, unpackFiles } from './consultbundle.js';
 import { opinionPeople } from './consultopinions.js';
 import { createConsultView } from './consultview.js';
+import { createDocsTabs } from './docstab.js';
 import { createHandoffView } from './handoffview.js';
 import { createJudge, judgeable, judgeLine } from './judge.js';
 import { LINK_MAX_BYTES, linkFailLine, linkUrl, linkWhyText } from './links.js';
@@ -217,6 +218,8 @@ export function createMailPanel({
   // 미리보기 덮개(2026-12-18 사용자 지정: "미리보기 기능을 넣어줘, 전체 합본 미리보기 각각 파일 미리 보기.") — 자문 서류 줄의 파일·받은 서류 전체·첨부 줄이 같이 쓴다.
   // 다운로드 폴더에 저장하지 않는다. 완료·등록 지우기·탭 숨기기·목록으로 돌아가기에 닫는다(만든 blob URL 도 푼다).
   const preview = createPreview({ host, icon, openTab: (url) => openTab(url), renderPdf: typeof renderPdf === 'function' ? renderPdf : null });
+  // 위원이 보내온 서류 전체는 브라우저 탭에서(2026-12-20 사용자 지정: "보내온 전체 서류는 열린 탭에서 보면 될듯" — docstab.js). 탭의 확인은 포트로 와서 여기서 남긴다.
+  const docsTabs = createDocsTabs({ setConfirm: (id, address, on) => consult.setConfirm(id, address, on), openTab: (url) => openTab(url) });
   // 자문 서류 송부 팝업(2026-12-19 — 사람이 확인한 위원마다 ZIP 하나를 행정지원에게). 송부(받는 사람 찾기·보내기)를 꽂지 않았으면 없다.
   const handoffView = consultHandoff ? createHandoffView({
     host, esc, icon, sync, items, handoff: consultHandoff, expert: consultBundle?.expert || null, nameOf: (it, e) => nameOf(it, e),
@@ -226,7 +229,7 @@ export function createMailPanel({
     root: q('mtConsult'), list: el.expectRows, esc, fmtTime, sync, now, log, ask: askConsultReceipt, readText: readConsultText,
     download: (file, itemId) => keepDownload(itemId, file), openTab: (url) => openTab(url), bundle: consultBundle, icon,
     items, current: () => itemOf(st.itemId), changed: () => { absorb(null); paint(); }, lock: cliLock,
-    preview, nameOf: (it, e) => nameOf(it, e),
+    preview, docs: docsTabs, nameOf: (it, e) => nameOf(it, e),
     // 위원 블록의 본문·첨부 모두 받기 · 송부(2026-12-19).
     saveAll: (id, address, btn) => memberZip(id, address, btn),
     handoff: handoffView ? (id, address, btn) => handoffView.open({ ids: [id], only: address, trigger: btn }) : null,
@@ -722,7 +725,7 @@ export function createMailPanel({
     const name = open
       ? `<button type="button" class="mt-person-open" data-open="${esc(open)}" aria-label="${esc(`${[v.name, v.text, docs].filter(Boolean).join(' · ')} — 이 위원의 메일 열기`)}"><span class="mt-person-name">${esc(v.name)}</span></button>`
       : `<span class="mt-person-name">${esc(v.name)}</span>`;
-    // 넷째 칸 — 보내온 서류를 보는 눈 아이콘(lookButton — 2026-12-19 "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘"). 받은 첨부가 없으면 빈 칸(열을 맞춘다).
+    // 넷째 칸 — 보내온 서류를 보는 서류 아이콘(lookButton — 2026-12-19 "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘", 2026-12-20 새 탭으로). 받은 첨부가 없으면 빈 칸(열을 맞춘다).
     const cells = `${name}<span class="mt-person-state">${stateMarkup(v)}</span><span class="mt-person-docs">${docs}</span>${look || '<span class="mt-person-look"></span>'}`;
     const cls = `mt-person ${v.state}${v.bounced ? ' bounced' : ''}`;
     if (open) return `<span class="${cls}" data-open="${esc(open)}" data-key="${esc(e.key)}" title="${esc(tip)} — 누르면 이 위원의 메일">${cells}</span>`;
@@ -730,14 +733,15 @@ export function createMailPanel({
   }
 
   /**
-   * 목록 위원 줄의 눈 아이콘 — 그 위원이 보내온 서류 전체를 미리보기 덮개로 열고, 덮개 머리의 '확인' 으로 확인할 수 있다(2026-12-19 사용자 지정: "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘").
+   * 목록 위원 줄의 서류 아이콘 — 그 위원이 보내온 서류 전체를 브라우저 탭(docstab.js)으로 열고, 탭 머리의 '확인' 으로 확인할 수 있다(2026-12-19 사용자 지정: "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘" ·
+   * 2026-12-20 "보내온 전체 서류는 열린 탭에서 보면 될듯" — 확장 밖(검사)에서는 미리보기 덮개).
    * 받아 둔 첨부가 있는 위원만. 줄(상세를 여는 곳)과 따로 누른다.
    */
   function lookButton(it, e, people) {
     const p = people.get(lowerAddr(e.addresses?.[0]));
     if (!p || !p.attachments.some((a) => !a.gone)) return '';
     const name = nameOf(it, e);
-    return `<button type="button" class="mt-person-look" data-look="${esc(it.id)}" data-addr="${esc(p.address)}" aria-label="${esc(`${name}이 보내온 서류 보기·확인`)}" title="보내온 서류 전체를 봅니다 — 보면서 확인을 누를 수 있습니다${p.confirm ? ' (확인함)' : ''}">${icon('eye')}</button>`;
+    return `<button type="button" class="mt-person-look" data-look="${esc(it.id)}" data-addr="${esc(p.address)}" aria-label="${esc(`${name}이 보내온 서류 보기·확인`)}" title="보내온 서류 전체를 새 탭에서 봅니다 — 보면서 확인을 누를 수 있습니다${p.confirm ? ' (확인함)' : ''}">${icon('openDocs')}</button>`;
   }
 
   /** 확인한 위원 · 송부한 위원 수(2026-12-19) — 목록 카드의 자문 서류 줄 뒤에 붙는다. 둘 다 0 이면 빈 글. */
@@ -1043,9 +1047,9 @@ export function createMailPanel({
         : a.stored === false
           ? '<span class="mt-att-off" title="파일이 아닌 첨부라 받아 두지 않았습니다">받지 않음</span>'
           : `<button type="button" class="small ghost" data-act="dl" aria-label="${esc(a.name || '첨부파일')} 내려받기">${icon('download')}<span class="mt-button-label">내려받기</span></button>`;
-    // 받아 둔 첨부 중 볼 수 있는 형식(PDF·그림·Word·한글 hwpx·글·ZIP)은 내려받기 앞에 미리보기(눈 아이콘) — 저장하지 않고 패널 위 덮개에서 본다(2026-12-18).
+    // 받아 둔 첨부 중 볼 수 있는 형식(PDF·그림·Word·한글 hwpx·글·ZIP)은 내려받기 앞에 미리보기(문서+돋보기 아이콘 — 2026-12-20 astra) — 저장하지 않고 패널 위 덮개에서 본다(2026-12-18).
     const view = !path && !a.gone && !a.missing && a.stored !== false && canPreview(a.name)
-      ? `<button type="button" class="small ghost mt-att-view" data-act="preview" aria-label="${esc(a.name || '첨부파일')} 미리보기" title="미리보기 — 저장하지 않고 이 패널에서 봅니다${previewKind(a.name) === 'zip' ? '(ZIP 은 안의 파일)' : ''}">${icon('eye')}</button>`
+      ? `<button type="button" class="small ghost mt-att-view" data-act="preview" aria-label="${esc(a.name || '첨부파일')} 미리보기" title="미리보기 — 저장하지 않고 이 패널에서 봅니다${previewKind(a.name) === 'zip' ? '(ZIP 은 안의 파일)' : ''}">${icon('preview')}</button>`
       : '';
     const ext = String(a.name || '').split('.').pop().toLowerCase();
     const kind = ['xlsx', 'docx', 'pptx', 'pdf'].includes(ext) ? ext : 'file';
@@ -1818,6 +1822,7 @@ export function createMailPanel({
     try {
       const ret = await sync.remove(it.id);
       preview.forget(it.id);
+      docsTabs.forget(it.id);
       absorb(ret);
       // sync.book() 이 아직 옛 장부를 들고 있어도 지운 항목은 목록에서 뺀다.
       if (itemOf(it.id) && st.book) st.book = { ...st.book, items: st.book.items.filter((x) => x.id !== it.id) };
@@ -1870,8 +1875,9 @@ export function createMailPanel({
         const r = await sync.complete(it.id, { downloads: got.left });
         sum.files += num(r?.files);
         sum.bundles += consult.forget(it.id);
-        // 미리보기에 쓰던 것(덮개·새 탭으로 넘긴 blob URL)도 함께 버린다.
+        // 미리보기에 쓰던 것(덮개·새 탭으로 넘긴 blob URL)과 서류 탭의 열쇠도 함께 버린다.
         preview.forget(it.id);
+        docsTabs.forget(it.id);
         asks.forget(it.id);
         if (st.cache?.itemId === it.id) st.cache = null;
         absorb(null);
@@ -2540,7 +2546,7 @@ export function createMailPanel({
         if (unit.length === 1) openDetail(unit[0].id);
         return openEdit(unit);
       }
-      // 위원 줄의 눈 아이콘 — 보내온 서류 전체를 보고 확인(2026-12-19). 줄(상세 열기)보다 먼저.
+      // 위원 줄의 서류 아이콘 — 보내온 서류 전체를 새 탭에서 보고 확인(2026-12-19 · 12-20). 줄(상세 열기)보다 먼저.
       const lk = closest(e, '[data-look]');
       if (lk) {
         const { look: id, addr } = lk.dataset;
@@ -2653,6 +2659,8 @@ export function createMailPanel({
   async function show() {
     host.classList.remove('hidden');
     st.shown = true;
+    // 앞서 연 서류 탭의 확인을 받는다(패널을 다시 열면 그 전의 탭은 붙지 않는다 — docstab.js).
+    docsTabs.listen();
     clearInterval(st.tick);
     st.tick = setInterval(paintStamp, TICK_MS);
     try {
@@ -2743,8 +2751,8 @@ export function createMailPanel({
 
 /* ------------------------------------------------------------ 화면 뼈대(정적 — 메일에서 온 글은 없다) */
 
-/** 고정 아이콘만 그린다. 메일에서 온 SVG/HTML은 넣지 않는다. */
-function icon(name) {
+/** 고정 아이콘만 그린다. 메일에서 온 SVG/HTML은 넣지 않는다. 서류 탭(docstab.js — index.js mountMailDocs)도 이것을 쓴다. */
+export function icon(name) {
   const paths = {
     refresh: '<path d="M20 4v6h-6M20 10a8 8 0 1 0-1.5 7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -2758,6 +2766,8 @@ function icon(name) {
     sent: '<path d="m21 3-7 18-4-9-9-4Z"/><path d="M21 3 10 12"/>',
     inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/>',
     chevron: '<path d="m9 6 6 6-6 6"/>',
+    preview: '<path d="M9 21H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l5 5v2M13 2v5h5"/><circle cx="14" cy="15" r="4.5"/><path d="m17.2 18.2 3.8 3.8"/>',
+    openDocs: '<path d="M15 2h7v7M22 2 12 12M11 3H9a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3M3 7v13a2 2 0 0 0 2 2h12"/>',
     eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
     close: '<path d="M18 6 6 18M6 6l12 12"/>',
   };

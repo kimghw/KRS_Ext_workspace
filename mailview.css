@@ -1,0 +1,57 @@
+/* 메일 탭 — 위원이 보내온 서류 전체를 보는 탭(mailview.html, 2026-12-20). 색·단추는 사이드 패널(sidepanel.css :root)과 같은 값,
+   서류 칸의 모양은 mailtrack/panel.css 의 미리보기(.mail .mt-pv-*) 그대로 — 여기서는 넓은 탭에 맞게 자리만 고친다. */
+:root {
+  color-scheme: light dark;
+  --bg: #f5f5f7; --surface: #fff; --surface-soft: #f5f5f7;
+  --fg: #1d1d1f; --muted: #6e6e76; --faint: #76767e; --line: #eaeaec;
+  --free: #d6eee1; --free-line: #acd6bc; --free-hover: #b4dec5;
+  --pick: #007aff; --pick-soft: #eaf3ff; --danger: #d73333; --done: #1e8e3e;
+  --unknown: #d2a24a; --mine: #dcaa37;
+  --shadow: 0 2px 8px rgb(25 30 45 / 3%), 0 0 1px rgb(25 30 45 / 5%);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161618; --surface: #232326; --surface-soft: #2d2d31;
+    --fg: #f5f5f7; --muted: #a4a4ac; --faint: #8e8e97; --line: #36363a;
+    --free: #284d3d; --free-line: #46765c; --free-hover: #35664b;
+    --pick: #409cff; --pick-soft: #233449; --danger: #ff7871; --done: #3fb27f; --mine: #e8ba56;
+    --shadow: 0 2px 8px rgb(0 0 0 / 8%);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; -webkit-font-smoothing: antialiased; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 7px 12px; border: 0; border-radius: 9px; background: var(--surface-soft); color: inherit; font: inherit; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--line); }
+button:disabled { cursor: default; opacity: .42; }
+button:focus-visible { outline: 3px solid var(--pick); outline-offset: 3px; }
+button.small { min-height: 28px; padding: 4px 8px; font-size: 14px; }
+.hidden { display: none !important; }
+
+.mt-docs-tab-empty { max-width: 640px; margin: 60px auto; padding: 0 20px; color: var(--muted); font-size: 15px; }
+
+/* 머리는 파일 목록과 같은 왼쪽 선에, 본문은 가운데로 모은다. 본문 칸은 열 때 초점을 받지만(키로 넘기기) 테두리는 그리지 않는다. */
+.mail.mailview .mt-pv-head { padding: 14px 20px; }
+.mail.mailview .mt-pv-body:focus { outline: none; }
+.mail.mailview .mt-pv-title { font-size: 18px; letter-spacing: -.3px; }
+.mail.mailview .mt-pv-sub { font-size: 13px; }
+.mail.mailview .mt-pv-say { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; }
+.mail.mailview .mt-pv-say.error { color: var(--danger); }
+.mail.mailview .mt-pv-act { min-height: 34px; padding: 5px 16px; font-size: 14px; }
+.mail.mailview .mt-pv-body { padding: 18px 20px 48px; }
+.mail.mailview .mt-pv-body > * { max-width: 980px; margin-left: auto; margin-right: auto; }
+.mail.mailview .mt-pv-group { font-size: 14px; margin-top: 20px; }
+.mail.mailview .mt-pv-sheet { padding: 12px 14px; }
+.mail.mailview .mt-pv-name { font-size: 14px; }
+.mail.mailview .mt-pv-meta, .mail.mailview .mt-pv-note { font-size: 13px; }
+.mail.mailview .mt-pv-doc, .mail.mailview .mt-pv-text { font-size: 14px; }
+.mail.mailview .mt-pv-page { margin-bottom: 12px; }
+
+/* 넓은 탭 — 파일 목록을 왼쪽 칸으로. 파일이 하나면(목록 없음) 본문이 다 쓴다. */
+@media (min-width: 1100px) {
+  .mail.mailview .mt-preview { display: grid; grid-template-columns: 260px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .mail.mailview .mt-pv-head { grid-column: 1 / -1; }
+  .mail.mailview .mt-pv-toc { grid-column: 1; flex-direction: column; flex-wrap: nowrap; align-items: stretch; max-height: none; padding: 14px 10px; border-bottom: 0; border-right: 1px solid var(--line); }
+  .mail.mailview .mt-pv-toc-item { flex: none; justify-content: flex-start; max-width: none; min-height: 30px; padding: 4px 10px; font-size: 13px; text-align: left; white-space: nowrap; }
+  .mail.mailview .mt-pv-body { grid-column: 2; }
+  .mail.mailview .mt-pv-toc.hidden + .mt-pv-body { grid-column: 1 / -1; }
+}
