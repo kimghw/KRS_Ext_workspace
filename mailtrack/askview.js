@@ -1,8 +1,8 @@
 // 메일 상세의 "받을 것" 칸 — 일반 메일은 보낸 메일을 읽고 회신으로 받을 파일·확인할 내용을 정하고(Claude 제안 → 고치기 → 저장), 회신이 오면 받을 곳마다 확인해
 // 수신처별 회신 표에 받을 것 n/m 과 줄마다의 수신·미수신·확인 필요를 보인다(2026-12-17 사용자 지정: "메일을 선택하고 메일을 읽고 받아야 하는 파일과 내용과 어떤 내용을
 // 수신시 … 수신내용을 확인해야 하는 UI가 없는거 같아"). 자문 서류 확인(consultview.js)과 같은 꼴 — 회신이 오면 저절로 확인하고, 단추는 다시 확인할 때 쓴다.
-// 자문 메일은 이 화면을 거치지 않는다 — 같은 자리에 자문에서 정해 온 서류를 보기로만 보인다(같은 날 "자문인 경우 자문에서 그 내용을 지정해서 여기 메일 회신 추적으로
-// 보내는 거라 보면될거 같아" — 고치는 곳은 공문 탭의 자문 카드).
+// 자문 메일은 이 화면을 거치지 않는다(같은 날 "자문인 경우 자문에서 그 내용을 지정해서 여기 메일 회신 추적으로 보내는 거라 보면될거 같아" — 고치는 곳은 공문 탭의 자문 카드).
+// 2026-12-19 부터는 칸 자체를 숨긴다 — 받을 서류는 수신처별 회신 · 자문 서류의 위원 블록에 이미 선다(consultview.js).
 // Claude CLI 는 자문 서류 확인과 차례(lock)를 같이 쓴다 — 두 호출이 겹치지 않게. 메일에서 온 글은 escape 하거나 textContent 로만 넣는다.
 //
 // 받을 것은 Claude 가 저절로 만든다(2026-12-18 사용자 지정: "자동으로 클로드가 메일이 들어 오면 opus 모델라 어떤걸 받아야 하는지 리스트를 만들어 주고 사용자가 나중에 보고
@@ -10,7 +10,6 @@
 // 골라 보낸 메일의 제목·본문·첨부 이름을 Claude 에 묻고 곧바로 받을 것으로 둔다(sync.autoAsks — 저장을 누르지 않아도, 상세를 열지 않아도). 사람이 받을 것 칸에서 저장하면
 // 그 뒤로는 덮지 않는다. 실패하면 목록은 비운 채(회신만 센다) 까닭과 'Claude 제안 다시 받기' 를 보이고, 저절로 다시 묻지 않는다.
 import { askPeople, askStates, checkAsks, nextAskId, ownText, suggestAsks } from './asks.js';
-import { consultPeople } from './consult.js';
 import { ASK_MAX, askAutoDue, hasAsks, mailIdsOf } from './model.js';
 import { linkFailLine, linkFailsOf, linkNameTest } from './links.js';
 
@@ -28,11 +27,11 @@ const autoKey = (id, ids) => `${id}\u0001${ids.join('\u0002')}`;
 /**
  * @param {{ root: HTMLElement, list: HTMLElement, esc: Function, fmtTime: Function, sync: object, items: () => object[], current: () => object|null,
  *   changed: () => void, log: Function, readText?: Function, ask?: Function, suggest?: Function, now?: () => number, htmlToText: (html:string) => string,
- *   nameOf?: (item:object, e:object) => string, lock?: { active: string } }} deps
+ *   lock?: { active: string } }} deps
  *   root 은 #mtAsks(받을 것 칸), list 는 수신처별 회신 표의 tbody(받을 곳 줄의 받을 것 접힘과 그 단추). ask 는 회신 확인(input.yaml mailReceipt), suggest 는 받을 것 제안(mailAsk) —
  *   둘 다 Claude CLI 만(sidepanel.js 가 src/mailasks.js 를 꽂는다). 없으면 손으로 적고 손으로 표시한다.
  */
-export function createAskView({ root, list, esc, fmtTime, sync, items, current, changed, log = () => {}, readText, ask, suggest, now = () => Date.now(), htmlToText, nameOf = (it, e) => e.label || e.key, lock = { active: '' } }) {
+export function createAskView({ root, list, esc, fmtTime, sync, items, current, changed, log = () => {}, readText, ask, suggest, now = () => Date.now(), htmlToText, lock = { active: '' } }) {
   const title = root.querySelector('#mtAsksTitle');
   const tools = root.querySelector('#mtAsksTools');
   const body = root.querySelector('#mtAsksBody');
@@ -63,13 +62,15 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
     if (draft && draft.itemId !== item.id) draft = null;
     const same = lastId === item.id;
     lastId = item.id;
-    root.classList.remove('hidden');
+    // 자문 메일은 이 칸을 그리지 않는다(2026-12-19 사용자 지정: "받을 것/자문에서 정함.. 이건 왜 필요하냐  수선처별 회신/자문 서류에 나와 있어서 중복이야") —
+    // 위원마다 맡은 의견서와 공통 서류는 수신처별 회신 · 자문 서류의 위원 블록에 회신 전부터 '회신 대기' 줄로 선다(consult.js consultPeople). 고치는 곳은 자문 카드.
+    root.classList.toggle('hidden', !!item.consult);
     root.classList.toggle('editing', !!draft);
-    title.textContent = item.consult ? '받을 것 · 자문에서 정함' : '받을 것';
+    title.textContent = '받을 것';
     if (item.consult) {
       root.removeAttribute('aria-busy');
       tools.innerHTML = '';
-      body.innerHTML = consultBox(item);
+      body.innerHTML = '';
       setMessage('');
       return new Map();
     }
@@ -84,20 +85,6 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
       setMessage(notice?.text || '', notice?.failed);
     }
     return hasAsks(item) ? detailsOf(item, same) : new Map();
-  }
-
-  /** 자문 메일 — 자문 카드에서 정해 보낸 서류(위원마다 맡은 의견서 + 공통 서류). 보기만. */
-  function consultBox(item) {
-    const people = consultPeople(item);
-    const common = people[0] ? people[0].rows.slice(people[0].topics.length).map((r) => r.label) : [];
-    const lines = people.map((p) => {
-      const e = (item.expect || []).find((x) => lower(x.addresses?.[0]) === p.address);
-      const mine = p.rows.slice(0, p.topics.length).map((r) => r.label);
-      return `<li><span class="mt-asks-who">${esc(e ? nameOf(item, e) : p.address)}</span><span class="mt-asks-what">${mine.length ? esc(mine.join(' · ')) : '맡은 의견서 없음'}</span></li>`;
-    }).join('');
-    return '<p class="hint mt-asks-note">공문 탭의 자문 카드에서 정해 보낸 서류입니다 — 고치는 곳은 자문 카드이고, 여기서는 보기만 합니다.</p>'
-      + (common.length ? `<p class="mt-asks-common"><span class="mt-chip file">파일</span><span>위원마다 ${esc(common.join(' · '))}</span></p>` : '')
-      + (lines ? `<ul class="mt-asks-people" aria-label="위원마다 맡은 자문의견서">${lines}</ul>` : '<p class="hint mt-none">이 메일에 배정된 자문 서류가 없습니다.</p>');
   }
 
   /** 일반 메일 — 정한 받을 것(종류 · 이름 · 확인할 것)과 누가 정했는지, 또는 아직 정하지 않았다는 안내. Claude 가 저절로 만드는 중·못 만듦·받을 것 없음은 그 밑에 한 줄. */

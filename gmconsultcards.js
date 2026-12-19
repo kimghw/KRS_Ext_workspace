@@ -87,6 +87,9 @@ export function savedConsults(kept) {
   return result;
 }
 
+/** 카드의 보이는 이름 — 사람이 붙인 이름, 없으면 자동(첫 주제 외 n건). 메일 탭의 자문 서류 송부 글에도 쓴다(2026-12-19). */
+export const cardTitle = (w) => String(w?.card?.name || '').trim() || caption(w);
+
 function caption(w) {
   const d = w.draft;
   const topics = (String(d.subject || '').trim() || consultSubject(w.consult?.works ?? d.cases)).split(/\r?\n/).map(s => s.trim()).filter(Boolean);

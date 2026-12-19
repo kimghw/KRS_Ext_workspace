@@ -109,8 +109,8 @@
 .mail .mt-key.bounced .mt-key-state { color: var(--danger); }
 /* 자문 위원 줄(panel.js personRow) — 이름(소속) | 상태 | 서류 n/m 를 열 맞춰 위원마다 한 줄(2026-12-17 사용자 지정: "전체 수신현황을 볼 수 있으면 좋겠는대").
    묶음 카드에서는 줄을 누르면 그 위원의 메일 상세(이름이 단추). 카드 오른쪽 아래 완료·지우기는 표 아래 빈 줄에 선다. */
-.mail .mt-people { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 10px; margin-top: 10px; border-top: 1px solid var(--line); }
-.mail .mt-person { display: grid; grid-template-columns: minmax(0, 1fr) 8em 5.5em; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; column-gap: 10px; min-height: 0; margin: 0; padding: 2px 4px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-radius: 0; background: transparent; color: var(--fg); font: inherit; font-size: 12px; font-weight: 400; line-height: 20px; text-align: left; white-space: nowrap; box-shadow: none; }
+.mail .mt-people { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; column-gap: 10px; margin-top: 10px; border-top: 1px solid var(--line); }
+.mail .mt-person { display: grid; grid-template-columns: minmax(0, 1fr) 8em 5.5em 1.6em; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; column-gap: 10px; min-height: 0; margin: 0; padding: 2px 4px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-radius: 0; background: transparent; color: var(--fg); font: inherit; font-size: 12px; font-weight: 400; line-height: 20px; text-align: left; white-space: nowrap; box-shadow: none; }
 /* 묶음 카드의 위원 줄은 단추가 아니다(2026-12-18 — 안의 인증 글자가 따로 단추) — 이름이 그 위원의 메일을 여는 단추(초점 테두리는 줄에), 줄의 다른 곳을 눌러도 연다. */
 .mail .mt-person[data-open] { cursor: pointer; }
 .mail .mt-person[data-open]:hover { background: var(--pick-soft); }
@@ -213,6 +213,14 @@
 .mail .mt-status.done { color: var(--fg); }
 .mail .mt-progress { display: block; width: 100%; height: 6px; overflow: hidden; border: 0; border-radius: 999px; background: var(--line); color: var(--pick); accent-color: var(--pick); appearance: none; }
 .mail .mt-progress::-webkit-progress-bar { border-radius: 999px; background: var(--line); }
+/* 묶음의 한 통(위원 줄에서 연 상세) — 보낸 메일 카드를 얇은 머리로(2026-12-19 사용자 지정: "보낸매일(이미 나와 있는거라 중복)"): 위원 이름 · 보낸 때 · Outlook 과 그 메일의 완료만. */
+.mail .mt-detail.mt-member :is(.mt-sent-top, #mtSentAtts, #mtSentText, .mt-progress, .mt-progress-label) { display: none; }
+.mail .mt-detail.mt-member .mt-sent { padding-bottom: 10px; }
+.mail .mt-detail.mt-member .mt-title { margin-bottom: 4px; }
+.mail .mt-detail.mt-member .mt-progress-area { padding-top: 8px; padding-bottom: 8px; }
+.mail .mt-detail.mt-member .mt-progress-head { margin-bottom: 0; }
+.mail .mt-member-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin: 0; color: var(--muted); font-size: 12px; }
+.mail .mt-member-meta .mt-web { margin-top: 0; }
 .mail .mt-progress::-webkit-progress-value { border-radius: 999px; background: var(--pick); }
 .mail .mt-progress::-moz-progress-bar { border-radius: 999px; background: var(--pick); }
 .mail .mt-progress.done { color: color-mix(in srgb, var(--free-line) 75%, var(--fg)); accent-color: color-mix(in srgb, var(--free-line) 75%, var(--fg)); }
@@ -625,3 +633,48 @@
 .mail .mt-pv-doc td { padding: 3px 5px; border: 1px solid var(--line); vertical-align: top; }
 .mail .mt-pv-doc td p { margin: 0; }
 .mail .mt-pv-text { max-height: none; margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 2026-12-19 — 자문 위원의 보내온 서류 보기·확인·내려받기·송부(사용자 지정: "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘" · "각 위원별 확인된 자문위원의 내용을 각 zip 파일로
+   담당 행정지원에게 보내도록 해줘"). 목록 위원 줄의 넷째 칸 눈 아이콘, 상세 위원 블록의 동작 줄, 서류 줄의 파일 받기, 미리보기 덮개 머리의 확인, 송부 팝업. */
+.mail button.mt-person-look { display: inline-grid; place-items: center; width: 22px; min-height: 20px; margin: 0; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--pick); box-shadow: none; align-self: center; }
+.mail button.mt-person-look:hover { background: var(--pick-soft); }
+.mail .mt-person-look svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mail .mt-doc-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 6px; clear: both; }
+.mail .mt-doc-acts button { display: inline-flex; align-items: center; gap: 3px; min-height: 26px; padding: 3px 8px; font-size: 12px; font-weight: 600; }
+.mail .mt-doc-acts button svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mail .mt-doc-acts .mt-preview-all { width: auto; margin-left: 0; }
+.mail button.mt-confirm { border: 1px solid color-mix(in srgb, var(--pick) 40%, var(--line)); background: var(--surface); color: var(--pick); }
+.mail button.mt-confirm.on { border-color: var(--done); background: color-mix(in srgb, var(--free) 45%, var(--surface)); color: color-mix(in srgb, var(--done) 80%, var(--fg)); }
+.mail .mt-handoff-note { flex-basis: 100%; color: var(--muted); font-size: 11px; }
+.mail .mt-handoff-note.stale { color: color-mix(in srgb, var(--unknown) 70%, var(--fg)); }
+.mail .mt-docs .mt-doc-save { display: inline-grid; place-items: center; width: 20px; min-height: 18px; margin-left: 4px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); vertical-align: -3px; box-shadow: none; }
+.mail .mt-docs .mt-doc-save:hover { background: var(--pick-soft); color: var(--pick); }
+.mail .mt-docs .mt-doc-save svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mail .mt-pv-act { flex: none; min-height: 30px; padding: 3px 10px; border: 1px solid color-mix(in srgb, var(--pick) 40%, var(--line)); background: var(--surface); color: var(--pick); font-weight: 650; }
+.mail .mt-pv-act.on { border-color: var(--done); background: color-mix(in srgb, var(--free) 45%, var(--surface)); color: color-mix(in srgb, var(--done) 80%, var(--fg)); }
+.mail .mt-pop { position: fixed; inset: 0; z-index: 61; display: flex; align-items: flex-start; justify-content: center; overflow: auto; padding: 16px 10px; background: color-mix(in srgb, var(--fg) 28%, transparent); }
+.mail .mt-pop-card { width: 100%; max-width: 560px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--fg); box-shadow: var(--shadow); }
+.mail .mt-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.mail .mt-pop svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mail .mt-pop-body { padding: 10px 12px 12px; font-size: 12px; }
+.mail .mt-pop-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0 0 10px; }
+.mail .mt-pop-meta dt { color: var(--muted); white-space: nowrap; }
+.mail .mt-pop-meta dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.mail .mt-pop-ways { display: flex; gap: 6px; }
+.mail .mt-pop-ways button.on { border-color: var(--pick); background: var(--pick-soft); color: var(--pick); }
+.mail .mt-pop-find { display: flex; gap: 6px; margin-top: 6px; }
+.mail .mt-pop-find input { flex: 1; min-width: 0; }
+.mail .mt-pop-hits { list-style: none; margin: 6px 0 0; padding: 0; }
+.mail .mt-pop-hits button { display: block; width: 100%; text-align: left; }
+.mail .mt-pop-hits small { margin-left: 6px; color: var(--muted); }
+.mail .mt-pop-members { list-style: none; margin: 0 0 10px; padding: 0; border-top: 1px solid var(--line); }
+.mail .mt-pop-member { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.mail .mt-pop-member label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
+.mail .mt-pop-member small { flex-basis: 100%; padding-left: 22px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.mail .mt-pop-member.off .mt-pop-who { color: var(--muted); }
+.mail .mt-pop-why { color: color-mix(in srgb, var(--unknown) 70%, var(--fg)); }
+.mail .mt-pop-why.error { color: var(--danger); }
+.mail .mt-pop-warn { margin: 6px 0; color: color-mix(in srgb, var(--unknown) 70%, var(--fg)); font-size: 12px; }
+.mail .mt-pop-text { margin: 0 0 8px; }
+.mail .mt-pop-text summary { color: var(--muted); cursor: pointer; }
+.mail .mt-pop-text pre { margin: 6px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

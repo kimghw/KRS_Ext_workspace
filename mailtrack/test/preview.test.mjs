@@ -270,12 +270,13 @@ test('자문 서류 줄의 파일 이름을 누르면 그 파일만 덮개에 �
   assert.equal(downloads.length, 0, '다운로드 폴더에 저장하지 않는다');
 });
 
-test('합본 미리보기 — 요약 줄의 눈 아이콘은 서류 목록을 펼치지 않고, 받은 서류 전체를 합본 차례로(의견서 → 이력서·동의서·신분증 → 그 밖) 한 덮개에. 합본·Word 는 부르지 않는다', async (t) => {
+test('합본 미리보기 — 위원 블록 동작 줄의 서류 보기는 서류 목록을 펼치지 않고, 받은 서류 전체를 합본 차례로(의견서 → 이력서·동의서·신분증 → 그 밖) 한 덮개에. 합본·Word 는 부르지 않는다', async (t) => {
   const { row, box, shown, pdf, downloads, opened } = await mailWith(t);
   const details = () => row().querySelector('details');
-  const all = details().querySelector('summary [data-preview-all="0"]');
-  assert.ok(all, '요약 줄(접힌 칸 밖)에 있다');
-  assert.equal(all.getAttribute('aria-label'), '받은 서류 전체 미리보기');
+  // 2026-12-19 — 요약 줄의 눈 아이콘이 접힌 칸 밖 동작 줄의 '서류 보기' 로 옮겨 갔다(확인 · 본문·첨부 모두 받기 · 송부와 나란히).
+  const all = row().querySelector('.mt-doc-acts [data-preview-all="0"]');
+  assert.ok(all && !all.closest('details'), '동작 줄(접힌 칸 밖)에 있다');
+  assert.equal(all.textContent, '서류 보기');
   const wasOpen = details().open;
   all.click();
   await until(() => pdf.calls.length === 4 && box().querySelector('.mt-pv-doc'), '전체');
@@ -332,7 +333,7 @@ test('같은 이름을 여러 회신에서 받았으면 — 내용이 다르면 
   await until(() => pdf.calls.length === 3, '이력서');
   assert.equal(box().querySelectorAll('.mt-pv-sheet').length, 1);
   // 전체 — 의견서 1 의 두 판이 그 자리에, 이력서는 한 번.
-  row().querySelector('summary [data-preview-all="0"]').click();
+  row().querySelector('.mt-doc-acts [data-preview-all="0"]').click();
   await until(() => pdf.calls.length === 3 + 5 && box().querySelector('.mt-pv-doc'), '전체');
   assert.deepEqual([...box().querySelectorAll('.mt-pv-group')].map((h) => h.textContent), ['자문의견서 · 3', '개인 서류 · 3', '그 밖의 첨부 · 1']);
   assert.deepEqual(pdf.calls.slice(3).map((c) => c.text), ['%PDF 자문1 서명본', '%PDF 자문1', '%PDF 자문2', '%PDF 이력서', '%PDF 신분증통장']);

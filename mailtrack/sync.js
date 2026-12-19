@@ -540,6 +540,27 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     saveConsultReview: (itemId, review) => updateItem(itemId, (it) => it.consult ? { ...it, consult: { ...it.consult, review } } : it),
 
     /**
+     * 사람이 위원의 서류를 보고 확인했다고 표시한다(stamp — consult.js confirmStamp, 그때 받은 서류의 지문) · null 이면 표시를 푼다. 위원마다 하나. → 고친 항목 | null
+     * (2026-12-19 사용자 지정: "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘")
+     */
+    confirmConsult: (itemId, address, stamp) => updateItem(itemId, (it) => {
+      if (!it.consult) return it;
+      const key = String(address || '').trim().toLowerCase();
+      const rest = (it.consult.confirms || []).filter((c) => c.address !== key);
+      const confirms = stamp ? [...rest, { address: key, stamp: String(stamp), at: isoTime(now()) }] : rest;
+      const { confirms: _old, ...consult } = it.consult;
+      return { ...it, consult: { ...consult, ...(confirms.length ? { confirms } : {}) } };
+    }),
+
+    /** 행정지원에게 송부한 기록을 남긴다 — 위원마다 마지막 한 번({ address, stamp, to: { id, name }, channel, file }, at 은 지금). → 고친 항목 | null */
+    saveConsultHandoff: (itemId, rec) => updateItem(itemId, (it) => {
+      if (!it.consult || !rec?.address) return it;
+      const key = String(rec.address).trim().toLowerCase();
+      const handoffs = [...(it.consult.handoffs || []).filter((h) => h.address !== key), { ...rec, address: key, at: isoTime(now()) }];
+      return { ...it, consult: { ...it.consult, handoffs } };
+    }),
+
+    /**
      * 받을 것(일반 메일 — 회신으로 받을 파일·확인할 내용)을 정한다. 빈 목록이면 받을 것을 지운다. 자문 메일은 받지 않는다(받을 서류는 자문 카드가 정본 — 그대로 돌려준다).
      * 목록에서 빠진 항목의 사람 표시(marks)는 지운다(같은 id 가 다시 쓰여 옛 표시가 붙지 않게). 판정(review)은 남기되 목록이 바뀌면 stamp 가 달라 보이지 않는다. → 고친 항목 | null
      */

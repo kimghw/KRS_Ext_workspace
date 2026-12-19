@@ -159,12 +159,14 @@ test('메일 상세 — 요약 줄의 합본 보기는 접지 않고 PDF 두 개
   const details = () => row().querySelector('details');
   const button = () => details().querySelector('summary [data-bundle]');
   assert.match(button().textContent, /합본 보기/);
+  // 위원이 한 사람뿐이면 서류 목록은 처음부터 펴져 있다(2026-12-19) — 합본 보기는 그것을 바꾸지 않는다.
+  const was = details().open;
   button().click();
   for (let i = 0; i < 200 && opened.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(opened.length, 2, '두 PDF 를 새 탭에 연다');
   assert.ok(opened.every((u) => u.startsWith('blob:')));
   assert.equal(downloads.length, 0, '저장 창을 띄우지 않는다');
-  assert.equal(details().open, false, '단추를 눌러도 서류 목록을 펼치지 않는다');
+  assert.equal(details().open, was, '단추를 눌러도 서류 목록을 펼치거나 접지 않는다');
   // 목록·받을 곳 표도 위원의 성명·소속을 같은 길로 찾는다(2026-12-17) — 묻는 것은 늘 주소.
   assert.deepEqual([...new Set(asked)], [address]);
   assert.equal(row().querySelector('.mt-key').textContent, '김거화(한양대학교)', '받을 곳 표도 성명(소속)');

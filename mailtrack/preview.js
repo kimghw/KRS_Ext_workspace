@@ -196,10 +196,11 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
     box.setAttribute('aria-labelledby', 'mtPvTitle');
     // 고정된 뼈대만 — 파일 이름·글은 아래에서 textContent 로 넣는다.
     box.innerHTML = '<div class="mt-pv-head"><div class="mt-pv-titles"><strong id="mtPvTitle" class="mt-pv-title"></strong><small class="mt-pv-sub"></small></div>'
+      + '<button type="button" class="small mt-pv-act hidden" data-pv="act"></button>'
       + `<button type="button" class="mt-pv-close" data-pv="close" aria-label="미리보기 닫기" title="닫기 (Esc)">${icon('close')}</button></div>`
       + '<nav class="mt-pv-toc hidden" aria-label="파일 목록"></nav><div class="mt-pv-body" tabindex="-1" aria-live="polite"></div>';
     el = {
-      title: box.querySelector('.mt-pv-title'), sub: box.querySelector('.mt-pv-sub'), close: box.querySelector('.mt-pv-close'),
+      title: box.querySelector('.mt-pv-title'), sub: box.querySelector('.mt-pv-sub'), close: box.querySelector('.mt-pv-close'), act: box.querySelector('.mt-pv-act'),
       toc: box.querySelector('.mt-pv-toc'), body: box.querySelector('.mt-pv-body'),
     };
     box.addEventListener('click', onClick);
@@ -223,13 +224,16 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
   /**
    * 덮개를 연다 — 곧바로 '읽는 중…' 을 보이고 load() 가 준 파일들을 차례로 그린다. 파일이 여럿이면 맨 위에 파일 목록(누르면 그 파일로).
    * owner 는 메일 id(완료하면 forget 으로 닫는다), trigger 는 닫을 때 초점을 돌릴 단추(그새 다시 그려졌을 수 있어 함수도 받는다).
+   * action 은 머리의 단추 하나(2026-12-19 — 위원의 받은 서류 전체를 보며 '확인'): { label, title, pressed?, run: async () => ({ label, title, pressed }) | void } — 누르면 run 이 돌고
+   * 돌려준 글자·눌림으로 단추를 고친다. 없으면 단추를 숨긴다.
    */
-  async function open({ owner = '', title = '', sub = '', trigger = null, load } = {}) {
+  async function open({ owner = '', title = '', sub = '', trigger = null, load, action = null } = {}) {
     close({ refocus: false });
     ensure();
     const my = ++token;
     const abort = new AbortController();
-    current = { owner, trigger, abort, files: [] };
+    current = { owner, trigger, abort, files: [], action };
+    paintAct(action);
     el.title.textContent = title || '미리보기';
     el.sub.textContent = sub || '';
     el.toc.replaceChildren();
@@ -432,10 +436,37 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
     URL.revokeObjectURL(url);
   }
 
+  /** 머리의 동작 단추를 그린다 — 글자·설명·눌림(aria-pressed). action 이 없으면 숨긴다. */
+  function paintAct(a) {
+    el.act.classList.toggle('hidden', !a);
+    el.act.disabled = false;
+    if (!a) return;
+    el.act.textContent = a.label || '';
+    el.act.title = a.title || '';
+    el.act.setAttribute('aria-pressed', String(!!a.pressed));
+    el.act.classList.toggle('on', !!a.pressed);
+  }
+
+  async function runAct() {
+    const a = current?.action;
+    if (!a || typeof a.run !== 'function' || el.act.disabled) return;
+    const mine = current;
+    el.act.disabled = true;
+    try {
+      const next = await a.run();
+      if (current === mine && next) { mine.action = { ...a, ...next }; paintAct(mine.action); }
+    } catch (e) {
+      if (current === mine) el.act.title = `하지 못했습니다 — ${short(e)}`;
+    } finally {
+      if (current === mine) el.act.disabled = false;
+    }
+  }
+
   function onClick(e) {
     const b = e.target?.closest?.('[data-pv]');
     if (!b || !box.contains(b)) return;
     if (b.dataset.pv === 'close') close();
+    else if (b.dataset.pv === 'act') runAct();
     else if (b.dataset.pv === 'tab') openBig(Number(b.dataset.i));
     else if (b.dataset.pv === 'goto') {
       const sheet = el.body.querySelector(`.mt-pv-sheet[data-i="${Number(b.dataset.i)}"]`);

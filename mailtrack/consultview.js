@@ -15,8 +15,11 @@ const readable = p => p.attachments.some(a => !a.gone);
  * openTab 은 새 탭 열기(url). bundle·download 가 없으면 합본 단추를 그리지 않는다.
  * preview 는 미리보기 덮개(preview.js createPreview) — 있으면 서류 줄의 파일 이름이 그 파일의 미리보기, 요약 줄의 눈 아이콘이 받은 서류 전체의 미리보기다.
  * nameOf(item, 받을 곳) 은 덮개 제목에 쓸 위원의 보이는 이름(panel.js nameOf — 성명(소속)).
+ * 위원 블록의 동작 줄(2026-12-19 사용자 지정: "다운로드는 수신처별 회신/자문 서류에서 다운 받으면 될거 같고, 여기에 서 본문/첨부 모두 받기를 넣으면 될거 같아" ·
+ * "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘") — 서류 보기(받은 서류 전체 미리보기) · 확인(sync.confirmConsult) · 본문·첨부 모두 받기(saveAll(id, 주소, 단추) — panel.js 의
+ * 위원 ZIP) · 송부(handoff(id, 주소, 단추) — 송부 팝업, 주입이 없으면 단추가 없다).
  */
-export function createConsultView({ root, list, esc, fmtTime, sync, items, current, changed, log, readText, ask, now, download = null, openTab = null, bundle = null, icon = () => '', lock = { active: '' }, preview = null, nameOf = null }) {
+export function createConsultView({ root, list, esc, fmtTime, sync, items, current, changed, log, readText, ask, now, download = null, openTab = null, bundle = null, icon = () => '', lock = { active: '' }, preview = null, nameOf = null, saveAll = null, handoff = null }) {
   const go = root.querySelector('#mtConsultGo');
   const hint = root.querySelector('#mtConsultHint');
   const message = root.querySelector('#mtConsultMsg');
@@ -47,10 +50,13 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
   // 제외한 수신처도 회신 표에는 남으므로 표의 순번 대신 주소로 서류를 연결한다.
   function paint(item) {
     root.classList.toggle('hidden', !item?.consult);
-    const opened = new Set(lastId === item.id ? [...list.querySelectorAll('details[open]')].map(d => d.dataset.who) : []);
+    const again = lastId === item.id;
+    const opened = new Set(again ? [...list.querySelectorAll('details[open]')].map(d => d.dataset.who) : []);
     lastId = item.id;
     if (!item.consult) return new Map();
     const people = consultPeople(item);
+    // 위원이 한 사람뿐인 상세(묶음의 한 통)는 처음 그릴 때 서류 목록을 펴 둔다 — 그 뒤로는 사람이 접은 대로(2026-12-19, fable 안).
+    if (!again && people.length === 1) opened.add(people[0].address);
     paintStatus(item, people);
     // 회신 본문의 링크(links.js — 2026-12-18): 링크에서 받은 파일이 근거인 서류는 파일 이름 뒤에 '링크', 받지 못한 링크는 위원 줄에(접힌 칸 밖) 까닭 · 링크 열기 · 다시 받기 · 파일 넣기.
     const linkFails = new Map();
@@ -70,7 +76,10 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
         ? `<button type="button" class="mt-doc-file" data-preview="${i}:${k}" aria-label="${esc(row.name)} 미리보기" title="미리보기 — 저장하지 않고 이 패널에서 봅니다">${icon('eye')}<span>${esc(row.name)}</span></button>`
         : esc(row.name);
       const tail = row => [row.link ? '링크' : '', row.at ? fmtTime(row.at) + ' 회신' : '', row.note].filter(Boolean).join(' · ');
-      const sub = (row, k) => row.name || tail(row) ? `<small>${row.name ? fileOf(row, k) : ''}${row.name && tail(row) ? ' · ' : ''}${esc(tail(row))}</small>` : '';
+      // 파일 하나 받기(2026-12-19 — 한글(hwp)처럼 미리보기가 안 되는 파일도 여기서 받는다, 받은 회신은 접혀 있다).
+      const saveOf = (row, k) => viewable && typeof download === 'function'
+        ? `<button type="button" class="mt-doc-save" data-save-row="${i}:${k}" aria-label="${esc(row.name)} 내려받기" title="이 파일을 내려받습니다">${icon('download')}</button>` : '';
+      const sub = (row, k) => row.name || tail(row) ? `<small>${row.name ? fileOf(row, k) + saveOf(row, k) : ''}${row.name && tail(row) ? ' · ' : ''}${esc(tail(row))}</small>` : '';
       const rows = p.rows.map((row, k) => `<li><span>${esc(row.label)}${sub(row, k)}</span>`
         + `<span class="mt-chip ${row.state}">${labels[row.state]}</span></li>`).join('');
       const warnings = (p.result?.warnings || []).map(w => `<li>${esc(w)}</li>`).join('');
@@ -84,21 +93,75 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
       const merge = bundle && typeof download === 'function' && readable(p)
         ? `<button type="button" class="small ghost mt-bundle" data-bundle="${i}"${merging ? ' disabled' : ''} title="자문의견서와 개인 서류(이력서·동의서·신분증·통장)를 각각 PDF 한 파일로 합쳐 새 탭에 엽니다">`
           + `${icon('file')}<span>${merging ? '합치는 중…' : '합본 보기'}</span></button>` : '';
-      // 받은 서류 전체 미리보기 — 합본 차례로 패널 위 덮개에서 훑어본다. 합본 PDF 를 만들지 않고 Word 도 부르지 않는다(합본 보기와 따로). 접힌 칸 밖 요약 줄, 아이콘만.
-      const viewAll = viewable
-        ? `<button type="button" class="small ghost mt-preview-all" data-preview-all="${i}" aria-label="받은 서류 전체 미리보기" title="받은 서류 전체 미리보기 — 합본 차례(자문의견서 → 이력서·동의서·신분증·통장)로 이 패널에서 훑어봅니다. 파일을 만들거나 저장하지 않습니다">${icon('eye')}</button>` : '';
+      // 위원 블록의 동작 줄(접힌 칸 밖 — 2026-12-19): 서류 보기 · 확인 · 본문·첨부 모두 받기 · 송부, 그리고 송부한 기록 한 줄.
+      const acts = actRow(item, p, i, viewable);
       // 만든 합본 — 접힌 칸 밖, 위원 줄에 파일마다 보기·받기.
       const done = made.get(who(item.id, p));
       const filesList = done?.stamp === p.stamp && done.files.length ? '<ul class="mt-bundle-files">' + done.files.map((f, j) => `<li><span class="mt-bundle-name">${esc(f.name)}<small>서류 ${f.parts.length}개</small></span>`
         + `<span class="mt-bundle-acts"><button type="button" class="small ghost" data-view="${i}:${j}">보기</button><button type="button" class="small ghost" data-save="${i}:${j}">받기</button></span></li>`).join('') + '</ul>' : '';
       const details = `<details data-who="${esc(p.address)}"${opened.has(p.address) ? ' open' : ''}><summary><span class="mt-doc-label">자문 서류</span>`
         + `<span class="mt-badge${p.received === p.rows.length ? ' done' : ''}">${p.received}/${p.rows.length}</span>`
-        + (p.stale ? '<span class="mt-stale">재확인 필요</span>' : '') + viewAll + merge + '</summary>'
+        + (p.stale ? '<span class="mt-stale">재확인 필요</span>' : '') + merge + '</summary>'
         + (caption ? `<div class="mt-check-meta">${esc(caption)}${button}</div>` : '')
         + `<ul class="mt-docs">${rows}</ul>`
-        + (warnings ? `<ul class="mt-check-warnings">${warnings}</ul>` : '') + '</details>' + (linkFails.get(p.address) || '') + filesList;
+        + (warnings ? `<ul class="mt-check-warnings">${warnings}</ul>` : '') + '</details>' + acts + (linkFails.get(p.address) || '') + filesList;
       return [p.address, details];
     }));
+  }
+
+  const md = at => { const d = new Date(at); return Number.isFinite(d.getTime()) ? (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : ''; };
+  const WAY = { teams: 'Teams', memo: '쪽지' };
+
+  /**
+   * 위원 블록의 동작 줄 — 받아 둔 첨부가 있는 위원만(회신 대기·완료로 지운 것은 없음).
+   *  - 서류 보기: 받은 서류 전체를 합본 차례로 덮개에서(파일을 만들거나 저장하지 않는다). 덮개 머리에도 확인 단추가 선다.
+   *  - 확인 / 확인함 ✓: 사람이 보내온 서류를 보고 확인했다는 표시(sync.confirmConsult — 그때 서류의 지문으로). 확인하면 위원은 완료('확인함')로 보이고, 새 회신으로 서류가 바뀌면 '다시 확인'.
+   *  - 본문·첨부 모두 받기: 그 위원 회신의 본문·첨부 ZIP(panel.js).
+   *  - 송부: 확인한 위원만 — 행정지원에게 ZIP 을 보내는 팝업(handoffview.js). 송부한 기록은 그 옆 한 줄.
+   */
+  function actRow(item, p, i, viewable) {
+    if (!readable(p) || item.cleanedAt) return '';
+    const view = viewable
+      ? `<button type="button" class="small ghost mt-preview-all" data-preview-all="${i}" title="받은 서류 전체 미리보기 — 합본 차례(자문의견서 → 이력서·동의서·신분증·통장)로 이 패널에서 훑어봅니다. 파일을 만들거나 저장하지 않습니다">${icon('eye')}<span>서류 보기</span></button>` : '';
+    const confirm = `<button type="button" class="small mt-confirm${p.confirm ? ' on' : ''}" data-confirm="${i}" aria-pressed="${!!p.confirm}" title="${esc(confirmTip(p))}">${p.confirm ? '확인함 ✓' : p.confirmStale ? '다시 확인' : '확인'}</button>`;
+    const save = typeof saveAll === 'function'
+      ? `<button type="button" class="small ghost" data-save-all="${i}" title="이 위원 회신의 본문(글자)과 첨부를 ZIP 하나로 내려받습니다">${icon('download')}<span>본문·첨부 모두 받기</span></button>` : '';
+    const sent = p.handoff && !p.handoffStale;
+    const send = typeof handoff === 'function'
+      ? `<button type="button" class="small ghost mt-handoff-one" data-handoff="${i}"${p.confirm ? '' : ' disabled'} title="${esc(p.confirm ? (sent ? '이 위원의 서류를 행정지원에게 다시 보냅니다(보낼 내용을 먼저 보입니다)' : '이 위원의 서류를 ZIP 하나로 행정지원에게 보냅니다(보낼 내용을 먼저 보입니다)') : '확인한 위원만 보낼 수 있습니다 — 서류를 보고 확인을 누르세요')}">${sent ? '다시 송부' : '송부'}</button>` : '';
+    const log = p.handoff
+      ? `<small class="mt-handoff-note${p.handoffStale ? ' stale' : ''}">${esc((p.handoffStale ? '송부한 뒤 서류가 바뀜 · ' : '송부함 ') + md(p.handoff.at) + ' · ' + (p.handoff.to?.name || p.handoff.to?.id || '') + ' · ' + (WAY[p.handoff.channel] || ''))}</small>` : '';
+    return `<div class="mt-doc-acts">${view}${confirm}${save}${send}${log}</div>`;
+  }
+
+  const confirmTip = p => (p.confirm ? md(p.confirm.at) + ' 확인함 — 누르면 확인을 풉니다'
+    : '보내온 서류를 보고 확인했다고 표시합니다 — 확인한 위원은 완료로 보이고 행정지원에게 송부할 수 있습니다. 새 회신으로 서류가 바뀌면 다시 확인해야 합니다'
+      + (p.confirmStale ? '\n앞서 확인한 뒤 서류가 바뀌었습니다' : ''));
+
+  /** 사람의 확인을 세우거나 푼다 — 지금 받은 서류의 지문으로(consult.js confirmStamp). 돌려주는 것은 확인했는가. */
+  async function setConfirm(id, address, on) {
+    const item = items().find(it => it.id === id);
+    const person = item?.consult && consultPeople(item).find(p => p.address === address);
+    if (!person) return false;
+    await sync.confirmConsult(id, address, on ? person.sign : null);
+    log('mail', true, on ? '자문 서류 확인' : '자문 서류 확인 풂', { people: 1 });
+    changed();
+    return on;
+  }
+
+  /** 서류 줄의 파일 하나를 내려받는다 — 미리보기와 같은 파일(늦게 받은 판). 찾지 못하면 알림 줄에. */
+  async function saveRow(id, address, k) {
+    const item = items().find(it => it.id === id);
+    const person = item?.consult && consultPeople(item).find(p => p.address === address);
+    const row = person?.rows[k];
+    if (!row?.name || typeof download !== 'function') return;
+    const found = await fileOfRow(person, await sync.files(id), row.name).catch(() => null);
+    if (!found) {
+      notices.set(id, { text: row.name + ' — 받아 둔 회신 첨부에서 이 파일을 찾지 못했습니다. 새로고침한 뒤 다시 누르세요.', failed: true });
+      if (current()?.id === id) paintStatus(current());
+      return;
+    }
+    await download({ name: found.file.name, bytes: found.file.bytes, mime: 'application/octet-stream' }, id);
   }
 
   /** 받을 곳 키 → 표시 상태(consult.js consultStates) — 받을 곳 표의 상태 칸과 목록의 위원 칩이 쓴다. */
@@ -296,10 +359,13 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     const i = people.findIndex(p => p.address === address);
     const person = people[i];
     if (!preview || !person || !readable(person)) return;
+    // 머리의 확인 단추(2026-12-19 — 보면서 확인한다). 누를 때마다 지금 장부로 다시 정한다.
+    const act = on => ({ label: on ? '확인함 ✓' : '확인', pressed: on, title: on ? '확인함 — 누르면 확인을 풉니다' : '보내온 서류를 보고 확인했다고 표시합니다 — 확인한 위원만 행정지원에게 송부할 수 있습니다' });
     preview.open({
       owner: id, title: personName(item, person) + ' — 받은 서류 전체', sub: '합본 차례 · 저장하지 않고 이 패널에서만 봅니다',
-      trigger: refind(button, `[data-preview-all="${i}"]`),
+      trigger: typeof button === 'function' ? button : refind(button, `[data-preview-all="${i}"]`),
       load: async () => previewGroups(person, await sync.files(id), { received: receivedOf(item) }),
+      action: { ...act(!!person.confirm), run: async () => act(await setConfirm(id, address, !(consultPeople(items().find(it => it.id === id)).find(p => p.address === address)?.confirm))) },
     });
   }
 
@@ -324,6 +390,22 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     if (it) run(it.id);
   });
   list.addEventListener('click', event => {
+    const acted = event.target.closest('[data-confirm], [data-save-all], [data-handoff], [data-save-row]');
+    if (acted) {
+      event.preventDefault();
+      const it = current();
+      if (!it || acted.disabled) return;
+      const at = acted.dataset.saveRow ? acted.dataset.saveRow.split(':').map(Number) : null;
+      const person = consultPeople(it)[at ? at[0] : Number(acted.dataset.confirm ?? acted.dataset.saveAll ?? acted.dataset.handoff)];
+      if (!person) return;
+      if (at) saveRow(it.id, person.address, at[1]);
+      else if (acted.dataset.confirm != null) {
+        acted.disabled = true;
+        setConfirm(it.id, person.address, !person.confirm).finally(() => { acted.disabled = false; });
+      } else if (acted.dataset.saveAll != null) saveAll(it.id, person.address, acted);
+      else handoff(it.id, person.address, acted);
+      return;
+    }
     const look = event.target.closest('[data-preview], [data-preview-all]');
     if (look) {
       // 요약 줄의 아이콘은 서류 목록을 펼치거나 접지 않는다.
@@ -363,5 +445,8 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     const person = it && consultPeople(it)[Number(b.dataset.check)];
     if (person) run(it.id, [person.address]);
   });
-  return { paint, states, auto: schedule, busy, forget };
+  /** 목록(묶음 카드의 위원 줄)에서 그 위원의 받은 서류 전체를 연다 — 덮개 머리의 확인 단추까지(2026-12-19). trigger 는 닫을 때 초점을 돌릴 단추(또는 그것을 찾는 함수). */
+  const previewPerson = (id, address, trigger) => previewAll(id, address, trigger);
+
+  return { paint, states, auto: schedule, busy, forget, previewPerson, setConfirm };
 }

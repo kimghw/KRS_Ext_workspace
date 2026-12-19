@@ -14,6 +14,22 @@ const RULES = 3;
 
 const timeOf = x => { const t = Date.parse(String(x || '')); return Number.isFinite(t) ? t : 0; };
 
+/**
+ * 위원이 보내온 서류의 지문 — 사람의 확인·송부 기록이 '지금 받은 그 서류' 에 대한 것인지 가린다(2026-12-19). 맡은 건 · 받은 첨부(회신 id · 첨부 id · 크기)로만 짓고
+ * 판정 규칙의 판(RULES)은 넣지 않는다(규칙을 올려 다시 검사해도 사람이 본 서류는 그대로라 확인이 풀리지 않게). 새 회신·거부·링크로 받은 파일이 생기면 바뀐다.
+ * 짧은 글(FNV-1a 두 갈래, 16진 16자) — 장부에 위원마다 남는다.
+ */
+export function confirmStamp(person) {
+  const text = JSON.stringify([person?.topics || [], (person?.attachments || []).map(a => [a.messageId, a.id, a.size || 0]).sort((x, y) => (x.join('\u0001') < y.join('\u0001') ? -1 : 1))]);
+  let a = 0x811c9dc5, b = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x5bd1e995) >>> 0;
+  }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+}
+
 /** 위원 한 사람에게 받을 서류의 이름 — 배정 건마다 자문의견서, 그리고 공통 서류 넷. 회신 판정(judge.js)도 같은 이름을 쓴다. */
 export const consultLabels = topics => [...topics.map((t, i) => '자문의견서 ' + (i + 1) + (t === '자문 ' + (i + 1) ? '' : ' · ' + t)), ...common];
 
@@ -67,8 +83,14 @@ export function consultPeople(item) {
       if (replies.length > 1 && origin && state !== 'missing' && when.get(origin.messageId)) row.at = when.get(origin.messageId);
       return row;
     });
+    // 사람의 확인(confirm)과 행정지원 송부(handoff) — 지금 받은 서류의 지문(confirmStamp)과 같을 때만 살아 있다. 다르면 낡은 것(…Stale — 새 회신으로 서류가 바뀜).
+    const sign = confirmStamp({ topics, attachments });
+    const confirmed = (item.consult.confirms || []).find(c => c?.address === address) || null;
+    const handoff = (item.consult.handoffs || []).find(h => h?.address === address) || null;
     people.push({ address, label: e.label, topics, attachments, unavailable, stamp, rows, result,
-      stale: !!prior && !result && attachments.length > 0, received: rows.filter(row => row.state === 'received').length });
+      stale: !!prior && !result && attachments.length > 0, received: rows.filter(row => row.state === 'received').length,
+      sign, confirm: confirmed && confirmed.stamp === sign && attachments.length ? confirmed : null, confirmStale: !!confirmed && confirmed.stamp !== sign,
+      handoff, handoffStale: !!handoff && handoff.stamp !== sign });
   }
   return people;
 }
@@ -94,9 +116,13 @@ export function consultCounts(item) {
 
 export const consultText = ({ received, total, stale }) => '자문 서류 ' + received + '/' + total + (stale ? ' · 재확인 필요' : '');
 
+/** 위원이 끝났는가 — 서류를 모두 받았거나 사람이 지금 서류를 보고 확인했다(2026-12-19). */
+export const personDone = p => p.received === p.rows.length || !!p.confirm;
+
 export function consultSummary(item) {
   const counts = consultCounts(item);
-  return { done: counts.total > 0 && counts.received === counts.total, text: consultText(counts) };
+  const people = consultPeople(item);
+  return { done: counts.total > 0 && people.length > 0 && people.every(personDone), text: consultText(counts) };
 }
 
 /**
@@ -117,6 +143,8 @@ export function consultStates(item, { checking = () => false, failed = () => fal
 export function stageOf(e, p, { checking = () => false, failed = () => false } = {}) {
   const state = e?.state === 'done' || e?.state === 'excluded' ? e.state : 'open';
   if (state !== 'done' || e.manual || !p) return state;
+  // 사람이 지금 받은 서류를 보고 확인한 위원은 완료다(2026-12-19 — "검사하고 확인해야지"(12-16)의 확인을 사람이 한 것). 새 회신으로 서류가 바뀌면 풀린다(consultPeople).
+  if (p.confirm) return 'done';
   if (checking(p)) return 'checking';
   if (p.received === p.rows.length) return 'done';
   const rows = p.rows.map(row => row.state);

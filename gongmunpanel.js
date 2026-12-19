@@ -55,7 +55,7 @@ import { cutBoxes, cutDrop, cutName, cutQuote, CUT_PAD, PAD_STEP, MAX_PAD } from
 import { createWebPick, pickButton } from './webpick.js';
 import { createMailBox, MAIL_KEY } from './gmmailbox.js';
 import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
-import { addedName, createConsultCards, docStateLabel, newCard, restoreCardRounds, savedConsults, STAGE_LABEL } from './gmconsultcards.js';
+import { addedName, cardTitle, createConsultCards, docStateLabel, newCard, restoreCardRounds, savedConsults, STAGE_LABEL } from './gmconsultcards.js';
 import { addExpertsWork, mailFilesOf } from './src/consult.js';
 import { consultAttachments, packConsultAttachments, toBase64 } from './src/consultattach.js';
 import { expertOf, mailOf, sameAssignments } from './src/gmmail.js';
@@ -1457,6 +1457,20 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    * done·open 은 완료하는 메일과 아직 진행 중인 메일들의 배정. 카드가 하나로 정해지고 그 카드의 다른 메일이 남지 않았을 때만 지운다. 적은 내용과 파일 목록은 남아
    * 자문 파일 탭에 "파일이 남아 있지 않습니다" 로 선다. → { files: 지운 수, waiting: 진행 중인 메일 수, unmatched: 카드를 못 찾은 메일 수 }
    */
+  /**
+   * 메일 탭의 자문 서류 송부(2026-12-19 사용자 지정: "행정 담당자에게 보낸 공문과 함께 보낼 수 있도록 해줘")가 묻는다 — 보낸 메일의 배정(위원 주소 · 맡은 문건)과 같은
+   * 자문 카드가 꼭 하나면 그 카드의 이름·과제(이름)·공문 기록(자문 전/후 — at·docNo). 아니면 { count } 만(없거나 여럿 — 받는 사람은 사람이 고른다). 읽기만 한다.
+   * 카드 찾기는 clearConsultFiles 와 같은 길(열려 있으면 메모리, 아니면 저장소의 카드).
+   */
+  async function consultCardOf(assignments) {
+    const kept = st.loaded ? null : (await chrome.storage.local.get(DRAFT_KEY))?.[DRAFT_KEY] || {};
+    const works = kept ? savedConsults(kept) : consultWorks();
+    const hit = works.filter((w) => sameAssignments(assignments, w.draft.cases, w.consult));
+    if (hit.length !== 1) return { count: hit.length };
+    const w = hit[0];
+    return { count: 1, id: String(w.card?.id ?? ''), name: cardTitle(w), project: String(w.project || ''), docs: w.card?.docs || null };
+  }
+
   async function clearConsultFiles(done, open = []) {
     const kept = st.loaded ? null : (await chrome.storage.local.get(DRAFT_KEY))?.[DRAFT_KEY] || {};
     const works = kept ? savedConsults(kept) : consultWorks();
@@ -4050,5 +4064,5 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintIntake();
   }
 
-  return { wire, show, hide, reload, paintReady, clearConsultFiles, personalSyncReady, state: st, compareTab: st.compareTab };
+  return { wire, show, hide, reload, paintReady, clearConsultFiles, consultCardOf, personalSyncReady, state: st, compareTab: st.compareTab };
 }

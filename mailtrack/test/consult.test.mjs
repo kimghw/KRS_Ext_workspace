@@ -286,7 +286,8 @@ test('회신 첨부가 오면 바로 검사 → 서류가 모두 수신이어야
   assert.match($('mtList').textContent, /자문 서류 4\/12/);
   assert.equal($('mtList').querySelector('.mt-person.done'), null, '목록의 위원 줄도 회신만으로는 완료가 아니다');
   // 위원마다 상세와 같은 상태 글자와 서류 수(합이 자문 서류 0/12) — 2026-12-17
-  assert.deepEqual([...$('mtList').querySelectorAll('.mt-person')].map(x => [...x.children].map(c => c.textContent)),
+  // 이름 | 상태 | 서류 n/m — 넷째 칸은 보내온 서류를 보는 눈 아이콘(2026-12-19, 글자 없음)이라 앞 셋만 본다.
+  assert.deepEqual([...$('mtList').querySelectorAll('.mt-person')].map(x => [...x.children].slice(0, 3).map(c => c.textContent)),
     [[address, '검사 실패', '서류 4/8'], [second, '서류 부족', '서류 0/4']]);
 });
 

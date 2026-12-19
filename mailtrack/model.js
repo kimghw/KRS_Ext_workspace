@@ -305,6 +305,30 @@ function recount(expect, replies) {
   });
 }
 
+/**
+ * 사람이 위원의 서류를 보고 확인한 표시(2026-12-19 사용자 지정: "각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘") — 위원마다 하나, { address, stamp, at }.
+ * stamp 는 그때 받은 서류의 지문(consult.js confirmStamp — 맡은 건 · 첨부 id·크기)이라 새 회신·거부로 서류가 바뀌면 그 확인은 낡는다.
+ */
+export const consultConfirmsOf = (list) => uniqBy(arr(list).map((c) => {
+  const o = obj(c);
+  const address = lower(o.address);
+  return address && str(o.stamp) ? { address, stamp: str(o.stamp).slice(0, 80), at: str(o.at) } : null;
+}).filter(Boolean), 'address');
+
+/**
+ * 행정지원에게 송부한 기록(2026-12-19 사용자 지정: "각 위원별 확인된 자문위원의 내용을 각 zip 파일로 담당 행정지원에게 보내도록 해줘") — 위원마다 마지막 한 번,
+ * { address, stamp(보낼 때의 서류 지문), at, to: { id, name }, channel: teams·memo, file(ZIP 이름) }. 주소는 위원의 것이고 받는 사람은 사내 ID·이름만.
+ */
+export const consultHandoffsOf = (list) => uniqBy(arr(list).map((h) => {
+  const o = obj(h);
+  const to = obj(o.to);
+  const address = lower(o.address);
+  return address && str(o.at) ? {
+    address, stamp: str(o.stamp).slice(0, 80), at: str(o.at), to: { id: str(to.id).trim().slice(0, 60), name: str(to.name).trim().slice(0, 60) },
+    channel: o.channel === 'memo' ? 'memo' : 'teams', file: str(o.file).slice(0, 200),
+  } : null;
+}).filter(Boolean), 'address');
+
 /** 메일 탭에서 다운로드 폴더에 저장한 기록 — chrome.downloads 의 id 와 저장한 때. */
 const downloadsOf = (list) => arr(list).map((d) => ({ id: obj(d).id, at: num(obj(d).at) })).filter((d) => Number.isInteger(d.id) && d.id >= 0);
 
@@ -450,6 +474,9 @@ export function normalizeItem(raw) {
       requestedAt: num(consult.requestedAt), assignments: assignmentsOf(consult.assignments, to.map((a) => a.address)),
       ...(batchOf(consult.batch) ? { batch: batchOf(consult.batch) } : {}),
       ...(consult.review && typeof consult.review === 'object' && !Array.isArray(consult.review) ? { review: consult.review } : {}),
+      // 사람이 위원의 서류를 보고 확인한 표시와 행정지원에게 송부한 기록(2026-12-19 — consultConfirmsOf·consultHandoffsOf). 없으면 칸이 없다.
+      ...(consultConfirmsOf(consult.confirms).length ? { confirms: consultConfirmsOf(consult.confirms) } : {}),
+      ...(consultHandoffsOf(consult.handoffs).length ? { handoffs: consultHandoffsOf(consult.handoffs) } : {}),
     } } : {}),
     ...(asks ? { asks } : {}),
     ...(askAuto ? { askAuto } : {}),

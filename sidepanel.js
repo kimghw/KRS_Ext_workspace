@@ -38,6 +38,7 @@ import { createMailPanel } from './mailtrack/index.js';
 import { wirePersonalSync } from './src/personalpanel.js';
 import { askConsultReceipt, readConsultText, consultBundleDeps } from './src/consultreceipt.js';
 import { askMailAsks, askMailReceipt, askMailReply } from './src/mailasks.js';
+import { createConsultSend } from './src/consultsend.js';
 import { createRndGen } from './rndgen/index.js';
 import { createGitSync } from './gitsync.js';
 import { createDwrBox } from './dwrbox.js';
@@ -62,6 +63,7 @@ import { registerDwr } from './actions/runners/dwr.js';
 import { registerBoard } from './actions/runners/board.js';
 import { registerKtx } from './actions/runners/ktx.js';
 import { registerFlight } from './actions/runners/flight.js';
+import { registerMail } from './actions/runners/mail.js';
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -158,6 +160,8 @@ registerBoard(actions);
 // KTX 시간표 조회(ktx.search — 공식 시간표를 확장 안에서 즉시 검색, 2026-11-07).
 registerKtx(actions);
 registerFlight(actions);
+// 자문 서류 송부(mail.handoff — 메일 탭에서 사람이 확인한 위원의 서류 ZIP 을 행정 담당에게 Teams·쪽지로, 2026-12-19). 메일 탭에는 아래 consultHandoff 로 잇는다.
+registerMail(actions);
 
 /** 행위의 사전설정을 채운다 — 저장소·내 이름·오늘·레시피·패널의 ctx(actions/preset.js). 값이 없으면 null 이지만 키는 다 있다. */
 const presetFor = (id, ctx = {}) => resolvePreset(actions.entry(id).preset, {
@@ -2102,6 +2106,7 @@ const rndgen = createRndGen({
  * MCP 주소·내 메일 주소·연결 확인은 설정 화면의 연결 갈래(#connOutlook)에 그린다(connRoot) — 나머지 메일 설정은 메일 탭에 남는다.
  * 일반 메일의 받을 것 제안·회신 확인(askMailAsks·askMailReceipt — 2026-12-17)과 회신의 수락·거부 판정(askMailReply — 2026-12-18)은 자문 서류 확인처럼 로컬 Claude CLI 로만(src/mailasks.js).
  * 미리보기(2026-12-18)의 PDF 쪽 그림은 브라우저 글자 뽑기 꾸러미의 pdf.js(doctext/browser.js pdfPreviewPages) — 누를 때 불러온다.
+ * 자문 서류 송부(2026-12-19 — consultHandoff)는 src/consultsend.js: 메일의 배정으로 공문 탭의 자문 카드(gongmun.consultCardOf)를 찾아 과제의 행정 담당에게, 행위 mail.handoff 로.
  */
 const mail = createMailPanel({
   root: $('mail'), $, escapeHtml, logEvent, connRoot: $('connOutlook'),
@@ -2109,6 +2114,7 @@ const mail = createMailPanel({
   askConsultReceipt, readConsultText, consultBundle: consultBundleDeps, askMailAsks, askMailReceipt, askMailReply,
   renderPdf: (bytes, opts) => import('./doctext/browser.js').then((m) => m.pdfPreviewPages(bytes, opts)),
   clearConsultFiles: (done, open) => gongmun.clearConsultFiles(done, open),
+  consultHandoff: createConsultSend({ actions, cardOf: (assignments) => gongmun.consultCardOf(assignments), today: todayStr }),
 });
 
 /** 내가 넣은 예약을 며칠간 기억한다. 지난 날짜는 버린다. */

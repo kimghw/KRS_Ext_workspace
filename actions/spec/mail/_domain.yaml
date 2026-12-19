@@ -2,10 +2,12 @@
 # 받은 메일에서 회신을 찾아 이어 N/M 으로 센다. 본문·첨부는 금고(IndexedDB)에, 항목은 장부(chrome.storage 의 mailtrackBook — mailtrack/model.js)에 둔다. Outlook 은 KR_MS365_mcp(localhost:5001)로
 # 읽기만 한다 — 메일을 보내지 않는다. 지금은 mailtrack/panel.js 가 sync(mailtrack/sync.js createSync)를 바로 부르고 logEvent('mail', …) 를 남긴다. mailtrack/ 은 고치지 않는다(§10) —
 # 2단계에 어댑터를 주입한다(Codex 지적: mailtrack 은 주입). LLM 작업은 없다(mode none).
+# 2026-12-19 — handoff(자문 서류 송부)가 이 갈래의 첫 live 행위다: 사람이 확인한 위원의 서류 ZIP 을 행정 담당에게 Teams·쪽지로(메일이 아니다). 메일 탭에는 sidepanel.js 가
+# 주입한 src/consultsend.js 로 잇고, 실행기는 actions/runners/mail.js. 나머지 종류는 그대로 planned.
 domain: mail
 title: 메일
 log: mail                      # src/logbook.js KIND_LABEL 의 '메일'
-kinds: [register, refresh, delete, merge, settings]
+kinds: [register, refresh, delete, merge, settings, handoff]
 preset:
   today: { from: today, desc: 오늘(YYYY-MM-DD) — 보낸 메일 기간·zip 이름의 기준 }
 llm:

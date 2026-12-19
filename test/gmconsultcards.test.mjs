@@ -71,7 +71,7 @@ function fixture(t) {
       gongmunDraft: { newValue: structuredClone(draft) },
       ...(mail && { gongmunMail: { newValue: structuredClone(mail) } }),
     }, 'local'));
-    return { $, input, click, selected, remote, state: panel.state, clear: panel.clearConsultFiles,
+    return { $, input, click, selected, remote, state: panel.state, clear: panel.clearConsultFiles, cardOf: panel.consultCardOf,
       ready: panel.personalSyncReady, show: panel.show };
   }
   return { open, save, files, store };
@@ -397,6 +397,20 @@ test('메일을 완료하면 그 메일이 나온 카드의 파일만 지우고 
   const again = await open();
   assert.equal(again.$('#gmBody').value, '기존 공문');
   assert.equal(again.state.work.consult.consult.files.length, 1);
+});
+
+// 2026-12-19 — 메일 탭의 자문 서류 송부가 그 메일의 자문 카드(이름·과제·공문 기록)를 묻는다. 위원 주소와 맡은 문건이 꼭 같은 카드가 하나일 때만.
+test('consultCardOf — 보낸 메일의 배정과 같은 카드가 하나면 그 카드의 이름·과제·공문 기록, 아니면 수만(열기 전에도 저장소의 카드로)', async t => {
+  const { open, store } = fixture(t);
+  const { draft, consult } = store.gongmunDraft.consult;
+  const mail = consultMailAssignments(['kim@example.org'], draft.cases, consult);
+  store.gongmunDraft.consult.project = '전기차 과제';
+  store.gongmunDraft.consult.card = { id: 'consult', no: 1, docs: { after: { at: '2026-12-19', docNo: 'D-9', by: 'user' } } };
+  const before = await open('', false);
+  assert.deepEqual(await before.cardOf(mail), { count: 1, id: 'consult', name: '기존 주제', project: '전기차 과제', docs: { after: { at: '2026-12-19', docNo: 'D-9', by: 'user' } } });
+  assert.deepEqual(await before.cardOf([{ ...mail[0], topics: ['다른 문건'] }]), { count: 0 });
+  const view = await open();
+  assert.equal((await view.cardOf(mail)).name, '기존 주제', '열어 둔 카드(메모리)로도 같다');
 });
 
 test('공문 탭을 열기 전에 메일을 완료해도 카드의 파일을 지운다', async t => {

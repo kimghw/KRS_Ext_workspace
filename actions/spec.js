@@ -272,7 +272,8 @@ export const ACTIONS = {
         "refresh",
         "delete",
         "merge",
-        "settings"
+        "settings",
+        "handoff"
       ],
       "preset": {
         "today": {
@@ -8087,6 +8088,160 @@ export const ACTIONS = {
       ],
       "then": [],
       "next": "장부를 다시 그리고 저장했다고 적는다. 서버 주소·계정을 바꿨으면 연결을 다시 확인한다(runProbe)"
+    },
+    "mail.handoff": {
+      "id": "mail.handoff",
+      "domain": "mail",
+      "kind": "handoff",
+      "title": "자문 서류 송부",
+      "status": "live",
+      "confirm": true,
+      "effect": "write",
+      "log": "mail",
+      "summary": "자문 서류 송부 {who} → {channel}",
+      "preset": {
+        "today": {
+          "from": "today",
+          "desc": "오늘(YYYY-MM-DD) — 보낸 메일 기간·zip 이름의 기준"
+        }
+      },
+      "fields": {
+        "who": {
+          "type": "string",
+          "required": true,
+          "label": "위원",
+          "desc": "서류를 보내온 자문위원 — 성명(소속). 자문 카드에서 찾은 이름(메일 탭 nameOf), 못 찾으면 받는 사람 이름",
+          "read": "보낼 위원의 성명(소속) 그대로. 지어내지 않습니다",
+          "llm": true,
+          "ui": true,
+          "example": "최정환(한국해양대학교)",
+          "max": 100
+        },
+        "subject": {
+          "type": "string",
+          "required": true,
+          "label": "자문",
+          "desc": "어느 자문의 서류인지 — 자문 카드의 이름(없으면 보낸 자문 메일의 제목)",
+          "read": "자문 카드 이름이나 자문 메일 제목 그대로",
+          "llm": true,
+          "ui": true,
+          "example": "선적 전 점검과 화재 예방 외 3건",
+          "max": 300
+        },
+        "project": {
+          "type": "string",
+          "label": "과제",
+          "desc": "자문 카드의 과제 — '[별칭] 과제명'. 카드를 못 찾으면 비운다(글에서 줄을 뺀다)",
+          "read": "과제 이름. 모르면 null",
+          "llm": true,
+          "ui": true,
+          "example": "[SOC] 전기차 해상운송 중 화재예방을 위한 SOC 기준 설정 및 가이드라인 개발",
+          "max": 200
+        },
+        "docs": {
+          "type": "string",
+          "label": "공문",
+          "desc": "그 자문 카드의 공문 기록 한 줄 — '자문 후 공문 D-123(2026-12-19)' 처럼(자문 전·후 둘 다면 둘). 기록이 없으면 비운다(글에서 줄을 뺀다 — 막지 않는다)",
+          "read": "자문 카드에 적힌 공문 기록. 모르면 null",
+          "llm": true,
+          "ui": true,
+          "example": "자문 후 공문 KRS-2026-0123(2026-12-19)",
+          "max": 200
+        },
+        "state": {
+          "type": "string",
+          "label": "서류 상태",
+          "desc": "서류 검사와 사람의 확인 한 줄 — '서류 6/7 · 12-19 21:50 확인함(신분증 사본 확인 필요)'",
+          "read": "서류 상태 한 줄. 모르면 null",
+          "llm": true,
+          "ui": true,
+          "max": 200
+        },
+        "to": {
+          "type": "object",
+          "required": true,
+          "label": "받는 사람",
+          "desc": "행정 담당(쪽지의 받는 사람 조회 memoSuggest 로 고른 사람 — id 가 사번·계정이고 Teams 는 id@회사 도메인으로 보낸다). 직급·부서는 화면에만 보이고 기록에는 담지 않는다",
+          "read": "사용자가 말한 받는 사람. 이름·ID 로 찾은 사람 가운데 고른 것 그대로 — 지어내지 않습니다",
+          "llm": true,
+          "ui": true,
+          "fields": {
+            "id": {
+              "type": "string",
+              "required": true,
+              "desc": "받는 사람의 ID(사번·계정 — 쪽지의 to, Teams 의 메일 앞부분)",
+              "read": "받는 사람의 ID 그대로",
+              "example": "hgd",
+              "max": 40
+            },
+            "name": {
+              "type": "string",
+              "desc": "이름(송부 기록의 to 에 적힌다)",
+              "read": "받는 사람의 이름. 모르면 null",
+              "example": "홍길동",
+              "max": 40
+            }
+          }
+        },
+        "channel": {
+          "type": "enum",
+          "required": true,
+          "label": "보내는 길",
+          "desc": "Teams(MCP localhost:5003 — 요청 한 번이 4MiB 를 넘지 못해 ZIP 은 약 2.9MB 까지) 또는 쪽지(eclass). 팝업의 칩으로 고른 길이고, 보내는 순간 Teams 가 닿지 않으면 보내지 않는다",
+          "read": "Teams 로 보내라고 했으면 teams, 쪽지로 보내라고 했으면 memo. 말하지 않았으면 null",
+          "llm": true,
+          "ui": true,
+          "values": [
+            "teams",
+            "memo"
+          ]
+        },
+        "file": {
+          "type": "string",
+          "required": true,
+          "label": "ZIP 이름",
+          "desc": "보낼 ZIP 의 이름 — mailtrack/handoff.js handoffName('자문서류_성명_소속.zip'). 바이트는 ctx.file",
+          "read": "보낼 ZIP 이름. 정해 말하지 않았으면 \"자문서류_<성명>_<소속>.zip\"",
+          "llm": true,
+          "ui": true,
+          "example": "자문서류_최정환_한국해양대.zip",
+          "max": 120
+        },
+        "count": {
+          "type": "integer",
+          "label": "파일 수",
+          "desc": "ZIP 에 담은 받은 파일의 수(서류목록.txt 는 빼고) — 글의 첨부 줄",
+          "read": "담은 파일 수. 모르면 null",
+          "llm": true,
+          "ui": true,
+          "min": 1,
+          "max": 200
+        }
+      },
+      "checks": [],
+      "rules": [],
+      "llm": false,
+      "runner": "mail.handoff",
+      "uses": [
+        {
+          "module": "src/consultsend.js",
+          "export": "consultSendTitle"
+        },
+        {
+          "module": "src/consultsend.js",
+          "export": "consultSendLines"
+        },
+        {
+          "module": "src/teams.js",
+          "export": "teamsSendFile"
+        },
+        {
+          "module": "src/memo.js",
+          "export": "memoSend"
+        }
+      ],
+      "then": [],
+      "next": "송부 칸의 그 위원 줄에 '송부함 · 받는 사람 · 길' 을 남기고(sync.saveConsultHandoff), 실패한 위원은 까닭과 함께 남겨 다시 보낼 수 있게 한다. 자동으로 다시 보내지 않는다"
     },
     "rnd.project": {
       "id": "rnd.project",

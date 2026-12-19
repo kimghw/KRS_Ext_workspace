@@ -1,0 +1,285 @@
+// 자문 위원의 보내온 서류 확인 · 위원 상세 정리 · 위원별 ZIP 송부(2026-12-19 사용자 지정: "자문위원 클릭을 하면, 보낸매일(이미 나와 있는거라 중복), 받을 것/자문에서 정함..
+// 이건 왜 필요하냐 … 받은 회신은 기본적으로 접어줘, 다운로드는 수신처별 회신/자문 서류에서 … 본문/첨부 모두 받기를 넣으면 될거 같아" · "각 위원별 확인된 자문위원의 내용을
+// 각 zip 파일로 담당 행정지원에게 보내도록 해줘, 각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘"). 화면은 jsdom 에서 진짜 createMailPanel(장부 저장소·메모리 금고)로,
+// 송부(받는 사람 찾기·보내기)는 흉내(consultHandoff) — 실제로 보내지 않는다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { readZip } from '../../src/zip.js';
+import { createMailPanel } from '../index.js';
+import { confirmStamp, consultPeople, consultStates, consultSummary } from '../consult.js';
+import { handoffEntries, handoffFiles, handoffName } from '../handoff.js';
+import { createVault, memoryBackend } from '../store/vault.js';
+import { createMcpFake } from './fixtures/mcpfake.mjs';
+import { normalizeBook } from '../model.js';
+
+const LEE = 'lee@example.org';
+const KIM = 'kim@example.org';
+const now = () => Date.parse('2026-12-19T12:00:00Z');
+const enc = (s) => new TextEncoder().encode(s);
+const dec = (b) => new TextDecoder().decode(b);
+const until = async (ok, what = '') => {
+  for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(ok(), `기다렸지만 되지 않았습니다${what ? `: ${what}` : ''}`);
+};
+
+/** 위원별로 보낸 묶음 두 통 — 이 위원(LEE)은 의견서·신분증을 두 통에 나눠 보냈고 김 위원은 이력서 하나. 서류 검사 결과를 미리 둔다(Claude 를 부르지 않는다). */
+function sample({ batch = 'b1' } = {}) {
+  const mail = (id, to, topics, replies) => ({
+    id, subject: '[서면 자문 요청] 선적 전 점검 외 1건', to: [to], sentAt: '2026-12-15T08:00:00Z', webLink: `https://outlook.example/${id}`,
+    consult: { requestedAt: now(), batch, assignments: [{ address: to, topics }] },
+    expect: [{ key: `addr:${to}`, addresses: [to], state: 'done', label: to }],
+    replies,
+  });
+  const reply = (id, from, at, attachments, patch = {}) => ({
+    id, key: `addr:${from}`, from: { address: from, name: from }, kind: 'reply', counted: true, review: 'accepted', receivedAt: at, subject: 'RE: 자문',
+    attachments: attachments.map(([aid, name, size]) => ({ id: aid, name, size, stored: true })), hasAttachments: attachments.length > 0, ...patch,
+  });
+  const book = normalizeBook({ settings: { autoRefreshMin: 0 }, items: [
+    mail('s1', LEE, ['선적 전 점검'], [
+      reply('r1', LEE, '2026-12-18T01:00:00Z', [['a1', '자문의견서.pdf', 11], ['a2', '신분증 사본.jpg', 12]]),
+      reply('r2', LEE, '2026-12-19T01:00:00Z', [['a3', '자문의견서.pdf', 13], ['a4', '통장 사본.jpg', 14]]),
+      reply('rx', LEE, '2026-12-19T02:00:00Z', [['ax', '거부한 것.pdf', 5]], { review: 'rejected' }),
+    ]),
+    mail('s2', KIM, ['화재 예방'], [reply('k1', KIM, '2026-12-18T03:00:00Z', [['b1', '이력서.pdf', 9]])]),
+  ] });
+  for (const it of book.items) {
+    for (const p of consultPeople(it)) {
+      it.consult.review = { people: [{ address: p.address, stamp: p.stamp, checkedAt: now(), warnings: [],
+        checks: p.rows.map((r, i) => (i === 0 ? { state: 'received', name: '자문의견서.pdf' } : i === 1 ? { state: 'review', name: '신분증 사본.jpg', note: '사본 여부 확인 필요' } : { state: 'received', name: '서류.pdf' })) }] };
+    }
+  }
+  return book;
+}
+
+const FILES = [
+  ['s1', 'r1', 'a1', '자문의견서.pdf', '%PDF 첫 판'], ['s1', 'r1', 'a2', '신분증 사본.jpg', 'JPG 신분증'],
+  ['s1', 'r2', 'a3', '자문의견서.pdf', '%PDF 서명본'], ['s1', 'r2', 'a4', '통장 사본.jpg', 'JPG 통장'],
+  ['s1', 'rx', 'ax', '거부한 것.pdf', '%PDF 거부'], ['s2', 'k1', 'b1', '이력서.pdf', '%PDF 이력서'],
+];
+
+async function mailWith(t, { handoff = null, book = sample() } = {}) {
+  const { window } = new JSDOM('<section id="mail"></section>', { pretendToBeVisual: true });
+  const $ = (id) => window.document.getElementById(id);
+  const store = { mailtrackBook: book };
+  const storage = { get: async () => structuredClone(store), set: async (o) => Object.assign(store, structuredClone(o)) };
+  const vaultBackend = memoryBackend();
+  const vault = createVault(vaultBackend);
+  for (const [itemId, messageId, attachmentId, name, text] of FILES) await vault.putFile({ itemId, messageId, attachmentId, name, bytes: enc(text) });
+  await vault.putBody({ itemId: 's1', messageId: 'r1', subject: 'RE: 자문', contentType: 'text', content: '의견서 보냅니다' });
+  await vault.putBody({ itemId: 's1', messageId: 'r2', subject: 'RE: 자문', contentType: 'text', content: '서명본입니다' });
+  const saved = [], logs = [];
+  const mail = createMailPanel({
+    root: $('mail'), now, storage, vaultBackend, fetch: createMcpFake().fetch, logEvent: (...a) => logs.push(a),
+    download: async (f) => { saved.push(f); }, openTab: () => {},
+    consultBundle: { expert: async (a) => (a === LEE ? { name: '이가상', org: '가상대학교' } : a === KIM ? { name: '김가상', org: '' } : null) },
+    ...(handoff ? { consultHandoff: handoff } : {}),
+  });
+  mail.wire();
+  t.after(() => { mail.hide(); window.close(); });
+  await mail.show();
+  await mail.state().bg;
+  return { window, $, store, mail, saved, logs, item: (id) => store.mailtrackBook.items.find((x) => x.id === id) };
+}
+
+/** 흉내 송부 — plan 은 행정 담당 홍길동, send 는 받은 기록·ZIP 을 적어 둔다. failFor 의 위원 이름이면 던진다. */
+function fakeHandoff({ failFor = '', to = { id: 'hgd', name: '홍길동', title: '선임', dept: '총무팀' }, why = '' } = {}) {
+  const sent = [], plans = [];
+  return {
+    sent, plans,
+    plan: async ({ assignments }) => { plans.push(assignments); return { card: { name: '선적 전 점검 외 1건', project: 'P' }, project: '[SOC] 과제', docs: '자문 후 공문 D-9(2026-12-19)', admin: { name: '홍길동' }, to: why ? null : to, hits: why ? [to] : [to], why }; },
+    way: async () => ({ channel: 'memo', teams: false, why: 'Teams MCP 가 연결돼 있지 않습니다' }),
+    find: async () => [to],
+    title: (i) => `자문 서류 송부 — ${i.who}`,
+    lines: (i) => [`자문: ${i.subject}`, ...(i.docs ? [`관련 공문: ${i.docs}`] : [])],
+    send: async ({ input, file }) => {
+      if (failFor && input.who.startsWith(failFor)) throw new Error('쪽지를 보내지 못했습니다');
+      sent.push({ input, file });
+      return { ok: true, channel: input.channel, to: input.to.id, file: input.file, size: file.bytes.length };
+    },
+  };
+}
+
+test('handoffFiles·handoffEntries — 그 위원의 거부하지 않은 회신의 첨부만, 같은 이름은 늦게 받은 것이 이름을 갖고, 서류목록.txt 를 앞에. 본문·메일ID 는 담지 않는다', () => {
+  const it = sample().items[0];
+  const [p] = consultPeople(it);
+  const files = FILES.filter((f) => f[0] === 's1').map(([itemId, messageId, attachmentId, name, text]) => ({ itemId, messageId, attachmentId, name, bytes: enc(text) }));
+  const got = handoffFiles(p, files);
+  assert.deepEqual(got.files.map((f) => [f.name, dec(f.bytes)]), [['자문의견서.pdf', '%PDF 서명본'], ['통장 사본.jpg', 'JPG 통장'], ['자문의견서 (2).pdf', '%PDF 첫 판'], ['신분증 사본.jpg', 'JPG 신분증']]);
+  assert.deepEqual(got.missing, []);
+  // 바이트가 같은 파일은 하나만, 받아 두지 않은 첨부는 missing.
+  const twice = handoffFiles({ attachments: [{ messageId: 'x', id: '1', name: 'a.pdf' }, { messageId: 'y', id: '2', name: 'b.pdf' }, { messageId: 'z', id: '3', name: 'c.pdf' }] },
+    [{ messageId: 'x', attachmentId: '1', bytes: enc('같다') }, { messageId: 'y', attachmentId: '2', bytes: enc('같다') }]);
+  assert.deepEqual([twice.files.map((f) => f.name), twice.missing], [['a.pdf'], ['c.pdf']]);
+  const z = handoffEntries(p, files, { who: '이가상(가상대학교)', subject: '선적 전 점검 외 1건' });
+  assert.equal(z.entries[0].name, '서류목록.txt');
+  assert.match(z.entries[0].data, /^자문 서류 — 이가상\(가상대학교\)\n자문 메일: 선적 전 점검 외 1건\n서류 검사: 4\/5/);
+  assert.match(z.entries[0].data, /- 신분증 사본 — 확인 필요 — 신분증 사본\.jpg \(사본 여부 확인 필요\)/);
+  assert.match(z.entries[0].data, /담은 파일 4개:/);
+  assert.ok(!z.entries.some((e) => /본문|메일ID|거부한 것/.test(e.name)), '본문·메일ID·거부한 회신의 첨부는 없다');
+  assert.equal(z.size, enc('%PDF 서명본JPG 통장%PDF 첫 판JPG 신분증').length);
+  assert.equal(handoffName({ name: '이가상', org: '가상대학교' }, LEE), '자문서류_이가상_가상대.zip');
+  assert.equal(handoffName({}, 'kim.g@x.kr'), '자문서류_kim.g.zip');
+});
+
+test('사람의 확인 — 지금 받은 서류의 지문으로. 확인하면 완료(서류 부족·확인 필요여도), 새 회신·거부로 서류가 바뀌면 풀리고 낡은 확인으로 남는다. 규칙의 판은 지문에 없다', () => {
+  const book = sample();
+  const it = book.items[0];
+  const [p] = consultPeople(it);
+  assert.equal(consultStates(it).get(`addr:${LEE}`), 'review');
+  assert.equal(consultSummary(it).done, false);
+  it.consult.confirms = [{ address: LEE, stamp: p.sign, at: '2026-12-19T12:00:00Z' }];
+  const [q] = consultPeople(it);
+  assert.ok(q.confirm && !q.confirmStale);
+  assert.equal(consultStates(it).get(`addr:${LEE}`), 'done', '확인한 위원은 완료');
+  assert.equal(consultSummary(it).done, true);
+  assert.equal(q.sign, confirmStamp({ topics: p.topics, attachments: p.attachments }));
+  // 새 회신(첨부)이 오면 지문이 바뀐다.
+  it.replies.push({ ...it.replies[0], id: 'r3', receivedAt: '2026-12-19T05:00:00Z', attachments: [{ id: 'a9', name: '이력서.pdf', size: 3, stored: true, isInline: false }] });
+  const [r] = consultPeople(normalizeBook(book).items[0]);
+  assert.ok(!r.confirm && r.confirmStale, '서류가 바뀌면 다시 확인');
+  // 정규화 — 쓰레기는 버리고 위원마다 하나.
+  const n = normalizeBook({ items: [{ ...book.items[0], consult: { ...book.items[0].consult, confirms: [{ address: LEE.toUpperCase(), stamp: 'x', at: 'a' }, { address: '', stamp: 'y' }, 3],
+    handoffs: [{ address: LEE, at: '2026-12-19T00:00:00Z', to: { id: 'hgd', name: '홍길동', title: '버림' }, channel: 'memo', file: 'z.zip', stamp: 's' }, { address: KIM }] } }] }).items[0].consult;
+  assert.deepEqual(n.confirms, [{ address: LEE, stamp: 'x', at: 'a' }]);
+  assert.deepEqual(n.handoffs, [{ address: LEE, stamp: 's', at: '2026-12-19T00:00:00Z', to: { id: 'hgd', name: '홍길동' }, channel: 'memo', file: 'z.zip' }]);
+});
+
+test('묶음에서 연 위원 상세 — 보낸 메일은 얇은 머리(위원 이름 · 보낸 때 · Outlook · 완료), 받을 것 칸·맨 아래 ZIP 은 숨기고, 서류 목록은 펴 두고, 받은 회신은 모두 접힌 채', async (t) => {
+  const { $ } = await mailWith(t);
+  const rows = [...$('mtList').querySelectorAll('.mt-person')];
+  assert.equal(rows.length, 2);
+  rows[0].querySelector('button.mt-person-open').click();
+  await until(() => $('mtDetail').classList.contains('mt-member'), '위원 상세');
+  assert.equal($('mtHeader').querySelector('.mt-title').textContent, '이가상(가상대학교)');
+  assert.match($('mtHeader').querySelector('.mt-member-meta').textContent, /보냄Outlook에서 열기/);
+  assert.equal($('mtHeader').querySelector('.mt-meta-fold'), null, '받는 사람 접힘 칸 없음');
+  assert.equal($('mtHeader').querySelector('[data-act="add-mail"]'), null, '메일 더하기·고치기는 묶음 카드에');
+  assert.equal($('mtClose').textContent, '완료', '그 메일의 완료는 남는다');
+  assert.ok($('mtAsks').classList.contains('hidden'), '받을 것 · 자문에서 정함 칸 없음');
+  assert.ok($('mtAllZip').classList.contains('hidden'), '맨 아래 ZIP 대신 위원 블록의 본문·첨부 모두 받기');
+  assert.ok($('mtConsultList').querySelector('details').open, '위원이 한 사람이면 서류 목록을 펴 둔다');
+  assert.ok([...$('mtReplies').querySelectorAll('.mt-reply')].every((c) => c.classList.contains('folded')), '받은 회신은 모두 접힘');
+  assert.deepEqual([...$('mtConsultList').querySelectorAll('.mt-doc-acts button')].map((b) => b.textContent), ['서류 보기', '확인', '본문·첨부 모두 받기'], '송부를 꽂지 않았으면 송부 단추는 없다');
+});
+
+test('확인 — 위원 블록의 확인을 누르면 지금 서류의 지문으로 남고 상태가 확인함, 다시 누르면 풀린다. 목록 위원 줄의 눈 아이콘은 받은 서류 전체를 덮개로 열고 머리의 확인으로 확인한다', async (t) => {
+  const { $, store, item, window } = await mailWith(t);
+  $('mtList').querySelector('.mt-person button.mt-person-open').click();
+  await until(() => $('mtDetail').classList.contains('mt-member'));
+  const btn = () => $('mtConsultList').querySelector('[data-confirm="0"]');
+  assert.equal($('mtConsultList').querySelector('.mt-expect-state').textContent, '확인 필요');
+  btn().click();
+  await until(() => item('s1').consult.confirms?.length === 1, '확인 저장');
+  const [p] = consultPeople(item('s1'));
+  assert.equal(item('s1').consult.confirms[0].stamp, p.sign);
+  await until(() => btn()?.textContent === '확인함 ✓', '단추');
+  assert.equal(btn().getAttribute('aria-pressed'), 'true');
+  assert.equal($('mtConsultList').querySelector('.mt-expect-state').textContent, '확인함');
+  btn().click();
+  await until(() => !item('s1').consult.confirms, '확인 풂');
+  // 목록 — 김 위원의 눈 아이콘 → 덮개 머리의 확인.
+  $('mtBack').click();
+  const look = [...$('mtList').querySelectorAll('button.mt-person-look')].find((b) => b.dataset.addr === KIM);
+  assert.ok(look, '받은 첨부가 있는 위원의 줄에 눈 아이콘');
+  look.click();
+  const box = () => $('mail').querySelector('.mt-preview');
+  await until(() => box() && !box().classList.contains('hidden') && box().querySelector('.mt-pv-act:not(.hidden)'), '덮개');
+  assert.match(box().querySelector('.mt-pv-title').textContent, /김가상 — 받은 서류 전체/);
+  const act = box().querySelector('.mt-pv-act');
+  assert.equal(act.textContent, '확인');
+  act.click();
+  await until(() => item('s2').consult.confirms?.length === 1 && act.textContent === '확인함 ✓', '덮개에서 확인');
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+  box().querySelector('[data-pv="close"]').click();
+  await until(() => [...$('mtList').querySelectorAll('.mt-person')].some((r) => r.textContent.includes('확인함')), '목록에 확인함');
+  assert.match($('mtList').querySelector('.mt-consult-count').textContent, / · 확인 1$/);
+  assert.equal(store.mailtrackBook.items.find((x) => x.id === 's2').consult.confirms[0].address, KIM);
+});
+
+test('본문·첨부 모두 받기(위원) — 그 위원 회신의 본문·첨부만 ZIP 하나로(보낸 메일·요약.txt 는 없다), 서류 줄의 받기는 그 파일 하나', async (t) => {
+  const { $, saved } = await mailWith(t);
+  $('mtList').querySelector('.mt-person button.mt-person-open').click();
+  await until(() => $('mtDetail').classList.contains('mt-member'));
+  $('mtConsultList').querySelector('[data-save-all="0"]').click();
+  await until(() => saved.length === 1, '저장');
+  assert.match(saved[0].name, /^이가상\(가상대학교\)_회신_\d{8}\.zip$/);
+  const names = readZip(saved[0].bytes).map((e) => e.name);
+  assert.ok(names.includes('메일ID.json') && !names.includes('요약.txt'));
+  assert.deepEqual(names.filter((n) => /본문\.txt$/.test(n)).length, 2, '회신 두 통의 본문(거부한 회신은 본문을 받아 두지 않았다)');
+  assert.ok(names.some((n) => n.endsWith('/거부한 것.pdf')), '내려받기는 그 위원의 회신 모두(거부한 것도 — 보관용)');
+  assert.ok(!names.some((n) => n.includes('이력서')), '다른 위원의 첨부는 없다');
+  $('mtConsultList').querySelector('[data-save-row="0:0"]').click();
+  await until(() => saved.length === 2, '파일 하나');
+  assert.equal(dec(saved[1].bytes), '%PDF 서명본', '같은 이름이면 늦게 받은 판');
+});
+
+test('송부 — 확인한 위원만 고를 수 있고, 받는 사람·공문·길·ZIP 을 보인 뒤 보내기로 위원마다 한 통, 된 위원은 송부 기록과 송부함. 실패한 위원은 까닭을 남기고 다음으로', async (t) => {
+  const handoff = fakeHandoff({ failFor: '김가상' });
+  const { $, item } = await mailWith(t, { handoff });
+  // 이 위원을 확인해 둔다(상세에서).
+  $('mtList').querySelector('.mt-person button.mt-person-open').click();
+  await until(() => $('mtDetail').classList.contains('mt-member'));
+  const one = () => $('mtConsultList').querySelector('[data-handoff="0"]');
+  assert.ok(one().disabled, '확인 전에는 송부할 수 없다');
+  $('mtConsultList').querySelector('[data-confirm="0"]').click();
+  await until(() => one() && !one().disabled, '확인 뒤 송부');
+  $('mtBack').click();
+  // 묶음 카드의 송부 — 두 위원 가운데 확인한 이가상만 골라져 있다.
+  const go = $('mtList').querySelector('.mt-item-handoff');
+  assert.ok(go, '묶음 카드에 송부');
+  go.click();
+  const pop = () => $('mail').querySelector('.mt-pop');
+  await until(() => pop()?.querySelectorAll('.mt-pop-member').length === 2, '팝업');
+  assert.match(pop().querySelector('.mt-pop-meta').textContent, /홍길동 선임 · 총무팀 \(hgd\)/);
+  assert.match(pop().querySelector('.mt-pop-meta').textContent, /자문 후 공문 D-9\(2026-12-19\)/);
+  assert.ok(pop().querySelector('[data-way="teams"]').disabled, 'Teams 가 닿지 않으면 쪽지만');
+  const boxes = [...pop().querySelectorAll('.mt-pop-member input[type="checkbox"]')];
+  assert.deepEqual(boxes.map((b) => [b.checked, b.disabled]), [[true, false], [false, true]], '확인하지 않은 위원은 고를 수 없다');
+  assert.match(pop().querySelectorAll('.mt-pop-member')[1].textContent, /확인 전/);
+  assert.match(pop().querySelector('.mt-pop-member small').textContent, /자문서류_이가상_가상대\.zip/);
+  assert.match(pop().querySelector('.mt-pop-warn').textContent, /개인정보/);
+  assert.equal(handoff.sent.length, 0, '팝업을 열기만 해서는 보내지 않는다');
+  pop().querySelector('[data-pop="send"]').click();
+  await until(() => item('s1').consult.handoffs?.length === 1, '송부 기록');
+  const [s] = handoff.sent;
+  assert.deepEqual([s.input.who, s.input.to, s.input.channel, s.input.file, s.input.docs, s.input.count], ['이가상(가상대학교)', { id: 'hgd', name: '홍길동' }, 'memo', '자문서류_이가상_가상대.zip', '자문 후 공문 D-9(2026-12-19)', 4]);
+  assert.match(s.input.state, /^서류 4\/5 · .+ 확인함\(신분증 사본 — 수신 아님\)$/);
+  assert.deepEqual(readZip(s.file.bytes).map((e) => e.name), ['서류목록.txt', '자문의견서.pdf', '통장 사본.jpg', '자문의견서 (2).pdf', '신분증 사본.jpg']);
+  const h = item('s1').consult.handoffs[0];
+  assert.deepEqual([h.address, h.to, h.channel, h.file], [LEE, { id: 'hgd', name: '홍길동' }, 'memo', '자문서류_이가상_가상대.zip']);
+  await until(() => /보냈습니다 1명/.test(pop().textContent), '결과');
+  pop().querySelector('[data-pop="close"]').click();
+  await until(() => pop().classList.contains('hidden'));
+  await until(() => [...$('mtList').querySelectorAll('.mt-person')].some((r) => r.textContent.includes('송부함')), '목록에 송부함');
+  assert.match($('mtList').querySelector('.mt-consult-count').textContent, / · 확인 1 · 송부 1$/);
+  // 김 위원도 확인한 뒤 보내다 실패 — 까닭을 남기고 기록은 없다.
+  // 확인한 이가상의 메일은 완료라 목록에서 뒤로 간다 — 줄은 메일 id 로 찾는다.
+  $('mtList').querySelector('.mt-person button.mt-person-open[data-open="s2"]').click();
+  await until(() => $('mtConsultList').querySelector('[data-confirm="0"]'));
+  $('mtConsultList').querySelector('[data-confirm="0"]').click();
+  await until(() => item('s2').consult.confirms?.length === 1);
+  await until(() => !$('mtConsultList').querySelector('[data-handoff="0"]').disabled);
+  $('mtConsultList').querySelector('[data-handoff="0"]').click();
+  await until(() => pop()?.querySelectorAll('.mt-pop-member').length === 1 && !pop().querySelector('[data-pop="send"]').disabled, '위원 하나의 팝업');
+  pop().querySelector('[data-pop="send"]').click();
+  await until(() => /실패 1명/.test(pop().textContent), '실패');
+  assert.match(pop().querySelector('.mt-pop-why.error').textContent, /쪽지를 보내지 못했습니다/);
+  assert.equal(item('s2').consult.handoffs, undefined, '실패한 위원은 송부 기록이 없다');
+});
+
+test('송부 — 받는 사람을 저절로 정하지 못하면 까닭과 찾기 칸, 사람이 고르기 전에는 보내기가 잠긴다', async (t) => {
+  const handoff = fakeHandoff({ why: '행정 담당 홍길동 와 이름이 같은 사람이 2명입니다 — 골라 주세요' });
+  const book = sample();
+  book.items[0].consult.confirms = [{ address: LEE, stamp: consultPeople(book.items[0])[0].sign, at: '2026-12-19T11:00:00Z' }];
+  const { $ } = await mailWith(t, { handoff, book });
+  $('mtList').querySelector('.mt-item-handoff').click();
+  const pop = () => $('mail').querySelector('.mt-pop');
+  await until(() => pop()?.querySelector('.mt-pop-find'), '찾기 칸');
+  assert.match(pop().textContent, /이름이 같은 사람이 2명/);
+  assert.ok(pop().querySelector('[data-pop="send"]').disabled, '받는 사람을 고르기 전에는 보내지 않는다');
+  pop().querySelector('[data-pop="pick"]').click();
+  await until(() => !pop().querySelector('[data-pop="send"]').disabled, '고른 뒤');
+  assert.match(pop().querySelector('.mt-pop-meta').textContent, /홍길동 선임/);
+  assert.equal(handoff.sent.length, 0);
+});
