@@ -26,6 +26,7 @@ Claude 가 지킬 규칙은 [CLAUDE.md](CLAUDE.md). 쓰는 법(사람 눈높이)
    ├─ block.js  메일 보안(block@krs.co.kr) 인증 요청 알림 → 원 메일(보낸 사람·제목·받는 사람), via:'block'    (순수)
    ├─ status.js 받을 곳의 보이는 상태(회신 + 서류 검사 + 인증 필요) — panel.js 와 ../src/consultshare.js 가 같이 쓴다 (순수)
    ├─ asks.js   일반 메일의 받을 것(파일·확인할 내용) — 받을 곳마다 세기·Claude 제안·회신 확인(판정은 주입받은 ask)        (시계·네트워크 없음)
+   ├─ links.js  회신 본문의 링크 — 뽑기(인용 빼고)·받을 것과 이름이 닿는 것 고르기·내려받기(fetch·권한은 주입)·받지 못한 링크 줄   (chrome 없음)
    ├─ store/book.js   chrome.storage.local["mailtrackBook"] — 읽기·쓰기·줄 세운 update
    └─ store/vault.js  IndexedDB "krsMailtrack" — 본문(bodies)·첨부 바이트(files), 처음 쓸 때 연다
         ▼
@@ -45,9 +46,10 @@ ooxml/hwp.js        한글 옛 형식(.hwp) 읽기 — 본문·표 칸·삽입 �
 | `consultreg.js` · `sync.js` | `registerConsult`로 보낸 편지함에서 확인한 자문 메일을 등록한다. `cancelPendingConsult`는 대기 중인 자동 등록만 취소한다. |
 | `consultview.js` · `consult.js` · `evidence.js` | 자문 메일의 위원별 서류 확인, 첨부 판독과 결과 검증. `saveConsultReview`로 장부에 결과를 저장한다. 회신 뒤 단계 판정(`stageOf`)은 일반 메일의 받을 것과 같이 쓴다. Claude CLI 차례(`lock`)도 받을 것과 같이 쓴다. |
 | `asks.js` · `askview.js` | 일반 메일의 **받을 것**(아래 **받을 것**) — `askPeople`·`askStates`·`askCounts`·`askSummary`·`ownText`(인용 떼기)·`redact`·`readDocs`(일반 문서 글 앞부분)·`suggestAsks`·`checkAsks`, 화면은 `createAskView`(저절로 만들기 `runAuto`·정하기·제안·저장·회신 확인·받음/안 옴·목록 카드 줄 `cardNote`) |
+| `links.js` | 회신 본문의 링크(아래 **회신 본문의 링크**) — `bodyLinks`(인용한 원문 빼고, http·https 바깥 주소만, 안전 링크 풀기)·`linkWants`(강한 말·약한 말)·`pickLinks`·`fetchLink`(쿠키 없이, 넘겨 주기를 따라가지 않고, 웹 페이지·로그인·만료·너무 큼·권한 없음·넘겨 줌은 까닭 코드)·`zipNames`·`linkId`·`linkFailsOf`·`linkNameTest`·`linkFailLine` |
 | `consultbundle.js` | 자문 서류 합본 — 위원의 회신 첨부를 `전문가자문의견서_성명_소속.pdf` · `전문가개인정보_성명_소속.pdf` 두 PDF 로(`buildBundles`·`sortFiles`·`placeOf`·`shortOrg`·`bundleName`). 아래 **자문 서류 합본** |
 | `panel.js` · `panel.css` | 화면(모든 id·class 는 `mt` 접두). 메일 본문 HTML 은 태그를 떼어 **글자로만**(`htmlToText` → textContent), 메일에서 온 글은 전부 escape. 내려받기는 `chrome.downloads`(없으면 `<a download>`) |
-| `sync.js` | `probe`·`listSent`·`register`(메일마다 실패는 `failed:[{id,message}]`)·`refresh`·`remove`·`expect`·`link`·`unlink`·`review`(수락/거부)·`counted`(= review 의 옛 이름)·`close`·`bodies`·`files`·`fetchServerCopy`·`mergeFiles`·`settings`·`book`·`load`, 받을 것 `saveAsks`(사람의 목록 — `askAuto.human`)·`autoAsks`(Claude 가 저절로 만든 목록 — 더하기만)·`saveAskReview`·`markAsk`, 메일 더하기·고치기 `addMail`·`detachMail`·`editExpect`·`addExpect` |
+| `sync.js` | `probe`·`listSent`·`register`(메일마다 실패는 `failed:[{id,message}]`)·`refresh`·`remove`·`expect`·`link`·`unlink`·`review`(수락/거부)·`counted`(= review 의 옛 이름)·`close`·`bodies`·`files`·`fetchServerCopy`·`mergeFiles`·`settings`·`book`·`load`, 받을 것 `saveAsks`(사람의 목록 — `askAuto.human`)·`autoAsks`(Claude 가 저절로 만든 목록 — 더하기만)·`saveAskReview`·`markAsk`, 메일 더하기·고치기 `addMail`·`detachMail`·`editExpect`·`addExpect`, 본문 링크 `fetchLinks`(수락 직후·다시 받기·받기)·`putLinkFile`(파일 넣기) — 새로고침이 수락한 회신의 링크를 훑는다(`scanLinks`, 주입받은 `linkFetch`) |
 | `model.js` | `normalizeBook`·`expectOf`·`newItem`·`statusOf`·`sinceOf`·`sourceOf`·`templateKind`·`normalizeSubject`·`domainOf`, `REVIEW_STATES`(pending·accepted·rejected), 받을 것 `normalizeAsks`·`hasAsks`·`ASK_KINDS`, 저절로 만들기 `normalizeAskAuto`·`askAutoDue`·`armAskAuto`·`mergeAsks`, 더한 메일 `normalizeFollowup`·`mailIdsOf`, 내가 뒤에 보낸 회신 `normalizeSentReply`(항목의 `sentReplies`·`sentScan`) |
 | `match.js` | `classify`·`keyOf`·`scoreOf`·`matchAll`(opts.autoCount)·`applyReplies`·`setExpect`·`linkReply`·`unlinkReply`·`setReview`·`setCounted`(= setReview)·`judgeReply`(저절로 한 수락·거부), 메일 더하기·고치기 `headsOf`·`attachMail`·`detachMail`·`editExpect`·`addExpect`·`relatedOf`, 내가 뒤에 보낸 회신 `sentKeysOf`·`sentScoreOf`·`matchSent`·`applySent` |
 | `judge.js` | 회신의 수락·거부 판정(아래 **회신 판정**) — `wantedOf`(그 곳에 바란 것)·`judgeInput`(Claude 에 보낼 글)·`readVerdict`(답 검증 — 코드만)·`ruleVerdict`(자동 회신·배달 실패)·`judgeable`·`judgeLine`(카드의 한 줄)·`JUDGE_REASONS`, 차례 `createJudge`(Claude CLI 차례 `lock` 을 서류 확인과 같이 쓰고 먼저 돈다) |
@@ -298,6 +300,49 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 - 한글(hwp·hwpx)·엑셀·HEIC 는 합치지 못해 건너뛴 목록으로 알린다(서류 확인은 hwp 도 읽는다 — 합본에 넣지 못할 뿐이다).
 - Word 는 `topdf.ps1` 이 이 차례로 얻는다: ① 이미 열린 Word 를 빌림(그 사람의 문서는 건드리지 않고 Word 도 끄지 않음) ② 자동화로 띄움 — 문서 목록을 정말 돌려주는지까지 봄 ③ 보통 실행(`winword /q /n`, 최소화)하고 붙음. ②·③으로 띄운 Word 는 끝나면 닫는다. 2026-12-16 이 PC 실측: 자동화 길이 망가져 있다(셸·9333 크롬의 다리 `0x80080005`·`0x8000FFFF`, 사용자 크롬의 다리는 Word 를 얻었지만 `Documents` 가 null — "You cannot call a method on a null-valued expression"). 워드로 바꾸지 못하면 그 위원의 합본은 만들지 않고 까닭을 알린다.
 
+## 회신 본문의 링크 — 받을 서류면 내려받아 수신으로
+
+2026-12-18 사용자 지정: "하이퍼링크가 있으면 이름에 그런 내용이라면 다운로드 받아서 수신으로 처리 하도록 해줘". 서류를 첨부가 아니라 대용량 첨부·클라우드 공유 **링크**로 보내는
+위원이 있다 — 그때 그 서류가 미수신으로 남지 않게 링크를 받아 그 회신의 첨부처럼 둔다(`links.js`, `sync.js scanLinks`).
+아래 기준은 fable·astra 와 정했다(2026-12-18 — 둘이 같은 것은 그대로, 갈린 것은 바깥에 덜 닿고 되돌리기 쉬운 쪽).
+
+- **어느 회신** — 받을 곳에 이은 사람의 회신 가운데 **수락한 것**만(작업 지시 "받을 곳에 이어진 회신(수락한 것)"). 확인 필요로 남은 회신의 링크로는 바깥에 닿지 않는다.
+  거부·메일 보안 알림·자동 회신·배달 실패·후보는 보지 않고, 닫은·완료한 메일도 보지 않는다.
+- **언제** — 받은 회신 카드에서 `수락`(또는 `연결`)을 누르면 곧바로 그 회신을 훑고(`panel.js linksAfterAccept` → `sync.fetchLinks` — 묻지 않는다), 새로고침은 수락했는데 아직 훑지 않은
+  회신(`linkScan` 이 지금 판이 아닌 것 — 이 기능 전에 받아 둔 회신도 한 번)을 훑는다. 한 번에 12개, 회신마다 5개까지(남은 회신은 다음 새로고침).
+- **어디서** — 받아 둔 본문(HTML 의 `<a href>` 와 글 속 맨 주소)에서 그 사람이 쓴 부분만 — 인용한 원문(`divRplyFwdMsg`·`blockquote`·`-----Original Message-----`·`From:`·`보낸 사람:` 아래)은 뗀다.
+  주소는 http·https 의 바깥 주소만(계정이 박힌 주소·localhost·사내망 IP 는 아니다), Outlook 안전 링크(`safelinks.protection.outlook.com`)는 원래 주소로 푼다.
+  내가 보낸 메일(원 메일·더한 메일)에 있던 주소와 이미 받은 주소는 받지 않는다(내가 보낸 빈 양식을 받은 서류로 세지 않게).
+- **고르기("이름에 그런 내용이라면")** — 링크 글자와 주소의 파일 이름(경로 끝·`filename=`)이 그 곳에 받을 것과 닿을 때만 저절로 받는다(`linkWants`·`pickLinks`).
+  - **강한 말**은 글자만 닿아도 받는다: 의견서·신분증·주민등록·면허증·여권·외국인등록·통장·동의서·이력서·passport·resume, 그리고 건 제목·받을 것(파일) 이름·보낸 양식(xlsx·docx) 이름 **통째**.
+  - **약한 말**은 링크에 확장자 있는 파일 이름(`….pdf`·`….zip` …)이 있을 때만 받는다: 자문·서류·경력·개인정보·계좌, 그리고 건 제목·받을 것 이름을 **쪼갠 조각**(사본·파일·자료·양식 같은
+    흔한 말은 빼고). 그래서 캡처의 `자문 서류_백준식.pdf` 는 받고, 서명의 소속 링크("○○설비 연구실 · 자문위원 프로필")는 받지 않는다.
+  - **이름 없는 대용량 첨부·파일 공유 링크**(네이버 대용량·드라이브·원드라이브·드롭박스 … 사이트, 링크 글자 `대용량`·`첨부 파일`·`다운로드`)는 **저절로 받지 않고**
+    `링크 — 받지 않음(이름 없는 대용량 첨부 — 받기를 누르면 받습니다)` 줄로 사람에게 보인다(`받기` 를 누르면 받아 서류 검사가 가린다).
+  - 받을 것이 없는 메일(일반 메일인데 받을 것·양식이 없음)은 보지 않고 훑었다고 적지도 않는다 — 받을 것을 정하면 다음 새로고침에 본다. 수신 거부·개인정보 처리방침·SNS·지도·사이트 첫 화면
+    링크와 이름이 닿지 않는 파일 링크(서명의 회사 소개서 따위)는 받지 않는다.
+- **받기** — `fetch` 로 쿠키·리퍼러 없이(`credentials:'omit'` — 링크가 내 로그인으로 무엇을 하지 않게) 30초·25MB 까지(길이를 말하지 않으면 받는 중에 끊는다). **넘겨 주기(리디렉션)는
+  따라가지 않는다**(`redirect:'manual'` — 권한을 받은 그 사이트 밖·내부 주소로 요청이 나가지 않게): 넘겨 주는 링크는 `다른 주소로 넘겨 주는 링크 — 링크 열기로 받으세요`.
+  이름은 `Content-Disposition`(UTF-8·날 바이트) → 주소 → 링크 글자, 확장자가 없으면 바이트 머리(PDF·ZIP·JPG·PNG)로. 받은 것이 웹 페이지(HTML — 로그인·내려받기 화면)면 파일이 아니다.
+  받은 파일은 열어 실행하지 않는다 — 이름·바이트만 금고에 두고, 읽기는 서류 검사·받을 것 확인이 지금 첨부처럼 한다.
+- **권한** — 확장 페이지의 `fetch` 가 바깥 사이트에 닿으려면 사이트 접근 권한이 있어야 한다. manifest 의 `optional_host_permissions: <all_urls>`(캡처·메일 가져오기가 쓰는 것과 같은 선택 권한 —
+  manifest 는 고치지 않았다) 안에서 **그 링크의 사이트만**(`https://host/*`) 쓴다(`index.js siteAccess`). 새로고침·수락 직후는 묻지 않는다 — 그 사이트 권한이 이미 있으면 받고
+  (캡처로 모든 사이트를 허용한 PC 면 닿는다), 없으면 `사이트 접근 권한이 없음` 으로 남기고 다음 새로고침에 조용히 다시 본다(그새 권한이 생겼으면 받는다).
+  묻기는 사람이 `다시 받기`·`받기` 를 누를 때만, 그 사이트 하나를 묻는다(넘겨 주기를 따라가지 않으니 그 사이트면 된다). 거둘 때는 `chrome://extensions` 의 사이트 액세스.
+- **받으면** — 그 회신의 첨부로 선다(id `link:…`, `link:{ url, text, files? }` — ZIP 이면 안의 이름들). 그래서 자문 서류 검사(ZIP 은 지금 첨부처럼 두 겹까지)·받을 것 확인·합본·양식 병합·ZIP 이
+  메일 첨부와 같게 쓴다. 서류 줄 밑 파일 이름 뒤에 `· 링크`(자문 서류·받을 것, ZIP 속 파일도), 받은 회신 카드의 첨부에 `링크` 칩(사람이 넣은 것은 `링크 · 직접 넣음`), `메일ID.json` 의 그 첨부에 `link`
+  (MCP 첨부 ID 가 아니다). 새로고침 알림 줄에 `링크에서 받은 파일 n개`.
+- **못 받으면** — 그 서류는 수신이 아니다. 회신의 `linkFails` 에 까닭 코드(`permission`·`login`·`expired`·`large`·`page`·`empty`·`timeout`·`network`·`http`·`blocked`·`save`·`redirect`, 받지 않은
+  대용량은 `unnamed`)와 남고, 위원 줄(자문 서류 접힘 밖)·받을 곳 줄(받을 것 접힘 밖)·받은 회신 카드에 `링크 — 받지 못함(까닭)`(대용량은 `받지 않음`) 한 줄과 **링크 열기**(새 탭 — 사람이 받는다) ·
+  **다시 받기**(대용량은 **받기** — 그 사이트의 권한을 묻고, 넘겨 주는 링크에는 두지 않는다) · **파일 넣기**(사람이 받은 파일을 그 회신의 첨부로 — `sync.putLinkFile`, 이름·바이트만,
+  그 링크의 줄은 지운다)가 선다. 메일 탭에는 끌어 놓기·파일 넣기가 없어 파일 넣기를 이 줄에 두었다(지시 4번 "사람이 받아 넣는 길" — fable·astra 둘 다 범위 안으로 봄).
+  새로고침 알림 줄의 주의에는 못 받은 수·받지 않은 수만(주소 없이).
+- **완료** — 링크에서 받은 파일도 그 항목의 금고에 있으니 `완료`(파일 지우기)가 함께 지운다(2026-12-16 결정 그대로). 링크를 받는 중이면 끝난 뒤에 지운다. 받지 못한 링크 줄은 완료한 메일·거부한 회신에는 보이지 않는다.
+- 로그인이 필요한 페이지에 대신 로그인하거나 페이지를 눌러 가며 받지 않는다. 활동 로그에는 수·까닭 코드만 남기고 링크 주소·메일 주소는 남기지 않는다.
+- 받을 것을 고친 뒤에는 이미 훑은 회신을 다시 훑지 않는다(의견이 갈려 지금 동작 그대로 둠) — 받지 못한 링크는 `다시 받기`, 받을 것과 닿지 않아 고르지 않은 링크는 줄이 서지 않으니 Outlook 에서 그 회신을 열어 받는다.
+- 한계: 권한이 이미 있는 PC 에서는 수락한 회신의 고른 링크에 새로고침이 저절로 닿는다(쿠키는 보내지 않지만 보낸 사람은 접속 시각·IP 를 알 수 있다). 새로고침은 링크를 다 받을 때까지 끝나지 않는다(최악 12개 × 30초).
+  글자가 약한 말뿐이고 확장자도 공유 사이트도 아닌 링크는 줄 없이 미수신으로 남는다(기능 전과 같은 상태).
+
 ## 받을 곳·회신·완료 규칙
 
 1. **받을 곳(expectOf)** — **받는 사람(To)의 주소만** 소문자로 모으고 나·빈 주소를 뺀다. **참조(CC)는 받을 곳이 아니다**(2026-10-15 사용자 지정 "참조는 추적을 하지 않아.
@@ -365,6 +410,7 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
   일반 메일의 받을 것은 `asks: { list:[{id, kind, label, check}], savedAt, source, edited?, review?, marks? }`(더한 칸 — 없으면 칸이 없다, `model.js normalizeAsks`),
   Claude 가 저절로 만드는 표시는 `askAuto: { read:[메일 id], state?:'made'|'none'|'failed', at?, error?, human? }`(더한 칸 — 자문 메일·옛 항목에는 없다, `normalizeAskAuto`).
   뒤에 보낸 메일은 `followups: [{ id, conversationId, internetMessageId, subject, subjectKey, sentAt, webLink, to, attachments, addedAt, bodyStored? }]`(더한 칸, `normalizeFollowup`),
+  회신의 `linkFails: [{ url, text, name, why, at }]`(받지 못한 본문 링크)·`linkScan`(링크를 훑은 규칙의 판)과 첨부의 `link: { url, text, files?, manual? }`(본문 링크에서 받은 파일)도 더한 칸이다(2026-12-18).
   받을 곳의 `fixedFrom`(주소를 고친 곳의 옛 주소)·`named`(사람이 정한 이름)도 더한 칸이다. 더한 메일의 본문·첨부는 그 항목의 금고에(메일 id 로), ZIP 은 `00_더한 메일 n_날짜` 폴더와 `메일ID.json` 의 `followups`.
   패널을 열 때마다 통째로 읽으니 바이트는 넣지 않는다. 고치기는 `book.update` 의 줄에 서서 하나씩.
 - **금고** IndexedDB `krsMailtrack` v1 — `bodies`(키 `항목\u0001메일`), `files`(키 `항목\u0001메일\u0001첨부`), 둘 다 index `itemId`. 증빙 보관함의 `krsWorkspace`(v1)와 **따로** —
@@ -407,7 +453,7 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 | `src/personal*.js` · `native/personal-sync.mjs` · `sidepanel.js` · `sidepanel.html` | 개인 동기화(2026-12-19) — 동일 Windows 사용자가 선택한 프로필에서 장부의 항목과 금고 본문·첨부를 맞춘다. `panel.js`의 `personalSyncReady()`가 편집 중 적용을 미루고 `applyPersonalSync()`가 목록 캐시를 다시 읽는다. 다운로드 ID와 설정은 각 프로필에 남는다. |
 | `src/mailasks.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` · `sidepanel.js` · `test/mailasks.test.mjs` · `test/host.test.mjs` | 일반 메일의 받을 것(2026-12-17) — `sidepanel.js` 가 `askMailAsks`·`askMailReceipt`(작업 `mailAsk`·`mailReceipt`, 로컬 Claude CLI 만)를 주입한다. 다리는 두 작업을 `consultReceipt` 처럼 도구 없는 단일 호출로 부르고 입력·결과를 기록하지 않는다(`PRIVATE_TASKS`) |
 | `src/mailasks.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` · `sidepanel.js` · `test/mailasks.test.mjs` · `test/host.test.mjs` | 회신의 수락·거부 판정(2026-12-18) — `askMailReply`(작업 `mailReply`, CLI 만 — `PRIVATE_TASKS` 에 더해 도구 없는 단일 호출·기록에 원문 없음)를 `sidepanel.js` 가 `createMailPanel` 에 꽂는다 |
-| `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음) |
+| `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음). 회신 본문의 링크 받기(2026-12-18)는 이미 있는 `optional_host_permissions: <all_urls>`(캡처·메일 가져오기와 같은 선택 권한) 안에서 그 링크의 사이트만 `index.js siteAccess` 가 묻는다 — manifest 는 고치지 않았다 |
 | `package.json` | `npm test` 에 `"mailtrack/test/*.test.mjs"` |
 | `README.md` | `## 메일 탭` · `## 구조` 의 한 줄 · `## 테스트` 의 한 줄 |
 | `test/wiring.test.mjs` | 메일 탭 클릭 리스너 두 줄, 탭 차례(`근태 · 공문 · R&D · 메일 · 회의실 · 차량 · 현황`) |
@@ -428,6 +474,7 @@ node mailtrack/test/<파일>.test.mjs        # 하나만
 | `block.test.mjs` | 메일 보안 알림 — 가리기(스팸 리포트 빼고)·제목 꼬리·본문 표(HTML)와 글 본문·풀기·본문을 받아 볼 알림 고르기, 푼 알림은 점수 2 로 잇되 세지 않는다, 원 메일이 오면 풀림(heldOpen)·옛 장부 다시 맞춤·수락/거부/연결 안 받음(sync.test 에는 갱신 한 바퀴) · `acceptLink`(한·영 단추, `&amp;` 풀기, 만료 시각, 다른 단추·다른 서버·http(s) 아닌 링크는 아님, 글 본문) |
 | `sync.test.mjs` | 등록(한 세션·주의/오류 나누기)·갱신(창·새로 이어진 것만·던지지 않음)·수동 조작·지우기·서버에 저장·병합 호출 · 메일 더하기(본문 받기·더한 메일의 회신 세기·따로 등록 옮기기·묶음은 받는 사람의 위원에게만)·받을 곳 고치기 · 내가 뒤에 보낸 회신(같은 세션의 보낸 편지함·본문은 금고·세지 않음·못 읽으면 주의만·이 기능 전에 훑은 항목은 보낸 때부터·같은 새로고침의 새 회신 대화·한도에 닿으면 주의) — 기록은 금고 정리 실패만 |
 | `store.test.mjs` | 장부의 줄 세우기·onChange, 금고(메모리·가짜 IndexedDB) |
+| `links.test.mjs` | 회신 본문의 링크 — 뽑기(가짜 HTML: 인용한 원문·서명·SNS·수신 거부·mailto·내부 주소 빼기, 안전 링크 풀기)·고르기(강한 말·약한 말 — 서명의 소속 링크는 고르지 않고 확장자가 붙으면 고름, 이름 없는 대용량은 share)·내려받기(이 PC 의 빈 포트에 띄운 가짜 서버를 가짜 주소에 이어 — 쿠키 없음·이름·웹 페이지·로그인·만료·너무 큼·권한 없음·내부 주소·넘겨 주기를 따라가지 않음)·갱신(수락 전 요청 0건 · 수락 뒤 첨부 → 서류 수신·합본, 고르지 않은 링크·넘겨 준 곳·대용량에 요청 없음)·다시 받기·받기(ZIP 속 이름)·완료 때 지움·권한이 생기면 다시·파일 넣기·그 사이트만 묻는 권한·일반 메일의 받을 것 · 화면(수락하면 곧바로 받기, `· 링크`, 접힌 칸 밖 받지 못함·받지 않음 줄·링크 열기·다시 받기·받기, 로그에 주소 없음) |
 | `xlsx.test.mjs` · `docx.test.mjs` | 병합 — 검사용 Office 바이트(`fixtures/office.mjs`)와 패키지 검사(`checkPackage`) |
 | `panel.test.mjs` | 화면 — 흉내 sync 로 칩·자문 위원 줄(이름·상태·서류 n/m, 상세와 같은 글자)·등록 대화(한 건이면 상세+받을 것 정하기, 여러 건이면 목록 강조, 실패한 줄은 까닭)·받을 것(정하기·제안·저장·n/m·저절로 확인·받음 표시·자문은 보기 · Claude 가 저절로 만들기 — 여러 건 등록도 메일마다 한 번에 하나씩·카드의 만드는 중 → 받을 것 0/n·한 건이면 상세에서 만드는 중 → 목록·사람이 고친 뒤에는 묻지 않음·이미 온 회신 이어서 확인·더한 메일은 없는 것만·실패와 다시 받기·받을 것 없음)·목록·상세·병합(지원하지 않는 형식 줄)·zip(요약·메일ID.json 의 메일 ID·첨부 ID·경로·본문.txt 머리)·설정·오류 · 메일 더하기·고치기(카드 띠와 제목 옆 아이콘, 더하기 칸·관련 차례·옮김, 묶음, 고치기 칸·막는 주소, 떼기) · 목록의 인증 글자(칩·위원 줄 — 알림 메일을 열고 카드는 열지 않음, 제목·이름 단추와 카드·줄 어디를 눌러도 상세) · 받을 곳 머리의 메일 아이콘(최근 회신 → 보낸 메일 → 더한 메일, 없으면 없음) · 받은 회신 접고 펴기(처음 모양·접혀도 수락·거부·Outlook에서 열기·머리 줄로 펴기·기억) · 보낸 회신(시간 차례·칸 이름·받을 곳 줄의 내 회신 n통·세지 않음) · 인증 허용+수신(목록 위원 줄·상세 배지·알림 줄 단추 → 금고의 알림 본문에서 찾은 링크를 새 탭, 잠시 뒤 새로고침 한 번, 링크 없음·만료는 까닭과 Outlook 알림, 배달 실패·본문 없는 알림은 그대로 Outlook) |
 | `index.test.mjs` | 조립 — import·만들기·`wire()` 만으로는 chrome·indexedDB·fetch 를 건드리지 않음, 진짜 모듈 + 가짜 MCP 서버로 등록 → 갱신 → 병합(진짜 xlsx) → 서버에 저장, 한 일마다 기록 한 줄 |

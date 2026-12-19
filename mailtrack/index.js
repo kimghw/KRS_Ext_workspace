@@ -18,6 +18,32 @@ import { normalizeBook, DEFAULTS } from './model.js';
 import { createBook } from './store/book.js';
 import { createVault } from './store/vault.js';
 import { createOutlook } from './mcp/outlook.js';
+import { fetchLink, originPattern } from './links.js';
+
+/**
+ * 회신 본문의 링크를 받을 때 쓰는 사이트 접근 권한(2026-12-18) — manifest 의 optional_host_permissions `<all_urls>`(캡처·메일 가져오기와 같은 선택 권한) 안에서 **그 사이트만**.
+ * has: 그 링크의 사이트에 이미 닿는가(묻지 않는다 — 갱신이 저절로 받을 때. 캡처로 모든 사이트를 허용한 PC 면 닿는다).
+ * ask: 없으면 그 사이트('https://host/*')만 묻는다(사람이 '다시 받기'·'받기'를 누를 때만 — 사용자 동작 안이어야 한다). fable·astra 와 정함: 넘겨 주기(리디렉션)는
+ * 따라가지 않으므로(links.js fetchLink) 그 사이트 하나면 된다 — 모든 사이트를 묻지 않는다.
+ * 권한 API 가 없는 곳(검사·jsdom)에서는 닿는다고 본다 — fetch 가 정한다. 부를 때 chrome 을 본다(import·생성 때는 보지 않는다). api 는 검사용 바꿔 끼우기.
+ */
+export function siteAccess(api = () => globalThis.chrome?.permissions) {
+  const has = async (url) => {
+    const p = api();
+    if (!p?.contains) return true;
+    const origin = originPattern(url);
+    try { return !!origin && !!(await p.contains({ origins: [origin] })); } catch { return false; }
+  };
+  const ask = async (url) => {
+    const p = api();
+    if (!p?.request) return true;
+    const origin = originPattern(url);
+    if (!origin) return false;
+    if (await has(url)) return true;
+    try { return !!(await p.request({ origins: [origin] })); } catch { return false; }
+  };
+  return { has, ask };
+}
 
 /**
  * 메일 탭 하나를 조립한다. deps 는 panel.js createMailPanel 의 것(root · connRoot · $ · escapeHtml · logEvent · flash · copyText · download · openTab · now · confirmMs)에
@@ -34,10 +60,14 @@ import { createOutlook } from './mcp/outlook.js';
  * @param {Function} [deps.askMailAsks] 일반 메일의 받을 것 제안(보낸 메일 → Claude CLI, input.yaml mailAsk — ../src/mailasks.js)
  * @param {Function} [deps.askMailReceipt] 일반 메일의 회신 확인(받을 곳 한 곳의 회신 단서 → Claude CLI, input.yaml mailReceipt)
  * @param {Function} [deps.askMailReply] 새 회신의 수락·거부 판정(회신 한 통 → Claude CLI, input.yaml mailReply — judge.js, 2026-12-18)
+ * @param {typeof fetch} [deps.linkFetch] 회신 본문의 링크를 내려받을 fetch(기본 전역 fetch — 받을 때 본다, links.js fetchLink 가 쿠키 없이 부른다)
+ * @param {{ has: (url: string) => Promise<boolean>, ask: (url: string) => Promise<boolean> }} [deps.linkAccess] 링크 사이트 접근 권한(기본 chrome.permissions — siteAccess)
  * @returns {{ wire: () => void, show: () => Promise<void>, hide: () => void, reload: () => Promise<any>, loadSettings: () => Promise<void>, registerConsult: (payload: object) => Promise<object>, consultOpinions: (order: Function, opts?: object) => Promise<object>, state: () => object }}
  */
 export function createMailPanel(deps = {}) {
-  const { storage, vaultBackend, fetch, merge, ...view } = deps;
+  const { storage, vaultBackend, fetch, merge, linkFetch, linkAccess, ...view } = deps;
+  const access = linkAccess || siteAccess();
+  const getLink = typeof linkFetch === 'function' ? linkFetch : (...a) => globalThis.fetch(...a);
   const logEvent = typeof deps.logEvent === 'function' ? deps.logEvent : null;
 
   const book = createBook({ normalize: normalizeBook, ...(storage ? { storage } : {}) });
@@ -53,6 +83,8 @@ export function createMailPanel(deps = {}) {
     ...(typeof deps.now === 'function' ? { now: deps.now } : {}),
     // 등록·갱신·서버에 저장·병합의 기록은 화면이 남긴다(한 일마다 한 줄) — sync 는 화면이 모르는 것(금고 지우기 실패)만 이 줄로 말한다.
     log: logEvent ? (ok, text, data) => logEvent('mail', ok, text, data) : () => {},
+    // 회신 본문의 링크 받기(links.js) — 권한이 이미 있는 사이트만 저절로 받고, 없으면 묻지 않고 '권한 없음'으로 남긴다(묻기는 화면의 '다시 받기').
+    linkFetch: (url, hint = {}) => fetchLink(url, { fetch: getLink, allowed: access.has, text: hint.text || '' }),
   });
-  return createPanel({ ...view, sync });
+  return createPanel({ ...view, sync, grantLink: access.ask });
 }

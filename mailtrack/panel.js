@@ -35,6 +35,7 @@ import { mergeOpinions } from './consultbundle.js';
 import { opinionPeople } from './consultopinions.js';
 import { createConsultView } from './consultview.js';
 import { createJudge, judgeable, judgeLine } from './judge.js';
+import { LINK_MAX_BYTES, linkFailLine, linkUrl, linkWhyText } from './links.js';
 import { relatedOf, sentKeysOf } from './match.js';
 import { hasAsks, mailIdsOf } from './model.js';
 import { heldNotices, shownStates as statesOf } from './status.js';
@@ -108,16 +109,17 @@ const UNSUPPORTED = { xlsx: /\.(xls|xlsm|xlsb|xltx|xltm)$/i, docx: /\.(doc|docm|
  *   download?: (file:{ name:string, bytes:Uint8Array, mime:string }) => Promise<void>,
  *   openTab?: (url:string) => any, copyText?: (text:string) => Promise<boolean>, now?: () => number, confirmMs?: number, heldRefreshMs?: number,
  *   askConsultReceipt?: Function, readConsultText?: Function, consultBundle?: { buildPdf?: Function, toPdf?: Function, expert?: Function },
- *   askMailAsks?: Function, askMailReceipt?: Function, askMailReply?: Function }} deps
+ *   askMailAsks?: Function, askMailReceipt?: Function, askMailReply?: Function, grantLink?: (url:string) => Promise<boolean> }} deps
  *   root 은 sidepanel.html 의 <section id="mail" class="mail hidden"> — 화면 조각은 전부 이 안에 만든다(id·class 는 mt 접두).
  *   sync 는 mailtrack/sync.js createSync 의 것(검사에서는 흉내). download 는 {name, bytes, mime} 하나를 받는다.
  *   connRoot 은 (있으면) MCP 주소·내 메일 주소·연결 확인을 그릴 다른 칸 — 패널 설정의 연결 갈래(sidepanel.html #connOutlook). 없으면 메일 설정 칸 맨 위에 그린다.
  *   askMailAsks·askMailReceipt 는 일반 메일의 받을 것 제안·회신 확인(Claude CLI 만 — src/mailasks.js). 없으면 받을 것은 손으로 적고 손으로 표시한다.
  *   askMailReply 는 새 회신의 수락·거부 판정(Claude CLI 만 — judge.js, 자동 회신·배달 실패는 이 PC 의 규칙으로). 없으면 판정하지 않고 지금처럼 사람이 정한다.
+ *   grantLink 는 회신 본문의 링크를 받을 사이트 접근 권한을 묻는다('다시 받기'를 누를 때만 — index.js siteAccess). 없으면 묻지 않고 다시 받아 본다.
  */
 export function createMailPanel({
   root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload, removeDownloads = defaultRemoveDownloads, clearConsultFiles = null,
-  askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null, askMailReply = null,
+  askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null, askMailReply = null, grantLink = null,
   openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS, heldRefreshMs = HELD_REFRESH_MS,
 } = {}) {
   if (!sync) throw new Error('createMailPanel: sync 가 필요합니다');
@@ -444,8 +446,8 @@ export function createMailPanel({
           // 조회하지 않았으니 서버가 살아났는지도 모른다 — 칩이 꺼짐·오류로 남아 있으면 다시 확인한다(연결 확인 단추가 설정 화면으로 간 뒤에도 메일 탭에서 되살리는 길).
           if (!['ok', 'checking'].includes(st.conn.state)) await runProbe();
         } else {
-          // 새로 찾은 '내가 뒤에 보낸 회신'(2026-12-18)은 있을 때만 덧붙인다.
-          const text = `받은 메일 ${num(r?.fetched)}건 · 새로 이어진 회신 ${num(r?.linked)}건${num(r?.sent) ? ` · 내 회신 ${num(r.sent)}통` : ''}`;
+          // 새로 찾은 '내가 뒤에 보낸 회신'(2026-12-18)과 회신 본문의 링크에서 받은 파일 수(links.js)는 있을 때만 덧붙인다 — 받지 못한 링크는 주의(warnings)에 수만, 줄마다의 까닭은 서류 줄·받은 회신 카드에.
+          const text = `받은 메일 ${num(r?.fetched)}건 · 새로 이어진 회신 ${num(r?.linked)}건${num(r?.sent) ? ` · 내 회신 ${num(r.sent)}통` : ''}${num(r?.links?.saved) ? ` · 링크에서 받은 파일 ${num(r.links.saved)}개` : ''}`;
           // warnings — 큰 첨부를 서버가 주지 않았다 따위(갱신은 됐다).
           const warnings = arr(r?.warnings).map(errText);
           setMsg(led(`${why && !lead ? `${text}(${why})` : text}${warnings.length ? ` — 주의: ${warnings.join(' · ')}` : ''}`));
@@ -951,10 +953,12 @@ export function createMailPanel({
           : `<button type="button" class="small ghost" data-act="dl" aria-label="${esc(a.name || '첨부파일')} 내려받기">${icon('download')}<span class="mt-button-label">내려받기</span></button>`;
     const ext = String(a.name || '').split('.').pop().toLowerCase();
     const kind = ['xlsx', 'docx', 'pptx', 'pdf'].includes(ext) ? ext : 'file';
+    // 회신 본문의 링크에서 받은 파일(sync 가 링크를 받아 첨부처럼 둔 것 — 2026-12-18)은 '링크' 칩과 그 사이트, 사람이 링크를 열어 넣은 것은 '링크 · 직접 넣음'.
+    const link = a.link ? `<span class="mt-chip link" title="${esc(`${a.link.manual ? '링크를 열어 받아 넣은 파일' : '회신 본문의 링크에서 받은 파일'} — ${hostOf(a.link.url)}`)}">${a.link.manual ? '링크 · 직접 넣음' : '링크'}</span>` : '';
     return `<li class="mt-att" data-msg="${esc(messageId)}" data-att="${esc(a.id)}">`
       + `<span class="mt-file-icon" data-kind="${kind}" aria-hidden="true">${icon('file')}</span>`
       + `<div class="mt-att-info"><span class="mt-att-name" title="${esc(a.name || '')}">${esc(a.name || '(이름 없음)')}</span><div class="mt-att-meta">`
-      + (tpl ? '<span class="mt-chip tpl" title="회신을 이 양식으로 합칠 수 있습니다">양식</span>' : '')
+      + (tpl ? '<span class="mt-chip tpl" title="회신을 이 양식으로 합칠 수 있습니다">양식</span>' : '') + link
       + `<span class="mt-att-size">${esc(sizeText(a.size))}</span></div></div>${act}</li>`;
   }
 
@@ -994,8 +998,11 @@ export function createMailPanel({
       ? `<select class="mt-link-key" aria-label="연결할 받을 곳">${keys.map((e) => `<option value="${esc(e.key)}"${e.key === r.key ? ' selected' : ''}>${esc(e.label || e.key)}</option>`).join('')}</select>`
         + '<button type="button" class="small" data-act="link" title="고른 받을 곳의 회신으로 잇고 수락합니다">연결</button>'
       : '';
+    // 첨부 목록 — 메일 첨부와 본문 링크에서 받은 파일(링크 칩), 그 아래 받지 못한 링크(까닭 · 링크 열기 · 다시 받기 · 파일 넣기 — links.js linkFailLine).
+    // 거부한 회신의 링크는 서류로 세지 않으니(sync.scanLinks 도 받지 않는다) 줄을 두지 않는다.
     const attList = (r.attachments || []).filter((a) => !a.isInline);
-    const atts = attList.map((a) => attRow(r.id, a)).join('');
+    const fails = it.cleanedAt || r.review === 'rejected' ? [] : (r.linkFails || []).map((f) => linkFailLine(esc, { ...f, replyId: r.id }));
+    const atts = attList.map((a) => attRow(r.id, a)).join('') + fails.join('');
     // 저절로 한 판정(judge.js — 2026-12-18 사용자 지정: "… LLM이 결정하도록 해줘") — "Claude 판정 — 수락: 까닭(담은 것)". 사람이 정했으면 그 위에 사람의 칩이 서고 줄은 title 로만.
     const jl = judgeLine(r);
     const byJudge = !!(jl && review !== 'pending' && !r.manual && r.judge?.applied);
@@ -1480,13 +1487,17 @@ export function createMailPanel({
         const state = b.dataset.state;
         if (state !== 'accepted' && state !== 'rejected') break;
         const on = state === 'accepted';
-        act(b, on ? '회신 수락' : '회신 거부', () => sync.review(it.id, rid, state), on ? '회신을 수락했습니다 — 받을 곳을 완료로 셉니다' : '회신을 거부했습니다 — 받을 곳은 다시 기다립니다');
+        act(b, on ? '회신 수락' : '회신 거부', () => sync.review(it.id, rid, state), on ? '회신을 수락했습니다 — 받을 곳을 완료로 셉니다' : '회신을 거부했습니다 — 받을 곳은 다시 기다립니다')
+          .then((ret) => { if (on && ret) linksAfterAccept(it.id, rid); });
         break;
       }
       case 'judge': judge.run(it.id, [rid], true); break;
       case 'link': {
         const key = card.querySelector('.mt-link-key')?.value;
-        if (key) act(b, '회신 연결', () => sync.link(it.id, rid, key), `회신을 ${labelOfKey(it, key)} 에 이어 수락했습니다`);
+        if (key) {
+          act(b, '회신 연결', () => sync.link(it.id, rid, key), `회신을 ${labelOfKey(it, key)} 에 이어 수락했습니다`)
+            .then((ret) => { if (ret) linksAfterAccept(it.id, rid); });
+        }
         break;
       }
       case 'body': toggleReplyBody(rid); break;
@@ -1504,6 +1515,108 @@ export function createMailPanel({
     if (b.dataset.act === 'dl') downloadAtt(b, li.dataset.msg, li.dataset.att);
     else if (b.dataset.act === 'server') serverCopy(b, li.dataset.msg, li.dataset.att);
     else if (b.dataset.act === 'copy-path') copyPath(b, b.dataset.path || '');
+  }
+
+  /* ---------------------------------------------------------- 본문 링크(받지 못한 링크의 줄 — 서류 줄·받을 것 줄·받은 회신 카드, links.js linkFailLine) */
+
+  /** 링크 열기 — 사람이 새 탭에서 받는다. http·https 의 바깥 주소만(links.js linkUrl). 활동 로그에 주소를 남기지 않는다. */
+  function openLink(url) {
+    const safe = linkUrl(url);
+    if (!safe) { setMsg('열 수 없는 링크입니다.', 'error'); return; }
+    try {
+      Promise.resolve(openTab(safe)).catch((e) => fail('링크 열기', e));
+    } catch (e) {
+      fail('링크 열기', e);
+    }
+  }
+
+  /** 다시 받기 — 사이트 접근 권한을 묻고(누른 때 — 사용자 동작 안에서 먼저) 그 링크를 다시 받는다(sync.fetchLinks). */
+  async function retryLink(btn, replyId, url) {
+    const it = itemOf(st.itemId);
+    if (!it || !replyId || !url) return;
+    btn.disabled = true;
+    let granted = true;
+    if (typeof grantLink === 'function') {
+      try { granted = !!(await grantLink(url)); } catch { granted = false; }
+    }
+    if (!granted) {
+      if (btn.isConnected) btn.disabled = false;
+      setMsg('사이트 접근 권한을 받지 못해 링크를 받지 못했습니다 — 링크 열기로 받아 파일 넣기로 넣으세요.', 'error');
+      log('mail', false, '본문 링크 다시 받기: 사이트 접근 권한 없음');
+      return;
+    }
+    btn.textContent = '받는 중…';
+    try {
+      const r = await sync.fetchLinks(it.id, replyId, [url]);
+      st.cache = null;
+      absorb(null);
+      paint();
+      if (num(r?.saved)) {
+        setMsg(`링크에서 파일 ${num(r.saved)}개를 받았습니다 — 서류 검사에 넣습니다.`);
+        log('mail', true, '본문 링크 다시 받기', { saved: num(r.saved) });
+      } else if (!num(r?.failed)) {
+        setMsg('다시 받을 링크가 없습니다 — 거부했거나 완료한 회신, 또는 이미 받은 링크입니다.');
+      } else {
+        setMsg(`링크를 받지 못했습니다 — ${linkWhyText(r?.why)}. 링크 열기로 받아 파일 넣기로 넣으세요.`, 'error');
+        log('mail', false, '본문 링크 다시 받기 실패', { why: String(r?.why || '') });
+      }
+    } catch (e) {
+      fail('링크 다시 받기', e);
+    } finally {
+      if (btn.isConnected) { btn.disabled = false; btn.textContent = '다시 받기'; }
+    }
+  }
+
+  /** 파일 넣기 — 사람이 링크를 열어 받은 파일을 그 회신의 첨부로(sync.putLinkFile — 열지 않고 이름·바이트만). */
+  async function putLinkFile(input) {
+    const it = itemOf(st.itemId);
+    const file = input.files?.[0];
+    const replyId = input.dataset.reply;
+    if (!it || !file || !replyId) return;
+    input.disabled = true;
+    try {
+      if (file.size > LINK_MAX_BYTES) throw new Error(`파일이 너무 큽니다(${LINK_MAX_BYTES / (1024 * 1024)}MB 넘음)`);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      await sync.putLinkFile(it.id, replyId, { url: input.dataset.url || '', name: file.name, bytes, contentType: file.type || '' });
+      st.cache = null;
+      absorb(null);
+      paint();
+      setMsg(`받은 파일을 넣었습니다: ${file.name} — 서류 검사에 넣습니다.`);
+      log('mail', true, '본문 링크 파일 넣기', { size: bytes.byteLength });
+    } catch (e) {
+      fail('파일 넣기', e);
+    } finally {
+      if (input.isConnected) { input.disabled = false; input.value = ''; }
+    }
+  }
+
+  /**
+   * 회신을 수락(연결)한 직후 그 회신 본문의 링크를 받는다 — 링크는 수락한 회신에서만 받으므로(sync.js linkSource, fable·astra 와 정함 2026-12-18) 다음 새로고침을 기다리지 않게.
+   * 묻지 않는다(이미 권한이 있는 사이트만 — 없으면 '권한 없음' 줄). 기다리지 않고 끝나면 다시 그린다. 받을 링크가 없으면 아무 말도 하지 않는다.
+   */
+  function linksAfterAccept(itemId, replyId) {
+    if (typeof sync.fetchLinks !== 'function') return;
+    Promise.resolve(sync.fetchLinks(itemId, replyId)).then((r) => {
+      const saved = num(r?.saved), failed = num(r?.failed), held = num(r?.held);
+      if (!saved && !failed && !held) return;
+      st.cache = null;
+      absorb(null);
+      paint();
+      setMsg([saved ? `링크에서 받은 파일 ${saved}개` : '', failed ? `받지 못한 링크 ${failed}개` : '', held ? `받지 않은 대용량 첨부 링크 ${held}개` : ''].filter(Boolean).join(' · ')
+        + ' — 수락한 회신의 본문 링크', failed || held ? 'error' : '');
+      log('mail', !failed, '수락한 회신의 본문 링크', { saved, failed, held });
+    }).catch((e) => fail('본문 링크 받기', e));
+  }
+
+  function onLinkClick(e) {
+    const b = closest(e, '[data-link-act]');
+    if (!b) return;
+    if (b.dataset.linkAct === 'open') openLink(b.dataset.url);
+    else if (b.dataset.linkAct === 'get' && !b.disabled) retryLink(b, b.dataset.reply, b.dataset.url);
+  }
+  function onLinkPut(e) {
+    const input = e.target?.closest?.('[data-link-put]');
+    if (input) putLinkFile(input);
   }
 
   /* ---------------------------------------------------------- 병합 · zip · 지우기 */
@@ -2353,6 +2466,11 @@ export function createMailPanel({
       if (e.target.classList?.contains('mt-meta-fold')) st.metaOpen = e.target.open;
     }, true);
     el.expect.addEventListener('click', onExpectClick);
+    // 받지 못한 링크의 줄(서류 줄·받을 것 줄·받은 회신 카드) — 링크 열기 · 다시 받기 · 파일 넣기.
+    for (const box of [el.expect, el.replies]) {
+      box.addEventListener('click', onLinkClick);
+      box.addEventListener('change', onLinkPut);
+    }
     el.expectAdd.addEventListener('submit', onExpectAdd);
     el.sentBody.addEventListener('click', toggleSentBody);
     el.sentAtts.addEventListener('click', (e) => {
@@ -2900,6 +3018,8 @@ function idsOf(it, replies, { mcpUrl, at, folders, bodyPath, filePath, attsOf })
     attachmentId: a.id, name: a.name || '', size: Number.isFinite(+a.size) ? +a.size : null, contentType: a.contentType || '',
     file: filePath.get(`${messageId}${SEP}${a.id}`) || null,
     ...(a.missing ? { missing: true } : {}), ...(a.serverPath ? { serverPath: a.serverPath } : {}),
+    // 회신 본문의 링크에서 받은 파일 — MCP 첨부 ID 가 아니다(그 링크 주소에서 받았다).
+    ...(a.link ? { link: a.link.url } : {}),
   }));
   const mail = (messageId, m, extra) => ({
     messageId, conversationId: m.conversationId || '', ...extra, webLink: m.webLink || '',

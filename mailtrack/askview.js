@@ -12,6 +12,7 @@
 import { askPeople, askStates, checkAsks, nextAskId, ownText, suggestAsks } from './asks.js';
 import { consultPeople } from './consult.js';
 import { ASK_MAX, askAutoDue, hasAsks, mailIdsOf } from './model.js';
+import { linkFailLine, linkFailsOf, linkNameTest } from './links.js';
 
 const LABELS = { received: '수신', review: '확인 필요', unreadable: '판독 불가', missing: '미수신', ready: '검사 전', waiting: '회신 대기' };
 const KIND_TEXT = { file: '파일', content: '내용' };
@@ -204,8 +205,10 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
     const people = askPeople(item);
     const many = people.filter((p) => p.replies.length).length > 1;
     return new Map(people.map((p) => {
+      // 회신 본문의 링크에서 받은 파일이 근거면 파일 이름 뒤에 '링크'(links.js — 2026-12-18).
+      const fromLink = linkNameTest(p.attachments);
       const rows = p.rows.map((r) => {
-        const sub = [r.check && `확인: ${r.check}`, r.name, r.note].filter(Boolean).join(' · ');
+        const sub = [r.check && `확인: ${r.check}`, r.name, r.name && fromLink(r.name) ? '링크' : '', r.note].filter(Boolean).join(' · ');
         const mark = (state, text, tip) => `<button type="button" class="small ghost" data-ask-mark="${state}" data-key="${esc(p.key)}" data-ask="${esc(r.id)}" title="${tip}">${text}</button>`;
         const acts = r.manual ? mark('', '되돌리기', '손으로 정한 것을 풀고 확인 결과대로 봅니다')
           : (r.state !== 'received' ? mark('received', '받음', '받은 것으로 칩니다 — 다시 확인해도 그대로') : '')
@@ -219,13 +222,16 @@ export function createAskView({ root, list, esc, fmtTime, sync, items, current, 
       const caption = running.has(who(item.id, p)) ? '검사 중…' : p.result ? `${fmtTime(p.result.checkedAt)} 확인`
         : failed.has(keyOf(item.id, p)) ? '검사 실패' : p.rows.some((r) => r.auto === 'ready') ? LABELS.ready : '';
       const attention = p.rows.some((r) => ['review', 'unreadable'].includes(r.state));
+      // 받지 못한 링크 — 접힌 칸 밖, 받을 곳 줄에 까닭 · 링크 열기 · 다시 받기 · 파일 넣기(panel.js 가 단추를 받는다).
+      const fails = item.cleanedAt ? [] : linkFailsOf(item, p.key);
+      const failList = fails.length ? `<ul class="mt-docs mt-link-fails" aria-label="받지 못한 링크">${fails.map((f) => linkFailLine(esc, f)).join('')}</ul>` : '';
       const open = was.has(p.key) ? was.get(p.key) : attention;
       const html = `<details class="mt-ask-fold" data-ask-who="${esc(p.key)}"${open ? ' open' : ''}><summary><span class="mt-doc-label">받을 것</span>`
         + `<span class="mt-badge${p.received === p.rows.length ? ' done' : ''}">${p.received}/${p.rows.length}</span>`
         + (p.stale ? '<span class="mt-stale">재확인 필요</span>' : '') + '</summary>'
         + (caption || button ? `<div class="mt-check-meta">${esc(caption)}${button}</div>` : '')
         + `<ul class="mt-docs mt-ask-docs">${rows}</ul>`
-        + (warnings ? `<ul class="mt-check-warnings">${warnings}</ul>` : '') + '</details>';
+        + (warnings ? `<ul class="mt-check-warnings">${warnings}</ul>` : '') + '</details>' + failList;
       return [p.key, html];
     }));
   }

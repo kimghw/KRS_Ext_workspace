@@ -2,6 +2,7 @@
 // 단추(Claude로 서류 확인 · 이 위원만 확인)는 다시 검사할 때 쓴다. 검사를 시작한 시점의 첨부만 위원별로 읽는다.
 import { checkConsult, consultPeople, consultStates } from './consult.js';
 import { buildBundles } from './consultbundle.js';
+import { linkFailLine, linkFailsOf, linkNameTest } from './links.js';
 
 const labels = { received: '수신', review: '확인 필요', unreadable: '판독 불가', missing: '미수신', ready: '검사 전', waiting: '회신 대기' };
 const who = (id, p) => id + '\u0001' + p.address;
@@ -49,6 +50,15 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     if (!item.consult) return new Map();
     const people = consultPeople(item);
     paintStatus(item, people);
+    // 회신 본문의 링크(links.js — 2026-12-18): 링크에서 받은 파일이 근거인 서류는 파일 이름 뒤에 '링크', 받지 못한 링크는 위원 줄에(접힌 칸 밖) 까닭 · 링크 열기 · 다시 받기 · 파일 넣기.
+    const linkFails = new Map();
+    for (const p of people) {
+      const fromLink = linkNameTest(p.attachments);
+      for (const row of p.rows) if (row.name && fromLink(row.name)) row.name += ' · 링크';
+      const e = (item.expect || []).find(x => String(x.addresses?.[0] || '').trim().toLowerCase() === p.address);
+      const fails = e && !item.cleanedAt ? linkFailsOf(item, e.key) : [];
+      if (fails.length) linkFails.set(p.address, '<ul class="mt-docs mt-link-fails" aria-label="받지 못한 링크">' + fails.map(f => linkFailLine(esc, f)).join('') + '</ul>');
+    }
     return new Map(people.map((p, i) => {
       // 파일 이름 뒤에 그 서류가 온 회신의 받은 때(여러 통으로 나눠 받았을 때 — 2026-12-18)와 확인 필요의 까닭(의견서의 서명 없음·작성일 없음·미응답 n문항 …).
       const sub = row => [row.name, row.at ? fmtTime(row.at) + ' 회신' : '', row.note].filter(Boolean).join(' · ');
@@ -74,7 +84,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
         + (p.stale ? '<span class="mt-stale">재확인 필요</span>' : '') + merge + '</summary>'
         + (caption ? `<div class="mt-check-meta">${esc(caption)}${button}</div>` : '')
         + `<ul class="mt-docs">${rows}</ul>`
-        + (warnings ? `<ul class="mt-check-warnings">${warnings}</ul>` : '') + '</details>' + filesList;
+        + (warnings ? `<ul class="mt-check-warnings">${warnings}</ul>` : '') + '</details>' + (linkFails.get(p.address) || '') + filesList;
       return [p.address, details];
     }));
   }

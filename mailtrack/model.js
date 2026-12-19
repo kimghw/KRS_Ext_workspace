@@ -26,7 +26,9 @@
 //    사람이 이름을 정한 표시(match.js editExpect).
 //    sentReplies·sentScan 도 덧붙인 것(2026-12-18 사용자 지정: "내가 추가로 회신한 내용이 있는지 확인할 수 있게 해줘") — 원 메일을 보낸 뒤에 내가 받을 곳에 더 보낸 메일
 //    (normalizeSentReply — 보낸 편지함에서 찾는다, match.js matchSent)과 그렇게 훑었다는 표시. 보이기만 하고 세지 않는다(받을 곳 상태·서류 수와 상관없다).
-//    더한 메일(followups)과 원 메일 자신은 sentReplies 에 두지 않는다(같은 메일을 두 곳에 두지 않게). 없으면 칸이 없다.)
+//    더한 메일(followups)과 원 메일 자신은 sentReplies 에 두지 않는다(같은 메일을 두 곳에 두지 않게). 없으면 칸이 없다.
+//    Reply 의 linkFails·linkScan 과 첨부의 link 도 덧붙인 것(2026-12-18) — 회신 본문의 링크에서 받은 파일은 그 회신의 첨부(id 'link:…', link:{ url, text, files? })로 서고,
+//    받지 못한 링크는 linkFails 에 까닭 코드와 남는다(links.js). 없으면 칸이 없다.)
 
 /** 장부의 chrome.storage 키 — store/book.js 의 BOOK_KEY 와 같은 값(서로 import 하지 않는다). */
 export const BOOK_KEY = 'mailtrackBook';
@@ -148,7 +150,23 @@ function normalizeAtt(raw) {
   if (str(o.serverPath)) a.serverPath = str(o.serverPath);
   // 완료할 때 바이트를 지운 첨부(sync.complete). stored 는 그대로 둔다 — 서류 확인 기록의 stamp 가 그 값을 본다(consult.js).
   if (o.gone === true) a.gone = true;
+  // 회신 본문의 링크에서 받은 파일(links.js — 2026-12-18) — 그 링크 주소·글자, ZIP 이면 안의 이름들, 사람이 링크를 열어 받아 넣은 것(manual).
+  const link = obj(o.link);
+  if (/^https?:\/\//i.test(str(link.url))) {
+    a.link = { url: str(link.url).slice(0, 2048), text: str(link.text).slice(0, 200) };
+    const files = arr(link.files).map(str).filter(Boolean).slice(0, 50);
+    if (files.length) a.link.files = files;
+    if (link.manual === true) a.link.manual = true;
+  }
   return a;
+}
+
+/** 받지 못한 링크 하나(links.js) — 주소·글자·파일 이름·까닭 코드·때. 주소가 http(s) 가 아니면 null. */
+function normalizeLinkFail(raw) {
+  const o = obj(raw);
+  const url = str(o.url);
+  if (!/^https?:\/\//i.test(url)) return null;
+  return { url: url.slice(0, 2048), text: str(o.text).slice(0, 200), name: str(o.name).slice(0, 200), why: /^[a-z]{1,16}$/.test(str(o.why)) ? str(o.why) : 'network', at: str(o.at) };
 }
 /** 첨부 목록 — 본문 속 그림은 문서가 아니라 뺀다(서명 그림이 회신마다 붙어 "첨부 3" 으로 보이지 않게). */
 export const attachmentsOf = (list) => uniqBy(arr(list).map(normalizeAtt).filter((a) => a && !a.isInline), 'id');
@@ -218,6 +236,9 @@ export function normalizeReply(raw) {
     review: REVIEW_STATES.includes(o.review) ? o.review : 'pending', reviewedAt: str(o.reviewedAt),
     ...(o.judge && typeof o.judge === 'object' ? { judge: normalizeJudge(o.judge) } : {}),
     ...(o.via === 'block' ? { via: 'block' } : {}),
+    // 본문 링크(links.js — 2026-12-18): 받지 못한 링크와 링크를 훑은 규칙의 판(없으면 아직 훑지 않음).
+    ...(arr(o.linkFails).some(Boolean) ? { linkFails: uniqBy(arr(o.linkFails).map(normalizeLinkFail).filter(Boolean), 'url').slice(0, 20) } : {}),
+    ...(intIn(o.linkScan, 1, 99, 0) ? { linkScan: intIn(o.linkScan, 1, 99, 0) } : {}),
   };
 }
 
