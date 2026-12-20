@@ -221,9 +221,11 @@ export function createMailPanel({
   // 다운로드 폴더에 저장하지 않는다. 완료·등록 지우기·탭 숨기기·목록으로 돌아가기에 닫는다(만든 blob URL 도 푼다).
   // 받은 첨부를 이 PC 에서 PDF 로 저장(2026-12-20 사용자 지정: "일단 파일 접수오면 전부 pdf로 저장해서 미리보기도 하고, zip 저장도 하게 해줘" — pdfs.js). 문서는 다리의 LibreOffice,
   // 그림은 브라우저(consultBundle 의 officeReady·officePdf·imagePdf). 다리·실행 환경이 없으면 아무것도 바꾸지 않고 예전처럼 원본으로("이건 설치되지 않으면 기존대로 하도록 해줘").
+  // 지운 항목·완료해 파일을 지운 항목에는 담지 않는다(그 사이 끝난 바꾸기는 치운다 — 2026-12-20 검토, "완료 하면 … 생성한 모든 파일을 삭제").
   const pdfs = createPdfs({ store: sync, ready: consultBundle?.officeReady || null, office: consultBundle?.officePdf || null, image: consultBundle?.imagePdf || null, now,
-    onReady: () => paint() });
-  const preview = createPreview({ host, icon, openTab: (url) => openTab(url), renderPdf: typeof renderPdf === 'function' ? renderPdf : null, pdfOf: (bytes) => pdfs.pdfOf(bytes) });
+    onReady: () => paint(), alive: (id) => { const it = itemOf(id); return !!it && !it.cleanedAt; } });
+  // 미리보기는 PDF 본으로(2026-12-20 사용자 지정: "미리보기는 PDf 본을 보면 될거 같은데") — 아직 바꾸지 않은 문서는 열 때 바꾼다(owner = 메일 id).
+  const preview = createPreview({ host, icon, openTab: (url) => openTab(url), renderPdf: typeof renderPdf === 'function' ? renderPdf : null, pdfOf: (bytes, opts) => pdfs.pdfOf(bytes, opts) });
   // 위원이 보내온 서류 전체는 브라우저 탭에서(2026-12-20 사용자 지정: "보내온 전체 서류는 열린 탭에서 보면 될듯" — docstab.js). 탭의 확인은 포트로 와서 여기서 남긴다.
   const docsTabs = createDocsTabs({
     setConfirm: (id, address, on) => consult.setConfirm(id, address, on),
@@ -528,7 +530,8 @@ export function createMailPanel({
     consult.auto();
     asks.auto();
     // 받은 첨부는 PDF 로 바꿔 둔다(위 pdfs — Claude CLI 차례와 상관없이, 다리의 LibreOffice 로).
-    pdfs.auto(items(), (id) => filesOf(id), { done: (n) => log('mail', true, `받은 첨부 PDF 저장: ${n}개`, { files: n }) });
+    // 금고에서 바로 읽는다 — 화면의 캐시(cacheFor, 한 항목만)를 바꾸면 열어 둔 본문이 '읽는 중…' 에 멈춘다(2026-12-20 검토).
+    pdfs.auto(items(), (id) => sync.files(id), { done: (n) => log('mail', true, `받은 첨부 PDF 저장: ${n}개`, { files: n }) });
   }
 
   function paintList() {
@@ -800,7 +803,13 @@ export function createMailPanel({
   async function zipInput(itemId, files) {
     if (!(await pdfs.isReady())) return { files, extra: [], note: '' };
     if (files.some((f) => pdfKind(f.name) && pdfKind(f.name) !== 'pdf')) setMsg('첨부를 PDF 로 바꾸고 있습니다…');
-    const z = await pdfs.zipFiles(itemId, files);
+    let z;
+    try {
+      z = await pdfs.zipFiles(itemId, files);
+    } catch {
+      // 다리가 끊겼거나 바꾸기가 던지면 ZIP 은 예전처럼 원본으로 — ZIP 만들기 자체는 막지 않는다(2026-12-20 검토).
+      return { files, extra: [], note: ' · 원본(PDF 로 바꾸지 못함)' };
+    }
     if (!z.pdf) return { files, extra: [], note: '' };
     const extra = z.left.length
       ? [{ name: 'PDF로 바꾸지 못한 파일.txt', data: `PDF 로 바꾸지 못해 원본으로 넣은 파일:\n${z.left.map((l) => `- ${l.name} — ${l.why}`).join('\n')}\n` }]

@@ -87,15 +87,18 @@ test('auto — 실행 환경이 없으면(설치 안 함·옛 다리) 아무것�
   await pdfs.auto([item()], async () => vaultFiles);
   assert.equal(off.calls.ready, 2, '5분 뒤에는 다시 묻는다(설치를 마쳤으면 곧 쓴다)');
   assert.equal(await createPdfs({ store }).isReady(), false, '변환기를 받지 못했으면(문서 탭) 언제나 없음');
-  // 다리가 끊김 — 던지면 담지 않고 본 것으로 적지 않는다.
+  // 다리가 끊김 — 던지면 담지 않고 본 것으로 적지 않으며, 그리기마다 되풀이하지 않고 5분 뒤에 다시 한다(2026-12-20 검토).
   const c = converters();
-  let broken = true;
-  const flaky = createPdfs({ store, ...c, office: async (files) => { if (broken) throw new Error('로컬 다리에 닿지 않습니다'); return c.office(files); } });
+  let broken = true, clock = 0;
+  const flaky = createPdfs({ store, ...c, now: () => clock, office: async (files) => { if (broken) throw new Error('로컬 다리에 닿지 않습니다'); return c.office(files); } });
   await flaky.auto([item()], async () => vaultFiles);
   assert.equal(await flaky.pdfOf(enc('한글')), null);
   broken = false;
   await flaky.auto([item()], async () => vaultFiles);
-  assert.equal(dec(await flaky.pdfOf(enc('한글'))), '%PDF-한글', '다음 차례에 다시 한다');
+  assert.equal(await flaky.pdfOf(enc('한글')), null, '곧바로는 다시 하지 않는다');
+  clock = 5 * 60_000 + 1;
+  await flaky.auto([item()], async () => vaultFiles);
+  assert.equal(dec(await flaky.pdfOf(enc('한글'))), '%PDF-한글', '5분 뒤에 다시 한다');
 });
 
 test('ensure — 파일 하나가 실패하면 그 까닭을 담고 다시 하지 않는다(판을 올리면 다시), 다른 항목에서 바꾼 같은 파일은 이 항목에도 담는다', async () => {
@@ -141,4 +144,69 @@ test('onReady — 실행 환경이 있다고 처음 들었을 때 한 번(패널
   assert.equal(await pdfs.isReady(), true);
   await pdfs.isReady();
   assert.deepEqual([n, pdfs.readyNow()], [1, true]);
+});
+
+test('auto — 할 것이 없던 차례 뒤에도 새로 온 첨부를 바꾼다(차례가 끝난 약속으로 남지 않는다 — 2026-12-20 검토)', async () => {
+  const store = createVault(memoryBackend());
+  const c = converters();
+  const pdfs = createPdfs({ store, ...c });
+  await pdfs.auto([{ id: 'I1', replies: [] }], async () => []);
+  await pdfs.auto([{ id: 'I1', replies: [] }], async () => []);
+  await pdfs.auto([item()], async () => vaultFiles);
+  assert.deepEqual(c.calls.office, [['지급서류.hwp', '이력서.docx']]);
+});
+
+test('그 파일 탓이 아닌 실패(retry — 다른 바꾸기가 쥠·시간 초과)는 담지 않고 이번 패널에서 두 번까지 다시, 바꾼 PDF 는 실패로 덮지 않는다', async () => {
+  const store = createVault(memoryBackend());
+  let busy = true;
+  const calls = [];
+  const office = async (files) => { calls.push(files.length); return files.map((f) => (busy ? { ok: false, error: '다른 PDF 바꾸기가 끝나지 않았습니다', retry: true } : { ok: true, pdf: PDF(dec(f.bytes)) })); };
+  const pdfs = createPdfs({ store, ready: async () => true, office, image: async () => PDF('img') });
+  const one = { id: 'I1', replies: [{ id: 'r1', kind: 'reply', attachments: [{ id: 'a1', name: '지급서류.hwp', stored: true }] }] };
+  const files = async () => [vaultFiles[0]];
+  await pdfs.auto([one], files);
+  assert.deepEqual(await store.pdfDigests('I1'), [], '담지 않는다');
+  await pdfs.auto([one], files);
+  await pdfs.auto([one], files);
+  await pdfs.auto([one], files);
+  assert.equal(calls.length, 3, '처음 + 두 번 다시, 그 뒤에는 다음 패널에서');
+  busy = false;
+  const fresh = createPdfs({ store, ready: async () => true, office, image: async () => PDF('img') });
+  await fresh.auto([one], files);
+  assert.equal(dec(await fresh.pdfOf(enc('한글'))), '%PDF-한글');
+  // 그 사이 다른 차례가 실패로 끝나도(같은 지문) 바꾼 PDF 를 덮지 않는다.
+  await store.putPdf({ itemId: 'I1', digest: await digestOf(enc('z')), name: 'z.docx', state: 'converted', pdf: PDF('z'), rules: PDF_RULES });
+  const late = createPdfs({ store, ready: async () => true, office: async () => [{ ok: false, error: '실패' }], image: async () => PDF('img') });
+  const got = await late.ensure('I2', [{ name: 'z.docx', bytes: enc('z') }]);
+  assert.equal(got.get(await digestOf(enc('z'))).state, 'converted');
+});
+
+test('alive — 지웠거나 완료해 파일을 지운 항목에는 담지 않고, 그 사이 담긴 것은 치운다(2026-12-20 검토)', async () => {
+  const store = createVault(memoryBackend());
+  let open = true;
+  const c = converters();
+  const pdfs = createPdfs({ store, ...c, alive: () => open });
+  await pdfs.auto([item()], async () => { open = false; return vaultFiles; });
+  assert.deepEqual(await store.pdfDigests('I1'), [], '바꾸는 사이 완료했으면 담지 않는다');
+  await store.putPdf({ itemId: 'I1', digest: 'old', name: 'x.docx', state: 'converted', pdf: PDF('x'), rules: PDF_RULES });
+  open = true;
+  const sweeping = createPdfs({ store, ...converters(), alive: () => open });
+  await sweeping.auto([item()], async () => { open = false; return vaultFiles; });
+  assert.deepEqual(await store.pdfDigests('I1'), [], '끝난 뒤 그 항목의 PDF 를 치운다');
+  assert.equal(await createPdfs({ store, ...converters(), alive: () => false }).pdfOf(enc('한글'), { name: '지급서류.hwp', owner: 'I1' }), null);
+});
+
+test('pdfOf — 저장한 PDF 가 없으면 열 때 바꿔 담는다("미리보기는 PDf 본을 보면 될거 같은데"), 항목·이름을 모르거나 실행 환경이 없으면 null', async () => {
+  const store = createVault(memoryBackend());
+  const c = converters();
+  const pdfs = createPdfs({ store, ...c });
+  assert.equal(await pdfs.pdfOf(enc('한글')), null, '어느 항목의 것인지 모르면 바꾸지 않는다');
+  assert.equal(dec(await pdfs.pdfOf(enc('한글'), { name: '[첨부3] 지급서류.hwp', owner: 'I1' })), '%PDF-한글');
+  assert.deepEqual(c.calls.office, [['[첨부3] 지급서류.hwp']]);
+  assert.equal(dec(await pdfs.pdfOf(enc('한글'), { name: '다시.hwp', owner: 'I1' })), '%PDF-한글', '두 번째는 담긴 것');
+  assert.equal(c.calls.office.length, 1);
+  assert.equal(await pdfs.pdfOf(enc('깨짐'), { name: '깨짐.docx', owner: 'I1' }), null, '바꾸지 못하면 null — 예전처럼 그린다');
+  assert.equal(await pdfs.pdfOf(enc('깨짐'), { name: '깨짐.docx', owner: 'I1' }), null);
+  assert.equal(c.calls.office.length, 2, '바꾸지 못한 것은 다시 하지 않는다');
+  assert.equal(await createPdfs({ store, ...converters({ ready: false }) }).pdfOf(enc('새 파일'), { name: 'a.docx', owner: 'I1' }), null, '설치하지 않은 PC');
 });

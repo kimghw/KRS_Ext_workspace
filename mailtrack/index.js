@@ -96,13 +96,14 @@ export function createMailPanel(deps = {}) {
  * 위원이 보내온 서류 전체를 보는 탭(mailview.html — 2026-12-20 사용자 지정: "보내온 전체 서류는 열린 탭에서 보면 될듯")을 조립한다 — 장부·금고를 읽기만 하고
  * 확인은 포트로 패널에 맡긴다(docstab.js). mailview.js 가 import 하는 유일한 것. 생략한 것은 확장의 진짜 것(chrome.storage.local · IndexedDB · storage.session · runtime.connect).
  * @param {{ doc: Document, token: string, renderPdf?: Function, storage?: object, onChanged?: Function, vaultBackend?: object, session?: object,
- *   connect?: (name: string) => object, openTab?: (url: string) => any }} deps
+ *   connect?: (name: string) => object, openTab?: (url: string) => any, pdf?: { ready: Function, office: Function, image: Function } }} deps
+ *   pdf — 미리보기를 PDF 본으로 볼 때 아직 바꾸지 않은 문서를 이 탭에서 바꿀 변환기(2026-12-20 — pdfs.js createPdfs 의 ready·office·image)
  */
-export function mountMailDocs({ doc, token, renderPdf = null, storage, onChanged, vaultBackend, session, connect, openTab } = {}) {
+export function mountMailDocs({ doc, token, renderPdf = null, storage, onChanged, vaultBackend, session, connect, openTab, pdf = null } = {}) {
   const book = createBook({ normalize: normalizeBook, ...(storage ? { storage } : {}), ...(onChanged ? { onChanged } : {}) });
   const vault = createVault(vaultBackend || undefined);
   return mountDocsTab({
-    doc, token, book, vault, renderPdf, icon,
+    doc, token, book, vault, renderPdf, icon, pdf,
     session: session || globalThis.chrome?.storage?.session,
     connect: connect || ((name) => globalThis.chrome.runtime.connect({ name })),
     openTab: openTab || ((url) => globalThis.chrome?.tabs?.create({ url })),

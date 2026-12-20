@@ -25,6 +25,9 @@ $officeRuntimeDir = Join-Path $officeNativeDir 'office-runtime'
 $officeJreDir = Join-Path $officeRuntimeDir 'jre'
 $officeProfileDir = Join-Path $officeRuntimeDir 'profile'
 $officeOxt = Join-Path $officeRuntimeDir 'H2Orestart.oxt'
+# Written only after the check below passes; the bridge (native/topdf.mjs findOffice) treats the runtime as ready only when it exists,
+# and takes soffice.com from it (so a LibreOffice found through the registry in a non-default folder is used too).
+$officeMark = Join-Path $officeRuntimeDir 'ready.json'
 $officeJreName = 'OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip'
 $officeJreUrl = 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip'
 $officeJreSha256 = 'e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1'
@@ -70,6 +73,7 @@ function Get-OfficeState([string]$Program) {
     java = if (Test-Path -LiteralPath $java -PathType Leaf) { $officeJreDir } else { $null }
     h2orestart = $false
     profile = $officeProfileDir
+    mark = Test-Path -LiteralPath $officeMark -PathType Leaf
   }
   if ($Program) {
     try { $state.libreOfficeVersion = (Get-Item -LiteralPath (Join-Path $Program 'soffice.exe')).VersionInfo.ProductVersion } catch { }
@@ -126,5 +130,13 @@ $env:JAVA_HOME = $officeJreDir
 if ($LASTEXITCODE -ne 0) { throw "Installing H2Orestart into the bridge profile failed (exit $LASTEXITCODE)." }
 
 $state = Get-OfficeState $program
+if ($state.ok) {
+  $mark = [ordered]@{ soffice = (Join-Path $program 'soffice.com'); h2orestart = $officeOxtSha256; at = (Get-Date).ToString('o') } | ConvertTo-Json
+  [IO.File]::WriteAllText($officeMark, $mark, (New-Object Text.UTF8Encoding $false))
+  $state.mark = $true
+} elseif (Test-Path -LiteralPath $officeMark) {
+  Remove-Item -LiteralPath $officeMark -Force
+  $state.mark = $false
+}
 $state | ConvertTo-Json
 if (-not $state.ok) { exit 1 }

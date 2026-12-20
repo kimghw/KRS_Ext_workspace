@@ -266,7 +266,8 @@ PDF 의 서명은 **이 PC 에서 서명란을 재어** 본다(2026-12-18 fable�
 `서명 있음`, 없으면 `서명 없음`(`signatureMark`). 값은 글과 따로 넘겨 PDF 본문에 같은 글을 넣어 속일 수 없다. 그 줄을 찾지 못한 PDF(스캔본·다른 양식)와 재다가 실패한 것은
 지금처럼 `서명 확인 불가 — 서명란을 찾지 못함(스캔본·다른 양식)` 으로 남는다. 이 규칙으로 판정 판(`RULES`)을 3 으로 올려, 전에 검사한 위원은 다음에 그릴 때 한 번 다시 검사된다.
 아래 HWP 읽기(12-19)를 같은 판 3 에 얹었더니 그 사이에 확장을 올린 브라우저는 hwp 를 읽지 못한 결과가 판 3 으로 남아 다시 검사하지 않았다 — 판을 4 로 올렸다(2026-12-20 사용자 지정:
-"클로드 로 서류확인은 수신 파일이 들어 오면 알아서 자동으로 진행해줘"). 첨부를 읽는 길이 바뀌면 판을 올리고, 다른 때 들어가는 변경과 판을 나누지 않는다.
+"클로드 로 서류확인은 수신 파일이 들어 오면 알아서 자동으로 진행해줘"). 첨부를 읽는 길이 바뀌면 판을 올리고, 다른 때 들어가는 변경과 판을 나누지 않는다. 닫은 자문(추적 끝·완료해 파일을 지움)은 다시 검사하지 않으므로
+판만 다른 앞선 결과를 그대로 보인다(`consultPeople` — 판을 올려도 끝난 자문이 '검사 전' 으로 돌아가지 않게, 2026-12-20 검토).
 스캔본·다른 양식의 서명 쪽 그림을 Claude CLI 에 보내는 길은 사용자가 정할 일이라 만들지 않았다.
 문서 속성의 제목이 배정 건과 맞는 의견서는 Claude 의 답과 상관없이 셋이 다 있으면 수신, 아니면 확인 필요이고 빠진 것(`서명 없음`·`작성일 없음`·`미응답 n문항` …)을 파일 이름 뒤에 적는다.
 같은 건이 DOCX·PDF로 함께 오면 셋이 다 확인되는 쪽을 쓴다. 제목으로 건을 알 수 없는 의견서만 Claude 가 짚은 파일을 같은 셋으로 본다. 지급 서류는 이름·번호 등 값 대신 기재 여부를 추린다.
@@ -284,7 +285,8 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 같은 서류가 두 통에 오면 **뒤에 온 회신의 것**을 쓴다(의견서·신분증 사본 — 같은 통 안에서는 셋이 다 확인되는 쪽). 회신이 둘 이상이면 서류 줄 밑 파일 이름 뒤에 그 회신의 받은 때(`2026-12-18 09:12 회신`)를 붙인다.
 합본도 거부하지 않은 모든 회신의 첨부로 만들고, 같은 이름의 파일은 뒤에 온 것을 쓴다. 제목을 바꿔 **새 메일**로 보낸 것은 **첨부가 있을 때만 후보**로 잇는다 — 세지 않고 아래 판정이
 바란 서류를 담았으면 수락, 다른 일의 메일이면 거부한다(2026-12-20 사용자 지정: "왜 한혁수 건은 메일이 왔는데 서류부족으로 잡히지? 이거 확인했었는데" — 단체로 먼저 보낸 요청 메일에 답장으로 서류를 보낸 위원.
-그 전에는 fable·astra 와 정한 대로 잇지 않았다). 첨부 없는 다른 제목의 메일은 전처럼 잇지 않는다(`consultreg.test` 의 '다른 요청').
+그 전에는 fable·astra 와 정한 대로 잇지 않았다). 첨부 없는 다른 제목의 메일은 전처럼 잇지 않는다(`consultreg.test` 의 '다른 요청'). 같은 위원이 열린 자문 둘 이상에 있으면
+그렇게만 닿은 메일은 어느 자문의 것인지 몰라 잇지 않는다(임의로 고르지 않는다 — 2026-12-20 검토).
 후보로 이은 메일(점수 1 — 보낸 제목을 품은 다른 제목, 메일 보안이 붙잡았던 원 메일, 위원이 첨부를 달아 보낸 다른 제목의 메일)은 판정에 `separate` 표시와 함께 간다.
 
 ### 회신 판정 — 확인 필요는 회신을 열어 Claude 가 정한다
@@ -352,11 +354,19 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 - **바꾸는 길** — ZIP 은 안의 파일마다(두 겹까지 — `consultbundle.js unpackFiles`). PDF 는 그대로(담지 않음), 그림(png·jpg·gif·bmp·webp)은 브라우저에서(`src/pdf.js buildPdf`),
   문서(docx·doc·rtf·odt·txt·xlsx·xls·csv·pptx·ppt·hwp·hwpx …)는 로컬 다리의 LibreOffice 로(`src/wordpdf.js officeToPdf` → 다리 `topdf` — `native/topdf.mjs runOffice`, hwp·hwpx 는
   다리 전용 프로필의 H2Orestart). 변환기는 `consultBundle` 으로 온다(`src/consultreceipt.js consultBundleDeps` 의 `officeReady`·`officePdf`·`imagePdf` — sidepanel.js 는 그대로).
-- **담는 곳** — 금고 `pdfs` 칸(v2), 키는 항목 + 원본 바이트의 SHA-256. 미리보기는 어느 첨부의 것인지 모르므로 지문으로만 찾는다(`pdfByDigest` — 다른 항목·ZIP 안과 밖의 같은 파일도).
+- **담는 곳** — 금고 `pdfs` 칸(v2), 키는 항목 + 원본 바이트의 SHA-256. 미리보기는 어느 첨부의 것인지 모르므로 지문으로 찾는다(`pdfByDigest` — 다른 항목·ZIP 안과 밖의 같은 파일도).
   다른 항목에서 이미 바꾼 같은 파일은 이 항목에도 담아 둔다(먼저 항목을 지워도 남게). 파일 하나를 바꾸지 못하면 그 까닭을 담고 다시 하지 않는다(판을 올리면 다시).
-  다리가 끊겼거나 옛 다리면 담지 않고 다음 차례에 다시 한다. 등록을 지우거나 완료해 파일을 지우면 PDF 도 지운다(`removeItem`).
-- **미리보기** — 덮개·서류 탭 모두(`preview.js withPdfs`): Word·한글·엑셀·파워포인트처럼 PDF 가 아닌 문서는 저장한 PDF 가 있으면 그것을 쪽 그림으로(이름 `<원래 이름>.pdf`,
-  쪽지 `원본 … 을 이 PC 에서 PDF 로 바꾼 것입니다`, 새 탭 크게 보기도 그 PDF). 없으면 예전처럼 글·표·그림으로. 회신 첨부 줄의 미리보기 단추는 실행 환경이 있으면
+  등록을 지우거나 완료해 파일을 지우면 PDF 도 지운다(`removeItem`) — 그 사이 끝난 바꾸기는 담지 않고(`alive` — 지웠거나 `cleanedAt`) 담긴 것은 치운다(`removePdfs`).
+- **실패의 갈래**(2026-12-20 검토) — 파일 탓(열 수 없음·암호·다리의 30MB 한도)은 그 파일만 실패로 담는다. 그 파일 탓이 아닌 것(다른 바꾸기가 프로필을 쥠 · 3분 넘김 — 다리가 `retry` 로
+  알림)은 담지 않고 이번 패널에서 두 번까지 다시 하고, 바꾼 PDF 를 실패로 덮지 않는다. 다리가 끊겼거나 옛 다리면 담지 않고 5분 뒤에 다시 묻는다(그리기마다 되풀이하지 않게).
+  ZIP 저장은 바꾸기가 던져도 원본으로 만든다(알림 줄 ` · 원본(PDF 로 바꾸지 못함)`).
+- **다리 쪽**(`native/topdf.mjs`) — 준비됨은 `setup-office.ps1` 이 확인을 마치고 쓰는 `office-runtime/ready.json`(soffice 경로 — 레지스트리로 찾은 기본 폴더 밖 설치도) +
+  다리 전용 Java·프로필. 프로필은 한 번에 한 바꾸기(`.convert.lock` — 쥔 다리가 죽었으면 버림, 만들 수 없으면 기다리지 않음), 3분 넘기면 LibreOffice 를 자식까지 끝낸다.
+  자문 합본(`wordToPdf` — `prefer: 'word'`)은 Word 가 먼저이고 못 바꾼 것만 LibreOffice 로 — Word 를 띄우지 못하면(이 PC — 다리에서 1분 넘게 매달렸다 실패) `office-runtime/word.json`
+  에 적고 하루 동안 Word 를 건너뛴다(실측: 69.7초 → 4.1초).
+- **미리보기** — 덮개·서류 탭 모두(`preview.js withPdfs`): Word·한글·엑셀·파워포인트처럼 PDF 가 아닌 문서는 PDF 본을 쪽 그림으로(이름 `<원래 이름>.pdf`,
+  쪽지 `원본 … 을 이 PC 에서 PDF 로 바꾼 것입니다`, 새 탭 크게 보기도 그 PDF). 아직 바꾸지 않았으면 열 때 그 자리에서 바꿔 그 메일(owner)에 담는다 — `PDF 로 바꾸는 중…`
+  (2026-12-20 사용자 지정: "미리보기는 PDf 본을 보면 될거 같은데" — 서류 탭은 `mailview.js` 가 꽂는 변환기로). 바꿀 수 없으면(설치하지 않은 PC·바꾸지 못한 파일) 예전처럼 글·표·그림으로. 회신 첨부 줄의 미리보기 단추는 실행 환경이 있으면
   엑셀·파워포인트·옛 워드에도 선다.
 - **ZIP 저장**(`메일 전체` · 위원의 `본문·첨부 모두 받기`) — 실행 환경이 있으면 첨부를 PDF 로(아직 바꾸지 않은 것은 그때 바꾼다 — 알림 줄 `첨부를 PDF 로 바꾸고 있습니다…`).
   ZIP 첨부는 안의 파일마다 `<ZIP 이름>_<안의 경로>.pdf`. 바꾸지 못한 파일은 원본으로 넣고 `PDF로 바꾸지 못한 파일.txt` 에 까닭과 함께 적는다. 알림 줄 끝에 ` · PDF`(원본으로 넣은 수).
@@ -364,7 +374,8 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 - **설치하지 않은 PC** — 다리가 없거나 `officeCheck` 가 준비 안 됨(LibreOffice·다리 전용 Java·H2Orestart 중 하나라도 없음)이면 아무것도 바꾸지 않고 예전처럼 원본으로 미리 보고 ZIP 에 원본을 담는다.
   없다고 들으면 5분 뒤에 다시 묻는다(설치를 마치면 패널을 다시 열지 않아도 곧 쓴다). 설치는 브릿지 설치(`native/install.ps1` → `setup-office.ps1`, `-SkipOffice` 로 건너뜀).
 - **실물**(2026-12-20, 이 PC): LibreOffice 26.8.3.1 + H2Orestart 0.9.0 으로 이 PC 의 hwp·docx·xlsx·hwpx 견본을 PDF 로(첫 Java 기동 포함 19.5초, 다리의 topdf 로 hwp·docx 4.3초) —
-  hwp·hwpx 첫 쪽을 그림으로 보아 표·글머리·로고·한글이 원본대로. 패널에서 받은 첨부가 저절로 바뀌는 것·미리보기·ZIP 은 검사(`pdfs.test.mjs`·`preview.test.mjs`)로만 봤다.
+  hwp·hwpx 첫 쪽을 그림으로 보아 표·글머리·로고·한글이 원본대로. 9333 크롬 패널에서 진짜 다리로 `officeReady` true · hwp → PDF 3.7초 · 합본 길(Word 먼저) 69.7초 → 기억한 뒤 4.1초.
+  패널에서 받은 첨부가 저절로 바뀌는 것·미리보기·ZIP 은 확장을 다시 올려야 보여 검사(`pdfs.test.mjs`·`preview.test.mjs`)로만 봤다.
 
 ## 회신 본문의 링크 — 받을 서류면 내려받아 수신으로
 
@@ -557,7 +568,7 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 | `src/mailasks.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` · `sidepanel.js` · `test/mailasks.test.mjs` · `test/host.test.mjs` | 회신의 수락·거부 판정(2026-12-18) — `askMailReply`(작업 `mailReply`, CLI 만 — `PRIVATE_TASKS` 에 더해 도구 없는 단일 호출·기록에 원문 없음)를 `sidepanel.js` 가 `createMailPanel` 에 꽂는다 |
 | `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음). 회신 본문의 링크 받기(2026-12-18)는 이미 있는 `optional_host_permissions: <all_urls>`(캡처·메일 가져오기와 같은 선택 권한) 안에서 그 링크의 사이트만 `index.js siteAccess` 가 묻는다 — manifest 는 고치지 않았다 |
 | `src/consultsend.js` · `actions/spec/mail/handoff.yaml` · `actions/spec/mail/_domain.yaml` · `actions/spec.js` · `actions/runners/mail.js` · `tools/gen-actions.mjs` · `docs/actions-design.md` · `sidepanel.js` · `gongmunpanel.js` · `gmconsultcards.js` · `test/consultsend.test.mjs` · `actions/test/runners-mail.test.mjs` · `test/gmconsultcards.test.mjs` | 자문 서류 송부(2026-12-19) — `sidepanel.js` 가 `registerMail(actions)` 와 `consultHandoff: createConsultSend({ actions, cardOf: gongmun.consultCardOf, today })` 를 꽂는다. 공문 탭은 `consultCardOf(assignments)`(카드의 이름·과제·공문 기록 — 읽기만)를 내고 `gmconsultcards.js` 는 `cardTitle` 을 낸다. 메일 탭은 이 행위를 모른다 |
-| `src/consultreceipt.js` · `src/wordpdf.js` · `src/pdf.js` · `native/topdf.mjs` · `native/host.mjs` · `native/setup-office.ps1` · `native/install.ps1` · `test/consultbundle.test.mjs` | 받은 첨부의 PDF 저장(2026-12-20) — `consultBundleDeps` 에 `officeReady`(다리 `officeCheck`)·`officePdf`(`officeToPdf` — 파일마다 결과)·`imagePdf`(`buildPdf`). 다리의 `topdf` 는 LibreOffice 실행 환경(`setup-office.ps1` — 브릿지 설치가 같이)이 있으면 LibreOffice 로 문서 전부, 없으면 예전처럼 Word 로 워드만 |
+| `src/consultreceipt.js` · `src/wordpdf.js` · `src/pdf.js` · `mailview.js` · `native/topdf.mjs` · `native/host.mjs` · `native/setup-office.ps1` · `native/install.ps1` · `test/consultbundle.test.mjs` | 받은 첨부의 PDF 저장(2026-12-20) — `consultBundleDeps` 에 `officeReady`(다리 `officeCheck`)·`officePdf`(`officeToPdf` — 파일마다 결과)·`imagePdf`(`buildPdf`), 서류 탭은 `mailview.js` 가 같은 셋을 `mountMailDocs({ pdf })` 로. 다리의 `topdf` 는 LibreOffice 실행 환경(`setup-office.ps1` — 브릿지 설치가 같이)이 있으면 LibreOffice 로 문서 전부, 없으면 예전처럼 Word 로 워드만 |
 | `package.json` | `npm test` 에 `"mailtrack/test/*.test.mjs"` |
 | `README.md` | `## 메일 탭` · `## 구조` 의 한 줄 · `## 테스트` 의 한 줄 |
 | `test/wiring.test.mjs` | 메일 탭 클릭 리스너 두 줄, 탭 차례(`근태 · 공문 · R&D · 메일 · 회의실 · 차량 · 현황`) |

@@ -325,6 +325,9 @@ async function exercise(vault, label) {
     assert.deepEqual([(await vault.pdfByDigest('d2')).state, (await vault.pdfByDigest('d2')).pdf, (await vault.pdfByDigest('d2')).error], ['failed', null, 'LibreOffice 가 PDF 를 만들지 못했습니다'], '바꾸지 못한 것은 바이트를 담지 않는다');
     assert.equal(await vault.pdfByDigest('없음'), null);
     assert.deepEqual(await vault.pdfDigests('I1'), ['d1', 'd2']);
+    await vault.putPdf({ itemId: 'I3', digest: 'd9', name: '늦게.docx', state: 'converted', pdf: [1] });
+    assert.equal(await vault.removePdfs('I3'), 1, '그 항목의 PDF 만 지운다(완료한 뒤에 끝난 바꾸기가 담은 것)');
+    assert.deepEqual([await vault.pdfDigests('I3'), await vault.removePdfs('I3')], [[], 0]);
     await assert.rejects(vault.putPdf({ itemId: 'I1', name: 'a', state: 'converted', pdf: [1] }), /PDF에 digest 가 없습니다/);
     await assert.rejects(vault.putPdf({ itemId: 'I1', digest: 'd3', name: 'a.docx', state: 'converted' }), /PDF\(a\.docx\)에 바이트가 없습니다/);
   });

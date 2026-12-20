@@ -379,8 +379,10 @@ test('PDF 로 바꿔 둔 것(pdfOf — 2026-12-20 pdfs.js)이 있으면 Word·�
   spyUrls(t);
   const { calls, renderPdf } = fakePdf(1);
   const asked = [];
-  const pdfOf = async (bytes) => {
+  const pdfOf = async (bytes, opts) => {
     asked.push(dec(bytes).slice(0, 8));
+    assert.deepEqual(Object.keys(opts).sort(), ['name', 'owner']);
+    assert.equal(opts.owner, 'm1', '연 메일 id 로 — 없으면 그 자리에서 바꿔 그 메일에 담는다');
     return dec(bytes) === 'xlsx' ? enc('%PDF 엑셀') : dec(bytes) === 'hwp' ? enc('%PDF 한글') : null;
   };
   const pv = createPreview({ host, renderPdf, pdfOf, openTab: () => {} });

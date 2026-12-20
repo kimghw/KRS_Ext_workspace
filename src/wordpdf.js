@@ -36,32 +36,48 @@ function sender(api, what) {
 }
 
 /**
- * 파일들을 다리로 PDF 로 — 파일마다 { ok: true, pdf } 또는 { ok: false, error }. 다리가 없거나 작업을 모르거나 받지 않는 형식이면 던진다.
+ * 파일들을 다리로 PDF 로 — 파일마다 { ok: true, pdf } 또는 { ok: false, error, retry? }. 다리가 없거나 작업을 모르거나 받지 않는 형식이면 던진다.
  * 다리는 LibreOffice 실행 환경(native/setup-office.ps1)이 있으면 그것으로(워드·한글·엑셀·파워포인트), 없으면 Word 로 워드 문서만 바꾼다(native/topdf.mjs).
+ * 이 PC 에 쓰지 못한 파일(다리의 크기 한도 따위)은 그 파일만 실패로 두고 나머지를 바꾼다(2026-12-20 검토). retry 는 그 파일 탓이 아닌 실패(다른 바꾸기가 쥐고 있음·시간 초과).
+ * prefer 'word' 면 다리가 Word 로 먼저 해 보고 못 바꾼 것만 LibreOffice 로(합본 — 자문의견서의 모양을 지킨다).
  */
-async function convert(files, api, what) {
+async function convert(files, api, what, { prefer = '' } = {}) {
   const list = [...(files || [])];
   if (!list.length) return [];
   const send = sender(api, what);
   let group = '';
   try {
     // 같은 이름이 둘 오면(서로 다른 ZIP 의 '자문의견서.docx') 덮어쓰지 않게 차례 번호를 붙인다. 다리가 이름을 다듬으면 그 이름을 쓴다.
-    const names = [];
+    const names = [], why = [];
     for (const [i, f] of list.entries()) {
       const r = await send({ task: 'stash', name: `${i + 1}_${f.name}`, base64: toBase64(f.bytes), ...(group ? { group } : {}) });
-      if (!r?.ok || !r.path) throw new Error(r?.error ? `${f.name}: 이 PC 에 쓰지 못했습니다 — ${r.error}` : `로컬 다리가 파일 쓰기(stash)를 모릅니다 — 다리를 이 폴더로 다시 등록하세요`);
+      if (!r?.ok || !r.path) {
+        // 옛 다리(stash 를 모름)는 던지고, 그 파일만 못 쓴 것(크기 한도 따위)은 그 파일만 실패로.
+        if (!r?.error || /알 수 없는 작업/.test(String(r.error))) throw new Error(r?.error ? `${f.name}: 이 PC 에 쓰지 못했습니다 — ${r.error}` : `로컬 다리가 파일 쓰기(stash)를 모릅니다 — 다리를 이 폴더로 다시 등록하세요`);
+        names.push(null);
+        why[i] = String(r.error);
+        continue;
+      }
       group = r.group || group;
       names.push(String(r.path).split(/[\\/]/).pop());
     }
-    const r = await send({ task: 'topdf', group, names });
+    const stashed = names.filter(Boolean);
+    const unwritten = (i) => ({ ok: false, error: `이 PC 에 쓰지 못했습니다 — ${why[i] || list[i]?.name || ''}` });
+    if (!stashed.length) return names.map((_, i) => unwritten(i));
+    const r = await send({ task: 'topdf', group, names: stashed, ...(prefer ? { prefer } : {}) });
     if (!r || (!r.ok && !Array.isArray(r.errors))) {
       throw new Error(r?.error ? `${what === 'Word 파일을' ? 'Word 로 ' : ''}PDF 를 만들지 못했습니다 — ${r.error}` : '로컬 다리가 PDF 바꾸기(topdf)를 모릅니다 — 다리를 이 폴더로 다시 등록하세요');
     }
     const out = [];
-    for (const name of names) {
+    for (const [i, name] of names.entries()) {
+      if (!name) {
+        out.push(unwritten(i));
+        continue;
+      }
       const made = (r.files || []).find((x) => x.name === name);
       if (!made) {
-        out.push({ ok: false, error: String((r.errors || []).find((e) => e.name === name)?.error || 'PDF 가 없습니다') });
+        const why = (r.errors || []).find((e) => e.name === name);
+        out.push({ ok: false, error: String(why?.error || 'PDF 가 없습니다'), ...(why?.retry ? { retry: true } : {}) });
         continue;
       }
       const chunks = [];
@@ -92,7 +108,7 @@ async function convert(files, api, what) {
  */
 export async function wordToPdf(files, api = globalThis.chrome) {
   const list = [...(files || [])];
-  const results = await convert(list, api, 'Word 파일을');
+  const results = await convert(list, api, 'Word 파일을', { prefer: 'word' });
   const bad = results.map((r, i) => ({ ...r, name: list[i]?.name })).filter((r) => !r.ok);
   if (bad.length) {
     // 까닭이 모두 같으면(Word 를 쓸 수 없음 따위) 한 번만.

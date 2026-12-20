@@ -941,6 +941,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     putPdf: (rec) => (typeof vault.putPdf === 'function' ? vault.putPdf(rec) : Promise.resolve(rec)),
     pdfByDigest: (digest) => (typeof vault.pdfByDigest === 'function' ? vault.pdfByDigest(digest) : Promise.resolve(null)),
     pdfDigests: (itemId) => (typeof vault.pdfDigests === 'function' ? vault.pdfDigests(itemId) : Promise.resolve([])),
+    removePdfs: (itemId) => (typeof vault.removePdfs === 'function' ? vault.removePdfs(itemId) : Promise.resolve(0)),
 
     /**
      * 인라인으로 안 온 큰 첨부를 MCP 서버 PC 에 저장시키고 그 경로를 장부에 적는다(첨부 id 쌍 경로는 늘 서버 디스크에 저장 — 계획 0절).

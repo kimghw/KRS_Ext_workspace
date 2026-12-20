@@ -81,7 +81,9 @@ export function consultPeople(item) {
     const stamp = JSON.stringify([RULES, topics, replies.map(r => [r.id, r.hasAttachments]),
       attachments.map(a => [a.id, a.size, a.stored, a.missing])]);
     const prior = Array.isArray(review?.people) && review.people.find(p => p?.address === address);
-    const result = prior?.stamp === stamp && prior.checks?.length === labels.length ? prior : null;
+    // 닫은 항목(추적 끝 · 완료해 파일을 지움)은 다시 검사하지 않으므로(consultview.js schedule), 판만 다른 앞선 결과를 그대로 보인다 — 판을 올려도 끝난 자문이 '검사 전' 으로 돌아가지 않게(2026-12-20).
+    const sameButRules = () => { try { const a = JSON.parse(prior.stamp), b = JSON.parse(stamp); return JSON.stringify(a.slice(1)) === JSON.stringify(b.slice(1)); } catch { return false; } };
+    const result = prior?.checks?.length === labels.length && (prior.stamp === stamp || ((item.closed || item.cleanedAt) && sameButRules())) ? prior : null;
     const kept = result ? null : carried(prior, topics, attachments);
     const initial = !replies.length ? 'waiting' : attachments.length ? 'ready' : unavailable ? 'review' : 'missing';
     const when = new Map(replies.map(r => [r.id, r.receivedAt || '']));

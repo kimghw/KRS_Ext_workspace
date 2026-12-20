@@ -170,7 +170,7 @@ function goneWhy(item, person) {
  *   renderPdf?: Function|null, icon?: (name: string) => string, openTab?: ((url: string) => any)|null, lastError?: () => any }} deps
  * @returns {Promise<{ reload: () => void, state: () => object }|null>}
  */
-export async function mountDocsTab({ doc, token, session, connect, book, vault, renderPdf = null, icon = () => '', openTab = null, lastError = () => globalThis.chrome?.runtime?.lastError }) {
+export async function mountDocsTab({ doc, token, session, connect, book, vault, renderPdf = null, icon = () => '', openTab = null, lastError = () => globalThis.chrome?.runtime?.lastError, pdf = null }) {
   const app = doc.getElementById('app');
   const plain = (text) => {
     app.replaceChildren(Object.assign(doc.createElement('p'), { className: 'mt-docs-tab-empty', textContent: text }));
@@ -187,9 +187,10 @@ export async function mountDocsTab({ doc, token, session, connect, book, vault, 
   // 머리 제목 — 줄 탭은 읽은 뒤 그 줄의 파일 이름.
   let head = rowMode ? rec.label : allTitle;
   doc.title = rowMode ? `${rec.label} — ${who}` : allTitle;
-  // 받은 첨부를 이 PC 에서 PDF 로 바꿔 둔 것이 있으면 그 PDF 로 그린다(2026-12-20 — pdfs.js; 금고에서 찾기만, 바꾸기는 패널이 한다).
-  const pdfs = createPdfs({ store: vault });
-  const preview = createPreview({ host: app, icon, openTab, renderPdf, page: true, pageLimit: TAB_PAGES, pdfOf: (bytes) => pdfs.pdfOf(bytes) });
+  // 미리보기는 PDF 본으로(2026-12-20 사용자 지정: "미리보기는 PDf 본을 보면 될거 같은데" — pdfs.js): 패널이 바꿔 둔 것을 금고에서 찾고, 없으면 이 탭에서 바꿔 담는다
+  // (pdf — 다리의 LibreOffice·브라우저 그림, mailview.js 가 꽂는다. 없거나 설치하지 않은 PC 면 예전처럼 글·표·그림으로). 연 위원의 메일이 지워졌거나 완료됐으면 담지 않는다.
+  const pdfs = createPdfs({ store: vault, ...(pdf || {}), alive: (id) => !!item && item.id === id && !item.cleanedAt && !gone });
+  const preview = createPreview({ host: app, icon, openTab, renderPdf, page: true, pageLimit: TAB_PAGES, pdfOf: (bytes, opts) => pdfs.pdfOf(bytes, opts) });
 
   // shown: 그려 둔 서류(위원의 지문 stamp, 줄 탭이면 그 줄이 짚은 파일 이름 name). item·person·row: 장부의 지금 것.
   let shown = null, item = null, person = null, row = null, gone = '';

@@ -400,9 +400,29 @@ t('matchAll — 자문 위원이 첨부를 달아 보낸 메일은 제목·대�
   assert.deepEqual(one(earlier('e5', { receivedAt: at(SENT1, -10) })), [], '이 메일을 보내기 전에 받은 것');
   const plain = mkItem('p1', { subject: '실적 자료 요청' });
   assert.deepEqual(matchAll([mail('e6', 'park@bar.org', { subject: '다른 일', conversationId: 'conv-o', hasAttachments: true })], [plain], { me: ME }).linked, [], '자문이 아닌 메일은 전처럼');
+  // 같은 위원이 열린 자문 둘에 있으면 제목·대화 없이 닿은 메일은 어느 자문의 것인지 몰라 잇지 않는다(2026-12-20 검토). 제목이 닿는 메일은 그대로 잇는다.
+  const other = normalizeItem({ ...consultItem(), id: 'cs2', conversationId: 'conv-cs2', internetMessageId: '<cs2@krs.co.kr>', subject: '[서면 자문 요청] 주제 다', sentAt: at(SENT1, 5) });
+  const both = matchAll([earlier('e7')], [it, other], { me: ME });
+  assert.deepEqual([both.linked, both.unmatched], [[], 1]);
+  assert.deepEqual(matchAll([bracketReply('kr9')], [it, other], { me: ME }).linked.map((l) => [l.itemId, l.reply.kind]), [[it.id, 'reply']], '제목이 닿으면 그 자문에');
   // 이 찾기 전에 훑은 자문은 보낸 때부터 한 번 더 훑는다(fileScan).
   assert.deepEqual([consultItem().synced, normalizeItem({ ...consultItem(), synced: true, heldScan: true }).synced,
     normalizeItem({ ...consultItem(), synced: true, heldScan: true, fileScan: true }).synced], [false, false, true]);
+});
+
+t('consultPeople — 닫은 자문은 판만 다른 앞선 결과를 그대로 보이고(다시 검사하지 않으므로), 열린 자문은 다시 검사할 차례(2026-12-20 검토)', () => {
+  const base = applyReplies(consultItem(), matchAll([bracketReply()], [consultItem()], { me: ME }).linked.map((l) => ({ ...l.reply, attachments: [ZIP] })));
+  const person = consultPeople(base)[0];
+  const old = JSON.stringify([3, ...JSON.parse(person.stamp).slice(1)]);
+  const checks = person.rows.map(() => ({ state: 'received', name: '위원.zip' }));
+  const withReview = (it) => normalizeItem({ ...it, consult: { ...it.consult, review: { people: [{ address: person.address, stamp: old, checks, origins: [] }] } } });
+  const open = consultPeople(withReview(base))[0];
+  assert.deepEqual([open.result, open.received, open.stale], [null, 0, true]);
+  const closed = consultPeople(withReview({ ...base, closed: true }))[0];
+  assert.deepEqual([!!closed.result, closed.received, closed.stale], [true, person.rows.length, false]);
+  const other = JSON.stringify([3, ['다른 건'], ...JSON.parse(person.stamp).slice(2)]);
+  const moved = consultPeople(normalizeItem({ ...base, closed: true, consult: { ...base.consult, review: { people: [{ address: person.address, stamp: other, checks, origins: [] }] } } }))[0];
+  assert.equal(moved.result, null, '판 말고도 다르면(배정 건이 바뀜) 닫았어도 보이지 않는다');
 });
 
 console.log('메일 더하기·받을 곳 고치기(2026-12-17)');

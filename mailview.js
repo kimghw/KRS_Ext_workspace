@@ -7,4 +7,11 @@ mountMailDocs({
   doc: document,
   token: location.hash.slice(1),
   renderPdf: (bytes, opts) => import('./doctext/browser.js').then((m) => m.pdfPreviewPages(bytes, opts)),
+  // 미리보기는 PDF 본으로(2026-12-20 사용자 지정: "미리보기는 PDf 본을 보면 될거 같은데") — 패널이 아직 바꾸지 않은 문서는 이 탭에서 다리의 LibreOffice·브라우저로 바꾼다.
+  // 다리·실행 환경이 없으면(설치하지 않은 PC) 예전처럼 글·표·그림으로.
+  pdf: {
+    ready: () => import('./src/wordpdf.js').then((m) => m.officeReady()),
+    office: (files) => import('./src/wordpdf.js').then((m) => m.officeToPdf(files)),
+    image: (file) => import('./src/pdf.js').then((m) => m.buildPdf([file], { title: String(file?.name || '') })).then((r) => r.bytes),
+  },
 });

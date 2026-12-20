@@ -106,6 +106,15 @@ export function idbBackend({ idb = globalThis.indexedDB } = {}) {
     keysByItem: (store, itemId) => run(store, 'readonly', (tx, set) => ask(tx, store, (s) => s.index(ITEM_INDEX).getAllKeys(itemId), set, (v) => v || [])),
     /** index 값이 같은 것 가운데 처음 하나, 없으면 null. */
     byIndex: (store, index, value) => run(store, 'readonly', (tx, set) => ask(tx, store, (s) => s.index(index).getAll(value), set, (v) => (v && v[0]) ?? null)),
+    /** 한 스토어에서 등록 항목 하나의 것만 지운다. 지운 수를 돌려준다. */
+    removeIn: (store, itemId) => run(store, 'readwrite', (tx, set) => {
+      const s = tx.objectStore(store);
+      const req = s.index(ITEM_INDEX).getAllKeys(itemId);
+      req.onsuccess = () => {
+        for (const k of req.result || []) s.delete(k);
+        set((req.result || []).length);
+      };
+    }),
     /** 등록 항목 하나의 것을 세 스토어에서 한 트랜잭션으로 지운다. 지운 수를 돌려준다. */
     removeItem: (itemId) => run([BODIES, FILES, PDFS], 'readwrite', (tx, set) => {
       const counts = { [BODIES]: 0, [FILES]: 0, [PDFS]: 0 };
@@ -149,6 +158,11 @@ export function memoryBackend() {
     byIndex: async (store, index, value) => {
       const hit = [...of(store)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).find(([, v]) => v?.[index] === value);
       return hit ? structuredClone(hit[1]) : null;
+    },
+    removeIn: async (store, itemId) => {
+      let n = 0;
+      for (const [k, v] of [...of(store)]) if (v.itemId === itemId) { of(store).delete(k); n++; }
+      return n;
     },
     removeItem: async (itemId) => {
       const counts = {};
@@ -291,6 +305,8 @@ export function createVault(backend, { now = () => Date.now() } = {}) {
     async pdfDigests(itemId) {
       return (await call((b) => b.keysByItem(PDFS, itemId))).map((k) => String(k).split(SEP).pop());
     },
+    /** 등록 항목 하나의 PDF 만 지운다(완료한 뒤에 끝난 바꾸기가 담은 것 — pdfs.js). → 지운 수 */
+    removePdfs: (itemId) => call((b) => b.removeIn(PDFS, itemId)),
     /** 등록 항목을 지울 때 그 본문·첨부·PDF 를 다 지운다. → { bodies, files, pdfs: 지운 수 } */
     removeItem: (itemId) => call((b) => b.removeItem(itemId)),
     /** 얼마나 담겼는지 — 설정 칸에 보인다. bytes 는 본문 글자(UTF-8)와 첨부·PDF 바이트를 더한 것. */

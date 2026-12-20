@@ -43,19 +43,25 @@ export async function digestOf(bytes) {
   return out;
 }
 
+/** 그 파일 탓이 아닌 실패(다른 바꾸기가 프로필을 쥠·시간 초과)를 몇 번까지 이번 패널에서 다시 하는가 — 넘으면 다음 패널에서. */
+const RETRY_MAX = 2;
+
 /**
  * @param {{
- *   store: { putPdf: Function, pdfByDigest: Function, pdfDigests: Function },
+ *   store: { putPdf: Function, pdfByDigest: Function, pdfDigests: Function, removePdfs?: Function },
  *   ready?: () => Promise<boolean>,
- *   office?: (files: { name: string, bytes: Uint8Array }[]) => Promise<({ ok: true, pdf: Uint8Array } | { ok: false, error: string })[]>,
+ *   office?: (files: { name: string, bytes: Uint8Array }[]) => Promise<({ ok: true, pdf: Uint8Array } | { ok: false, error: string, retry?: boolean })[]>,
  *   image?: (file: { name: string, bytes: Uint8Array }) => Promise<Uint8Array>,
  *   now?: () => number,
  *   onReady?: () => void,
- * }} deps  onReady — 실행 환경이 있다고 처음 들었을 때 한 번(패널이 첨부 줄의 미리보기 단추를 다시 그린다)
+ *   alive?: (itemId: string) => boolean,
+ * }} deps  onReady — 실행 환경이 있다고 처음 들었을 때 한 번(패널이 첨부 줄의 미리보기 단추를 다시 그린다).
+ *   alive — 그 항목에 아직 PDF 를 담아도 되는가(지웠거나 완료해 파일을 지웠으면 false — 그 뒤에 끝난 바꾸기는 담지 않고 치운다, 2026-12-20 검토)
  */
-export function createPdfs({ store, ready = null, office = null, image = null, now = () => Date.now(), onReady = null } = {}) {
+export function createPdfs({ store, ready = null, office = null, image = null, now = () => Date.now(), onReady = null, alive = () => true } = {}) {
   let known = null; // { ok, at } — 다리·실행 환경이 있는가
   const seen = new Set(); // 이번 패널에서 본 첨부(항목·메일·첨부) — 같은 것을 다시 풀지 않는다
+  const retries = new Map(); // 첨부 → 그 파일 탓이 아닌 실패로 다시 한 횟수
   let running = null;
 
   /** 다리에 LibreOffice 실행 환경이 있는가. 없으면 RECHECK_MS 뒤에 다시 묻는다. 변환기를 받지 못했으면 언제나 없음. */
@@ -77,13 +83,16 @@ export function createPdfs({ store, ready = null, office = null, image = null, n
 
   /** 지문으로 찾은 기록이 지금 판의 것인가. */
   const fresh = (rec) => rec && rec.rules === PDF_RULES;
+  const live = (itemId) => { try { return alive(itemId) !== false; } catch { return false; } };
 
   /**
-   * 낱 파일들 가운데 아직 바꾸지 않은 것을 바꿔 담는다. → Map(지문 → 기록). PDF·바꾸지 않는 형식은 넣지 않는다.
-   * 다리가 없거나 작업을 모르면 던진다(담지 않는다 — 다음에 다시). 파일 하나가 실패하면 그 까닭을 담는다.
+   * 낱 파일들 가운데 아직 바꾸지 않은 것을 바꿔 담는다. → Map(지문 → 기록) — retried 는 그 파일 탓이 아닌 실패로 담지 않은 수.
+   * PDF·바꾸지 않는 형식은 넣지 않는다. 다리가 없거나 작업을 모르면 던진다(담지 않는다 — 다음에 다시). 파일 하나가 실패하면 그 까닭을 담는다
+   * (그 파일 탓이 아닌 실패는 담지 않고, 바꾼 PDF 를 실패로 덮지 않는다). 항목을 지웠거나 완료했으면(alive 아님) 담지 않는다.
    */
   async function ensure(itemId, leaves) {
     const out = new Map();
+    out.retried = 0;
     const todo = { image: [], office: [] };
     for (const f of leaves) {
       const kind = pdfKind(f.name);
@@ -93,12 +102,21 @@ export function createPdfs({ store, ready = null, office = null, image = null, n
       const rec = await store.pdfByDigest(digest);
       if (fresh(rec)) {
         // 다른 항목에서 이미 바꾼 같은 파일 — 이 항목에도 담아 둔다(그 항목을 지워도 남게).
-        if (rec.itemId !== itemId) await store.putPdf({ ...rec, itemId, savedAt: now() });
+        if (rec.itemId !== itemId && live(itemId)) await store.putPdf({ ...rec, itemId, savedAt: now() });
         out.set(digest, rec);
         continue;
       }
       todo[kind].push({ digest, name: leaf(f.name), bytes: f.bytes });
     }
+    const keep = async (rec, retry = false) => {
+      if (retry) { out.retried++; return; }
+      if (!live(itemId)) return;
+      if (rec.state !== 'converted') {
+        const cur = await store.pdfByDigest(rec.digest);
+        if (fresh(cur) && cur.state === 'converted') { out.set(rec.digest, cur); return; }
+      }
+      out.set(rec.digest, await store.putPdf(rec));
+    };
     for (const f of todo.image) {
       let rec;
       try {
@@ -106,7 +124,7 @@ export function createPdfs({ store, ready = null, office = null, image = null, n
       } catch (e) {
         rec = { itemId, digest: f.digest, name: f.name, state: 'failed', error: String(e?.message || e || '그림을 PDF 로 바꾸지 못했습니다'), rules: PDF_RULES };
       }
-      out.set(f.digest, await store.putPdf(rec));
+      await keep(rec);
     }
     for (let i = 0; i < todo.office.length; i += BATCH) {
       const part = todo.office.slice(i, i + BATCH);
@@ -117,27 +135,34 @@ export function createPdfs({ store, ready = null, office = null, image = null, n
         const rec = r?.ok && r.pdf?.length
           ? { itemId, digest: f.digest, name: f.name, state: 'converted', pdf: r.pdf, rules: PDF_RULES }
           : { itemId, digest: f.digest, name: f.name, state: 'failed', error: String(r?.error || 'PDF 를 만들지 못했습니다'), rules: PDF_RULES };
-        out.set(f.digest, await store.putPdf(rec));
+        await keep(rec, !r?.ok && !!r?.retry);
       }
     }
     return out;
   }
 
+  /** 항목이 지워졌거나 완료됐으면 그 사이 담긴 PDF 를 치운다. */
+  async function sweep(itemId) {
+    if (live(itemId) || typeof store.removePdfs !== 'function') return;
+    try { await store.removePdfs(itemId); } catch { /* 다음 완료·지우기에 */ }
+  }
+
   /**
    * 받은 첨부를 저절로 바꾼다 — 패널이 그릴 때마다 부른다(겹쳐 불러도 한 차례). 닫지 않은 항목의, 거부하지 않은 회신의, 금고에 받아 둔 첨부만.
-   * 이번 패널에서 본 첨부는 다시 보지 않는다. 다리·실행 환경이 없으면 아무것도 하지 않는다.
+   * 이번 패널에서 본 첨부는 다시 보지 않는다. 다리·실행 환경이 없으면 아무것도 하지 않는다. 다리가 끊기면 5분 뒤에 다시 묻는다.
    * @param {object[]} items 장부의 항목들
-   * @param {(itemId: string) => Promise<{ messageId: string, attachmentId: string, name: string, bytes: Uint8Array }[]>} filesOf 금고의 첨부(sync.files)
+   * @param {(itemId: string) => Promise<{ messageId: string, attachmentId: string, name: string, bytes: Uint8Array }[]>} filesOf 금고의 첨부(sync.files — 화면의 캐시를 쓰지 않는 것)
    * @param {{ done?: (count: number) => void }} [opts] done — 이번 차례에 새로 바꾼 파일 수(0 이면 부르지 않는다)
    */
   function auto(items, filesOf, { done } = {}) {
     if (running) return running;
-    running = (async () => {
+    // 차례는 지역 변수에 쥐고 그 끝(finally)에서 푼다 — 본문이 await 없이 끝나도 running 이 끝난 약속으로 남지 않게(2026-12-20 검토).
+    const run = (async () => {
       let made = 0;
       try {
         const want = [];
         for (const it of items || []) {
-          if (!it || it.closed) continue;
+          if (!it || it.closed || !live(it.id)) continue;
           const atts = (it.replies || []).filter((r) => r && r.review !== 'rejected' && r.kind !== 'ndr' && r.kind !== 'auto' && r.via !== 'block')
             .flatMap((r) => (r.attachments || []).filter((a) => a && a.stored && !a.gone && !a.isInline && pdfKind(a.name)).map((a) => ({ messageId: r.id, a })));
           const fresh = atts.filter(({ messageId, a }) => !seen.has(`${it.id}\u0001${messageId}\u0001${a.id}`));
@@ -154,25 +179,43 @@ export function createPdfs({ store, ready = null, office = null, image = null, n
           const before = new Set(await store.pdfDigests(it.id));
           const got = await ensure(it.id, leaves);
           for (const [digest, rec] of got) if (!before.has(digest) && rec.state === 'converted') made++;
-          for (const { messageId, a } of fresh) seen.add(`${it.id}\u0001${messageId}\u0001${a.id}`);
+          for (const { messageId, a } of fresh) {
+            const key = `${it.id}\u0001${messageId}\u0001${a.id}`;
+            // 그 파일 탓이 아닌 실패가 있었으면 이번 패널에서 두 번까지 다시 한다.
+            const n = got.retried ? (retries.get(key) || 0) + 1 : 0;
+            if (n && n <= RETRY_MAX) retries.set(key, n);
+            else seen.add(key);
+          }
+          await sweep(it.id);
         }
       } catch {
-        // 다리가 끊겼거나 옛 다리 — 다음에 다시 묻는다. 본 것으로 적지 않았으니 다음 차례에 다시 한다.
-        known = null;
+        // 다리가 끊겼거나 옛 다리 — 본 것으로 적지 않고 5분 뒤에 다시 묻는다(그리기마다 되풀이하지 않게).
+        known = { ok: false, at: now() };
       } finally {
-        running = null;
         if (made && typeof done === 'function') done(made);
       }
     })();
-    return running;
+    running = run;
+    run.finally(() => { if (running === run) running = null; });
+    return run;
   }
 
-  /** 파일 바이트로 저장한 PDF 를 찾는다 — 미리보기가 쓴다. 바꾼 PDF 가 없으면 null. */
-  async function pdfOf(bytes) {
+  /**
+   * 파일 바이트로 저장한 PDF 를 찾는다 — 미리보기가 쓴다. 없고 owner(항목 id)와 이름을 주면, 실행 환경이 있을 때 그 자리에서 바꿔 담고 돌려준다
+   * (2026-12-20 사용자 지정: "미리보기는 PDf 본을 보면 될거 같은데"). 바꾼 PDF 가 없으면 null(예전처럼 그린다).
+   * @param {Uint8Array} bytes
+   * @param {{ name?: string, owner?: string }} [opts]
+   */
+  async function pdfOf(bytes, { name = '', owner = '' } = {}) {
     if (!bytes?.length) return null;
     try {
       const rec = await store.pdfByDigest(await digestOf(bytes));
-      return rec?.state === 'converted' && rec.pdf?.length ? rec.pdf : null;
+      if (rec?.state === 'converted' && rec.pdf?.length) return rec.pdf;
+      const kind = pdfKind(name);
+      if (!owner || (kind !== 'office' && kind !== 'image') || fresh(rec) || !live(owner) || !(await isReady())) return null;
+      const got = await ensure(owner, [{ name, bytes }]);
+      const made = [...got.values()][0];
+      return made?.state === 'converted' && made.pdf?.length ? made.pdf : null;
     } catch {
       return null;
     }

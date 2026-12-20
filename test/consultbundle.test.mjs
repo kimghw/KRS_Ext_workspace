@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { consultExpert } from '../src/consultreceipt.js';
 import { wordToPdf, officeToPdf, officeReady, toBase64, fromBase64 } from '../src/wordpdf.js';
-import { topdf, stashRead, READ_CHUNK, findOffice, officeCheck, runOffice } from '../native/topdf.mjs';
+import { topdf, stashRead, READ_CHUNK, findOffice, officeCheck, runOffice, lockOffice } from '../native/topdf.mjs';
 import { stash, unstash } from '../native/mailstash.mjs';
 
 // 다리는 import 만으로 stdin 을 읽기 시작한다 — 검사에서는 막는다(test/host.test.mjs 와 같다).
@@ -153,16 +153,23 @@ test('consultExpert — 자문 카드(gongmunDraft 의 consult · consultOthers)
 
 // 받은 첨부를 PDF 로(2026-12-20 사용자 지정: "일단 파일 접수오면 전부 pdf로 저장해서 미리보기도 하고, zip 저장도 하게 해줘" — 변환 도구는 LibreOffice,
 // "이건 설치되지 않으면 기존대로 하도록 해줘"). LibreOffice 를 실제로 띄우는 길은 여기서 돌리지 않는다 — exec·runLo 를 갈아 끼운다.
-test('findOffice·officeCheck — soffice·다리 전용 Java·H2Orestart 프로필이 다 있어야 준비됨, 확장에는 경로 없이 있고 없음만', () => {
+test('findOffice·officeCheck — setup-office.ps1 이 확인을 마치고 쓴 표시(ready.json)·soffice·다리 전용 Java·프로필이 다 있어야 준비됨, 확장에는 경로 없이 있고 없음만', () => {
   const runtime = 'R';
   const has = (...paths) => (p) => paths.some((x) => path.normalize(p) === path.normalize(x));
   const soffice = path.join('C:/PF', 'LibreOffice', 'program', 'soffice.com');
-  const all = has(soffice, path.join(runtime, 'jre', 'bin', 'java.exe'), path.join(runtime, 'profile', 'user', 'uno_packages'));
+  const custom = path.join('D:/Apps', 'LibreOffice', 'program', 'soffice.com');
+  const base = [path.join(runtime, 'jre', 'bin', 'java.exe'), path.join(runtime, 'profile', 'user')];
+  const all = has(soffice, ...base);
   const env = { ProgramFiles: 'C:/PF' };
-  assert.deepEqual(findOffice({ env, exists: all, runtime }), { ready: true, soffice, java: path.join(runtime, 'jre'), profile: path.join(runtime, 'profile') });
-  assert.equal(findOffice({ env, exists: has(soffice), runtime }).ready, false, 'Java·프로필이 없으면 예전처럼 Word');
-  assert.equal(findOffice({ env: {}, exists: all, runtime }).ready, false, 'LibreOffice 가 없으면');
-  assert.deepEqual(officeCheck({}, { find: () => findOffice({ env, exists: all, runtime }) }), { ok: true, ready: true, soffice: true, java: true, profile: true });
+  const mark = (o) => () => JSON.stringify(o);
+  const none = () => { throw new Error('ENOENT'); };
+  assert.deepEqual(findOffice({ env, exists: all, runtime, read: mark({}) }), { ready: true, soffice, java: path.join(runtime, 'jre'), profile: path.join(runtime, 'profile') });
+  assert.equal(findOffice({ env, exists: all, runtime, read: none }).ready, false, '표시가 없으면(H2Orestart 넣기가 실패했거나 확인 전) 폴더가 있어도 준비 안 됨');
+  assert.equal(findOffice({ env, exists: has(soffice), runtime, read: mark({}) }).ready, false, 'Java·프로필이 없으면 예전처럼 Word');
+  assert.equal(findOffice({ env: {}, exists: has(...base), runtime, read: mark({}) }).ready, false, 'LibreOffice 가 없으면');
+  const odd = findOffice({ env, exists: has(custom, ...base), runtime, read: mark({ soffice: custom }) });
+  assert.deepEqual([odd.ready, odd.soffice], [true, custom], '기본 폴더가 아닌 설치는 표시에 적힌 곳으로(레지스트리로 찾은 것)');
+  assert.deepEqual(officeCheck({}, { find: () => findOffice({ env, exists: all, runtime, read: mark({}) }) }), { ok: true, ready: true, soffice: true, java: true, profile: true });
 });
 
 test('topdf — LibreOffice 실행 환경이 있으면 한글·엑셀도 받아 LibreOffice 로(Word 는 띄우지 않음), PDF 는 여전히 받지 않는다', async (t) => {
@@ -206,6 +213,55 @@ test('runOffice — 프로필·Java 를 넘겨 한 번에 바꾸고, 줄기 이�
   assert.deepEqual(out.map((r) => [r.name, r.ok]), [['1_a.docx', true], ['2_b.xlsx', false], ['1_a.hwp', true]]);
   assert.deepEqual(fs.readdirSync(folder).sort(), ['1_a.docx', '1_a.hwp', '1_a.pdf', '2_b.xlsx', 'pdf_1_a.pdf']);
   assert.deepEqual(fs.readdirSync(runtime), [], '잠금은 풀린다');
+  // 다른 바꾸기가 프로필을 쥐고 있으면 그 파일 탓이 아니다(retry — 확장은 담지 않고 다음에 다시).
+  const held = await runOffice([jobs[2]], { ready: true, soffice: 's', java: 'J', profile: 'p' }, { exec, runtime, lock: async () => null });
+  assert.deepEqual(held, [{ name: '2_b.xlsx', ok: false, error: '다른 PDF 바꾸기가 끝나지 않았습니다 — 잠시 뒤 다시 합니다', retry: true }]);
+  // 시간을 넘기면 자식까지 끝내고 retry.
+  const killed = [];
+  const slow = (cmd, args, opts, done) => { const child = { pid: 4242 }; setTimeout(() => done(new Error('killed'), '', ''), 30); return child; };
+  const late = await runOffice([jobs[2]], { ready: true, soffice: 's', java: 'J', profile: 'p' }, { exec: slow, runtime, limitMs: 5, kill: (pid) => killed.push(pid) });
+  assert.deepEqual([killed, late[0].retry, /초 안에 끝내지 못했습니다/.test(late[0].error)], [[4242], true, true]);
+});
+
+test('lockOffice — 쥔 다리가 죽었으면 잠금을 버리고, 만들 수 없는 곳(폴더 없음)이면 기다리지 않고 null', async (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, '.convert.lock'), '999999');
+  const release = await lockOffice(dir, { waitMs: 1000, alive: () => false });
+  assert.equal(typeof release, 'function', '죽은 다리의 잠금은 버린다');
+  assert.equal(fs.readFileSync(path.join(dir, '.convert.lock'), 'utf8'), String(process.pid));
+  assert.equal(await lockOffice(dir, { waitMs: 50, alive: () => true }), null, '살아 있는 다리가 쥐고 있으면 기다리다 null');
+  release();
+  const started = Date.now();
+  assert.equal(await lockOffice(path.join(dir, '없는 폴더'), { waitMs: 5000 }), null);
+  assert.ok(Date.now() - started < 1000, '폴더가 없으면 기다리지 않는다(돌지도 않는다)');
+});
+
+test('topdf — 합본(prefer word)은 Word 가 먼저, Word 로 못 바꾼 것만 LibreOffice 로. retry 는 errors 에 실어 보낸다', async (t) => {
+  const dir = tmp(t);
+  const a = stash({ name: '1_의견서.docx', base64: Buffer.from('의견서').toString('base64') }, { dir });
+  stash({ name: '2_이력서.docx', base64: Buffer.from('이력서').toString('base64'), group: a.group }, { dir });
+  const ready = () => ({ ready: true, soffice: 's', java: 'j', profile: 'p' });
+  const lo = [];
+  const runLo = async (jobs) => { lo.push(jobs.map((j) => j.name)); return jobs.map((j) => { fs.writeFileSync(j.out, 'LO:' + fs.readFileSync(j.in, 'utf8')); return { name: j.name, ok: true }; }); };
+  const names = ['1_의견서.docx', '2_이력서.docx'];
+  const marks = [];
+  const word = { down: () => marks.length > 0, mark: () => marks.push(1) };
+  const r = await topdf({ group: a.group, names, prefer: 'word' }, { dir, find: ready, run: fakeWord(['2_이력서.docx']), runLo, word });
+  assert.equal(r.ok, true);
+  assert.deepEqual(lo, [['2_이력서.docx']], 'Word 로 못 바꾼 것만');
+  assert.equal(fs.readFileSync(path.join(dir, a.group, '1_의견서.pdf'), 'utf8'), 'PDF:의견서', 'Word 로 만든 것');
+  assert.equal(fs.readFileSync(path.join(dir, a.group, '2_이력서.pdf'), 'utf8'), 'LO:이력서');
+  lo.length = 0;
+  assert.equal(marks.length, 0, '파일 하나를 못 바꾼 것은 Word 가 안 되는 것이 아니다');
+  let words = 0;
+  const broken = async () => { words++; return [{ ok: false, error: '0x8000FFFF' }]; };
+  const noWord = await topdf({ group: a.group, names, prefer: 'word' }, { dir, find: ready, run: broken, runLo, word });
+  assert.deepEqual([noWord.ok, lo, marks.length], [true, [names], 1], 'Word 를 띄우지 못하면(이 PC) 모두 LibreOffice 로, 그리고 기억한다');
+  await topdf({ group: a.group, names, prefer: 'word' }, { dir, find: ready, run: broken, runLo, word });
+  assert.equal(words, 1, '기억한 동안은 Word 를 띄우지 않는다(다리에서 1분 넘게 매달리던 것)');
+  const busy = await topdf({ group: a.group, names: ['1_의견서.docx'] }, { dir, find: ready, runLo: async (jobs) => jobs.map((j) => ({ name: j.name, ok: false, error: '바쁨', retry: true })) });
+  assert.deepEqual(busy.errors, [{ name: '1_의견서.docx', error: '바쁨', retry: true }]);
+  unstash({ group: a.group }, { dir });
 });
 
 test('officeToPdf·officeReady — 파일마다 결과(하나가 실패해도 나머지는 PDF), 다리·실행 환경이 없으면 준비 안 됨', async (t) => {

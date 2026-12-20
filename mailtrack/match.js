@@ -143,7 +143,12 @@ export function scoreOf(mail, item, { me = '', held } = {}) {
   // 위원이 첨부를 달아 보낸 메일도 제목·대화가 달라도 후보로 잇는다 — 앞서 보낸 다른 요청 메일(단체로 먼저 보낸 것)에 답장으로 서류를 보낸 위원(2026-12-20 사용자 지정:
   // "왜 한혁수 건은 메일이 왔는데 서류부족으로 잡히지? 이거 확인했었는데"). 세지 않고, Claude 판정(judge.js — separate)이 바란 서류를 담았으면 수락, 다른 일의 메일이면 거부한다.
   // 첨부 없는 다른 제목의 메일은 전처럼 잇지 않는다(consultreg.test '다른 요청').
-  return it.consult && key && m.hasAttachments === true && classify(m) === 'reply' ? 1 : 0;
+  return looseConsult(m, it) ? 1 : 0;
+}
+
+/** 자문 위원이 첨부를 달아 보낸, 제목·대화가 닿지 않는 메일인가(scoreOf 의 마지막 갈래 — 2026-12-20). 보낸 때·대화·제목은 scoreOf 가 먼저 본다. */
+function looseConsult(m, it) {
+  return !!it?.consult && !!keyOf(m, it) && m?.hasAttachments === true && classify(m) === 'reply';
 }
 
 /** 받은 때(got)보다 앞서 보낸 항목의 메일 가운데 가장 늦은 때 — 같은 사람에게 여러 번 보냈으면 늦게 보낸 것에 대한 답(matchAll 의 동점 가르기). 없으면 원 메일의 때. */
@@ -187,6 +192,11 @@ export function matchAll(mails, items, { me = '', known = [], autoCount = true }
       if (!best || score > best.score || (score === best.score && ((fits && !best.fits) || (fits === best.fits && sent > best.sent)))) best = { item, score, fits, sent };
     }
     if (!best) { unmatched++; continue; }
+    // 제목·대화 없이 위원 주소와 첨부로만 닿은 메일이 열린 자문 둘 이상에 걸리면 임의로 고르지 않는다 — 같은 위원이 두 자문에 있으면 어느 자문의 서류인지 모른다(2026-12-20 검토).
+    if (best.score === 1 && looseConsult(mail, best.item) && list.some((it) => it && it !== best.item && scoreOf(mail, it, { me, held: heldBy.get(it.id) }) === 1 && looseConsult(mail, it))) {
+      unmatched++;
+      continue;
+    }
     const key = keyOf(mail, best.item) || heldKeyOf(mail, best.item, heldBy.get(best.item.id));
     const kind = cls === 'reply' ? (best.score >= 2 ? 'reply' : 'candidate') : cls;
     const reply = normalizeReply({

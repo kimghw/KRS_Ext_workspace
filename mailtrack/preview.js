@@ -46,6 +46,9 @@ export function kindOf(name) {
   return '';
 }
 
+/** PDF 로 바꿔 볼 문서인가 — PDF·그림·글·ZIP 은 그대로 본다(pdfOf, 2026-12-20). */
+const convertible = (name) => !['pdf', 'image', 'text', 'zip'].includes(kindOf(name));
+
 /** 미리 볼 수 있는 이름인가(ZIP 은 안의 파일을 본다). */
 export const canPreview = (name) => kindOf(name) !== '';
 
@@ -181,9 +184,10 @@ const SHEET_KIND = { pdf: 'PDF', image: '그림', word: 'Word — 글·표·그�
  * page 면 덮개가 아니라 탭 한 장 전체다(2026-12-20 — 위원이 보내온 서류 전체를 브라우저 탭에서, docstab.js): 닫기 단추·Esc 닫기·초점 가두기가 없고, PDF 는 pageLimit 쪽까지 그린다.
  * @param {{ host: HTMLElement, icon?: (name: string) => string, openTab?: ((url: string) => any)|null,
  *   renderPdf?: ((bytes: Uint8Array, opts: { width: number, maxPages: number, signal: AbortSignal, onPage: (image: Blob, index: number, total: number) => void }) => Promise<{ total: number, shown: number }>)|null,
- *   page?: boolean, pageLimit?: number, pdfOf?: ((bytes: Uint8Array) => Promise<Uint8Array|null>)|null }} deps
- *   pdfOf 는 이 PC 에서 PDF 로 바꿔 둔 것(pdfs.js — 2026-12-20 사용자 지정: "일단 파일 접수오면 전부 pdf로 저장해서 미리보기도 하고, zip 저장도 하게 해줘")을 원본 바이트로 찾는다.
- *   있으면 Word·한글·엑셀 따위를 그 PDF 로 그리고(원본과 같은 모양), 없으면 예전처럼 글·표·그림으로.
+ *   page?: boolean, pageLimit?: number, pdfOf?: ((bytes: Uint8Array, opts: { name: string, owner: string }) => Promise<Uint8Array|null>)|null }} deps
+ *   pdfOf 는 이 PC 에서 PDF 로 바꿔 둔 것(pdfs.js — 2026-12-20 사용자 지정: "일단 파일 접수오면 전부 pdf로 저장해서 미리보기도 하고, zip 저장도 하게 해줘")을 원본 바이트로 찾고,
+ *   없으면 그 자리에서 바꾼다("미리보기는 PDf 본을 보면 될거 같은데" — owner 는 연 메일 id). 있으면 Word·한글·엑셀 따위를 그 PDF 로 그리고(원본과 같은 모양),
+ *   바꿀 수 없으면(설치하지 않은 PC) 예전처럼 글·표·그림으로.
  * @returns {{ open: (spec: { owner?: string, title?: string, sub?: string, trigger?: HTMLElement|(() => HTMLElement|null), load: () => Promise<{ groups?: { label?: string, files: { name: string, bytes: Uint8Array, note?: string }[] }[], notes?: string[] }> }) => Promise<void>,
  *   close: () => void, forget: (owner: string) => void, isOpen: () => boolean, owner: () => string,
  *   say: (text: string, bad?: boolean) => void, act: (action: object|null) => void }}
@@ -263,9 +267,10 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
       return;
     }
     if (my !== token) return;
-    // 찾을 문서가 있을 때만 기다린다 — 안내 글만 보일 때는 예전처럼 곧바로 그린다.
-    if (typeof pdfOf === 'function' && got?.groups?.some((g) => g?.files?.length)) {
-      got = await withPdfs(got);
+    // PDF 로 볼 문서(Word·한글·엑셀 …)가 있을 때만 기다린다 — PDF·그림·글·안내 글만이면 예전처럼 곧바로 그린다.
+    if (typeof pdfOf === 'function' && typeof renderPdf === 'function' && got?.groups?.some((g) => g?.files?.some((f) => convertible(f?.name)))) {
+      el.body.replaceChildren(note('PDF 로 바꾸는 중…'));
+      got = await withPdfs(got, owner);
       if (my !== token) return;
     }
     await fill(got || {}, my, abort.signal);
@@ -276,12 +281,11 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
    * PDF 로 바꿔 둔 것이 있는 문서는 그 PDF 로 바꿔 끼운다 — 이름은 '<원래 이름>.pdf', 쪽지에 원본 이름. PDF·그림·글·ZIP 은 그대로.
    * 찾다가 실패하면 원본 그대로(예전처럼 그린다).
    */
-  async function withPdfs(got) {
+  async function withPdfs(got, owner = '') {
     if (typeof pdfOf !== 'function' || typeof renderPdf !== 'function' || !Array.isArray(got.groups)) return got;
     const swap = async (f) => {
-      const kind = kindOf(f?.name);
-      if (!f?.bytes || kind === 'pdf' || kind === 'image' || kind === 'text' || kind === 'zip') return f;
-      const pdf = await Promise.resolve(pdfOf(asBytes(f.bytes))).catch(() => null);
+      if (!f?.bytes || !convertible(f.name)) return f;
+      const pdf = await Promise.resolve(pdfOf(asBytes(f.bytes), { name: leaf(f.name), owner })).catch(() => null);
       if (!pdf?.length) return f;
       const was = leaf(f.name);
       const tip = `원본 ${was} 을 이 PC 에서 PDF 로 바꾼 것입니다`;
