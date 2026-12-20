@@ -4,10 +4,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { createDocsTabs, docsKey, DOCS_PORT } from '../docstab.js';
+import { createDocsTabs, docsKey, DOCS_PORT, mountDocsTab } from '../docstab.js';
 import { createMailPanel, mountMailDocs } from '../index.js';
 import { consultPeople } from '../consult.js';
 import { normalizeBook } from '../model.js';
+import { createBook } from '../store/book.js';
 import { createVault, memoryBackend } from '../store/vault.js';
 import { createMcpFake } from './fixtures/mcpfake.mjs';
 import { hwpFile, para as hwpPara, pictureOf, table as hwpTable } from './fixtures/hwp.mjs';
@@ -77,37 +78,32 @@ function hwpBook() {
   return book;
 }
 
-/** chrome.runtime.connect 꼴의 포트 한 쌍 — 보낸 것은 JSON 으로 복사해 다음 틱에 건넨다(test/opinionreview.test.mjs 와 같은 꼴). */
-function portPair(name, sender) {
-  const end = () => {
-    const e = {
-      name, sender, open: true, msgs: new Set(), discs: new Set(), sent: [],
-      onMessage: { addListener: (f) => e.msgs.add(f) }, onDisconnect: { addListener: (f) => e.discs.add(f) },
-      postMessage(m) {
-        if (!e.open) throw new Error('포트가 닫혔습니다');
-        e.sent.push(m);
-        const copy = JSON.parse(JSON.stringify(m));
-        queueMicrotask(() => { if (e.other.open) for (const f of e.other.msgs) f(copy); });
-      },
-      disconnect() {
-        if (!e.open) return;
-        e.open = e.other.open = false;
-        queueMicrotask(() => { for (const f of e.other.discs) f(e.other); });
-      },
-    };
-    return e;
-  };
-  const a = end(), b = end();
-  a.other = b;
-  b.other = a;
-  return [a, b];
-}
+const later = (fns, ...a) => queueMicrotask(() => { for (const f of [...fns]) f(...a); });
+const copyMsg = (m) => JSON.parse(JSON.stringify(m));
+/** 포트 끝 하나 — 보낸 것은 JSON 으로 복사해 다음 틱에 건넨다(test/opinionreview.test.mjs 와 같은 꼴). */
+const portEnd = (name, sender) => {
+  const e = { name, sender, open: true, msgs: new Set(), discs: new Set(), sent: [] };
+  e.onMessage = { addListener: (f) => e.msgs.add(f) };
+  e.onDisconnect = { addListener: (f) => e.discs.add(f) };
+  return e;
+};
 
-/** 흉내 chrome — runtime(onConnect·getURL)·storage.session·tabs. connect(name) 은 탭 쪽 끝을 주고 패널들의 onConnect 에 다른 끝을 건넨다(듣는 패널이 없으면 곧 끊긴다). */
+/**
+ * 흉내 chrome — runtime(onConnect·onMessage·sendMessage·getURL)·storage.session·tabs.
+ * connect(name) 은 크롬의 runtime.connect 처럼 탭 쪽 끝 하나와, 듣는 패널(onConnect)마다 따로 받는 끝을 만든다(developer.chrome.com 「Message passing — Port lifetime」):
+ * 탭이 보낸 것은 받는 끝 모두에, 받는 끝이 보낸 것은 탭에만 간다. 받는 끝 하나가 disconnect() 하면 채널이 닫혀 탭 쪽에 onDisconnect(다른 받는 끝에는 오지 않는다).
+ * 패널이 사라지면(unload) 그 패널의 받는 끝만 빠지고, 모두 빠져야 탭 쪽에 onDisconnect. 듣는 패널이 없으면 곧 끊긴다. 탭이 disconnect() 하면 받는 끝 모두에 onDisconnect.
+ */
 function fakeChrome() {
-  const connects = new Set(), created = [], updated = [], sess = {};
+  const connects = new Set(), messages = new Set(), created = [], updated = [], sess = {};
+  const owned = new Map();
   const chrome = {
-    runtime: { getURL: (p) => 'chrome-extension://ext/' + p, onConnect: { addListener: (f) => connects.add(f) } },
+    runtime: {
+      getURL: (p) => 'chrome-extension://ext/' + p,
+      onConnect: { addListener: (f) => connects.add(f) },
+      onMessage: { addListener: (f) => messages.add(f) },
+      sendMessage: async (m) => { later(messages, copyMsg(m), {}, () => {}); },
+    },
     storage: { session: {
       get: async (k) => (k in sess ? { [k]: structuredClone(sess[k]) } : {}),
       set: async (o) => { Object.assign(sess, structuredClone(o)); },
@@ -122,27 +118,76 @@ function fakeChrome() {
     windows: { update: async () => ({}) },
   };
   const connect = (name) => {
-    const [page, panel] = portPair(name, { tab: { id: 41 } });
-    for (const f of connects) f(panel);
-    if (!connects.size) page.disconnect();
+    // 보낸 탭 — 서류 보기가 그 열쇠로 연 탭(없으면 첫 탭).
+    const at = created.findIndex((o) => o.url.endsWith('#' + name.slice(DOCS_PORT.length)));
+    const sender = { tab: { id: 41 + Math.max(0, at) } };
+    const page = portEnd(name, sender);
+    const recv = new Set();
+    const close = () => { page.open = false; for (const r of recv) r.open = false; };
+    const pageGone = () => { if (!page.open) return; close(); later(page.discs, page); };
+    page.postMessage = (m) => {
+      if (!page.open) throw new Error('포트가 닫혔습니다');
+      page.sent.push(m);
+      const c = copyMsg(m);
+      queueMicrotask(() => { for (const r of recv) if (r.open) for (const f of r.msgs) f(c); });
+    };
+    page.disconnect = () => {
+      if (!page.open) return;
+      const was = [...recv].filter((r) => r.open);
+      close();
+      for (const r of was) later(r.discs, r);
+    };
+    for (const f of [...connects]) {
+      const r = portEnd(name, sender);
+      r.open = page.open;
+      r.postMessage = (m) => {
+        if (!r.open) throw new Error('포트가 닫혔습니다');
+        r.sent.push(m);
+        const c = copyMsg(m);
+        queueMicrotask(() => { if (page.open) for (const g of page.msgs) g(c); });
+      };
+      // 받는 끝 하나가 떼면 채널이 닫힌다 — 탭 쪽에만 onDisconnect.
+      r.disconnect = () => { if (r.open) pageGone(); };
+      // 패널이 사라짐 — 그 끝만 빠지고, 남은 받는 끝이 없으면 탭 쪽에 onDisconnect.
+      r.unload = () => {
+        if (!recv.delete(r) || !r.open) return;
+        r.open = false;
+        if (![...recv].some((x) => x.open)) pageGone();
+      };
+      recv.add(r);
+      if (!owned.has(f)) owned.set(f, new Set());
+      owned.get(f).add(r);
+      f(r);
+    }
+    if (!recv.size) pageGone();
     return page;
   };
-  return { chrome, connects, created, updated, sess, connect };
+  /** 패널 하나가 사라진다(패널·창을 닫음) — 그 패널의 듣기와 받은 끝을 뗀다. */
+  const unload = (f) => {
+    connects.delete(f);
+    for (const r of owned.get(f) || []) r.unload();
+    owned.delete(f);
+  };
+  return { chrome, connects, messages, created, updated, sess, connect, unload };
 }
 
-/** 패널(진짜 createMailPanel — 장부 저장소·메모리 금고) + 흉내 chrome. 장부를 쓰면 storage.onChanged 처럼 듣는 이들에게 알린다. */
+/**
+ * 패널(진짜 createMailPanel — 장부 저장소·메모리 금고) + 흉내 chrome. 장부를 쓰면 storage.onChanged 처럼 듣는 이들에게 알린다.
+ * gate — 장부 쓰기를 늦추거나(delay ms) 실패하게(fail 글). logs — 패널들이 남긴 활동 로그 글. leave() — 이 패널이 닫힌다.
+ */
 async function panelWith(t, { book = sample(), files = FILES } = {}) {
   const fake = fakeChrome();
   const prev = globalThis.chrome;
   globalThis.chrome = fake.chrome;
   t.after(() => { globalThis.chrome = prev; });
-  const { window } = new JSDOM('<section id="mail"></section>', { pretendToBeVisual: true });
-  const $ = (id) => window.document.getElementById(id);
   const store = { mailtrackBook: book };
   const changed = new Set();
+  const gate = { delay: 0, fail: '' };
   const storage = {
     get: async () => structuredClone(store),
     set: async (o) => {
+      if ('mailtrackBook' in o && gate.delay) await new Promise((r) => setTimeout(r, gate.delay));
+      if ('mailtrackBook' in o && gate.fail) throw new Error(gate.fail);
       Object.assign(store, structuredClone(o));
       for (const f of changed) f(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { newValue: structuredClone(v) }])), 'local');
     },
@@ -151,15 +196,48 @@ async function panelWith(t, { book = sample(), files = FILES } = {}) {
   const vaultBackend = memoryBackend();
   const vault = createVault(vaultBackend);
   for (const [itemId, messageId, attachmentId, name, text] of files) await vault.putFile({ itemId, messageId, attachmentId, name, bytes: typeof text === 'string' ? enc(text) : text });
+  const env = { ...fake, store, storage, onChanged, vaultBackend, vault, gate, logs: [], item: (id) => store.mailtrackBook.items.find((x) => x.id === id) };
+  const first = await addPanel(t, env);
+  return Object.assign(env, { window: first.window, $: first.$, leave: first.leave, vanish: first.vanish });
+}
+
+/**
+ * 패널 하나를 더 띄워 메일 탭을 연다 — 같은 흉내 chrome·storage.session·장부·금고(패널을 닫았다 다시 연 것이거나 다른 창의 패널).
+ * leave() 는 그 패널이 닫힌 것 — pagehide 를 부르고 그 패널의 듣기·받은 포트 끝을 뗀다.
+ */
+async function addPanel(t, env) {
+  const { window } = new JSDOM('<section id="mail"></section>', { pretendToBeVisual: true });
+  const $ = (id) => window.document.getElementById(id);
   const mail = createMailPanel({
-    root: $('mail'), now, storage, vaultBackend, fetch: createMcpFake().fetch, download: async () => {}, openTab: () => {},
+    root: $('mail'), now, storage: env.storage, vaultBackend: env.vaultBackend, fetch: createMcpFake().fetch, download: async () => {}, openTab: () => {},
+    logEvent: (kind, ok, text) => env.logs.push(text),
     consultBundle: { expert: async (a) => (a === LEE ? { name: '이가상', org: '가상대학교' } : a === KIM ? { name: '김가상', org: '' } : null) },
   });
   mail.wire();
-  t.after(() => { mail.hide(); window.close(); });
-  await mail.show();
+  let closed = false;
+  const close = () => { if (closed) return; closed = true; mail.hide(); window.close(); };
+  t.after(close);
+  // 이 패널이 다는 onConnect 듣기와 pagehide(사이드 패널의 window) — 닫힐 때 부른다.
+  const before = new Set(env.connects);
+  const leaves = [];
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'addEventListener');
+  globalThis.addEventListener = (type, f) => { if (type === 'pagehide') leaves.push(f); };
+  try {
+    await mail.show();
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'addEventListener', had);
+    else delete globalThis.addEventListener;
+  }
   await mail.state().bg;
-  return { ...fake, window, $, store, storage, onChanged, vaultBackend, vault, item: (id) => store.mailtrackBook.items.find((x) => x.id === id) };
+  const mine = [...env.connects].filter((f) => !before.has(f));
+  const leave = () => {
+    for (const f of leaves) f();
+    for (const f of mine) env.unload(f);
+    close();
+  };
+  // 알리지 못하고 사라짐(pagehide 없이) — 탭은 붙은 패널이 죽은 줄 모른다.
+  const vanish = () => { for (const f of mine) env.unload(f); close(); };
+  return { mail, window, $, leave, vanish };
 }
 
 /** 흉내 pdf.js — 쪽마다 그림 하나, 받은 maxPages 를 적어 둔다. */
@@ -173,15 +251,15 @@ function fakePdf() {
   return { calls, renderPdf };
 }
 
-/** 서류 탭 한 장(mailview.js 와 같은 조립 — index.js mountMailDocs). */
-async function tabWith(t, env, token) {
+/** 서류 탭 한 장(mailview.js 와 같은 조립 — index.js mountMailDocs). raw 를 주면 mountDocsTab 을 바로 불러 그 값(askMs·helloMs …)을 더한다. */
+async function tabWith(t, env, token, raw = null) {
   const { window } = new JSDOM('<div id="app" class="mail mailview"></div>', { pretendToBeVisual: true });
   t.after(() => window.close());
   const pdf = fakePdf();
-  const view = await mountMailDocs({
-    doc: window.document, token, renderPdf: pdf.renderPdf, storage: env.storage, onChanged: env.onChanged, vaultBackend: env.vaultBackend,
-    session: env.chrome.storage.session, connect: env.connect, openTab: () => {},
-  });
+  const common = { doc: window.document, token, renderPdf: pdf.renderPdf, session: env.chrome.storage.session, connect: env.connect, openTab: () => {} };
+  const view = raw
+    ? await mountDocsTab({ ...common, book: createBook({ normalize: normalizeBook, storage: env.storage, onChanged: env.onChanged }), vault: createVault(env.vaultBackend), ...raw })
+    : await mountMailDocs({ ...common, storage: env.storage, onChanged: env.onChanged, vaultBackend: env.vaultBackend });
   const q = (s) => window.document.querySelector(s);
   const qa = (s) => [...window.document.querySelectorAll(s)];
   return { window, view, pdf, q, qa, act: () => q('.mt-pv-act'), names: () => qa('.mt-pv-sheet .mt-pv-name').map((n) => n.textContent) };
@@ -285,21 +363,174 @@ test('서류 탭 — 연 뒤 새 회신으로 서류가 바뀌면 확인 대신 
   assert.ok(tab.act().classList.contains('hidden'), '확인 단추도 없다');
 });
 
-test('서류 탭 — 패널이 없으면(닫았거나 다시 연 뒤) 보기는 되고, 확인을 누르면 패널을 열라고 알린다. 열쇠가 없거나 틀리면 그렇게 적는다', async (t) => {
+/** 패널의 목록에서 이 위원(LEE)의 상세로 간다. */
+async function toMember(p) {
+  p.$('mtList').querySelector('.mt-person button.mt-person-open').click();
+  await until(() => p.$('mtDetail').classList.contains('mt-member'), '위원 상세');
+}
+const sayOf = (tab) => {
+  const s = tab.q('.mt-pv-say');
+  return s && !s.classList.contains('hidden') ? s.textContent : '';
+};
+const confirmLog = (x) => x === '자문 서류 확인' || x === '자문 서류 확인 풂';
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('서류 탭 — 탭을 연 패널을 닫고 다시 연(새로 읽힌) 패널이 메일 탭을 열면, 옛 탭의 확인·확인함 ✓(풀기)가 장부에 남고 패널의 위원 줄도 따라간다. 다시 연 패널의 서류 보기는 새 탭 없이 그 탭으로(2026-12-20 "이거 확인이 안되네")', async (t) => {
+  const env = await panelWith(t);
+  await toMember(env);
+  env.$('mtConsultList').querySelector('[data-preview-all="0"]').click();
+  await until(() => env.created.length === 1, '탭');
+  const tab = await tabWith(t, env, tokenOf(env.created[0].url));
+  await until(() => tab.act()?.textContent === '확인' && tab.names().length === 4, '확인 단추');
+  // 사이드 패널을 닫았다가 다시 연다 — 새 패널은 이 탭을 연 기억이 없다.
+  env.leave();
+  const again = await addPanel(t, env);
+  await toMember(again);
+  tab.act().click();
+  await until(() => env.item('s1').consult.confirms?.length === 1, '옛 탭의 확인이 장부에');
+  await until(() => tab.act().textContent === '확인함 ✓', '탭의 확인함');
+  assert.equal(sayOf(tab), '', '빨간 글이 없다');
+  await until(() => again.$('mtConsultList').querySelector('[data-confirm="0"]')?.textContent === '확인함 ✓', '다시 연 패널의 위원 줄도');
+  // 풀기.
+  tab.act().click();
+  await until(() => !env.item('s1').consult.confirms, '옛 탭에서 풂');
+  await until(() => tab.act().textContent === '확인', '탭도 확인으로');
+  assert.equal(sayOf(tab), '');
+  await until(() => again.$('mtConsultList').querySelector('[data-confirm="0"]')?.textContent === '확인', '패널도 풀림');
+  assert.deepEqual(env.logs.filter(confirmLog), ['자문 서류 확인', '자문 서류 확인 풂'], '한 번씩');
+  // 다시 연 패널에서 같은 위원의 서류 보기 → 열어 둔 그 탭으로.
+  again.$('mtConsultList').querySelector('[data-preview-all="0"]').click();
+  await until(() => env.updated.length === 1, '열어 둔 탭으로');
+  assert.equal(env.created.length, 1, '새 탭을 열지 않는다');
+  assert.deepEqual(env.updated[0], [41, { active: true }]);
+});
+
+test('서류 줄 탭(파일 하나)도 — 패널을 닫고 다시 연 뒤 옛 줄 탭의 이 서류 확인·확인함 ✓ 이 그 줄(열쇠의 label)에 남고 상태 줄·패널 줄이 따라간다. 다시 연 패널의 파일 이름은 그 탭으로', async (t) => {
+  const env = await panelWith(t, { book: hwpBook(), files: [...FILES, ['s1', 'r2', 'a6', HWP, hwpBytes()]] });
+  await toMember(env);
+  env.$('mtConsultList').querySelectorAll('.mt-docs li')[1].querySelector('[data-preview="0:1"]').click();
+  await until(() => env.created.length === 1, '줄 탭');
+  const tab = await tabWith(t, env, tokenOf(env.created[0].url));
+  await until(() => tab.act()?.textContent === '이 서류 확인', '이 서류 확인 단추');
+  env.leave();
+  const again = await addPanel(t, env);
+  await toMember(again);
+  const rowBtn = () => again.$('mtConsultList').querySelector('[data-row-confirm="0:1"]');
+  tab.act().click();
+  await until(() => env.item('s1').consult.rowConfirms?.length === 1, '줄 확인이 장부에');
+  const mark = env.item('s1').consult.rowConfirms[0];
+  assert.deepEqual([mark.address, mark.label, mark.name], [LEE, '신분증 사본', HWP], '열쇠의 줄');
+  await until(() => tab.act().textContent === '확인함 ✓', '탭의 확인함');
+  assert.match(sayOf(tab), /^수신 — \d{4}-\d\d-\d\d \d\d:\d\d 직접 확인$/);
+  assert.ok(!tab.q('.mt-pv-say').classList.contains('error'));
+  await until(() => rowBtn()?.textContent === '확인함 ✓', '다시 연 패널의 줄도');
+  tab.act().click();
+  await until(() => !env.item('s1').consult.rowConfirms, '풂');
+  await until(() => tab.act().textContent === '이 서류 확인' && sayOf(tab).startsWith('확인 필요'), '탭도 풀림');
+  await until(() => rowBtn()?.textContent === '확인', '패널 줄도 풀림');
+  assert.ok(!env.item('s1').consult.confirms, '위원의 확인과는 따로다');
+  // 다시 연 패널에서 그 줄의 파일 이름 → 그 탭으로.
+  again.$('mtConsultList').querySelectorAll('.mt-docs li')[1].querySelector('[data-preview="0:1"]').click();
+  await until(() => env.updated.length === 1, '열어 둔 줄 탭으로');
+  assert.equal(env.created.length, 1);
+  assert.deepEqual(env.updated[0], [41, { active: true }]);
+});
+
+test('패널이 둘(창 둘)이어도 — 탭을 열지 않은 패널이 연결을 끊지 않고, 확인은 먼저 답한 패널 하나가 장부에 한 번 남긴다. 그 패널이 닫히면 남은 패널로 다시 이어 풀기도 된다', async (t) => {
+  const env = await panelWith(t);
+  const other = await addPanel(t, env);
+  await toMember(env);
+  env.$('mtConsultList').querySelector('[data-preview-all="0"]').click();
+  await until(() => env.created.length === 1, '탭');
+  const tab = await tabWith(t, env, tokenOf(env.created[0].url));
+  await until(() => tab.act()?.textContent === '확인' && tab.view.state().linked, '확인 단추와 연결');
+  tab.act().click();
+  await until(() => env.item('s1').consult.confirms?.length === 1, '장부에 확인');
+  await until(() => tab.act().textContent === '확인함 ✓', '탭의 확인함');
+  await pause(30);
+  assert.deepEqual(env.logs.filter(confirmLog), ['자문 서류 확인'], '패널 둘이어도 한 번');
+  assert.equal(sayOf(tab), '');
+  // 탭을 연 패널의 창을 닫는다 → 남은 패널(다른 창)로.
+  env.leave();
+  tab.act().click();
+  await until(() => !env.item('s1').consult.confirms, '남은 패널이 풂');
+  await until(() => tab.act().textContent === '확인', '탭도 확인으로');
+  await pause(30);
+  assert.deepEqual(env.logs.filter(confirmLog), ['자문 서류 확인', '자문 서류 확인 풂']);
+  assert.equal(sayOf(tab), '');
+  assert.ok(other.window, '남은 패널');
+});
+
+test('서류 탭 — 패널의 답이 늦으면 "늦습니다"(패널이 없다고 하지 않는다), 늦게 남으면 알림을 지우고 단추가 바뀐다. 다음에 누르면 다시 이어 된다. 장부에 남기지 못하면 그 까닭을 그대로', async (t) => {
+  const env = await panelWith(t);
+  await toMember(env);
+  env.$('mtConsultList').querySelector('[data-preview-all="0"]').click();
+  await until(() => env.created.length === 1, '탭');
+  const tab = await tabWith(t, env, tokenOf(env.created[0].url), { askMs: 150 });
+  await until(() => tab.act()?.textContent === '확인' && tab.view.state().linked, '확인 단추');
+  env.gate.delay = 600;
+  tab.act().click();
+  await until(() => sayOf(tab), '늦다는 알림');
+  assert.match(sayOf(tab), /패널의 답이 늦습니다/);
+  assert.doesNotMatch(sayOf(tab), /사이드 패널/);
+  assert.ok(!env.item('s1').consult.confirms, '아직 남지 않았다');
+  await until(() => env.item('s1').consult.confirms?.length === 1, '늦게 남음');
+  await until(() => tab.act().textContent === '확인함 ✓' && !sayOf(tab), '알림을 지우고 확인함');
+  env.gate.delay = 0;
+  tab.act().click();
+  await until(() => !env.item('s1').consult.confirms && tab.act().textContent === '확인', '다시 이어 풂');
+  assert.equal(sayOf(tab), '');
+  env.gate.fail = '장부를 저장하지 못했습니다';
+  tab.act().click();
+  await until(() => sayOf(tab), '실패 알림');
+  assert.equal(sayOf(tab), '확인을 남기지 못했습니다 — 장부를 저장하지 못했습니다');
+  assert.ok(tab.q('.mt-pv-say').classList.contains('error'));
+  assert.ok(!env.item('s1').consult.confirms);
+  env.gate.fail = '';
+});
+
+test('패널이 알리지 못하고 닫혀도(pagehide 없이) — 다른 창의 패널이 남아 있으면 한 번은 "늦습니다", 다음에 누르면 남은 패널로 다시 이어 남는다', async (t) => {
+  const env = await panelWith(t);
+  await addPanel(t, env);
+  await toMember(env);
+  env.$('mtConsultList').querySelector('[data-preview-all="0"]').click();
+  await until(() => env.created.length === 1, '탭');
+  const tab = await tabWith(t, env, tokenOf(env.created[0].url), { askMs: 150 });
+  await until(() => tab.act()?.textContent === '확인' && tab.view.state().linked, '확인 단추와 연결');
+  env.vanish();
+  tab.act().click();
+  await until(() => sayOf(tab), '늦다는 알림');
+  assert.match(sayOf(tab), /패널의 답이 늦습니다/);
+  assert.ok(!env.item('s1').consult.confirms);
+  tab.act().click();
+  await until(() => env.item('s1').consult.confirms?.length === 1, '남은 패널이 남김');
+  await until(() => tab.act().textContent === '확인함 ✓' && !sayOf(tab), '알림을 지우고 확인함');
+  assert.deepEqual(env.logs.filter(confirmLog), ['자문 서류 확인']);
+});
+
+test('서류 탭 — 메일 탭이 열린 패널이 정말 없으면 보기는 되고, 확인을 누르면 "사이드 패널에서 메일 탭을 열면" 이라고만 알린다(서류 보기를 다시 누르라고 하지 않는다). 패널이 메일 탭을 열면 알림이 지워지고 같은 탭에서 확인된다. 열쇠가 없거나 틀리면 그렇게 적는다', async (t) => {
   const env = await panelWith(t);
   const { $ } = env;
   $('mtList').querySelector('.mt-person button.mt-person-open').click();
   await until(() => $('mtDetail').classList.contains('mt-member'));
   $('mtConsultList').querySelector('[data-preview-all="0"]').click();
   await until(() => env.created.length === 1, '탭');
-  env.connects.clear();
+  env.leave();
   const tab = await tabWith(t, env, tokenOf(env.created[0].url));
   await until(() => tab.act()?.textContent === '확인' && tab.names().length === 4, '보기는 된다');
   tab.act().click();
-  await until(() => tab.q('.mt-pv-say') && !tab.q('.mt-pv-say').classList.contains('hidden'), '알림');
-  assert.match(tab.q('.mt-pv-say').textContent, /사이드 패널의 메일 탭이 열려 있어야 확인할 수 있습니다/);
+  await until(() => sayOf(tab), '알림');
+  assert.equal(sayOf(tab), '사이드 패널에서 메일 탭을 열면 확인할 수 있습니다.');
+  assert.doesNotMatch(sayOf(tab), /서류 보기/);
   assert.ok(tab.q('.mt-pv-say').classList.contains('error'));
   assert.ok(!env.item('s1').consult.confirms, '장부는 그대로');
+  // 사이드 패널을 열어 메일 탭을 연다 → 누르지 않아도 탭이 다시 이어 알림을 지운다 → 같은 탭에서 확인.
+  await addPanel(t, env);
+  await until(() => !sayOf(tab), '알림을 지움');
+  assert.equal(tab.act().textContent, '확인');
+  tab.act().click();
+  await until(() => env.item('s1').consult.confirms?.length === 1, '장부에 확인');
+  await until(() => tab.act().textContent === '확인함 ✓', '탭의 확인함');
   // 열쇠가 틀리거나 없으면.
   const bad = await tabWith(t, env, 'nope');
   assert.match(bad.q('#app').textContent, /서류 보기’를 눌러 열어 주세요/);
@@ -421,13 +652,21 @@ test('createDocsTabs — 확장 밖이면 열지 않는다(부르는 쪽이 덮�
   const got = [];
   page.onMessage.addListener((m) => got.push(m));
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(got, [{ op: 'hello' }]);
-  page.postMessage({ op: 'confirm', on: true, rid: 1 });
+  assert.equal(got.length, 1);
+  assert.equal(got[0].op, 'hello');
+  assert.equal(typeof got[0].panel, 'string', '인사에 패널 이름 — 탭은 이 패널에게만 보낸다');
+  const me = got[0].panel;
+  page.postMessage({ op: 'confirm', on: true, rid: 1, to: me });
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(calls, [['s1', LEE, true]]);
   assert.deepEqual(got[1], { op: 'done', rid: 1, ok: true, on: true });
+  // 다른 패널에게 보낸 확인은 받지 않는다(패널이 여럿이어도 장부에 한 번).
+  page.postMessage({ op: 'confirm', on: false, rid: 9, to: 'other-panel' });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(calls.length, 1);
+  assert.equal(got.length, 2);
   fail = true;
-  page.postMessage({ op: 'confirm', on: false, rid: 2 });
+  page.postMessage({ op: 'confirm', on: false, rid: 2, to: me });
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(got[2].ok, false);
   assert.match(got[2].error, /확인을 남기지 못했습니다 — 장부를 쓰지 못함/);
@@ -437,4 +676,54 @@ test('createDocsTabs — 확장 밖이면 열지 않는다(부르는 쪽이 덮�
   const after = fake.connect(DOCS_PORT + '11111111-1111-4111-8111-111111111111');
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(after.open, false, '잊은 뒤의 포트는 뗀다');
+});
+
+test('createDocsTabs — 이 패널이 열지 않은 탭도 열쇠가 storage.session 에 있으면 받아들인다(패널을 다시 열었거나 다른 창의 패널이 연 탭): 인사·확인은 그 패널 이름으로, 같은 위원을 누르면 그 탭으로, 완료하면 그 열쇠도 지운다. 패널이 닫힐 때 붙은 탭에 알린다', async () => {
+  const fake = fakeChrome();
+  const T = '11111111-1111-4111-8111-111111111111';
+  const leaves = [];
+  const make = (tokens, calls) => createDocsTabs({
+    setConfirm: async (...a) => { calls.push(a); return a[2]; },
+    runtime: () => fake.chrome.runtime, session: () => fake.chrome.storage.session, tabs: () => fake.chrome.tabs, windows: () => fake.chrome.windows,
+    newToken: () => tokens.shift(), onLeave: (f) => leaves.push(f),
+  });
+  const callsA = [], callsB = [];
+  const pushes = [];
+  fake.chrome.runtime.onMessage.addListener((m) => { pushes.push(m); });
+  const a = make([T], callsA);
+  assert.equal(await a.open({ id: 's1', address: LEE, title: '이가상' }), true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(pushes.length, 1, '메일 탭을 연 패널은 확장 안에 알린다 — 패널을 잃은 탭이 다시 잇게');
+  const b = make([], callsB);
+  b.listen();
+  const page = fake.connect(DOCS_PORT + T);
+  const got = [];
+  page.onMessage.addListener((m) => got.push(m));
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(page.open, true, '열쇠가 session 에 있으면 떼지 않는다');
+  const hellos = got.filter((m) => m.op === 'hello');
+  assert.equal(hellos.length, 2, '두 패널이 다 인사한다');
+  assert.notEqual(hellos[0].panel, hellos[1].panel);
+  // 받아들인 패널(b)에게 보낸 확인은 b 만 남긴다.
+  page.postMessage({ op: 'confirm', on: true, rid: 1, to: hellos[1].panel });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([callsA.length, callsB], [0, [['s1', LEE, true]]]);
+  assert.deepEqual(got.filter((m) => m.op === 'done'), [{ op: 'done', rid: 1, ok: true, on: true }], '답은 한 번');
+  // b 에서 같은 위원을 누르면 그 탭(보낸 탭 41)으로 — 새 탭을 열지 않는다.
+  assert.equal(await b.open({ id: 's1', address: LEE, title: '이가상' }), true);
+  assert.equal(fake.created.length, 1);
+  assert.deepEqual(fake.updated.at(-1), [41, { active: true }]);
+  assert.ok(got.some((m) => m.op === 'reload'), '그 탭에 다시 읽으라고');
+  // a 가 닫힌다(pagehide) — 붙은 탭에 알린다.
+  leaves[0]();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(got.at(-1), { op: 'bye', panel: hellos[0].panel });
+  // b 가 완료로 잊으면 받아들인 열쇠도 지운다 → 그 뒤의 포트는 받지 않는다.
+  b.forget('s1');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fake.sess[docsKey(T)], undefined, '받아들인 열쇠도 지운다');
+  fake.unload([...fake.connects][0]);
+  const after = fake.connect(DOCS_PORT + T);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(after.open, false, 'session 에도 없는 열쇠는 뗀다');
 });

@@ -2771,7 +2771,7 @@ export function createMailPanel({
   async function show() {
     host.classList.remove('hidden');
     st.shown = true;
-    // 앞서 연 서류 탭의 확인을 받는다(패널을 다시 열면 그 전의 탭은 붙지 않는다 — docstab.js).
+    // 서류 탭의 확인을 받는다 — 이 패널을 열기 전에 연 탭·다른 창의 패널이 연 탭도(열쇠가 storage.session 에 있으면). 패널을 잃은 탭에 다시 이으라고 알린다(docstab.js).
     docsTabs.listen();
     clearInterval(st.tick);
     st.tick = setInterval(tick, tickMs);
