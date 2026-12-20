@@ -1,5 +1,6 @@
 ﻿<#
-  기존 로컬 브릿지를 등록하고 KTX 실행 환경을 준비한다. KTX 설치 실패는 기존 등록에 영향을 주지 않는다.
+  기존 로컬 브릿지를 등록하고 KTX 실행 환경과 메일 첨부의 PDF 변환 환경(LibreOffice — setup-office.ps1)을 준비한다.
+  KTX·PDF 변환 설치 실패는 기존 등록에 영향을 주지 않는다. PDF 변환 환경이 없는 PC 는 메일 탭이 예전처럼(원본 미리보기·원본 ZIP) 동작한다.
 
   크롬과 엣지는 매니페스트 형식과 origin(chrome-extension://…)이 같고 레지스트리 키만 다르다.
   같은 폴더에서 불러오면 확장 ID 도 같으므로 매니페스트 하나를 두 키에 같이 건다.
@@ -11,7 +12,8 @@
 #>
 param(
   [Parameter(Mandatory = $true)][string]$ExtensionId,
-  [switch]$SkipKtx
+  [switch]$SkipKtx,
+  [switch]$SkipOffice
 )
 
 $ErrorActionPreference = 'Stop'
@@ -99,5 +101,19 @@ if ($SkipKtx) {
     Write-Warning "KTX 실행 환경 설치 실패: $($_.Exception.Message)"
     Write-Warning '기존 브릿지 등록은 완료되었습니다. 기존 기능은 계속 사용할 수 있으며 KTX 설치만 다시 실행하면 됩니다.'
     Write-Host '  powershell -ExecutionPolicy Bypass -File native/setup-ktx.ps1'
+  }
+}
+
+# 메일 첨부의 PDF 변환(2026-12-20 사용자 지정: "브릿지 … 설치할때 같이 설치하게 해주던지")도 선택 기능이다 — LibreOffice(없으면 winget 으로, 관리자 승인 한 번)와
+# 다리 전용 Java·H2Orestart(native/office-runtime/)를 준비한다. 실패하거나 건너뛰면 메일 탭은 예전처럼 원본으로 미리 보고 ZIP 에 원본을 담는다.
+if ($SkipOffice) {
+  Write-Host 'PDF 변환 환경 설치를 건너뛰었습니다 (-SkipOffice). 메일 탭은 원본으로 미리 보고 ZIP 에 원본을 담습니다.'
+} else {
+  try {
+    & (Join-Path $here 'setup-office.ps1')
+  } catch {
+    Write-Warning "PDF 변환 환경 설치 실패: $($_.Exception.Message)"
+    Write-Warning '기존 브릿지 등록은 완료되었습니다. 메일 탭은 원본으로 미리 보고 ZIP 에 원본을 담으며, PDF 변환만 다시 설치하면 됩니다.'
+    Write-Host '  powershell -ExecutionPolicy Bypass -File native/setup-office.ps1'
   }
 }

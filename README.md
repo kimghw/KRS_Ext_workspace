@@ -2267,6 +2267,9 @@ PC 에 claude 가 깔려 있는가가 아닙니다. 아래 `로컬 CLI 연결` �
 3. 브라우저에 확장을 올린 뒤 `/bridge install`. 또는 `chrome://extensions`(엣지는 `edge://extensions`)에서
    이 확장의 **ID** 를 복사해 `powershell -ExecutionPolicy Bypass -File native\install.ps1 -ExtensionId <ID>`.
    크롬·엣지 키에 한 번에 들어갑니다. 옛 브릿지 방식의 KTX Python 환경도 준비하며 현재 시간표 조회에는 필요 없으므로 `-SkipKtx`로 생략할 수 있습니다. KTX 설치 실패는 별도로 안내하고 기존 기능의 설치를 막지 않습니다.
+   메일 탭이 받은 첨부를 PDF 로 저장하는 변환 환경(`native\setup-office.ps1` — LibreOffice, 없으면 winget 으로 설치·관리자 승인 한 번, hwp 를 여는 H2Orestart 와
+   그것이 쓰는 휴대용 Java 는 `native\office-runtime\` 에)도 같이 준비합니다. `-SkipOffice` 로 생략할 수 있고, 없거나 실패하면 메일 탭은 예전처럼 원본으로 미리 보고 ZIP 에 원본을 담습니다
+   (2026-12-20 사용자 지정: "이건 설치되지 않으면 기존대로 하도록 해줘" · "브릿지 … 설치할때 같이 설치하게 해주던지"). 확인은 `setup-office.ps1 -CheckOnly`.
 4. 브라우저 완전 재시작. 엣지는 창을 닫아도 남으니 `/bridge restart edge` 로 마무리합니다.
 5. 패널 머리의 톱니 `설정 → LLM` 에서 `로컬 Claude CLI` 배지가 `연결됨` 인지 확인. 막히면 `/bridge` 가 여섯 항목을 짚어 줍니다.
 6. 저장소 폴더에서 `npm install` — 다리가 출장 증빙에서 글자를 먼저 뽑을 때 쓰는 꾸러미입니다(`pdfjs-dist` · `tesseract.js` 와 학습 데이터

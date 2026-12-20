@@ -17,7 +17,7 @@ import { tuneOf, DEFAULT_TUNE, limitOf } from '../src/tasktune.js';
 import { gitStatus, gitPull } from './gitsync.mjs';
 import * as helpChat from './helpchat.mjs';
 import { stash as stashFile, unstash as unstashGroup } from './mailstash.mjs';
-import { topdf as wordToPdf, stashRead as readStashed } from './topdf.mjs';
+import { topdf as wordToPdf, stashRead as readStashed, officeCheck as checkOffice } from './topdf.mjs';
 
 // 2026-10-05 사용자 지정: "모두 opus 5.5로 변경해줘" — 그 전에는 빨리 답하는 claude-haiku-4-5 였다(2026-10-03).
 const MODEL = 'claude-opus-5-5';
@@ -493,7 +493,7 @@ async function extractText(input, files) {
  * @param {{ run?: Function, log?: Function, tail?: Function, text?: Function, git?: {status: Function, pull: Function}, help?: {ask: Function, job: Function, cancel: Function} }} [deps] 테스트가 갈아 끼운다
  */
 export async function handle(msg, { run = runClaude, log = writeLog, tail = tailLogs, text = extractText, git = { status: gitStatus, pull: gitPull }, help = helpChat,
-  stash = stashFile, unstash = unstashGroup, topdf = wordToPdf, readStash = readStashed } = {}) {
+  stash = stashFile, unstash = unstashGroup, topdf = wordToPdf, readStash = readStashed, office = checkOffice } = {}) {
   // help: 이 다리가 Help Chat 을 아는가 — 다른 폴더(옛 사본)의 다리가 등록돼 있으면 없다.
   if (msg?.task === 'ping') return { ok: true, pong: true, help: true };
   if (msg?.task === 'helpJob') return help.job(msg);
@@ -525,6 +525,8 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
     return r;
   }
   if (msg?.task === 'stashRead') return readStash(msg);
+  // 받은 첨부를 PDF 로 바꿀 LibreOffice 실행 환경이 있는가(native/setup-office.ps1) — 없으면 확장은 예전처럼 원본으로 미리 보고 ZIP 에 원본을 담는다(2026-12-20). 읽기만이라 남기지 않는다.
+  if (msg?.task === 'officeCheck') return office(msg);
   if (msg?.task === 'gitStatus') return git.status();
   if (msg?.task === 'gitPull') {
     const started = Date.now();

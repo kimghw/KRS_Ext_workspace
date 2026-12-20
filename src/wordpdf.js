@@ -23,22 +23,26 @@ export function fromBase64(b64) {
 
 const BRIDGE_HINT = '설정 › LLM 의 다리 배지를 확인하세요';
 
-/**
- * 워드 문서들을 PDF 로 — 차례대로 PDF 바이트를 돌려준다. 하나라도 못 바꾸면 던진다(무엇이 왜인지 글에).
- * @param {{ name: string, bytes: Uint8Array }[]} files
- * @returns {Promise<Uint8Array[]>}
- */
-export async function wordToPdf(files, api = globalThis.chrome) {
-  const list = [...(files || [])];
-  if (!list.length) return [];
-  if (typeof api?.runtime?.sendNativeMessage !== 'function') throw new Error(`로컬 다리에 닿을 수 없어 Word 파일을 PDF 로 바꾸지 못했습니다 — ${BRIDGE_HINT}`);
-  const send = async (msg) => {
+/** 다리에 메시지 하나 — 다리가 없으면 한국어로 던진다. */
+function sender(api, what) {
+  if (typeof api?.runtime?.sendNativeMessage !== 'function') throw new Error(`로컬 다리에 닿을 수 없어 ${what} PDF 로 바꾸지 못했습니다 — ${BRIDGE_HINT}`);
+  return async (msg) => {
     try {
       return await api.runtime.sendNativeMessage(BRIDGE_HOST, msg);
     } catch (e) {
       throw new Error(`로컬 다리에 닿지 않습니다 — ${e?.message || e} (${BRIDGE_HINT})`);
     }
   };
+}
+
+/**
+ * 파일들을 다리로 PDF 로 — 파일마다 { ok: true, pdf } 또는 { ok: false, error }. 다리가 없거나 작업을 모르거나 받지 않는 형식이면 던진다.
+ * 다리는 LibreOffice 실행 환경(native/setup-office.ps1)이 있으면 그것으로(워드·한글·엑셀·파워포인트), 없으면 Word 로 워드 문서만 바꾼다(native/topdf.mjs).
+ */
+async function convert(files, api, what) {
+  const list = [...(files || [])];
+  if (!list.length) return [];
+  const send = sender(api, what);
   let group = '';
   try {
     // 같은 이름이 둘 오면(서로 다른 ZIP 의 '자문의견서.docx') 덮어쓰지 않게 차례 번호를 붙인다. 다리가 이름을 다듬으면 그 이름을 쓴다.
@@ -51,19 +55,15 @@ export async function wordToPdf(files, api = globalThis.chrome) {
     }
     const r = await send({ task: 'topdf', group, names });
     if (!r || (!r.ok && !Array.isArray(r.errors))) {
-      throw new Error(r?.error ? `Word 로 PDF 를 만들지 못했습니다 — ${r.error}` : '로컬 다리가 PDF 바꾸기(topdf)를 모릅니다 — 다리를 이 폴더로 다시 등록하세요');
-    }
-    if (!r.ok) {
-      // 까닭이 모두 같으면(Word 를 쓸 수 없음 따위) 한 번만.
-      const reasons = [...new Set(r.errors.map((e) => e.error))];
-      const why = reasons.length === 1 && r.errors.length > 1 ? `${reasons[0]} (파일 ${r.errors.length}개)`
-        : r.errors.map((e) => `${list[names.indexOf(e.name)]?.name || e.name}: ${e.error}`).join(' / ');
-      throw new Error(`Word 로 PDF 를 만들지 못했습니다 — ${why}`);
+      throw new Error(r?.error ? `${what === 'Word 파일을' ? 'Word 로 ' : ''}PDF 를 만들지 못했습니다 — ${r.error}` : '로컬 다리가 PDF 바꾸기(topdf)를 모릅니다 — 다리를 이 폴더로 다시 등록하세요');
     }
     const out = [];
     for (const name of names) {
-      const made = r.files.find((x) => x.name === name);
-      if (!made) throw new Error(`${name}: PDF 가 없습니다`);
+      const made = (r.files || []).find((x) => x.name === name);
+      if (!made) {
+        out.push({ ok: false, error: String((r.errors || []).find((e) => e.name === name)?.error || 'PDF 가 없습니다') });
+        continue;
+      }
       const chunks = [];
       let offset = 0, total = 0;
       do {
@@ -77,10 +77,52 @@ export async function wordToPdf(files, api = globalThis.chrome) {
       const pdf = new Uint8Array(total);
       let at = 0;
       for (const part of chunks) { pdf.set(part, at); at += part.length; }
-      out.push(pdf);
+      out.push({ ok: true, pdf });
     }
     return out;
   } finally {
     if (group) await send({ task: 'unstash', group }).catch(() => {});
+  }
+}
+
+/**
+ * 워드 문서들을 PDF 로 — 차례대로 PDF 바이트를 돌려준다. 하나라도 못 바꾸면 던진다(무엇이 왜인지 글에). 자문 서류 합본이 쓴다.
+ * @param {{ name: string, bytes: Uint8Array }[]} files
+ * @returns {Promise<Uint8Array[]>}
+ */
+export async function wordToPdf(files, api = globalThis.chrome) {
+  const list = [...(files || [])];
+  const results = await convert(list, api, 'Word 파일을');
+  const bad = results.map((r, i) => ({ ...r, name: list[i]?.name })).filter((r) => !r.ok);
+  if (bad.length) {
+    // 까닭이 모두 같으면(Word 를 쓸 수 없음 따위) 한 번만.
+    const reasons = [...new Set(bad.map((e) => e.error))];
+    const why = reasons.length === 1 && bad.length > 1 ? `${reasons[0]} (파일 ${bad.length}개)` : bad.map((e) => `${e.name}: ${e.error}`).join(' / ');
+    throw new Error(`Word 로 PDF 를 만들지 못했습니다 — ${why}`);
+  }
+  return results.map((r) => r.pdf);
+}
+
+/**
+ * 문서들을 PDF 로 — 파일마다 { ok, pdf | error }(하나가 실패해도 나머지는 돌려준다). 메일 탭이 받은 첨부를 PDF 로 저장할 때 쓴다(2026-12-20 사용자 지정:
+ * "일단 파일 접수오면 전부 pdf로 저장해서 미리보기도 하고, zip 저장도 하게 해줘"). 다리가 없거나 받지 않는 형식이면 던진다.
+ * @param {{ name: string, bytes: Uint8Array }[]} files
+ * @returns {Promise<({ ok: true, pdf: Uint8Array } | { ok: false, error: string })[]>}
+ */
+export async function officeToPdf(files, api = globalThis.chrome) {
+  return convert(files, api, '문서를');
+}
+
+/**
+ * 다리에 LibreOffice 실행 환경이 있는가(native/setup-office.ps1). 다리가 없거나 옛 다리(officeCheck 를 모름)이면 false — 메일 탭은 예전처럼 원본으로
+ * 미리 보고 ZIP 에 원본을 담는다(2026-12-20 사용자 지정: "이건 설치되지 않으면 기존대로 하도록 해줘").
+ */
+export async function officeReady(api = globalThis.chrome) {
+  if (typeof api?.runtime?.sendNativeMessage !== 'function') return false;
+  try {
+    const r = await api.runtime.sendNativeMessage(BRIDGE_HOST, { task: 'officeCheck' });
+    return !!(r?.ok && r.ready);
+  } catch {
+    return false;
   }
 }
