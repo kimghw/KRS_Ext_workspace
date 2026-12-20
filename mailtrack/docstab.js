@@ -16,6 +16,7 @@
 import { consultPeople, rowConfirmable, rowLabels } from './consult.js';
 import { fileOfRow, newestFirst, previewGroups } from './consultbundle.js';
 import { createPreview } from './preview.js';
+import { createPdfs } from './pdfs.js';
 
 /** 탭 문서(확장 안의 경로). */
 export const DOCS_PAGE = 'mailview.html';
@@ -186,7 +187,9 @@ export async function mountDocsTab({ doc, token, session, connect, book, vault, 
   // 머리 제목 — 줄 탭은 읽은 뒤 그 줄의 파일 이름.
   let head = rowMode ? rec.label : allTitle;
   doc.title = rowMode ? `${rec.label} — ${who}` : allTitle;
-  const preview = createPreview({ host: app, icon, openTab, renderPdf, page: true, pageLimit: TAB_PAGES });
+  // 받은 첨부를 이 PC 에서 PDF 로 바꿔 둔 것이 있으면 그 PDF 로 그린다(2026-12-20 — pdfs.js; 금고에서 찾기만, 바꾸기는 패널이 한다).
+  const pdfs = createPdfs({ store: vault });
+  const preview = createPreview({ host: app, icon, openTab, renderPdf, page: true, pageLimit: TAB_PAGES, pdfOf: (bytes) => pdfs.pdfOf(bytes) });
 
   // shown: 그려 둔 서류(위원의 지문 stamp, 줄 탭이면 그 줄이 짚은 파일 이름 name). item·person·row: 장부의 지금 것.
   let shown = null, item = null, person = null, row = null, gone = '';

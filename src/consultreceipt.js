@@ -103,5 +103,9 @@ export async function consultExpert(address, storage = globalThis.chrome?.storag
 export const consultBundleDeps = {
   buildPdf: async (files, opts) => (await import('./pdf.js')).buildPdf(files, opts),
   toPdf: async (files) => (await import('./wordpdf.js')).wordToPdf(files),
+  // 받은 첨부를 PDF 로 저장(2026-12-20 — mailtrack/pdfs.js): 다리의 LibreOffice 실행 환경이 있는가 · 문서 → PDF(파일마다) · 그림 → PDF(브라우저).
+  officeReady: async () => (await import('./wordpdf.js')).officeReady(),
+  officePdf: async (files) => (await import('./wordpdf.js')).officeToPdf(files),
+  imagePdf: async (file) => (await (await import('./pdf.js')).buildPdf([file], { title: String(file?.name || '') })).bytes,
   expert: (address) => consultExpert(address),
 };

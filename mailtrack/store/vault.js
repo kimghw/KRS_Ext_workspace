@@ -9,7 +9,10 @@
 //
 //   bodies  키 `${itemId}\u0001${messageId}`                   값 { itemId, messageId, subject, from, receivedAt, contentType, content, savedAt }
 //   files   키 `${itemId}\u0001${messageId}\u0001${attachmentId}` 값 { itemId, messageId, attachmentId, name, contentType, size, bytes: Uint8Array, savedAt }
-//   둘 다 index `itemId` — 등록 항목 하나의 것을 한 번에 꺼내고 지운다. itemId 는 보낸 메일의 messageId(장부의 TrackedItem.id).
+//   pdfs    키 `${itemId}\u0001${digest}`                      값 { itemId, digest, name, state: 'converted'|'failed', pdf: Uint8Array|null, error, rules, savedAt }
+//           받은 첨부(ZIP 안의 파일까지)를 이 PC 에서 PDF 로 바꾼 것 — digest 는 원본 바이트의 SHA-256(16진). v2(2026-12-20 사용자 지정: "일단 파일 접수오면 전부 pdf로
+//           저장해서 미리보기도 하고, zip 저장도 하게 해줘" — mailtrack/pdfs.js). index `digest` 로 원본 바이트만 알아도 찾는다(미리보기는 어느 첨부의 것인지 모른다).
+//   셋 다 index `itemId` — 등록 항목 하나의 것을 한 번에 꺼내고 지운다. itemId 는 보낸 메일의 messageId(장부의 TrackedItem.id).
 //
 //   import { createVault } from './store/vault.js';
 //   const vault = createVault();                       // 아무것도 열지 않는다 — 처음 부를 때 IndexedDB 를 연다
@@ -20,15 +23,18 @@
 
 /** 금고의 IndexedDB 이름·버전·스토어 이름. 스토어를 더할 일이 생기면 VAULT_VERSION 을 올리고 upgradeVault 에 갈래를 더한다. */
 export const VAULT_DB = 'krsMailtrack';
-export const VAULT_VERSION = 1;
+export const VAULT_VERSION = 2;
 export const BODIES = 'bodies';
 export const FILES = 'files';
+export const PDFS = 'pdfs';
 export const ITEM_INDEX = 'itemId';
+export const DIGEST_INDEX = 'digest';
 
 /** 키를 잇는 글자. 메일 ID(Graph id 는 base64 꼴 — '/'·'+'·'=' 가 들어 있다)에 나오지 않는 제어 문자를 쓴다. */
 const SEP = '\u0001';
 export const bodyKey = (itemId, messageId) => `${itemId}${SEP}${messageId}`;
 export const fileKey = (itemId, messageId, attachmentId) => `${itemId}${SEP}${messageId}${SEP}${attachmentId}`;
+export const pdfKey = (itemId, digest) => `${itemId}${SEP}${digest}`;
 
 /**
  * 스토어 만들기(onupgradeneeded). 키는 값 밖에 둔다(out-of-line) — 값에 키 칸을 따로 두지 않으려고. 이미 있는 것은 건드리지 않는다.
@@ -41,6 +47,11 @@ export function upgradeVault(db, oldVersion = 0) {
       if (db.objectStoreNames.contains(name)) continue;
       db.createObjectStore(name).createIndex(ITEM_INDEX, 'itemId', { unique: false });
     }
+  }
+  if (oldVersion < 2 && !db.objectStoreNames.contains(PDFS)) {
+    const s = db.createObjectStore(PDFS);
+    s.createIndex(ITEM_INDEX, 'itemId', { unique: false });
+    s.createIndex(DIGEST_INDEX, 'digest', { unique: false });
   }
 }
 
@@ -91,11 +102,15 @@ export function idbBackend({ idb = globalThis.indexedDB } = {}) {
     put: (store, key, value) => run(store, 'readwrite', (tx) => { tx.objectStore(store).put(value, key); }),
     get: (store, key) => run(store, 'readonly', (tx, set) => ask(tx, store, (s) => s.get(key), set, (v) => v ?? null)),
     byItem: (store, itemId) => run(store, 'readonly', (tx, set) => ask(tx, store, (s) => s.index(ITEM_INDEX).getAll(itemId), set, (v) => v || [])),
-    /** 등록 항목 하나의 것을 두 스토어에서 한 트랜잭션으로 지운다. 지운 수를 돌려준다. */
-    removeItem: (itemId) => run([BODIES, FILES], 'readwrite', (tx, set) => {
-      const counts = { [BODIES]: 0, [FILES]: 0 };
+    /** 등록 항목 하나의 키들 — 값(바이트)은 올리지 않는다. */
+    keysByItem: (store, itemId) => run(store, 'readonly', (tx, set) => ask(tx, store, (s) => s.index(ITEM_INDEX).getAllKeys(itemId), set, (v) => v || [])),
+    /** index 값이 같은 것 가운데 처음 하나, 없으면 null. */
+    byIndex: (store, index, value) => run(store, 'readonly', (tx, set) => ask(tx, store, (s) => s.index(index).getAll(value), set, (v) => (v && v[0]) ?? null)),
+    /** 등록 항목 하나의 것을 세 스토어에서 한 트랜잭션으로 지운다. 지운 수를 돌려준다. */
+    removeItem: (itemId) => run([BODIES, FILES, PDFS], 'readwrite', (tx, set) => {
+      const counts = { [BODIES]: 0, [FILES]: 0, [PDFS]: 0 };
       set(counts);
-      for (const name of [BODIES, FILES]) {
+      for (const name of [BODIES, FILES, PDFS]) {
         const s = tx.objectStore(name);
         const req = s.index(ITEM_INDEX).getAllKeys(itemId);
         req.onsuccess = () => {
@@ -119,7 +134,7 @@ export function idbBackend({ idb = globalThis.indexedDB } = {}) {
 
 /** 메모리 뒷단 — 시험과 IndexedDB 가 없는 곳에서. 넣고 꺼낼 때 복사한다(IndexedDB 의 structured clone 과 같게 — 꺼낸 것을 고쳐도 담긴 것은 그대로). */
 export function memoryBackend() {
-  const data = { [BODIES]: new Map(), [FILES]: new Map() };
+  const data = { [BODIES]: new Map(), [FILES]: new Map(), [PDFS]: new Map() };
   const of = (store) => {
     const m = data[store];
     if (!m) throw new Error(`메일 금고에 '${store}' 칸이 없습니다.`);
@@ -130,9 +145,14 @@ export function memoryBackend() {
     put: async (store, key, value) => { of(store).set(key, structuredClone(value)); },
     get: async (store, key) => (of(store).has(key) ? structuredClone(of(store).get(key)) : null),
     byItem: async (store, itemId) => [...of(store).values()].filter((v) => v.itemId === itemId).map((v) => structuredClone(v)),
+    keysByItem: async (store, itemId) => [...of(store)].filter(([, v]) => v.itemId === itemId).map(([k]) => k).sort(),
+    byIndex: async (store, index, value) => {
+      const hit = [...of(store)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).find(([, v]) => v?.[index] === value);
+      return hit ? structuredClone(hit[1]) : null;
+    },
     removeItem: async (itemId) => {
       const counts = {};
-      for (const name of [BODIES, FILES]) {
+      for (const name of [BODIES, FILES, PDFS]) {
         counts[name] = 0;
         for (const [k, v] of [...of(name)]) if (v.itemId === itemId) { of(name).delete(k); counts[name]++; }
       }
@@ -246,14 +266,40 @@ export function createVault(backend, { now = () => Date.now() } = {}) {
         .map((v) => ({ ...v, bytes: asU8(v.bytes) }))
         .sort(byOrder('savedAt', 'messageId', 'name', 'attachmentId'));
     },
-    /** 등록 항목을 지울 때 그 본문·첨부를 다 지운다. → { bodies: 지운 수, files: 지운 수 } */
+    /**
+     * 받은 파일 하나를 PDF 로 바꾼 것(또는 바꾸지 못한 까닭). 같은 (itemId, digest) 에 다시 담으면 새것으로 바뀐다. 담은 값을 돌려준다.
+     * @param {{ itemId: string, digest: string, name?: string, state: 'converted'|'failed', pdf?: Uint8Array|null, error?: string, rules?: number }} rec
+     */
+    async putPdf(rec) {
+      need(rec, ['itemId', 'digest'], 'PDF');
+      const pdf = rec.state === 'converted' ? toBytes(rec.pdf) : null;
+      if (rec.state === 'converted' && !pdf) throw new Error(`메일 금고에 담을 PDF(${str(rec.name) || rec.digest})에 바이트가 없습니다.`);
+      const value = {
+        itemId: str(rec.itemId), digest: str(rec.digest), name: str(rec.name), state: pdf ? 'converted' : 'failed', pdf,
+        error: pdf ? '' : str(rec.error).slice(0, 300), rules: Number.isFinite(rec.rules) ? rec.rules : 0,
+        savedAt: Number.isFinite(rec.savedAt) ? rec.savedAt : now(),
+      };
+      await call((b) => b.put(PDFS, pdfKey(value.itemId, value.digest), value));
+      return value;
+    },
+    /** 원본 바이트의 지문으로 — 어느 항목의 것이든 처음 하나. 없으면 null. pdf 는 Uint8Array(바꾸지 못했으면 null). */
+    async pdfByDigest(digest) {
+      const v = await call((b) => b.byIndex(PDFS, DIGEST_INDEX, str(digest)));
+      return v ? { ...v, pdf: v.pdf ? asU8(v.pdf) : null } : null;
+    },
+    /** 등록 항목 하나에서 이미 본(바꿨거나 바꾸지 못한) 원본의 지문들 — 바이트는 올리지 않는다. */
+    async pdfDigests(itemId) {
+      return (await call((b) => b.keysByItem(PDFS, itemId))).map((k) => String(k).split(SEP).pop());
+    },
+    /** 등록 항목을 지울 때 그 본문·첨부·PDF 를 다 지운다. → { bodies, files, pdfs: 지운 수 } */
     removeItem: (itemId) => call((b) => b.removeItem(itemId)),
-    /** 얼마나 담겼는지 — 설정 칸에 보인다. bytes 는 본문 글자(UTF-8)와 첨부 바이트를 더한 것. */
+    /** 얼마나 담겼는지 — 설정 칸에 보인다. bytes 는 본문 글자(UTF-8)와 첨부·PDF 바이트를 더한 것. */
     async usage() {
-      const out = { bodies: 0, files: 0, bytes: 0 };
+      const out = { bodies: 0, files: 0, pdfs: 0, bytes: 0 };
       await call(async (b) => {
         await b.scan(BODIES, (v) => { out.bodies++; out.bytes += utf8Length(str(v?.content)); });
         await b.scan(FILES, (v) => { out.files++; out.bytes += v?.bytes?.byteLength || 0; });
+        await b.scan(PDFS, (v) => { out.pdfs++; out.bytes += v?.pdf?.byteLength || 0; });
       });
       return out;
     },

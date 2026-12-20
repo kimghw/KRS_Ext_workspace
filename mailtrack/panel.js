@@ -37,6 +37,7 @@ import { createConsultView } from './consultview.js';
 import { createDocsTabs } from './docstab.js';
 import { createHandoffView } from './handoffview.js';
 import { createJudge, judgeable, judgeLine } from './judge.js';
+import { createPdfs, pdfKind } from './pdfs.js';
 import { LINK_MAX_BYTES, linkFailLine, linkUrl, linkWhyText } from './links.js';
 import { relatedOf, sentKeysOf } from './match.js';
 import { canPreview, createPreview, kindOf as previewKind } from './preview.js';
@@ -218,7 +219,11 @@ export function createMailPanel({
   // 미리보기 덮개(2026-12-18 사용자 지정: "미리보기 기능을 넣어줘, 전체 합본 미리보기 각각 파일 미리 보기.") — 회신·보낸 메일의 첨부 줄이 쓰고, 자문 서류 줄의 파일·받은 서류 전체는
   // 서류 탭(아래 docsTabs)을 열 수 없을 때만(2026-12-20).
   // 다운로드 폴더에 저장하지 않는다. 완료·등록 지우기·탭 숨기기·목록으로 돌아가기에 닫는다(만든 blob URL 도 푼다).
-  const preview = createPreview({ host, icon, openTab: (url) => openTab(url), renderPdf: typeof renderPdf === 'function' ? renderPdf : null });
+  // 받은 첨부를 이 PC 에서 PDF 로 저장(2026-12-20 사용자 지정: "일단 파일 접수오면 전부 pdf로 저장해서 미리보기도 하고, zip 저장도 하게 해줘" — pdfs.js). 문서는 다리의 LibreOffice,
+  // 그림은 브라우저(consultBundle 의 officeReady·officePdf·imagePdf). 다리·실행 환경이 없으면 아무것도 바꾸지 않고 예전처럼 원본으로("이건 설치되지 않으면 기존대로 하도록 해줘").
+  const pdfs = createPdfs({ store: sync, ready: consultBundle?.officeReady || null, office: consultBundle?.officePdf || null, image: consultBundle?.imagePdf || null, now,
+    onReady: () => paint() });
+  const preview = createPreview({ host, icon, openTab: (url) => openTab(url), renderPdf: typeof renderPdf === 'function' ? renderPdf : null, pdfOf: (bytes) => pdfs.pdfOf(bytes) });
   // 위원이 보내온 서류 전체는 브라우저 탭에서(2026-12-20 사용자 지정: "보내온 전체 서류는 열린 탭에서 보면 될듯" — docstab.js). 탭의 확인은 포트로 와서 여기서 남긴다.
   const docsTabs = createDocsTabs({
     setConfirm: (id, address, on) => consult.setConfirm(id, address, on),
@@ -522,6 +527,8 @@ export function createMailPanel({
     // 받을 것을 정한 일반 메일도 회신이 오면 바로 확인한다(같은 Claude CLI 차례).
     consult.auto();
     asks.auto();
+    // 받은 첨부는 PDF 로 바꿔 둔다(위 pdfs — Claude CLI 차례와 상관없이, 다리의 LibreOffice 로).
+    pdfs.auto(items(), (id) => filesOf(id), { done: (n) => log('mail', true, `받은 첨부 PDF 저장: ${n}개`, { files: n }) });
   }
 
   function paintList() {
@@ -770,12 +777,13 @@ export function createMailPanel({
     try {
       const only = new Set(repliesOf(it).filter((r) => r.key === e.key).map((r) => r.id));
       const [bodies, files] = await Promise.all([bodiesOf(it.id), filesOf(it.id)]);
-      const entries = zipEntries(it, bodies, files, { mcpUrl: settingsOf().mcpUrl, at: now(), only });
+      const z = await zipInput(it.id, files.filter((f) => only.has(f.messageId)));
+      const entries = [...zipEntries(it, bodies, z.files, { mcpUrl: settingsOf().mcpUrl, at: now(), only }), ...z.extra];
       const bytes = buildZip(entries, { date: new Date(now()) });
       const name = `${safeBase(nameOf(it, e))}_회신_${ymd(now())}.zip`;
       await save({ name, bytes, mime: MIME_ZIP }, it.id);
       const count = files.filter((f) => only.has(f.messageId)).length;
-      setMsg(`${name} — 회신 ${only.size}통 · 첨부 ${count}개`);
+      setMsg(`${name} — 회신 ${only.size}통 · 첨부 ${count}개${z.note}`);
       log('mail', true, `위원 회신 zip 저장: 회신 ${only.size}통 · 첨부 ${count}개`, { itemId: it.id });
       if (btn) flash(btn.querySelector('span') || btn, '저장함 ✓');
     } catch (err) {
@@ -783,6 +791,21 @@ export function createMailPanel({
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  /**
+   * ZIP 에 담을 첨부(2026-12-20 사용자 지정: ZIP 에 담을 것은 "PDF만") — 다리의 LibreOffice 실행 환경이 있으면 PDF 로 바꿔(아직 바꾸지 않은 것은 지금), 바꾸지 못한 것은
+   * 원본으로 넣고 'PDF로 바꾸지 못한 파일.txt' 에 적는다. 없으면 예전처럼 원본 그대로. → { files, extra(더할 ZIP 항목), note(알림 줄에 덧붙일 글) }
+   */
+  async function zipInput(itemId, files) {
+    if (!(await pdfs.isReady())) return { files, extra: [], note: '' };
+    if (files.some((f) => pdfKind(f.name) && pdfKind(f.name) !== 'pdf')) setMsg('첨부를 PDF 로 바꾸고 있습니다…');
+    const z = await pdfs.zipFiles(itemId, files);
+    if (!z.pdf) return { files, extra: [], note: '' };
+    const extra = z.left.length
+      ? [{ name: 'PDF로 바꾸지 못한 파일.txt', data: `PDF 로 바꾸지 못해 원본으로 넣은 파일:\n${z.left.map((l) => `- ${l.name} — ${l.why}`).join('\n')}\n` }]
+      : [];
+    return { files: z.files, extra, note: ` · PDF${z.left.length ? ` (원본 ${z.left.length}개)` : ''}` };
   }
 
   /* ---------------------------------------------------------- 상세 */
@@ -1054,7 +1077,8 @@ export function createMailPanel({
           ? '<span class="mt-att-off" title="파일이 아닌 첨부라 받아 두지 않았습니다">받지 않음</span>'
           : `<button type="button" class="small ghost" data-act="dl" aria-label="${esc(a.name || '첨부파일')} 내려받기">${icon('download')}<span class="mt-button-label">내려받기</span></button>`;
     // 받아 둔 첨부 중 볼 수 있는 형식(PDF·그림·Word·한글 hwpx·글·ZIP)은 내려받기 앞에 미리보기(문서+돋보기 아이콘 — 2026-12-20 astra) — 저장하지 않고 패널 위 덮개에서 본다(2026-12-18).
-    const view = !path && !a.gone && !a.missing && a.stored !== false && canPreview(a.name)
+    // 다리의 LibreOffice 로 PDF 를 만들 수 있으면(2026-12-20 — pdfs.js) 엑셀·파워포인트·옛 워드도 그 PDF 로 본다.
+    const view = !path && !a.gone && !a.missing && a.stored !== false && (canPreview(a.name) || (pdfs.readyNow() && pdfKind(a.name) === 'office'))
       ? `<button type="button" class="small ghost mt-att-view" data-act="preview" aria-label="${esc(a.name || '첨부파일')} 미리보기" title="미리보기 — 저장하지 않고 이 패널에서 봅니다${previewKind(a.name) === 'zip' ? '(ZIP 은 안의 파일)' : ''}">${icon('preview')}</button>`
       : '';
     const ext = String(a.name || '').split('.').pop().toLowerCase();
@@ -1805,11 +1829,12 @@ export function createMailPanel({
     el.allZip.disabled = true;
     try {
       const [bodies, files] = await Promise.all([bodiesOf(it.id), filesOf(it.id)]);
-      const entries = zipEntries(it, bodies, files, { mcpUrl: settingsOf().mcpUrl, at: now() });
+      const z = await zipInput(it.id, files);
+      const entries = [...zipEntries(it, bodies, z.files, { mcpUrl: settingsOf().mcpUrl, at: now() }), ...z.extra];
       const bytes = buildZip(entries, { date: new Date(now()) });
       const name = `${safeBase(it.subject)}_메일_${ymd(now())}.zip`;
       await save({ name, bytes, mime: MIME_ZIP }, it.id);
-      const text = `${name} — 본문 ${bodies.length}개 · 첨부 ${files.length}개`;
+      const text = `${name} — 본문 ${bodies.length}개 · 첨부 ${files.length}개${z.note}`;
       setMsg(text);
       log('mail', true, `메일 zip 저장: ${text}`, { itemId: it.id });
       flash(el.allZip.querySelector('.mt-button-label') || el.allZip, '저장함 ✓');

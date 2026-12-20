@@ -371,3 +371,34 @@ test('같은 이름을 여러 회신에서 받았으면 — 내용이 다르면 
   assert.deepEqual([...box().querySelectorAll('.mt-pv-group')].map((h) => h.textContent), ['자문의견서 · 3', '개인 서류 · 3', '그 밖의 첨부 · 1']);
   assert.deepEqual(pdf.calls.slice(3).map((c) => c.text), ['%PDF 자문1 서명본', '%PDF 자문1', '%PDF 자문2', '%PDF 이력서', '%PDF 신분증통장']);
 });
+
+test('PDF 로 바꿔 둔 것(pdfOf — 2026-12-20 pdfs.js)이 있으면 Word·한글·엑셀을 그 PDF 로 그리고 쪽지에 원본 이름, 없으면 예전처럼. PDF·그림은 찾지도 않는다', async (t) => {
+  const { window } = new JSDOM('<section id="mail"></section>');
+  t.after(() => window.close());
+  const host = window.document.getElementById('mail');
+  spyUrls(t);
+  const { calls, renderPdf } = fakePdf(1);
+  const asked = [];
+  const pdfOf = async (bytes) => {
+    asked.push(dec(bytes).slice(0, 8));
+    return dec(bytes) === 'xlsx' ? enc('%PDF 엑셀') : dec(bytes) === 'hwp' ? enc('%PDF 한글') : null;
+  };
+  const pv = createPreview({ host, renderPdf, pdfOf, openTab: () => {} });
+  await pv.open({ owner: 'm1', load: async () => ({ groups: [{ files: [
+    { name: '표.xlsx', bytes: enc('xlsx') }, { name: '[첨부3] 지급서류.hwp', bytes: enc('hwp') }, { name: '동의서.docx', bytes: docx(para('동의합니다')) },
+    { name: '의견서.pdf', bytes: enc('%PDF 의견서') }, { name: '통장.png', bytes: PNG },
+  ] }] }) });
+  await until(() => calls.length === 3, 'PDF 셋을 그림');
+  const box = host.querySelector('.mt-preview');
+  const sheets = [...box.querySelectorAll('.mt-pv-name')].map((n) => n.textContent);
+  assert.deepEqual(sheets, ['표.pdf', '[첨부3] 지급서류.pdf', '동의서.docx', '의견서.pdf', '통장.png']);
+  assert.deepEqual(calls.map((c) => c.text), ['%PDF 엑셀', '%PDF 한글', '%PDF 의견서']);
+  assert.match(box.textContent, /원본 표\.xlsx 을 이 PC 에서 PDF 로 바꾼 것입니다/);
+  assert.match(box.textContent, /동의합니다/, 'PDF 가 없는 Word 는 예전처럼 글로');
+  assert.equal(asked.length, 3, 'PDF·그림은 찾지 않는다');
+  // pdfOf 가 없거나 실패하면 그대로.
+  const host2 = new JSDOM('<section></section>').window.document.querySelector('section');
+  const plain = createPreview({ host: host2, renderPdf, pdfOf: async () => { throw new Error('금고 잠김'); } });
+  await plain.open({ load: async () => ({ groups: [{ files: [{ name: '동의서.docx', bytes: docx(para('그대로')) }] }] }) });
+  await until(() => /그대로/.test(host2.textContent), 'Word 글');
+});

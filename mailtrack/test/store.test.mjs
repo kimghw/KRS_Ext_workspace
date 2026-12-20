@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createBook, BOOK_KEY } from '../store/book.js';
 import {
   createVault, idbBackend, memoryBackend, upgradeVault, toBytes, bodyKey, fileKey,
-  VAULT_DB, VAULT_VERSION, BODIES, FILES, ITEM_INDEX,
+  VAULT_DB, VAULT_VERSION, BODIES, FILES, PDFS, ITEM_INDEX, DIGEST_INDEX, pdfKey,
 } from '../store/vault.js';
 
 let pass = 0;
@@ -314,21 +314,36 @@ async function exercise(vault, label) {
     await assert.rejects(vault.putFile({ itemId: 'I1', messageId: 'R2', attachmentId: 'Z', name: 'b.xlsx', bytes: 'AAAA' }), /바이트가 없습니다/, 'base64 글자는 받지 않는다 — 어댑터가 Uint8Array 로 풀어 준다');
     assert.equal(await vault.getFile('I1', 'R2', 'Z'), null);
   });
-  await ta(`${label} — usage 는 본문 수·첨부 수·바이트(본문 UTF-8 + 첨부)를 센다. removeItem 은 그 항목의 것만 두 스토어에서 지운다`, async () => {
+  await ta(`${label} — PDF(2026-12-20): 원본 지문으로 담고 어느 항목의 것이든 지문으로 찾는다. 바꾸지 못한 것은 까닭만, 항목의 지문 목록은 바이트 없이`, async () => {
+    const made = await vault.putPdf({ itemId: 'I1', digest: 'd1', name: '지급서류.hwp', state: 'converted', pdf: new Uint8Array([0x25, 0x50]), rules: 1 });
+    assert.deepEqual([made.state, made.error, [...made.pdf]], ['converted', '', [0x25, 0x50]]);
+    await vault.putPdf({ itemId: 'I1', digest: 'd2', name: '깨짐.docx', state: 'failed', error: 'LibreOffice 가 PDF 를 만들지 못했습니다', pdf: new Uint8Array([1]) });
+    await vault.putPdf({ itemId: 'I2', digest: 'd1', name: '같은 파일.hwp', state: 'converted', pdf: [0x25, 0x50] });
+    const got = await vault.pdfByDigest('d1');
+    assert.ok(got.pdf instanceof Uint8Array);
+    assert.deepEqual([got.itemId, got.name, [...got.pdf]], ['I1', '지급서류.hwp', [0x25, 0x50]], '같은 지문이 둘이면 처음 하나');
+    assert.deepEqual([(await vault.pdfByDigest('d2')).state, (await vault.pdfByDigest('d2')).pdf, (await vault.pdfByDigest('d2')).error], ['failed', null, 'LibreOffice 가 PDF 를 만들지 못했습니다'], '바꾸지 못한 것은 바이트를 담지 않는다');
+    assert.equal(await vault.pdfByDigest('없음'), null);
+    assert.deepEqual(await vault.pdfDigests('I1'), ['d1', 'd2']);
+    await assert.rejects(vault.putPdf({ itemId: 'I1', name: 'a', state: 'converted', pdf: [1] }), /PDF에 digest 가 없습니다/);
+    await assert.rejects(vault.putPdf({ itemId: 'I1', digest: 'd3', name: 'a.docx', state: 'converted' }), /PDF\(a\.docx\)에 바이트가 없습니다/);
+  });
+  await ta(`${label} — usage 는 본문 수·첨부 수·PDF 수·바이트(본문 UTF-8 + 첨부 + PDF)를 센다. removeItem 은 그 항목의 것만 세 스토어에서 지운다`, async () => {
     const enc = (s) => new TextEncoder().encode(s).length;
     const before = await vault.usage();
-    assert.deepEqual(before, { bodies: 3, files: 3, bytes: enc('작성 부탁드립니다') + enc('<p>다시</p>') + enc('x') + 4 + 3 + 2 });
-    assert.deepEqual(await vault.removeItem('I1'), { bodies: 2, files: 2 });
-    assert.deepEqual([await vault.bodies('I1'), await vault.files('I1')], [[], []]);
-    assert.deepEqual([(await vault.bodies('I2')).length, (await vault.files('I2')).length], [1, 1], '다른 항목은 그대로');
-    assert.deepEqual(await vault.usage(), { bodies: 1, files: 1, bytes: 1 + 2 });
-    assert.deepEqual(await vault.removeItem('I0'), { bodies: 0, files: 0 });
+    assert.deepEqual(before, { bodies: 3, files: 3, pdfs: 3, bytes: enc('작성 부탁드립니다') + enc('<p>다시</p>') + enc('x') + 4 + 3 + 2 + 2 + 2 });
+    assert.deepEqual(await vault.removeItem('I1'), { bodies: 2, files: 2, pdfs: 2 });
+    assert.deepEqual([await vault.bodies('I1'), await vault.files('I1'), await vault.pdfDigests('I1')], [[], [], []]);
+    assert.deepEqual([(await vault.bodies('I2')).length, (await vault.files('I2')).length, (await vault.pdfByDigest('d1')).itemId], [1, 1, 'I2'], '다른 항목은 그대로');
+    assert.deepEqual(await vault.usage(), { bodies: 1, files: 1, pdfs: 1, bytes: 1 + 2 + 2 });
+    assert.deepEqual(await vault.removeItem('I0'), { bodies: 0, files: 0, pdfs: 0 });
   });
 }
 
 console.log('금고(store/vault.js)');
-t('키 — 항목·메일·첨부를 \\u0001 로 잇는다. DB 이름은 krsMailtrack v1 (증빙 보관함의 krsWorkspace 와 따로)', () => {
-  assert.deepEqual([VAULT_DB, VAULT_VERSION, BODIES, FILES, ITEM_INDEX], ['krsMailtrack', 1, 'bodies', 'files', 'itemId']);
+t('키 — 항목·메일·첨부를 \\u0001 로 잇는다. DB 이름은 krsMailtrack v2(PDF 칸 — 2026-12-20) (증빙 보관함의 krsWorkspace 와 따로)', () => {
+  assert.deepEqual([VAULT_DB, VAULT_VERSION, BODIES, FILES, PDFS, ITEM_INDEX, DIGEST_INDEX], ['krsMailtrack', 2, 'bodies', 'files', 'pdfs', 'itemId', 'digest']);
+  assert.equal(pdfKey('I1', 'abc'), 'I1\u0001abc');
   assert.equal(bodyKey('I1', 'M/1+='), 'I1\u0001M/1+=');
   assert.equal(fileKey('I1', 'M1', 'A1'), 'I1\u0001M1\u0001A1');
 });
@@ -371,22 +386,23 @@ await ta('createVault() 는 만들 때가 아니라 처음 부를 때 globalThis
     delete globalThis.indexedDB;
   }
 });
-await ta('onupgradeneeded 는 bodies·files 두 스토어(키는 값 밖)와 itemId index 를 만든다 — 처음 한 번만, krsWorkspace 는 열지 않는다', async () => {
+await ta('onupgradeneeded 는 bodies·files·pdfs 세 스토어(키는 값 밖)와 itemId index(pdfs 는 digest 도)를 만든다 — 처음 한 번만, krsWorkspace 는 열지 않는다', async () => {
   const fake = fakeIndexedDB();
   const vault = createVault(idbBackend({ idb: fake }));
   assert.equal(fake.log.opened.length, 0, '만들기만으로는 열지 않는다');
   assert.equal(await vault.getBody('I1', 'M1'), null);
   await vault.bodies('I1');
   const rec = fake.dbs.get('krsMailtrack');
-  assert.equal(rec.version, 1);
-  assert.deepEqual([...rec.stores.keys()].sort(), ['bodies', 'files']);
-  for (const name of ['bodies', 'files']) {
+  assert.equal(rec.version, 2);
+  assert.deepEqual([...rec.stores.keys()].sort(), ['bodies', 'files', 'pdfs']);
+  for (const name of ['bodies', 'files', 'pdfs']) {
     const s = rec.stores.get(name);
     assert.deepEqual([s.keyPath, s.autoIncrement], [null, false], `${name}: 키는 값 밖(out-of-line)`);
-    assert.deepEqual([...s.indexes], [['itemId', { keyPath: 'itemId', unique: false, multiEntry: false }]], `${name}: itemId index`);
+    assert.deepEqual([...s.indexes][0], ['itemId', { keyPath: 'itemId', unique: false, multiEntry: false }], `${name}: itemId index`);
   }
-  assert.deepEqual(fake.log.upgrades, [['krsMailtrack', 0, 1]], '버전 바꾸기는 처음 한 번');
-  assert.deepEqual(fake.log.opened, [['krsMailtrack', 1], ['krsMailtrack', 1]]);
+  assert.deepEqual([...rec.stores.get('pdfs').indexes][1], ['digest', { keyPath: 'digest', unique: false, multiEntry: false }], 'pdfs: digest index');
+  assert.deepEqual(fake.log.upgrades, [['krsMailtrack', 0, 2]], '버전 바꾸기는 처음 한 번');
+  assert.deepEqual(fake.log.opened, [['krsMailtrack', 2], ['krsMailtrack', 2]]);
   assert.equal(fake.dbs.has('krsWorkspace'), false);
   assert.equal(fake.log.closed, 2, '부를 때마다 열고 닫는다');
 });
@@ -394,26 +410,29 @@ t('upgradeVault — 이미 있는 스토어는 건드리지 않는다(같은 DB 
   const made = [];
   const db = { objectStoreNames: { contains: (n) => n === 'bodies' }, createObjectStore: (n) => { made.push(n); return { createIndex: (i, k) => made.push(`${n}.${i}=${k}`) }; } };
   upgradeVault(db, 0);
-  assert.deepEqual(made, ['files', 'files.itemId=itemId']);
+  assert.deepEqual(made, ['files', 'files.itemId=itemId', 'pdfs', 'pdfs.itemId=itemId', 'pdfs.digest=digest']);
   made.length = 0;
-  upgradeVault({ ...db, objectStoreNames: { contains: () => false } }, 1);
-  assert.deepEqual(made, [], 'v1 에서 v1 로는 만들 것이 없다');
+  upgradeVault({ ...db, objectStoreNames: { contains: (n) => n !== 'pdfs' } }, 1);
+  assert.deepEqual(made, ['pdfs', 'pdfs.itemId=itemId', 'pdfs.digest=digest'], 'v1 에서 v2 로는 PDF 칸만(2026-12-20)');
+  made.length = 0;
+  upgradeVault({ ...db, objectStoreNames: { contains: () => true } }, 2);
+  assert.deepEqual(made, [], 'v2 에서 v2 로는 만들 것이 없다');
 });
 await ta('DB 가 이미 더 높은 버전이면(다음 판이 올려 둔 것) 열지 못했다고 거절한다', async () => {
   const fake = fakeIndexedDB();
-  fake.dbs.set('krsMailtrack', { version: 2, upgrading: false, stores: new Map() });
+  fake.dbs.set('krsMailtrack', { version: 3, upgrading: false, stores: new Map() });
   await assert.rejects(createVault(idbBackend({ idb: fake })).bodies('I1'), /VersionError/);
 });
 {
   const fake = fakeIndexedDB();
   let tick = 0;
   await exercise(createVault(idbBackend({ idb: fake }), { now: () => ++tick }), 'IndexedDB 뒷단(가짜)');
-  await ta('IndexedDB 뒷단 — 연 만큼 닫았고, 지우기는 두 스토어를 한 트랜잭션(readwrite)으로, 넣기는 그 스토어만 readwrite, 읽기는 readonly 로', async () => {
+  await ta('IndexedDB 뒷단 — 연 만큼 닫았고, 지우기는 세 스토어를 한 트랜잭션(readwrite)으로, 넣기는 그 스토어만 readwrite, 읽기는 readonly 로', async () => {
     assert.equal(fake.log.closed, fake.log.opened.length);
-    assert.ok(fake.log.opened.every(([name, ver]) => name === 'krsMailtrack' && ver === 1));
+    assert.ok(fake.log.opened.every(([name, ver]) => name === 'krsMailtrack' && ver === 2));
     const kinds = [...new Set(fake.log.tx.map(([scope, mode]) => `${scope}:${mode}`))].sort();
-    assert.deepEqual(kinds, ['bodies+files:readwrite', 'bodies:readonly', 'bodies:readwrite', 'files:readonly', 'files:readwrite']);
-    assert.equal(fake.log.tx.filter(([scope]) => scope === 'bodies+files').length, 2, 'removeItem 두 번 — 한 번에 한 트랜잭션');
+    assert.deepEqual(kinds, ['bodies+files+pdfs:readwrite', 'bodies:readonly', 'bodies:readwrite', 'files:readonly', 'files:readwrite', 'pdfs:readonly', 'pdfs:readwrite']);
+    assert.equal(fake.log.tx.filter(([scope]) => scope === 'bodies+files+pdfs').length, 2, 'removeItem 두 번 — 한 번에 한 트랜잭션');
   });
 }
 

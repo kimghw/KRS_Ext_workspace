@@ -181,12 +181,14 @@ const SHEET_KIND = { pdf: 'PDF', image: '그림', word: 'Word — 글·표·그�
  * page 면 덮개가 아니라 탭 한 장 전체다(2026-12-20 — 위원이 보내온 서류 전체를 브라우저 탭에서, docstab.js): 닫기 단추·Esc 닫기·초점 가두기가 없고, PDF 는 pageLimit 쪽까지 그린다.
  * @param {{ host: HTMLElement, icon?: (name: string) => string, openTab?: ((url: string) => any)|null,
  *   renderPdf?: ((bytes: Uint8Array, opts: { width: number, maxPages: number, signal: AbortSignal, onPage: (image: Blob, index: number, total: number) => void }) => Promise<{ total: number, shown: number }>)|null,
- *   page?: boolean, pageLimit?: number }} deps
+ *   page?: boolean, pageLimit?: number, pdfOf?: ((bytes: Uint8Array) => Promise<Uint8Array|null>)|null }} deps
+ *   pdfOf 는 이 PC 에서 PDF 로 바꿔 둔 것(pdfs.js — 2026-12-20 사용자 지정: "일단 파일 접수오면 전부 pdf로 저장해서 미리보기도 하고, zip 저장도 하게 해줘")을 원본 바이트로 찾는다.
+ *   있으면 Word·한글·엑셀 따위를 그 PDF 로 그리고(원본과 같은 모양), 없으면 예전처럼 글·표·그림으로.
  * @returns {{ open: (spec: { owner?: string, title?: string, sub?: string, trigger?: HTMLElement|(() => HTMLElement|null), load: () => Promise<{ groups?: { label?: string, files: { name: string, bytes: Uint8Array, note?: string }[] }[], notes?: string[] }> }) => Promise<void>,
  *   close: () => void, forget: (owner: string) => void, isOpen: () => boolean, owner: () => string,
  *   say: (text: string, bad?: boolean) => void, act: (action: object|null) => void }}
  */
-export function createPreview({ host, icon = () => '', openTab = null, renderPdf = null, page = false, pageLimit = PAGE_LIMIT } = {}) {
+export function createPreview({ host, icon = () => '', openTab = null, renderPdf = null, page = false, pageLimit = PAGE_LIMIT, pdfOf = null } = {}) {
   let box = null, el = null, token = 0, current = null;
   // 덮개에 쓴 blob URL(닫을 때 푼다)과 새 탭으로 넘긴 것(URL → { timer, owner } — TAB_KEEP_MS 뒤에, 완료면 곧바로 푼다).
   const urls = new Set();
@@ -261,8 +263,33 @@ export function createPreview({ host, icon = () => '', openTab = null, renderPdf
       return;
     }
     if (my !== token) return;
+    // 찾을 문서가 있을 때만 기다린다 — 안내 글만 보일 때는 예전처럼 곧바로 그린다.
+    if (typeof pdfOf === 'function' && got?.groups?.some((g) => g?.files?.length)) {
+      got = await withPdfs(got);
+      if (my !== token) return;
+    }
     await fill(got || {}, my, abort.signal);
     if (my === token) box.setAttribute('aria-busy', 'false');
+  }
+
+  /**
+   * PDF 로 바꿔 둔 것이 있는 문서는 그 PDF 로 바꿔 끼운다 — 이름은 '<원래 이름>.pdf', 쪽지에 원본 이름. PDF·그림·글·ZIP 은 그대로.
+   * 찾다가 실패하면 원본 그대로(예전처럼 그린다).
+   */
+  async function withPdfs(got) {
+    if (typeof pdfOf !== 'function' || typeof renderPdf !== 'function' || !Array.isArray(got.groups)) return got;
+    const swap = async (f) => {
+      const kind = kindOf(f?.name);
+      if (!f?.bytes || kind === 'pdf' || kind === 'image' || kind === 'text' || kind === 'zip') return f;
+      const pdf = await Promise.resolve(pdfOf(asBytes(f.bytes))).catch(() => null);
+      if (!pdf?.length) return f;
+      const was = leaf(f.name);
+      const tip = `원본 ${was} 을 이 PC 에서 PDF 로 바꾼 것입니다`;
+      return { ...f, name: String(f.name).replace(/\.[^./\\]+$/, '') + '.pdf', bytes: pdf, original: was, note: f.note ? `${f.note} · ${tip}` : tip };
+    };
+    const groups = [];
+    for (const g of got.groups) groups.push(g?.files?.length ? { ...g, files: await Promise.all(g.files.map(swap)) } : g);
+    return { ...got, groups };
   }
 
   async function fill({ groups = [], notes = [] }, my, signal) {

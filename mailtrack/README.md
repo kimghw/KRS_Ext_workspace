@@ -49,7 +49,8 @@ ooxml/hwp.js        한글 옛 형식(.hwp) 읽기 — 본문·표 칸·삽입 �
 | `asks.js` · `askview.js` | 일반 메일의 **받을 것**(아래 **받을 것**) — `askPeople`·`askStates`·`askCounts`·`askSummary`·`ownText`(인용 떼기)·`redact`·`readDocs`(일반 문서 글 앞부분)·`suggestAsks`·`checkAsks`, 화면은 `createAskView`(저절로 만들기 `runAuto`·정하기·제안·저장·회신 확인·받음/안 옴·목록 카드 줄 `cardNote`) |
 | `links.js` | 회신 본문의 링크(아래 **회신 본문의 링크**) — `bodyLinks`(인용한 원문 빼고, http·https 바깥 주소만, 안전 링크 풀기)·`linkWants`(강한 말·약한 말)·`pickLinks`·`fetchLink`(쿠키 없이, 넘겨 주기를 따라가지 않고, 웹 페이지·로그인·만료·너무 큼·권한 없음·넘겨 줌은 까닭 코드)·`zipNames`·`linkId`·`linkFailsOf`·`linkNameTest`·`linkFailLine` |
 | `consultbundle.js` | 자문 서류 합본 — 위원의 회신 첨부를 `전문가자문의견서_성명_소속.pdf` · `전문가개인정보_성명_소속.pdf` 두 PDF 로(`buildBundles`·`sortFiles`·`placeOf`·`shortOrg`·`bundleName`). 아래 **자문 서류 합본**. 미리보기가 쓰는 `unpackFiles`(ZIP 두 겹)·`fileOfRow`(서류 줄의 파일)·`previewGroups`(받은 서류 전체를 합본 차례로)·`newestFirst`(같은 이름의 판을 늦게 받은 것부터) |
-| `preview.js` | 미리보기 덮개 — `createPreview({ host, icon, openTab, renderPdf, page, pageLimit })` → `open({ owner, title, sub, trigger, load, action })`·`close`·`forget(owner)`·`say(글, 붉게)`(머리 알림 줄)·`act(단추)`(연 뒤에 머리 단추), 갈래 `kindOf`·`canPreview`, Word·hwpx 의 글·표·그림 `docBlocks`(한글 옛 형식 hwp 는 `ooxml/hwp.js hwpBlocks`). `page` 면 덮개가 아니라 탭 한 장(닫기·Esc·초점 가두기 없음). 아래 **자문 서류 미리보기** |
+| `pdfs.js` | 받은 첨부의 PDF 저장(2026-12-20, 아래 **받은 첨부의 PDF 저장**) — `createPdfs({ store, ready, office, image })` → `auto(items, filesOf)`(받은 첨부를 저절로)·`pdfOf(bytes)`(미리보기)·`zipFiles(itemId, files)`(ZIP 저장)·`ensure`·`isReady`·`readyNow`, `pdfKind`·`digestOf`(SHA-256)·`PDF_RULES` |
+| `preview.js` | 미리보기 덮개 — `createPreview({ host, icon, openTab, renderPdf, page, pageLimit, pdfOf })`(pdfOf — 저장한 PDF 가 있으면 문서를 그 PDF 로) → `open({ owner, title, sub, trigger, load, action })`·`close`·`forget(owner)`·`say(글, 붉게)`(머리 알림 줄)·`act(단추)`(연 뒤에 머리 단추), 갈래 `kindOf`·`canPreview`, Word·hwpx 의 글·표·그림 `docBlocks`(한글 옛 형식 hwp 는 `ooxml/hwp.js hwpBlocks`). `page` 면 덮개가 아니라 탭 한 장(닫기·Esc·초점 가두기 없음). 아래 **자문 서류 미리보기** |
 | `docstab.js` | 받은 서류 전체(와 서류 줄의 파일 하나 — label)를 보는 브라우저 탭(2026-12-20) — 패널 쪽 `createDocsTabs({ setConfirm, setRowConfirm })` → `can`·`open({ id, address, title, label })`·`listen`·`forget(id)`, 탭 쪽 `mountDocsTab({ doc, token, session, connect, book, vault, renderPdf })`. 아래 **자문 서류 미리보기** 의 받은 서류 전체 |
 | `handoff.js` · `handoffview.js` | 자문 서류 송부(2026-12-19, 아래 **자문 서류 확인 · 송부**) — 위원 ZIP(`handoffFiles`·`handoffEntries`·`handoffListText`·`handoffName`, 순수)과 송부 팝업(`createHandoffView` → `open({ ids, only, trigger })`·`close`·`busy`). 받는 사람 찾기·보내기는 주입받은 `consultHandoff`(`../src/consultsend.js`) |
 | `panel.js` · `panel.css` | 화면(모든 id·class 는 `mt` 접두). 메일 본문 HTML 은 태그를 떼어 **글자로만**(`htmlToText` → textContent), 메일에서 온 글은 전부 escape. 내려받기는 `chrome.downloads`(없으면 `<a download>`) |
@@ -59,7 +60,7 @@ ooxml/hwp.js        한글 옛 형식(.hwp) 읽기 — 본문·표 칸·삽입 �
 | `judge.js` | 회신의 수락·거부 판정(아래 **회신 판정**) — `wantedOf`(그 곳에 바란 것)·`judgeInput`(Claude 에 보낼 글)·`readVerdict`(답 검증 — 코드만)·`ruleVerdict`(자동 회신·배달 실패)·`judgeable`·`judgeLine`(카드의 한 줄)·`JUDGE_REASONS`, 차례 `createJudge`(Claude CLI 차례 `lock` 을 서류 확인과 같이 쓰고 먼저 돈다) |
 | `block.js` | `BLOCK_FROM`·`isBlockFrom`·`isNotice`(스팸 리포트 빼고)·`noticeSubject`(꼬리 `[인증 요청] …` 떼기)·`mayMatch`(본문을 받아 볼 알림)·`parseNotice`(본문 표)·`unwrapNotice`·`acceptLink`(`[인증 허용+수신]` 링크와 인증 만료 시각 — `BLOCK_HOST` 의 것만) |
 | `mcp/outlook.js` | `createOutlook({ url, userEmail, fetch })` → `probe`·`run(api => …)`(세션 하나에 여러 도구)·`listSent`·`fetchDetails`·`fetchSent`(내가 뒤에 보낸 회신 찾기)·`fetchInbox`·`attachmentMeta`·`downloadAll`·`saveOnServer`, `describe(e)` |
-| `store/book.js` · `store/vault.js` | 장부(줄 세운 `update`, `onChange`) · 금고(`idbBackend`·`memoryBackend`, `putBody`·`putFile`·`bodies`·`files`·`removeItem`·`usage`) |
+| `store/book.js` · `store/vault.js` | 장부(줄 세운 `update`, `onChange`) · 금고(`idbBackend`·`memoryBackend`, `putBody`·`putFile`·`bodies`·`files`·`putPdf`·`pdfByDigest`·`pdfDigests`·`removeItem`·`usage`) |
 | `ooxml/zipread.js` · `xml.js` · `xlsx.js` · `docx.js` · `merge.js` | ZIP 읽기(store·deflate, CRC·크기·항목 수 한도) · XML 손질 · 엑셀 병합 · 워드 병합 · 입구(`mergeKind`·`mergedName`·`mergeOffice`) |
 | `ooxml/hwp.js` | 한글 옛 형식(.hwp — HWP 5.x) 읽기(2026-12-19): OLE 복합 문서(섹터 사슬의 고리·범위를 막음) → `readHwp`(본문·표 칸 글자, 표의 `작성일`·`서명` 이름표 오른쪽 칸에 든 것 `form`, 삽입 그림 `images`, 암호·배포용·DRM 은 미리보기 글만 `locked`, 푼 크기 한도)·`isHwp`·`hwpBlocks`(미리보기 — 2026-12-20: 문서 차례의 문단·표(합친 칸 cs·rs)·그림(그림 기록의 번호 → DocInfo 그림 목록 → `BinData/BIN%04X`, 자리 없는 것은 끝에), 머리말·꼬리말·숨은 설명 뺌, 덩이 4000·글 30만 자·그림 40개). 압축은 zipread 와 같은 `DecompressionStream('deflate-raw')` |
 | `test/` | 아래 **검사** |
@@ -341,6 +342,30 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
   **무엇을 확인하는지는 패널이 연 열쇠로 정한다**(탭이 보낸 줄 이름은 보지 않는다). 연 뒤 서류가 바뀌거나 그 줄이 짚는 파일이 바뀌면 `다시 읽기`. 검사가 그 줄의 파일을 짚지 못했으면 까닭 한 줄(다시 짚으면 `다시 읽기`).
 - **실물**(2026-12-20, 9333 크롬 · 읽기만): 받은 첨부 다섯(Word 넷·hwp 하나)인 위원으로 탭을 열어 합본 차례 두 묶음 · 파일 목록 다섯 · 확인 단추 · 닫기 없음 · 오류 없음. 탭의 확인 → 패널 왕복은 검사(`docstab.test.mjs`)로만 봤다(실제 장부를 고치지 않으려고).
 
+### 받은 첨부의 PDF 저장
+
+2026-12-20 사용자 지정: "일단 파일 접수오면 전부 pdf로 저장해서 미리보기도 하고, zip 저장도 하게 해줘" · 변환 도구는 "LibreOffice 설치" · ZIP 에 담을 것은 "PDF만" ·
+"이건 설치되지 않으면 기존대로 하도록 해줘" · "브릿지 … 설치할때 같이 설치하게 해주던지" — `pdfs.js`.
+
+- **바꾸는 때** — 패널이 그릴 때마다(`panel.js paint` → `pdfs.auto`) 닫지 않은 항목의 거부하지 않은 회신(자동 응답·배달 실패·메일 보안 알림 빼고)에서 금고에 받아 둔 첨부를
+  본다. 이번 패널에서 본 첨부는 다시 보지 않고, 금고에 지금 판(`PDF_RULES`)으로 담긴 것은 패널을 새로 열어도 다시 바꾸지 않는다. Claude CLI 차례(`cliLock`)와는 상관없다.
+- **바꾸는 길** — ZIP 은 안의 파일마다(두 겹까지 — `consultbundle.js unpackFiles`). PDF 는 그대로(담지 않음), 그림(png·jpg·gif·bmp·webp)은 브라우저에서(`src/pdf.js buildPdf`),
+  문서(docx·doc·rtf·odt·txt·xlsx·xls·csv·pptx·ppt·hwp·hwpx …)는 로컬 다리의 LibreOffice 로(`src/wordpdf.js officeToPdf` → 다리 `topdf` — `native/topdf.mjs runOffice`, hwp·hwpx 는
+  다리 전용 프로필의 H2Orestart). 변환기는 `consultBundle` 으로 온다(`src/consultreceipt.js consultBundleDeps` 의 `officeReady`·`officePdf`·`imagePdf` — sidepanel.js 는 그대로).
+- **담는 곳** — 금고 `pdfs` 칸(v2), 키는 항목 + 원본 바이트의 SHA-256. 미리보기는 어느 첨부의 것인지 모르므로 지문으로만 찾는다(`pdfByDigest` — 다른 항목·ZIP 안과 밖의 같은 파일도).
+  다른 항목에서 이미 바꾼 같은 파일은 이 항목에도 담아 둔다(먼저 항목을 지워도 남게). 파일 하나를 바꾸지 못하면 그 까닭을 담고 다시 하지 않는다(판을 올리면 다시).
+  다리가 끊겼거나 옛 다리면 담지 않고 다음 차례에 다시 한다. 등록을 지우거나 완료해 파일을 지우면 PDF 도 지운다(`removeItem`).
+- **미리보기** — 덮개·서류 탭 모두(`preview.js withPdfs`): Word·한글·엑셀·파워포인트처럼 PDF 가 아닌 문서는 저장한 PDF 가 있으면 그것을 쪽 그림으로(이름 `<원래 이름>.pdf`,
+  쪽지 `원본 … 을 이 PC 에서 PDF 로 바꾼 것입니다`, 새 탭 크게 보기도 그 PDF). 없으면 예전처럼 글·표·그림으로. 회신 첨부 줄의 미리보기 단추는 실행 환경이 있으면
+  엑셀·파워포인트·옛 워드에도 선다.
+- **ZIP 저장**(`메일 전체` · 위원의 `본문·첨부 모두 받기`) — 실행 환경이 있으면 첨부를 PDF 로(아직 바꾸지 않은 것은 그때 바꾼다 — 알림 줄 `첨부를 PDF 로 바꾸고 있습니다…`).
+  ZIP 첨부는 안의 파일마다 `<ZIP 이름>_<안의 경로>.pdf`. 바꾸지 못한 파일은 원본으로 넣고 `PDF로 바꾸지 못한 파일.txt` 에 까닭과 함께 적는다. 알림 줄 끝에 ` · PDF`(원본으로 넣은 수).
+  자문 서류 송부(행정지원 ZIP — `handoff.js`)는 그대로 원본이다.
+- **설치하지 않은 PC** — 다리가 없거나 `officeCheck` 가 준비 안 됨(LibreOffice·다리 전용 Java·H2Orestart 중 하나라도 없음)이면 아무것도 바꾸지 않고 예전처럼 원본으로 미리 보고 ZIP 에 원본을 담는다.
+  없다고 들으면 5분 뒤에 다시 묻는다(설치를 마치면 패널을 다시 열지 않아도 곧 쓴다). 설치는 브릿지 설치(`native/install.ps1` → `setup-office.ps1`, `-SkipOffice` 로 건너뜀).
+- **실물**(2026-12-20, 이 PC): LibreOffice 26.8.3.1 + H2Orestart 0.9.0 으로 이 PC 의 hwp·docx·xlsx·hwpx 견본을 PDF 로(첫 Java 기동 포함 19.5초, 다리의 topdf 로 hwp·docx 4.3초) —
+  hwp·hwpx 첫 쪽을 그림으로 보아 표·글머리·로고·한글이 원본대로. 패널에서 받은 첨부가 저절로 바뀌는 것·미리보기·ZIP 은 검사(`pdfs.test.mjs`·`preview.test.mjs`)로만 봤다.
+
 ## 회신 본문의 링크 — 받을 서류면 내려받아 수신으로
 
 2026-12-18 사용자 지정: "하이퍼링크가 있으면 이름에 그런 내용이라면 다운로드 받아서 수신으로 처리 하도록 해줘". 서류를 첨부가 아니라 대용량 첨부·클라우드 공유 **링크**로 보내는
@@ -488,8 +513,8 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
   회신의 `linkFails: [{ url, text, name, why, at }]`(받지 못한 본문 링크)·`linkScan`(링크를 훑은 규칙의 판)과 첨부의 `link: { url, text, files?, manual? }`(본문 링크에서 받은 파일)도 더한 칸이다(2026-12-18).
   받을 곳의 `fixedFrom`(주소를 고친 곳의 옛 주소)·`named`(사람이 정한 이름)도 더한 칸이다. 더한 메일의 본문·첨부는 그 항목의 금고에(메일 id 로), ZIP 은 `00_더한 메일 n_날짜` 폴더와 `메일ID.json` 의 `followups`.
   패널을 열 때마다 통째로 읽으니 바이트는 넣지 않는다. 고치기는 `book.update` 의 줄에 서서 하나씩.
-- **금고** IndexedDB `krsMailtrack` v1 — `bodies`(키 `항목\u0001메일`), `files`(키 `항목\u0001메일\u0001첨부`), 둘 다 index `itemId`. 증빙 보관함의 `krsWorkspace`(v1)와 **따로** —
-  같은 DB 에 스토어를 더하면 그쪽이 VersionError 로 깨진다. 등록을 지우면 그 항목의 본문·첨부도 지운다.
+- **금고** IndexedDB `krsMailtrack` v2 — `bodies`(키 `항목\u0001메일`), `files`(키 `항목\u0001메일\u0001첨부`), `pdfs`(키 `항목\u0001원본 SHA-256` — 받은 첨부를 PDF 로 바꾼 것, v2 2026-12-20, index `digest` 도), 셋 다 index `itemId`. 증빙 보관함의 `krsWorkspace`(v1)와 **따로** —
+  같은 DB 에 스토어를 더하면 그쪽이 VersionError 로 깨진다. 등록을 지우면 그 항목의 본문·첨부·PDF 도 지운다.
 
 ## 양식 병합
 
@@ -532,6 +557,7 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 | `src/mailasks.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` · `sidepanel.js` · `test/mailasks.test.mjs` · `test/host.test.mjs` | 회신의 수락·거부 판정(2026-12-18) — `askMailReply`(작업 `mailReply`, CLI 만 — `PRIVATE_TASKS` 에 더해 도구 없는 단일 호출·기록에 원문 없음)를 `sidepanel.js` 가 `createMailPanel` 에 꽂는다 |
 | `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음). 회신 본문의 링크 받기(2026-12-18)는 이미 있는 `optional_host_permissions: <all_urls>`(캡처·메일 가져오기와 같은 선택 권한) 안에서 그 링크의 사이트만 `index.js siteAccess` 가 묻는다 — manifest 는 고치지 않았다 |
 | `src/consultsend.js` · `actions/spec/mail/handoff.yaml` · `actions/spec/mail/_domain.yaml` · `actions/spec.js` · `actions/runners/mail.js` · `tools/gen-actions.mjs` · `docs/actions-design.md` · `sidepanel.js` · `gongmunpanel.js` · `gmconsultcards.js` · `test/consultsend.test.mjs` · `actions/test/runners-mail.test.mjs` · `test/gmconsultcards.test.mjs` | 자문 서류 송부(2026-12-19) — `sidepanel.js` 가 `registerMail(actions)` 와 `consultHandoff: createConsultSend({ actions, cardOf: gongmun.consultCardOf, today })` 를 꽂는다. 공문 탭은 `consultCardOf(assignments)`(카드의 이름·과제·공문 기록 — 읽기만)를 내고 `gmconsultcards.js` 는 `cardTitle` 을 낸다. 메일 탭은 이 행위를 모른다 |
+| `src/consultreceipt.js` · `src/wordpdf.js` · `src/pdf.js` · `native/topdf.mjs` · `native/host.mjs` · `native/setup-office.ps1` · `native/install.ps1` · `test/consultbundle.test.mjs` | 받은 첨부의 PDF 저장(2026-12-20) — `consultBundleDeps` 에 `officeReady`(다리 `officeCheck`)·`officePdf`(`officeToPdf` — 파일마다 결과)·`imagePdf`(`buildPdf`). 다리의 `topdf` 는 LibreOffice 실행 환경(`setup-office.ps1` — 브릿지 설치가 같이)이 있으면 LibreOffice 로 문서 전부, 없으면 예전처럼 Word 로 워드만 |
 | `package.json` | `npm test` 에 `"mailtrack/test/*.test.mjs"` |
 | `README.md` | `## 메일 탭` · `## 구조` 의 한 줄 · `## 테스트` 의 한 줄 |
 | `test/wiring.test.mjs` | 메일 탭 클릭 리스너 두 줄, 탭 차례(`근태 · 공문 · R&D · 메일 · 회의실 · 차량 · 현황`) |
@@ -551,7 +577,8 @@ node mailtrack/test/<파일>.test.mjs        # 하나만
 | `asks.test.mjs` | 받을 것 — 장부 꼴(`normalizeAsks`·자문에는 붙지 않음·`sinceOf`)·인용 떼기·가리기·id·받을 곳마다 세기·판정과 사람 표시·`stageOf` 상태·일반 문서 글 읽기·제안과 판정(근거 없는 받음은 확인 필요)·sync 의 저장·표시·등록의 메일마다 실패 · 저절로 만들기(`askAuto` 꼴·읽을 차례·더하기만·`sync.autoAsks` 의 받을 것 없음·실패·사람이 저장한 뒤에는 쓰지 않음) |
 | `block.test.mjs` | 메일 보안 알림 — 가리기(스팸 리포트 빼고)·제목 꼬리·본문 표(HTML)와 글 본문·풀기·본문을 받아 볼 알림 고르기, 푼 알림은 점수 2 로 잇되 세지 않는다, 원 메일이 오면 풀림(heldOpen)·옛 장부 다시 맞춤·수락/거부/연결 안 받음(sync.test 에는 갱신 한 바퀴) · `acceptLink`(한·영 단추, `&amp;` 풀기, 만료 시각, 다른 단추·다른 서버·http(s) 아닌 링크는 아님, 글 본문) |
 | `sync.test.mjs` | 등록(한 세션·주의/오류 나누기)·갱신(창·새로 이어진 것만·던지지 않음)·수동 조작·지우기·서버에 저장·병합 호출 · 메일 더하기(본문 받기·더한 메일의 회신 세기·따로 등록 옮기기·묶음은 받는 사람의 위원에게만)·받을 곳 고치기 · 내가 뒤에 보낸 회신(같은 세션의 보낸 편지함·본문은 금고·세지 않음·못 읽으면 주의만·이 기능 전에 훑은 항목은 보낸 때부터·같은 새로고침의 새 회신 대화·한도에 닿으면 주의) — 기록은 금고 정리 실패만 |
-| `store.test.mjs` | 장부의 줄 세우기·onChange, 금고(메모리·가짜 IndexedDB) |
+| `store.test.mjs` | 장부의 줄 세우기·onChange, 금고(메모리·가짜 IndexedDB — v2 의 PDF 칸·v1 에서 올리기) |
+| `pdfs.test.mjs` | 받은 첨부의 PDF 저장(2026-12-20) — 갈래·지문, 저절로 바꾸기(문서는 다리·그림은 브라우저·PDF 그대로·ZIP 안까지·거부한 회신·닫은 항목·금고에 없는 첨부 빼기·한 번 본 것·새 패널에서도 다시 안 함), 실행 환경 없음(바꾸지 않음·5분 뒤 다시 묻기)·다리 끊김(담지 않고 다음에), 파일 하나 실패(까닭을 담고 다시 안 함·판을 올리면 다시)·다른 항목의 같은 파일, ZIP(PDF 로·ZIP 안의 파일 이름·원본으로 넣은 것의 목록·실행 환경이 없으면 원본 그대로) |
 | `links.test.mjs` | 회신 본문의 링크 — 뽑기(가짜 HTML: 인용한 원문·서명·SNS·수신 거부·mailto·내부 주소 빼기, 안전 링크 풀기)·고르기(강한 말·약한 말 — 서명의 소속 링크는 고르지 않고 확장자가 붙으면 고름, 이름 없는 대용량은 share)·내려받기(이 PC 의 빈 포트에 띄운 가짜 서버를 가짜 주소에 이어 — 쿠키 없음·이름·웹 페이지·로그인·만료·너무 큼·권한 없음·내부 주소·넘겨 주기를 따라가지 않음)·갱신(수락 전 요청 0건 · 수락 뒤 첨부 → 서류 수신·합본, 고르지 않은 링크·넘겨 준 곳·대용량에 요청 없음)·다시 받기·받기(ZIP 속 이름)·완료 때 지움·권한이 생기면 다시·파일 넣기·그 사이트만 묻는 권한·일반 메일의 받을 것 · 화면(수락하면 곧바로 받기, `· 링크`, 접힌 칸 밖 받지 못함·받지 않음 줄·링크 열기·다시 받기·받기, 로그에 주소 없음) |
 | `xlsx.test.mjs` · `docx.test.mjs` | 병합 — 검사용 Office 바이트(`fixtures/office.mjs`)와 패키지 검사(`checkPackage`) |
 | `panel.test.mjs` | 화면 — 흉내 sync 로 칩·자문 위원 줄(이름·상태·서류 n/m, 상세와 같은 글자)·등록 대화(한 건이면 상세+받을 것 정하기, 여러 건이면 목록 강조, 실패한 줄은 까닭)·받을 것(정하기·제안·저장·n/m·저절로 확인·받음 표시·자문은 보기 · Claude 가 저절로 만들기 — 여러 건 등록도 메일마다 한 번에 하나씩·카드의 만드는 중 → 받을 것 0/n·한 건이면 상세에서 만드는 중 → 목록·사람이 고친 뒤에는 묻지 않음·이미 온 회신 이어서 확인·더한 메일은 없는 것만·실패와 다시 받기·받을 것 없음)·목록·상세·병합(지원하지 않는 형식 줄)·zip(요약·메일ID.json 의 메일 ID·첨부 ID·경로·본문.txt 머리)·설정·오류 · 메일 더하기·고치기(카드 띠와 제목 옆 아이콘, 더하기 칸·관련 차례·옮김, 묶음, 고치기 칸·막는 주소, 떼기) · 목록의 인증 글자(칩·위원 줄 — 알림 메일을 열고 카드는 열지 않음, 제목·이름 단추와 카드·줄 어디를 눌러도 상세) · 받을 곳 머리의 메일 아이콘(최근 회신 → 보낸 메일 → 더한 메일, 없으면 없음) · 받은 회신 접고 펴기(처음 모양·접혀도 수락·거부·Outlook에서 열기·머리 줄로 펴기·기억) · 보낸 회신(시간 차례·칸 이름·받을 곳 줄의 내 회신 n통·세지 않음) · 인증 허용+수신(목록 위원 줄·상세 배지·알림 줄 단추 → 금고의 알림 본문에서 찾은 링크를 새 탭, 잠시 뒤 새로고침 한 번, 링크 없음·만료는 까닭과 Outlook 알림, 배달 실패·본문 없는 알림은 그대로 Outlook) |

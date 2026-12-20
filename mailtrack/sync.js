@@ -937,6 +937,10 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     bodies: (itemId) => vault.bodies(itemId),
     /** 금고의 첨부들(바이트 포함). */
     files: (itemId) => vault.files(itemId),
+    /** 받은 첨부를 PDF 로 바꾼 것(2026-12-20 — pdfs.js). 옛 금고·검사의 가짜에 없으면 없는 것처럼. */
+    putPdf: (rec) => (typeof vault.putPdf === 'function' ? vault.putPdf(rec) : Promise.resolve(rec)),
+    pdfByDigest: (digest) => (typeof vault.pdfByDigest === 'function' ? vault.pdfByDigest(digest) : Promise.resolve(null)),
+    pdfDigests: (itemId) => (typeof vault.pdfDigests === 'function' ? vault.pdfDigests(itemId) : Promise.resolve([])),
 
     /**
      * 인라인으로 안 온 큰 첨부를 MCP 서버 PC 에 저장시키고 그 경로를 장부에 적는다(첨부 id 쌍 경로는 늘 서버 디스크에 저장 — 계획 0절).
