@@ -183,9 +183,17 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
   const docStage = $('gmCardDocStage');
   const docNo = $('gmCardDocNo');
   const confirm = $('gmCardConfirm');
+  const more = $('gmCardMore');
   let active = null;
   let activeLabel = '';
   let last = '';
+  // 목록은 고른 카드 한 장만 보인다. open 이면 진행중(완료 표시 없는) 카드를 펼치고, withDone 이면 완료한 카드도(2026-12-22 사용자 지정: "자문카드는 자문내역을
+  // 입력할때 해당되는 자문 내역만 보이면 되지 다른 것들은 필요 없을거 같아, 진행중인 자문 내역만 따로 보여주는게 있으면 될거 같아."). 카드를 고르면 다시 접는다.
+  // 숨긴 카드도 목록에 남아 있다(hidden) — 고르기·차수 표시는 그대로다.
+  let open = false;
+  let withDone = false;
+  let shown = null;
+  const repaint = () => { if (shown) paint(...shown); };
   const tools = () => list.querySelector('.gm-card-tools');
   const close = () => {
     edit.hidden = true;
@@ -193,20 +201,36 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
     tools()?.setAttribute('aria-expanded', 'false');
   };
   const cancel = () => { close(); tools()?.focus(); };
+  const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"><path d="m6 9 6 6 6-6"/></svg>';
 
   function paint(works, compare) {
+    shown = [works, compare];
     root.hidden = !works || (compare && !works.length);
     const next = works?.[0] || null;
     const switched = active?.card.id !== next?.card.id;
     if (switched || root.hidden) close();
+    if (switched || root.hidden || compare) open = withDone = false;
     active = next;
     if (root.hidden) return;
     $('gmCardCount').textContent = compare ? '' : works.length;
     $('gmCardNew').hidden = compare;
     $('gmCardAdd').hidden = compare || !works.length;
+    const going = works.filter(w => !w.card.done);
+    const doneOthers = works.filter(w => w.card.done && w !== active);
+    more.hidden = compare || works.length < 2;
+    const moreHtml = '진행중 ' + going.length + CHEVRON;
+    if (more.innerHTML !== moreHtml) more.innerHTML = moreHtml;
+    more.setAttribute('aria-expanded', String(open));
+    more.title = open ? '접기 — 고른 카드만 보입니다' : '진행중인 자문 카드 ' + going.length + '장을 펼쳐 고릅니다' + (doneOthers.length ? ' (완료 ' + doneOthers.length + '장은 펼친 뒤 아래에서)' : '');
+    list.classList.toggle('open', open);
     const focus = list.contains(document.activeElement);
     const roots = new Set(works.map(w => w.card.rootId));
     const visible = compare ? [active] : [...works].sort((a, b) => b.card.no - a.card.no);
+    const seen = w => w === active || (open && (!w.card.done || withDone));
+    const foot = !open || compare ? ''
+      : '<div class="gm-card-foot">' + (going.filter(w => w !== active).length ? '' : '<span>다른 진행중 자문이 없습니다</span>')
+        + (doneOthers.length ? '<button type="button" class="ghost small" data-done-toggle aria-pressed="' + withDone + '">' + (withDone ? '완료 ' + doneOthers.length + '건 숨기기' : '완료 ' + doneOthers.length + '건도 보기') + '</button>' : '')
+        + '</div>';
     const html = visible.map(w => {
       const selected = w === active;
       const round = w.card.round || (roots.has(w.card.id) ? 1 : 0);
@@ -218,14 +242,14 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
       const chip = docChip(w.card.docs, docState);
       const origin = w.card.from ? ['위원 추가 — 원 카드 「' + (w.card.from.name || w.card.from.subject || '이름 없음') + '」'] : [];
       const check = selected ? '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor" stroke="none"/><path d="m6 10 2.6 2.7 5.5-5.6" stroke="white"/></svg>' : '';
-      return `<div class="gm-card-item"><button type="button" class="gm-card-pick" data-card="${esc(w.card.id)}" aria-pressed="${selected}"
+      return `<div class="gm-card-item"${seen(w) ? '' : ' hidden'}><button type="button" class="gm-card-pick" data-card="${esc(w.card.id)}" aria-pressed="${selected}"
         aria-controls="gmWorkspace" title="${esc([label, '과제 ' + projectName, ...lines, ...chip.tip, ...origin].join('\n'))}"${compare ? ' disabled' : ''}>
         <strong>${check}${badge}<span>${esc(text)}</span>${w.card.done ? '<em>완료</em>' : ''}</strong>
         <small class="gm-card-project"><b>과제</b> ${esc(projectName)}</small>
         <span class="gm-card-meta"><small><i class="gm-card-doc" data-doc="${chip.stage}">${esc(chip.label)}</i>${esc(lines[0] || '')}</small>${lines.slice(1).map(s => '<small>' + esc(s) + '</small>').join('')}</span></button>`
         + (selected && !compare ? `<button type="button" class="gm-card-tools" aria-label="${esc(label)} 카드 관리" title="카드 관리" aria-controls="gmCardEdit" aria-expanded="${!edit.hidden}">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>` : '') + '</div>';
-    }).join('');
+    }).join('') + foot;
     if (html === last) return;
     last = html;
     list.innerHTML = html;
@@ -241,10 +265,28 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
 
   $('gmCardNew').addEventListener('click', () => select(''));
   $('gmCardAdd').addEventListener('click', () => add(title(active)));
+  more.addEventListener('click', () => {
+    open = !open;
+    if (!open) withDone = false;
+    repaint();
+  });
   list.addEventListener('click', e => {
     const btn = e.target.closest('button');
     if (!btn || btn.disabled) return;
-    if (btn.dataset.card) return select(btn.dataset.card);
+    if ('doneToggle' in btn.dataset) {
+      withDone = !withDone;
+      repaint();
+      list.querySelector('[data-done-toggle]')?.focus();
+      return;
+    }
+    if (btn.dataset.card) {
+      // 고르면 접는다 — 이미 고른 카드를 눌러도(패널은 같은 카드면 다시 그리지 않을 수 있다).
+      if (open) {
+        open = withDone = false;
+        repaint();
+      }
+      return select(btn.dataset.card);
+    }
     if (!edit.hidden) return cancel();
     edit.hidden = false;
     btn.setAttribute('aria-expanded', 'true');

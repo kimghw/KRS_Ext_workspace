@@ -162,6 +162,9 @@
       <section id="gmConsultCards" class="gm-consult-cards" aria-labelledby="gmCardHeading" hidden>
         <div class="gm-card-heading">
           <h2 id="gmCardHeading">자문 카드 <span id="gmCardCount" class="count"></span></h2>
+          <!-- 목록은 고른 카드 한 장만 — 진행중(완료 표시가 없는) 카드는 이 단추로 펼쳐 고른다(2026-12-22 사용자 지정: "자문카드는 자문내역을 입력할때 해당되는 자문 내역만
+               보이면 되지 다른 것들은 필요 없을거 같아, 진행중인 자문 내역만 따로 보여주는게 있으면 될거 같아."). 글은 gmconsultcards.js 가 쓴다. -->
+          <button type="button" id="gmCardMore" class="ghost small" aria-controls="gmCardList" aria-expanded="false" hidden></button>
           <!-- 같은 내용으로 위원만 비운 카드를 하나 더(2026-12-17 사용자 지정: "같은 내용으로 자문위원을 추가 공문을 추가 작성하는 기능 … 자문카드를 추가로 생성하면 될거 같은데"). -->
           <button type="button" id="gmCardAdd" class="small" title="고른 카드와 같은 내용으로 자문위원만 비운 카드를 만들어 메일과 공문을 따로 씁니다">위원 추가 카드</button>
           <button type="button" id="gmCardNew" class="primary small"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>새 자문</button>

@@ -909,3 +909,45 @@ test('자문 공문 — 본문 표는 위원마다 한 줄(미리보기도), 쓸
   assert.deepEqual(runs[0].record.input.attach[0], { name: '자문세부내역.pdf', kind: '자문 세부내역' });
   assert.deepEqual(runs[0].record.input.draft.attach[0], { label: '자문 세부내역', files: ['자문세부내역.pdf'] });
 });
+
+// 2026-12-22 사용자 지정: "자문카드는 자문내역을 입력할때 해당되는 자문 내역만 보이면 되지 다른 것들은 필요 없을거 같아, 진행중인 자문 내역만 따로 보여주는게 있으면 될거 같아."
+test('자문 카드 목록은 고른 카드 한 장만 — 진행중 n 으로 완료하지 않은 카드를 펼쳐 고르고(완료한 카드는 아래 단추로), 고르면 다시 그 카드만 남는다', async t => {
+  const { open } = fixture(t);
+  const { $, click, selected } = await open();
+  const shownIds = () => [...document.querySelectorAll('#gmCardList .gm-card-item:not([hidden]) .gm-card-pick')].map(b => b.dataset.card);
+  assert.ok($('#gmCardMore').hidden, '카드가 한 장이면 펼칠 것이 없다');
+  await click('#gmCardNew');
+  const second = selected();
+  await click('#gmCardNew');
+  const third = selected();
+  assert.deepEqual(shownIds(), [third], '새 카드를 만들어도 고른 카드 한 장만');
+  assert.equal($('#gmCardMore').hidden, false);
+  assert.match($('#gmCardMore').textContent, /^진행중 3$/);
+  // 둘째 카드를 완료로 — 진행중 수에서 빠지고 펼쳐도 보이지 않는다.
+  await click(`.gm-card-pick[data-card="${second}"]`);
+  await click('.gm-card-tools');
+  await click('#gmCardDone');
+  assert.deepEqual(shownIds(), [second], '완료한 카드라도 고른 카드는 보인다');
+  assert.match($('#gmCardMore').textContent, /^진행중 2$/);
+  await click(`.gm-card-pick[data-card="${third}"]`);
+  await click('#gmCardMore');
+  assert.equal($('#gmCardMore').getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(shownIds(), [third, 'consult'], '펼치면 진행중 카드만');
+  assert.match($('[data-done-toggle]').textContent, /완료 1건도 보기/);
+  await click('[data-done-toggle]');
+  assert.deepEqual(shownIds(), [third, second, 'consult'], '완료한 카드도');
+  assert.match($('[data-done-toggle]').textContent, /완료 1건 숨기기/);
+  // 고르면 접히고 그 카드만 남는다.
+  await click('.gm-card-pick[data-card="consult"]');
+  assert.equal(selected(), 'consult');
+  assert.equal($('#gmCardMore').getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(shownIds(), ['consult']);
+  // 펼친 채 이미 고른 카드를 눌러도 접힌다. 단추를 다시 눌러도 접힌다.
+  await click('#gmCardMore');
+  await click('.gm-card-pick[data-card="consult"]');
+  assert.deepEqual(shownIds(), ['consult']);
+  await click('#gmCardMore');
+  await click('#gmCardMore');
+  assert.deepEqual(shownIds(), ['consult']);
+  assert.equal($('[data-done-toggle]'), null);
+});
