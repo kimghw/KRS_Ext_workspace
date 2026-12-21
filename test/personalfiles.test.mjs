@@ -91,7 +91,8 @@ test('DB 열기 실패는 빈 카드나 빈 메일로 보지 않는다', async (
   const { idb, personal } = setup();
   for (const name of ['krsGongmunFiles', 'krsMailtrack']) {
     await new Promise((resolve, reject) => {
-      const req = idb.open(name, 2);
+      // 코드가 아는 것보다 새 판(다른 프로필이 먼저 올린 DB) — 메일 금고가 2판이 된 뒤(c1e0d0b)에도 더 새 판이어야 한다.
+      const req = idb.open(name, 99);
       req.onsuccess = () => { req.result.close(); resolve(); };
       req.onerror = () => reject(req.error);
     });
