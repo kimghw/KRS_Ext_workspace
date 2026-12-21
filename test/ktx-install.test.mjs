@@ -92,6 +92,12 @@ if ($global:ktxFixtureAllowedKeys | Where-Object { -not $global:ktxFixtureRegist
 }
 ${setupFails ? "throw 'fixture Python dependency failure'" : "Write-Host 'fixture KTX runtime ready'"}
 `);
+  // install.ps1 also prepares the optional PDF conversion runtime after KTX (2026-12-20 setup-office.ps1).
+  // Stand in for it so these KTX scenarios see only their own warnings and never run winget or LibreOffice setup.
+  fs.writeFileSync(path.join(result.dir, 'setup-office.ps1'), `
+$global:ktxFixtureOfficeCalls++
+Write-Host 'fixture office runtime ready'
+`);
   return result;
 }
 
@@ -105,6 +111,7 @@ $global:ktxFixtureCalls = [Collections.Generic.List[object]]::new()
 $global:ktxFixtureWarnings = [Collections.Generic.List[string]]::new()
 $global:ktxFixtureAllowedKeys = @(${registryKeys.map(quote).join(', ')})
 $global:ktxFixtureSetupCalls = 0
+$global:ktxFixtureOfficeCalls = 0
 function Assert-FixtureRegistryKey([string]$Key) {
   if ($global:ktxFixtureAllowedKeys -notcontains $Key) { throw "Unexpected registry access: $Key" }
 }
@@ -154,6 +161,7 @@ $result.registry = $global:ktxFixtureRegistry
 $result.calls = @($global:ktxFixtureCalls.ToArray())
 $result.warnings = @($global:ktxFixtureWarnings.ToArray())
 $result.setupCalls = $global:ktxFixtureSetupCalls
+$result.officeCalls = $global:ktxFixtureOfficeCalls
 $result.manifestExists = [IO.File]::Exists(${quote(f.manifest)})
 Write-Output ('KTX_TEST_RESULT:' + ($result | ConvertTo-Json -Depth 10 -Compress))
 `);
@@ -188,6 +196,7 @@ $result.launcherExit = $LASTEXITCODE
 `, { claudeAvailable: false });
   assertSharedRegistration(f, result);
   assert.equal(result.setupCalls, 1);
+  assert.equal(result.officeCalls, 1, 'PDF 변환 환경도 기본으로 준비한다');
   assert.equal(result.warnings.length, 1);
   assert.match(result.warnings[0], /claude CLI/);
   assert.equal(result.launcherOutput, 'entry-fixture');
