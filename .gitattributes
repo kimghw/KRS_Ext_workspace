@@ -1,3 +1,7 @@
 # rnd/skills 의 복사본은 목록(rnd/skills.json)에 바이트 크기를 적어 두고 테스트(test/rndskills.test.mjs)가 맞춰 본다 — 어느 PC 에서 받아도
 # 같은 바이트여야 하므로 줄바꿈을 LF 로 고정한다(core.autocrlf 가 true 인 PC 에서 CRLF 로 풀려 크기가 어긋났다, 2026-11-08). 다섯 스킬은 모두 글 파일이다.
 rnd/skills/** text eol=lf
+# 생성물은 생성기의 출력(LF)과 바이트로 견준다(test/input.test.mjs · actions 명세 검사). core.autocrlf 가 true 인 PC 에서 checkout 이 CRLF 로 풀면
+# git 은 깨끗하다고 보는데 검사만 빨갛다(2026-12-21 밤 npm test — src/inputspec.js). 줄바꿈을 LF 로 고정한다.
+src/inputspec.js text eol=lf
+actions/spec.js text eol=lf
