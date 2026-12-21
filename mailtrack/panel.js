@@ -46,7 +46,10 @@ import { heldNotices, shownStates as statesOf } from './status.js';
 
 /** 지우기 버튼은 두 번 누른다 — 처음 누르면 이만큼 동안 "한 번 더 누르면 지웁니다" 로 바뀌고, 그 안에 다시 누르면 지운다(rndpanel.js 와 같은 방식). */
 const CONFIRM_MS = 3000;
-/** 머리의 "마지막 갱신 n분 전" 을 이만큼마다 다시 쓴다 — 탭이 보일 때만. */
+/**
+ * 머리의 "마지막 갱신 n분 전" 을 이만큼마다 다시 쓰고, 같은 틱에 저절로 갱신할 때가 됐는지 본다(autoTick) — 탭이 보일 때만.
+ * 그래서 열어 둔 탭은 autoRefreshMin 이 지난 뒤 늦어도 이만큼 안에 회신을 찾는다.
+ */
 const TICK_MS = 30_000;
 /** 방금 등록한 메일을 목록에서 '새로 등록' 으로 강조해 두는 시간. */
 const FRESH_MS = 8000;
@@ -112,7 +115,7 @@ const UNSUPPORTED = { xlsx: /\.(xls|xlsm|xlsb|xltx|xltm)$/i, docx: /\.(doc|docm|
  *   logEvent?: (kind:string, ok:boolean, text:string, data?:object) => void, sync: object,
  *   flash?: (btn:HTMLElement, text:string, ms?:number) => void,
  *   download?: (file:{ name:string, bytes:Uint8Array, mime:string }) => Promise<void>,
- *   openTab?: (url:string) => any, copyText?: (text:string) => Promise<boolean>, now?: () => number, confirmMs?: number, heldRefreshMs?: number,
+ *   openTab?: (url:string) => any, copyText?: (text:string) => Promise<boolean>, now?: () => number, confirmMs?: number, heldRefreshMs?: number, tickMs?: number,
  *   askConsultReceipt?: Function, readConsultText?: Function, consultBundle?: { buildPdf?: Function, toPdf?: Function, expert?: Function },
  *   askMailAsks?: Function, askMailReceipt?: Function, askMailReply?: Function, grantLink?: (url:string) => Promise<boolean>, renderPdf?: Function, consultHandoff?: object }} deps
  *   root 은 sidepanel.html 의 <section id="mail" class="mail hidden"> — 화면 조각은 전부 이 안에 만든다(id·class 는 mt 접두).
@@ -128,6 +131,7 @@ export function createMailPanel({
   root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload, removeDownloads = defaultRemoveDownloads, clearConsultFiles = null,
   askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null, askMailReply = null, grantLink = null, renderPdf = null, consultHandoff = null,
   openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS, heldRefreshMs = HELD_REFRESH_MS,
+  tickMs = TICK_MS,
 } = {}) {
   if (!sync) throw new Error('createMailPanel: sync 가 필요합니다');
   const host = root || (typeof $ === 'function' ? $('mail') : null) || globalThis.document?.createElement('section');
@@ -166,6 +170,8 @@ export function createMailPanel({
     wired: false, shown: false, book: null,
     // 연결 칩 — state: idle·checking·ok·offline·auth·notool·error, authUrl 은 로그인 창 주소(auth 일 때만). probe 는 마지막 확인 결과.
     conn: { state: 'idle', text: '', authUrl: '' }, probe: null, probeFail: '', probeRun: null, refreshRun: null, bg: null, tick: null,
+    // 열어 둔 동안의 저절로 갱신(autoTick) — 도는 것(auto), 마지막으로 해 본 때(autoAt — 서버가 꺼져 갱신하지 못해도 autoRefreshMin 마다 한 번만), 마지막 실패 글(autoFail — 같은 실패는 한 번만 적는다).
+    auto: null, autoAt: 0, autoFail: '',
     // 보는 곳 — 목록(list) 또는 상세(detail, itemId).
     view: 'list', itemId: null,
     // 상세에서 펼친 것(보낸 메일 머리의 받는 사람 칸 metaOpen · 본문 sentOpen · 회신 openBodies), 금고에서 읽어 둔 본문·첨부(cache — 지금 보는 메일 것만), 서버에 저장한 경로(paths).
@@ -450,17 +456,51 @@ export function createMailPanel({
     const at = Number(st.book?.lastSync?.at) || 0;
     if (!st.book?.pendingConsults?.length) {
       if (at && now() - at < min * 60_000) return;
-      const checkNotices = settingsOf().autoAcceptSent && st.book?.autoAcceptAfter < now();
-      if (!checkNotices && !items().some(it => isOpen(it) || (it.consult && !it.closed))) return;
+      if (!autoWork()) return;
     }
     await refresh({ force: false, why: '열 때' });
   }
 
+  /** 저절로 찾을 까닭이 있는가 — 등록을 기다리는 자문(pendingConsults), 보낸메일 자동 인증의 조회 기간, 열린 항목·닫지 않은 자문. 열 때와 열어 둔 동안이 같이 쓴다. */
+  function autoWork() {
+    if (st.book?.pendingConsults?.length) return true;
+    const checkNotices = settingsOf().autoAcceptSent && st.book?.autoAcceptAfter < now();
+    return !!checkNotices || items().some(it => isOpen(it) || (it.consult && !it.closed));
+  }
+
+  /**
+   * 열어 둔 동안 — 틱(tickMs)마다 마지막 갱신에서 autoRefreshMin 이 지났으면 회신을 찾는다(2026-12-21 사용자 지정: "이게 시간이 왜 오래걸리고 … 수신하면 클로드로 바로
+   * 분석할 수 있도록 해줘" — 탭을 열 때만 찾아 14:39 에 온 위원 회신을 15:45 에야 잡았다). 찾은 회신 첨부는 갱신 끝의 paint() 가 판정(judge)·서류 검사(consult)로 잇는다.
+   * 이번 차례는 건너뛰고 다음 틱에 다시 본다: 0(끔)·갱신이나 서버 확인 중·Claude CLI 차례(cliLock — 판정·서류 검사·받을 것 확인)를 누가 쥐었을 때·
+   * 등록 대화·고치기 칸·병합 중(사람이 하던 것을 다시 그려 흔들지 않게). 서버가 연결됨·로그인 필요가 아니면 먼저 확인하고(살아나면 갱신), 확인도 갱신처럼
+   * autoRefreshMin 마다 한 번만(꺼진 서버에 틱마다 묻지 않게 — st.autoAt).
+   */
+  async function autoTick() {
+    if (!st.shown || st.refreshRun || st.probeRun || cliLock.active || st.reg.open || st.edit || st.merging) return;
+    const min = Number(settingsOf().autoRefreshMin) || 0;
+    if (min <= 0) return;
+    const last = Math.max(Number(st.book?.lastSync?.at) || 0, st.autoAt || 0);
+    if (last && now() - last < min * 60_000) return;
+    if (!autoWork()) return;
+    st.autoAt = now();
+    if (!['ok', 'auth'].includes(st.conn.state) && !(await runProbe())) return;
+    if (!st.shown || st.refreshRun) return;
+    await refresh({ force: false, why: '저절로', quiet: true });
+  }
+
+  /** 틱 — "마지막 갱신 n분 전" 을 고치고 저절로 갱신할 때인지 본다. 도는 저절로 갱신은 st.auto 에 남긴다(검사가 기다린다). */
+  function tick() {
+    paintStamp();
+    if (st.auto) return;
+    st.auto = autoTick().catch((e) => { fail('저절로 갱신', e); }).finally(() => { st.auto = null; });
+  }
+
   /**
    * 받은 메일에서 회신을 찾는다(sync.refresh). 겹쳐 누르면 도는 것을 같이 기다린다. lead 는 알림 줄 맨 앞에 남길 말(등록 뒤 — "등록했습니다: 제목") — 갱신 결과가
-   * 그 말을 덮지 않게 그 뒤에 잇는다.
+   * 그 말을 덮지 않게 그 뒤에 잇는다. quiet 는 열어 둔 동안의 저절로 갱신(autoTick) — 활동 로그에는 새로 이어진 것이 있을 때만, 실패는 까닭이 바뀔 때만 남긴다
+   * (열어 두면 autoRefreshMin 마다 같은 줄이 쌓이지 않게). 알림 줄은 언제나 고친다.
    */
-  function refresh({ force = false, why = '', lead = '' } = {}) {
+  function refresh({ force = false, why = '', lead = '', quiet = false } = {}) {
     if (st.refreshRun) return st.refreshRun;
     const led = (text) => (lead ? `${lead} · ${text}` : text);
     st.refreshRun = (async () => {
@@ -476,7 +516,9 @@ export function createMailPanel({
           connFromError(info);
           const text = `새로고침 실패: ${msgOf(info)}`;
           setMsg(led(text), 'error');
-          log('mail', false, text, { kind: info.kind || 'error' });
+          const again = quiet && st.autoFail === text;
+          st.autoFail = text;
+          if (!again) log('mail', false, text, { kind: info.kind || 'error' });
         } else if (r?.idle) {
           // 열린 항목이 없으면 sync 는 조회하지 않는다(계획 4절 6).
           setMsg(led('기다리는 메일이 없어 찾지 않았습니다.'));
@@ -491,7 +533,9 @@ export function createMailPanel({
           // warnings — 큰 첨부를 서버가 주지 않았다 따위(갱신은 됐다).
           const warnings = arr(r?.warnings).map(errText);
           setMsg(led(`${why && !lead ? `${text}(${why})` : text}${warnings.length ? ` — 주의: ${warnings.join(' · ')}` : ''}`));
-          log('mail', true, `메일 회신 갱신: ${text}`, { fetched: num(r?.fetched), linked: num(r?.linked), force, ...(warnings.length ? { warnings } : {}) });
+          st.autoFail = '';
+          const news = num(r?.linked) || num(r?.sent) || num(r?.links?.saved) || auto || warnings.length;
+          if (!quiet || news) log('mail', true, `메일 회신 갱신: ${text}`, { fetched: num(r?.fetched), linked: num(r?.linked), force, ...(warnings.length ? { warnings } : {}) });
           // 갱신이 됐으면 서버는 살아 있다 — 꺼짐·로그인 필요로 남아 있던 칩을 되돌린다.
           if (['offline', 'auth', 'error', 'idle'].includes(st.conn.state)) {
             const n = Array.isArray(st.probe?.tools) ? st.probe.tools.length : 0;
@@ -2707,14 +2751,17 @@ export function createMailPanel({
     el.connAuth?.addEventListener('click', () => openUrl(st.conn.authUrl));
   }
 
-  /** 탭을 열 때 — 장부를 읽어 그리고, 서버 확인과 (조건이 맞으면) 저절로 새로고침은 기다리지 않는다(st.bg 로 남긴다). */
+  /**
+   * 탭을 열 때 — 장부를 읽어 그리고, 서버 확인과 (조건이 맞으면) 저절로 새로고침은 기다리지 않는다(st.bg 로 남긴다).
+   * 열어 둔 동안은 틱(tick)이 autoRefreshMin 마다 다시 찾는다(2026-12-21) — hide() 가 멈춘다.
+   */
   async function show() {
     host.classList.remove('hidden');
     st.shown = true;
     // 앞서 연 서류 탭의 확인을 받는다(패널을 다시 열면 그 전의 탭은 붙지 않는다 — docstab.js).
     docsTabs.listen();
     clearInterval(st.tick);
-    st.tick = setInterval(paintStamp, TICK_MS);
+    st.tick = setInterval(tick, tickMs);
     try {
       const b = await sync.load({ startAutoAccept: true });
       absorb(b && Array.isArray(b.items) ? b : null);
