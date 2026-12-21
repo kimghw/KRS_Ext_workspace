@@ -57,7 +57,7 @@ const DAY_CHOICES = [7, 14, 30, 60];
 /** mcp/outlook.js 의 MCP_URL_DEFAULT 와 같은 값 — 그 파일을 import 하지 않으려고 따로 둔다(병렬 작업·wiring 안전). */
 const MCP_URL_DEFAULT = 'http://localhost:5001/mcp';
 /** 장부가 아직 없을 때 화면이 기대는 설정 기본값(model.js 의 DEFAULTS 와 같은 뜻). */
-const SETTINGS_FALLBACK = { mcpUrl: MCP_URL_DEFAULT, userEmail: '', sentDays: 30, windowDays: 90, ownByAddress: true, useHeaders: false, autoRefreshMin: 10, requireAccept: false };
+const SETTINGS_FALLBACK = { mcpUrl: MCP_URL_DEFAULT, userEmail: '', sentDays: 30, windowDays: 90, ownByAddress: true, useHeaders: false, autoRefreshMin: 10, requireAccept: false, autoAcceptSent: true };
 const EXPECT_STATES = ['open', 'done', 'excluded'];
 const STATE_TEXT = { open: '기다림', done: '완료', excluded: '제외' };
 /** 자문 위원의 회신 뒤 서류 검사 단계(consult.js consultStates) — 회신만 와서는 완료가 아니다(2026-12-16 사용자 지정: "수신만 했는데 완료라고 하면 안되지.. 검사하고 확인해야지"). */
@@ -156,6 +156,7 @@ export function createMailPanel({
     allZip: q('mtAllZip'), close: q('mtClose'), remove: q('mtRemove'),
     settings: q('mtSettings'), setState: q('mtSetState'), url: q('mtUrl'), userEmail: q('mtUserEmail'), sentDays: q('mtSentDays'),
     windowDays: q('mtWindowDays'), autoMin: q('mtAutoMin'), ownByAddress: q('mtOwnByAddress'), useHeaders: q('mtUseHeaders'), requireAccept: q('mtRequireAccept'),
+    autoAcceptSent: q('mtAutoAcceptSent'),
     probe: q('mtProbe'), setMsg: q('mtSetMsg'),
     // 연결 갈래에 그렸을 때만 있는 것 — 없으면 머리 칩(mtState)·머리의 열기(mtAuth)·메일 설정의 알림 줄(mtSetMsg)이 그 몫을 한다.
     connState: q('mtConnState'), connAuth: q('mtConnAuth'), connMsg: q('mtConnMsg') || q('mtSetMsg'),
@@ -436,7 +437,7 @@ export function createMailPanel({
     return st.probeRun;
   }
 
-  /** 탭을 열 때 — 서버가 살아 있고 마지막 갱신이 autoRefreshMin(기본 10분)보다 오래됐고 열린 항목이 있으면 저절로 새로고침(계획 4절 7). */
+  /** 탭을 열 때 — 서버가 살아 있고 마지막 갱신이 autoRefreshMin(기본 10분)보다 오래됐으면 회신과 새 인증 요청을 찾는다. */
   async function probeThenAuto() {
     const ok = await runProbe();
     if (!ok || !st.shown) return;
@@ -449,7 +450,8 @@ export function createMailPanel({
     const at = Number(st.book?.lastSync?.at) || 0;
     if (!st.book?.pendingConsults?.length) {
       if (at && now() - at < min * 60_000) return;
-      if (!items().some(it => isOpen(it) || (it.consult && !it.closed))) return;
+      const checkNotices = settingsOf().autoAcceptSent && st.book?.autoAcceptAfter < now();
+      if (!checkNotices && !items().some(it => isOpen(it) || (it.consult && !it.closed))) return;
     }
     await refresh({ force: false, why: '열 때' });
   }
@@ -482,7 +484,10 @@ export function createMailPanel({
           if (!['ok', 'checking'].includes(st.conn.state)) await runProbe();
         } else {
           // 새로 찾은 '내가 뒤에 보낸 회신'(2026-12-18)과 회신 본문의 링크에서 받은 파일 수(links.js)는 있을 때만 덧붙인다 — 받지 못한 링크는 주의(warnings)에 수만, 줄마다의 까닭은 서류 줄·받은 회신 카드에.
-          const text = `받은 메일 ${num(r?.fetched)}건 · 새로 이어진 회신 ${num(r?.linked)}건${num(r?.sent) ? ` · 내 회신 ${num(r.sent)}통` : ''}${num(r?.links?.saved) ? ` · 링크에서 받은 파일 ${num(r.links.saved)}개` : ''}`;
+          const auto = num(r?.autoRequested);
+          if (auto) refreshAfterAccept();
+          const text = `받은 메일 ${num(r?.fetched)}건 · 새로 이어진 회신 ${num(r?.linked)}건${num(r?.sent) ? ` · 내 회신 ${num(r.sent)}통` : ''}${num(r?.links?.saved) ? ` · 링크에서 받은 파일 ${num(r.links.saved)}개` : ''}`
+            + (auto ? ` · 자동 인증 요청 ${auto}건 (결과는 새 탭에서 확인)` : '');
           // warnings — 큰 첨부를 서버가 주지 않았다 따위(갱신은 됐다).
           const warnings = arr(r?.warnings).map(errText);
           setMsg(led(`${why && !lead ? `${text}(${why})` : text}${warnings.length ? ` — 주의: ${warnings.join(' · ')}` : ''}`));
@@ -1549,11 +1554,7 @@ export function createMailPanel({
       }
       setMsg('메일 보안에 인증 허용+수신을 보냈습니다 — 새 탭에서 결과를 확인하세요. 원 메일이 받은 편지함에 오면 잠시 뒤 새로고침이 회신으로 잇습니다.');
       log('mail', true, `메일 보안 인증 허용+수신: ${owner.subject || '(제목 없음)'}`);
-      clearTimeout(st.heldTimer);
-      st.heldTimer = setTimeout(() => {
-        st.heldTimer = null;
-        if (st.shown) refresh({ why: '인증 허용+수신 뒤' });
-      }, heldRefreshMs);
+      refreshAfterAccept();
       return;
     }
     const why = expired ? `인증 만료 시간(${fmtTime(link.expires)})이 지났습니다`
@@ -1561,6 +1562,14 @@ export function createMailPanel({
     const url = safeUrl(btn.dataset.url);
     setMsg(`${why} — ${url ? 'Outlook에서 알림 메일을 엽니다' : 'Outlook에서 block@krs.co.kr 의 알림 메일을 찾아 [수신]을 눌러 주세요'}`, 'error');
     if (url) openUrl(url);
+  }
+
+  function refreshAfterAccept() {
+    clearTimeout(st.heldTimer);
+    st.heldTimer = setTimeout(() => {
+      st.heldTimer = null;
+      if (st.shown) refresh({ why: '인증 허용+수신 뒤' });
+    }, heldRefreshMs);
   }
 
   /* ---------------------------------------------------------- 조작(받을 곳 · 회신) */
@@ -2468,6 +2477,7 @@ export function createMailPanel({
     el.ownByAddress.checked = s.ownByAddress !== false;
     el.useHeaders.checked = !!s.useHeaders;
     el.requireAccept.checked = !!s.requireAccept;
+    el.autoAcceptSent.checked = s.autoAcceptSent === true;
     el.setState.textContent = hostOf(s.mcpUrl);
   }
 
@@ -2485,6 +2495,7 @@ export function createMailPanel({
       // 탭이 보일 때, 또는 연결 갈래에 칩이 있을 때(탭이 안 보여도 거기서 바꿨을 테니) 다시 확인해 칩을 맞춘다.
       if (reprobe && (st.shown || el.connState)) runProbe();
     } catch (e) {
+      if ('autoAcceptSent' in patch) el.autoAcceptSent.checked = settingsOf().autoAcceptSent === true;
       const info = fail('메일 설정 저장', e);
       say(`저장하지 못했습니다: ${msgOf(info)}`, 'error');
     }
@@ -2691,6 +2702,7 @@ export function createMailPanel({
     el.ownByAddress.addEventListener('change', () => saveSettings({ ownByAddress: el.ownByAddress.checked }));
     el.useHeaders.addEventListener('change', () => saveSettings({ useHeaders: el.useHeaders.checked }));
     el.requireAccept.addEventListener('change', () => saveSettings({ requireAccept: el.requireAccept.checked }));
+    el.autoAcceptSent.addEventListener('change', () => saveSettings({ autoAcceptSent: el.autoAcceptSent.checked }));
     el.probe.addEventListener('click', probeClick);
     el.connAuth?.addEventListener('click', () => openUrl(st.conn.authUrl));
   }
@@ -2704,7 +2716,7 @@ export function createMailPanel({
     clearInterval(st.tick);
     st.tick = setInterval(paintStamp, TICK_MS);
     try {
-      const b = await sync.load();
+      const b = await sync.load({ startAutoAccept: true });
       absorb(b && Array.isArray(b.items) ? b : null);
     } catch (e) {
       fail('메일 장부 읽기', e);
@@ -2924,6 +2936,7 @@ const TEMPLATE = `
     <label class="mt-check"><input type="checkbox" id="mtOwnByAddress" /><span>우리 회사(내 도메인) 받는 사람은 주소마다 따로 셉니다 — 끄면 도메인 하나로 묶습니다(새로 등록하는 메일부터)</span></label>
     <label class="mt-check"><input type="checkbox" id="mtUseHeaders" /><span>메일 머리(In-Reply-To · References)로도 회신을 잇습니다 — 조금 느립니다</span></label>
     <label class="mt-check" title="끄면 회신이 오면 바로 세고, 아니다 싶은 것은 거부로 되돌립니다"><input type="checkbox" id="mtRequireAccept" /><span>회신이 와도 수락해야 받을 곳을 완료로 셉니다(새로 이어지는 회신부터)</span></label>
+    <label class="mt-check"><input type="checkbox" id="mtAutoAcceptSent" /><span><strong>보낸메일 자동 인증</strong><br>켠 뒤 새로 온 인증 요청에서 회신자의 주소가 내가 보낸 메일의 받는 주소(To)와 같고 제목도 같으면 [인증 허용+수신]을 요청합니다. 회신자는 허용 목록에 추가됩니다.</span></label>
     <p id="mtSetMsg" class="status mt-set-msg" role="status" aria-live="polite"></p>
   </div>
 </details>

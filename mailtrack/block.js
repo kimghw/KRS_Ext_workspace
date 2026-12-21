@@ -74,13 +74,16 @@ function decode(s) {
 const textOf = (html) => decode(str(html).replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 
 /* HTML 의 표 행(<td>이름</td><td>값</td>) → { 이름: 값 } (앞의 것이 이긴다 — Mail Information 표가 먼저 온다) */
-function fromRows(html) {
+function fromRows(html, strict = false) {
   const out = {};
   const body = str(html).replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, ' ');
-  for (const tr of body.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+  // 알림 전체를 싸는 표가 있으면 바깥 tr 이 첫 줄 Subject 를 삼킨다. 자동 인증에서는 안쪽 tr 만 읽는다.
+  const rows = strict ? /<tr\b[^>]*>((?:(?!<tr\b)[\s\S])*?)<\/tr\s*>/gi : /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (const tr of body.matchAll(rows)) {
     const cells = [...tr[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((c) => textOf(c[1]));
     if (cells.length < 2) continue;
     const name = FIELDS[cells[0].toLowerCase().replace(/\s*[:：]$/, '')];
+    if (strict && name && (cells.length !== 2 || name in out)) return null;
     if (name && !(name in out)) out[name] = cells[1];
   }
   return out;
@@ -123,10 +126,13 @@ export function parseNotice(body) {
 export const BLOCK_HOST = 'block.krs.co.kr';
 /** 알림 본문의 [인증 허용+수신] 단추 글(한·영) — 띄어쓰기를 떼고 소문자로 견준다. */
 const ACCEPT_TEXT = new Set(['[인증허용+수신]', '[acceptauthentication+reception]']);
+const ANCHOR = /<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi;
+const isAccept = (label) => ACCEPT_TEXT.has(textOf(label).replace(/\s+/g, '').toLowerCase());
 /** 글 본문에서 '[인증 허용+수신] <주소>' 꼴(Outlook 이 글로 바꾼 본문). */
 const ACCEPT_PLAIN = /\[\s*(?:인증\s*허용\s*\+\s*수신|accept\s*authentication\s*\+\s*reception)\s*\]\s*<?\s*(https?:\/\/[^\s<>"']+)/i;
 /** '인증 만료 시간 : 2027-01-06 22:58'(한국 시각, 시간대 없음) · 'Authentication expiration time ：…'. */
 const EXPIRES = /(?:인증\s*만료\s*시간|authentication\s*expiration\s*time)\s*[:：]\s*(\d{4})-(\d\d)-(\d\d)\s+(\d\d):(\d\d)/i;
+const expiryOf = (m) => `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`;
 
 /** 메일 보안 서버(BLOCK_HOST)의 http(s) 주소면 그 주소, 아니면 ''. */
 function blockUrl(s) {
@@ -149,8 +155,8 @@ export function acceptLink(body) {
   const content = str(b.content);
   if (!content.trim()) return null;
   let url = '';
-  for (const a of content.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
-    if (!ACCEPT_TEXT.has(textOf(a[2]).replace(/\s+/g, '').toLowerCase())) continue;
+  for (const a of content.matchAll(ANCHOR)) {
+    if (!isAccept(a[2])) continue;
     const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(a[1]);
     url = blockUrl(decode(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''));
     if (url) break;
@@ -158,7 +164,88 @@ export function acceptLink(body) {
   if (!url) url = blockUrl(ACCEPT_PLAIN.exec(decode(content))?.[1]);
   if (!url) return null;
   const m = EXPIRES.exec(textOf(content));
-  return { url, expires: m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00` : '' };
+  return { url, expires: m ? expiryOf(m) : '' };
+}
+
+/** 자동 인증은 HTML 단추의 href 하나만 본다. 다른 속성의 값에 든 href 나 data-href 는 쓰지 않는다. */
+function actionUrl(attrs) {
+  const attr = /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/gy;
+  const end = attrs.trimEnd().length;
+  let href;
+  while (attr.lastIndex < end) {
+    const a = attr.exec(attrs);
+    if (!a) return null;
+    if (a[1].toLowerCase() !== 'href') continue;
+    if (href !== undefined) return null;
+    href = decode(a[2] ?? a[3] ?? a[4] ?? '');
+  }
+  const url = blockUrl(href);
+  if (!url) return null;
+  const u = new URL(url);
+  // URL 이 없애는 기본 포트(:80, :443)만 허용한다. 경로가 고쳐지거나 자격 정보·조각 등이 붙은 주소는 쓰지 않는다.
+  const port = u.protocol === 'http:' ? ':80' : ':443';
+  if (u.port || u.pathname !== '/mail/set_opt.php' || href.includes('#') ||
+      (href !== url && href !== url.replace(BLOCK_HOST, BLOCK_HOST + port))) return null;
+  const ea = u.searchParams.get('ea'), id = u.searchParams.get('id');
+  if (!/^[a-f\d]{32}$/i.test(ea) || !/^[a-f\d]{128}$/i.test(id) ||
+      (u.search !== `?ea=${ea}&id=${id}` && u.search !== `?id=${id}&ea=${ea}`)) return null;
+  return { url, ea: ea.toLowerCase(), id: id.toLowerCase() };
+}
+
+/** 한·영 허용 단추의 링크가 같고, 같은 알림의 다른 동작은 id 만 같아야 한다. */
+function autoUrl(html) {
+  const other = [];
+  let accept;
+  for (const [, attrs, label] of html.matchAll(ANCHOR)) {
+    const action = actionUrl(attrs);
+    if (isAccept(label)) {
+      if (!action || (accept && accept.url !== action.url)) return '';
+      accept = action;
+    } else if (action) other.push(action);
+  }
+  return accept && other.every((a) => a.id === accept.id && a.ea !== accept.ea) ? accept.url : '';
+}
+
+/** 표 한 칸에서 주소 하나만. 여러 주소에서 첫 주소를 고르거나 Envelope From 으로 대신하지 않는다. */
+function singleAddress(value) {
+  const s = str(value).replace(/^[^@<>]*<([^<>]+)>$/, '$1').toLowerCase();
+  if (s.length > 254 || s.indexOf('@') > 64 || s.startsWith('.') || s.includes('..') || s.includes('.@')) return '';
+  return /^[a-z\d.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63}$/.test(s) ? s : '';
+}
+
+// Date.parse 가 다음 날로 넘기는 2월 30일이나 24:00 도 거른다.
+function validTime(s) {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(s) || !Number.isFinite(timeOf(s))) return false;
+  const local = s.slice(0, 19);
+  return new Date(local + 'Z').toISOString().startsWith(local);
+}
+
+/**
+ * 자동 인증에 쓸 수 있는 알림인지 확인한다. 아직 보낸메일과 견주기 전이며 여기서 링크를 열지는 않는다.
+ * 알림 머리와 표의 주소·제목을 따로 맞춘다. 회신 머리표도 이 단계에서는 떼지 않는다.
+ * ea 와 id 는 알림의 단추 그대로만 쓴다. 발신 주소나 보낸메일과의 일치 근거로 쓰지 않는다.
+ */
+export function autoNotice(mail, body, now) {
+  if (!isNotice(mail) || mail.isDraft || (mail.sender && toAddr(mail.sender).address !== BLOCK_FROM)) return null;
+  const { id, receivedAt, subject: title } = mail;
+  const at = timeOf(now);
+  if (typeof id !== 'string' || !id.trim() || typeof receivedAt !== 'string' || !validTime(receivedAt) ||
+      !Number.isFinite(at) || timeOf(receivedAt) > at || !Array.isArray(mail.to) || mail.to.length !== 1) return null;
+  const original = noticeSubject(title);
+  if (!original || !/^\[\s*인증\s*요청\s*\]\s*본\s*메일은\s*인증\s*요청\s*메일\s*입니다\./.test(str(title).trim().slice(original.length).trim())) return null;
+  const raw = typeof body === 'string' ? body : body?.content;
+  if (typeof raw !== 'string' || (body?.contentType && !/html/i.test(body.contentType))) return null;
+  const html = raw.replace(/<!--[\s\S]*?-->|<(style|script|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
+  const p = fromRows(html, true);
+  if (!p?.subject || p.subject !== original.replace(/\s+/g, ' ')) return null;
+  const from = singleAddress(p.from), to = singleAddress(p.to);
+  if (!from || from !== singleAddress(p.envelopeFrom) || !to || to !== toAddr(mail.to[0]).address) return null;
+  if (p.headerFrom?.includes('@') && singleAddress(p.headerFrom) !== from) return null;
+  const times = new Set([...textOf(html).matchAll(new RegExp(EXPIRES.source + '(?![0-9:])', 'gi'))].map(expiryOf));
+  const [expires] = times;
+  if (times.size !== 1 || !validTime(expires) || timeOf(expires) <= at) return null;
+  const url = autoUrl(html);
+  return url ? { url, expires, from, to, subject: p.subject, receivedAt, id } : null;
 }
 
 /** 'Header From' → 이름. '"이름" <주소>'·'"이름"'·'이름' 꼴, 주소뿐이면 ''. */

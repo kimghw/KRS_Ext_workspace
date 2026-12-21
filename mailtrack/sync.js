@@ -10,9 +10,10 @@
 // 등록·갱신 하나는 outlook.run(api => …) 안에서 MCP 세션 하나로 여러 도구를 부른다(세션을 열고 닫는 왕복을 줄이고 서버에 세션이 쌓이지 않게).
 // refresh 는 던지지 않는다 — 오류는 장부의 lastSync 와 돌려주는 { ok:false, error:{ kind, message, authUrl? } } 로 말한다(패널이 kind 'auth' 면 "Microsoft 로그인 필요").
 
-import { normalizeBook, normalizeConsultRequest, normalizeAsks, hasAsks, armAskAuto, mergeAsks, mailIdsOf, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
+import { normalizeBook, normalizeSettings, normalizeConsultRequest, normalizeAsks, hasAsks, armAskAuto, mergeAsks, mailIdsOf, newItem, sinceOf, sourceOf, isoTime, timeOf, toAddr, attachmentsOf, downloadable, DAY_MS } from './model.js';
 import { matchAll, matchSent, applyReplies, applySent, rescore, setExpect, addExpect, attachMail, detachMail, editExpect, keyOf, linkReply, unlinkReply, setCounted, setReview, judgeReply } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
+import { canAccept, planAutoAccept } from './autoaccept.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
 import { LINK_RULES, LINK_PER_REPLY, LINK_PER_RUN, LINK_MAX_BYTES, bodyLinks, hasWants, linkWants, pickLinks, linkId, linkUrl, safeFileName, zipNames } from './links.js';
 
@@ -80,8 +81,11 @@ function pairFiles(atts, files) {
  *   패널이 결과를 받아 제 말로 기록하므로 여기서는 남기지 않는다(한 일이 두 줄이 되지 않게) — 패널이 모르는 것(지우기 뒤 금고 정리 실패)만 이 줄로.
  * @param {(url: string, hint: { text: string }) => Promise<object>} [deps.linkFetch] 회신 본문의 링크 하나를 내려받는다(links.js fetchLink 꼴의 결과 — index.js 가
  *   fetch 와 사이트 접근 권한 확인을 꽂는다). 없으면 링크를 받지 않는다.
+ * @param {(url: string) => Promise<unknown>} [deps.requestAccept] 확인을 마친 인증 허용+수신 링크를 배경 탭에서 연다.
+ * @param {Function} [deps.acceptLock] 여러 창이 같은 알림을 함께 처리하지 않도록 확인 시각의 갱신을 직렬화한다.
  */
-export function createSync({ outlook, book, vault, merge = null, now = () => Date.now(), log = () => {}, linkFetch = null } = {}) {
+export function createSync({ outlook, book, vault, merge = null, now = () => Date.now(), log = () => {}, linkFetch = null,
+  requestAccept = null, acceptLock = (fn) => fn() } = {}) {
   let last = normalizeBook(null);   // 마지막으로 읽거나 쓴 장부 — 패널이 동기로 그린다
   let probed = null;                // 마지막 probe 결과(도구 목록) — 갱신이 test_handler/mail_fetch_filter 를 고른다
   let running = null;               // 도는 갱신(겹쳐 부르면 같은 것을 돌려준다)
@@ -89,7 +93,14 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
   const registering = new Map();    // 발송 직후의 조회와 메일 탭 갱신이 겹치면 같은 등록을 기다린다.
 
   const say = (ok, text, data) => { try { log(ok, text, data); } catch { /* 기록 실패는 일을 막지 않는다 */ } };
-  const load = async () => (last = normalizeBook(await book.load()));
+  async function load({ startAutoAccept = false } = {}) {
+    last = normalizeBook(await book.load());
+    // 처음 메일 탭을 열거나 갱신한 뒤에 도착한 것만 허용한다. 이전 장부·새 설치 모두 같은 기준이다.
+    if (startAutoAccept && requestAccept && last.settings.autoAcceptSent && !last.autoAcceptAfter) {
+      await commit((cur) => !cur.settings.autoAcceptSent || cur.autoAcceptAfter ? cur : { ...cur, autoAcceptAfter: now() });
+    }
+    return last;
+  }
   /** 장부 고치기 — book.update 의 줄에 서서 fn(꼴 맞춘 지금 장부) → 새 장부. */
   const commit = async (fn) => (last = normalizeBook(await book.update((cur) => fn(normalizeBook(cur)))));
   /** 항목 하나 고치기. 없으면 null. */
@@ -354,7 +365,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
   async function doRefresh({ force = false } = {}) {
     const t0 = now();
     try {
-      const { pendingConsults = [] } = await load();
+      const { pendingConsults = [] } = await load({ startAutoAccept: true });
       const errors = [];
       let registrationError;
       for (const request of pendingConsults) {
@@ -369,7 +380,10 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         }
       }
       const b = last;
-      const since = sinceOf(b, t0, { all: !!force });
+      const tracking = sinceOf(b, t0, { all: !!force });
+      const auto = requestAccept && b.settings.autoAcceptSent && b.autoAcceptAfter > 0 && b.autoAcceptAfter < t0;
+      const after = auto && Math.max(b.autoAcceptAfter, t0 - b.settings.windowDays * DAY_MS);
+      const since = auto && (!tracking || after < timeOf(tracking)) ? isoTime(after) : tracking;
       if (!since) {
         if (registrationError) throw registrationError;
         // 기다리는 항목이 없으면 조회하지 않는다(계획 4절 6) — 시각만 남겨 탭을 열 때마다 다시 오지 않게.
@@ -378,14 +392,17 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       }
       const me = b.me;
       // 닫지 않은 항목 모두에 대 본다(완료 뒤 온 회신도 붙게). 이미 이은 id 는 닫힌 항목 것까지 건너뛴다.
-      const items = b.items.filter((it) => !it.closed);
+      const items = tracking ? b.items.filter((it) => !it.closed) : [];
       // 받을 것을 정한 메일도 자문처럼 끝내기 전까지 훑는다(파일을 나중에 따로 보낸다 — model.js sinceOf 와 같은 조건).
       const scanned = new Set(items.filter((it) => force || it.consult || hasAsks(it) || !it.status.done).map((it) => it.id));
       const known = new Set(b.items.flatMap((it) => it.replies.map((r) => r.id)));
       const fallback = inboxFallback();
       const got = await outlook.run(async (api) => {
         // 어댑터가 임시보관·나(excludeFrom)를 이미 거르지만 옛 서버·대체 도구에도 같게 한 번 더(내 메일은 classify 가 self 로도 버린다).
-        const raw = (await api.fetchInbox({ since, top: 500, excludeFrom: me ? [me] : [], useHeaders: b.settings.useHeaders, fallback })) || [];
+        const inbox = await api.fetchInbox({ since, top: 500, excludeFrom: !auto && me ? [me] : [], useHeaders: b.settings.useHeaders, fallback,
+          ...(auto ? { withStatus: true } : {}) });
+        const all = Array.isArray(inbox) ? inbox : arr(inbox?.mails);
+        const raw = auto && me ? all.filter((m) => toAddr(m?.from).address !== me) : all;
         // 메일 보안(block@krs.co.kr)이 붙잡아 둔 외부 메일은 받은 편지함에 없고 인증 요청 알림만 온다 — 원 제목이 기다리는 항목과 닿는 알림만 본문을 받아
         // 원 메일(보낸 사람·제목)로 풀어 같이 잇는다(block.js, 2026-10-16 사용자 지정). 자문은 제목이 달라도 받아 위원이 보낸 것인지 본다(2026-12-16 사용자 지정). 본문이 안 오면 아래 첨부 목록처럼 이번 갱신을 접는다.
         const notices = raw.filter((m) => m && !known.has(m.id) && isNotice(m) && (mayMatch(m, items) || mayHold(m, items)));
@@ -399,8 +416,22 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         const freshBy = new Map();
         for (const l of linked) freshBy.set(l.itemId, [...(freshBy.get(l.itemId) || []), l.reply]);
         const withFresh = freshBy.size ? items.map((it) => (freshBy.has(it.id) ? { ...it, replies: [...it.replies, ...freshBy.get(it.id)] } : it)) : items;
-        const mine = await scanSent(api, b, withFresh, t0, force, errors);
-        if (!linked.length) return { fetched: mails.length, linked, unmatched, metas: [], dl: NO_DOWNLOAD, mine };
+        const mine = tracking ? await scanSent(api, b, withFresh, t0, force, errors) : null;
+        // 조회가 잘리면 원 메일을 놓칠 수 있으므로 인증하지 않는다. 자동 인증 문제는 일반 회신 조회를 막지 않는다.
+        let plan = [];
+        if (auto) {
+          try {
+            // 강제 새로고침이 오래된 회신까지 찾느라 한도에 닿았으면 새 알림을 볼 기간만 좁혀 다시 확인한다.
+            let check = inbox;
+            if (check?.incomplete && since < isoTime(after)) check = await api.fetchInbox({ since: isoTime(after), fallback, withStatus: true });
+            if (check?.incomplete || (Array.isArray(check) && check.length >= (fallback ? 50 : 500))) {
+              errors.push('메일을 일부만 읽어 자동 인증을 건너뛰었습니다. 보안 알림을 확인하세요.');
+            } else plan = await planAutoAccept(api, b, Array.isArray(check) ? check : check.mails, noticeBy, t0);
+          } catch {
+            errors.push('자동 인증에 필요한 메일을 대조하지 못했습니다. 보안 알림을 확인하세요.');
+          }
+        }
+        if (!linked.length) return { fetched: mails.length, linked, unmatched, metas: [], dl: NO_DOWNLOAD, mine, plan };
         // 본문·첨부 목록이 안 오면 이번 갱신을 접는다 — syncedUntil 이 그대로라 다음 갱신이 같은 메일을 다시 잇는다. 알림은 위에서 받은 것을 쓴다.
         const ask = linked.map((l) => l.reply.id).filter((id) => !noticeBy.has(id));
         const metas = [
@@ -408,7 +439,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
           ...(ask.length ? ((await api.attachmentMeta(ask)) || []).filter(Boolean) : []),
         ];
         const dl = await downloadFor(api, metas, errors);
-        return { fetched: mails.length, linked, unmatched, metas, dl, mine };
+        return { fetched: mails.length, linked, unmatched, metas, dl, mine, plan };
       });
       const metaBy = new Map(got.metas.map((m) => [m.id, m]));
       const byItem = new Map();
@@ -431,9 +462,13 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
         if (!sentBy.has(itemId)) sentBy.set(itemId, []);
         sentBy.get(itemId).push({ ...sent, bodyStored });
       }
-      await commit((cur) => ({
-        ...cur,
-        items: cur.items.map((it) => {
+      // 확인 시각을 먼저 저장한다. 여러 창에서 같은 알림을 읽어도 먼저 저장한 창만 한 번 요청한다.
+      let claimed = false;
+      const saveRefresh = () => commit((cur) => {
+        claimed = auto && cur.settings.autoAcceptSent && cur.autoAcceptAfter === b.autoAcceptAfter &&
+          cur.settings.mcpUrl === b.settings.mcpUrl && cur.settings.userEmail === b.settings.userEmail;
+        const updated = cur.items.map((it) => {
+          if (!tracking) return it;
           let x = byItem.has(it.id) ? applyReplies(it, byItem.get(it.id)) : it;
           // 이은 메일은 다시 잇지 않으므로 장부에 남은 후보를 지금 규칙으로 다시 견준다(제목 머리표 규칙이 바뀐 뒤의 "[RE][원 제목]" 후보 — match.js rescore).
           if (!x.closed) x = rescore(x, { me, autoCount: !cur.settings.requireAccept });
@@ -441,10 +476,27 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
           if (sentBy.has(it.id)) x = applySent(x, sentBy.get(it.id));
           if (got.mine && scanned.has(it.id) && !x.sentScan) x = { ...x, sentScan: true };
           return x;
-        }),
-        syncedUntil: isoTime(t0),
-        lastSync: { at: t0, ok: true, error: errors.join(' · '), fetched: got.fetched, linked: got.linked.length, kind: '' },
-      }));
+        });
+        return {
+          ...cur, items: updated,
+          ...(tracking ? { syncedUntil: isoTime(t0) } : {}),
+          ...(claimed ? { autoAcceptAfter: t0 } : {}),
+          lastSync: { at: t0, ok: true, error: errors.join(' · '), fetched: got.fetched, linked: got.linked.length, kind: '' },
+        };
+      });
+      if (auto) await acceptLock(saveRefresh);
+      else await saveRefresh();
+      let requested = 0;
+      if (claimed) for (const n of got.plan) {
+        try {
+          const current = await load();
+          if (current.autoAcceptAfter !== t0 || !canAccept(current, n) || timeOf(n.expires) <= now()) continue;
+          await requestAccept(n.url);
+          requested++;
+        } catch {
+          errors.push('자동 인증 결과 탭을 열지 못했습니다. 보안 알림에서 직접 인증하세요.');
+        }
+      }
       // 갱신 중에 지운 항목에 들어간 본문·첨부는 치운다.
       for (const itemId of new Set([...byItem.keys(), ...sentBy.keys()])) {
         if (last.items.some((it) => it.id === itemId)) continue;
@@ -452,7 +504,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       }
       // 회신 본문의 링크 — 받을 서류와 이름이 닿는 파일을 받아 그 회신의 첨부로(links.js). 실패는 갱신을 막지 않고 주의로만.
       let links = null;
-      try {
+      if (tracking) try {
         // 사람이 누른 링크 받기와 겹치지 않게 같은 줄에 선다.
         const run = linking.then(() => scanLinks());
         linking = run.catch(() => {});
@@ -465,6 +517,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       }
       // 기록(활동 로그)은 패널이 남긴다 — 여기서도 남기면 한 갱신이 두 줄이 된다.
       const r = { ok: true, fetched: got.fetched, linked: got.linked.length, unmatched: got.unmatched, at: t0 };
+      if (requested) r.autoRequested = requested;
       // 새로 찾은 '내가 뒤에 보낸 메일' 수(있을 때만 — 패널의 알림 줄).
       const sent = [...sentBy.values()].reduce((n, l) => n + l.length, 0);
       if (sent) r.sent = sent;
@@ -999,10 +1052,14 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       return { name, bytes: res.bytes, mime: res.mime, report };
     },
 
-    /** 설정 바꾸기(mcpUrl·userEmail·sentDays·windowDays·ownByAddress·useHeaders·autoRefreshMin·requireAccept). 서버 주소·계정이 바뀌면 도구 목록을 다시 본다. → 장부 */
+    /** 설정 바꾸기(mcpUrl·userEmail·sentDays·windowDays·ownByAddress·useHeaders·autoRefreshMin·requireAccept·autoAcceptSent). 서버 주소·계정이 바뀌면 도구 목록을 다시 본다. → 장부 */
     async settings(patch = {}) {
       const prev = last.settings;
-      await commit((b) => ({ ...b, settings: { ...b.settings, ...(patch && typeof patch === 'object' ? patch : {}) } }));
+      await acceptLock(() => commit((b) => {
+        const settings = normalizeSettings({ ...b.settings, ...(patch && typeof patch === 'object' ? patch : {}) });
+        const reset = ['autoAcceptSent', 'mcpUrl', 'userEmail'].some((k) => b.settings[k] !== settings[k]);
+        return { ...b, settings, ...(reset ? { autoAcceptAfter: settings.autoAcceptSent ? now() : 0 } : {}) };
+      }));
       if (prev.mcpUrl !== last.settings.mcpUrl || prev.userEmail !== last.settings.userEmail) probed = null;
       return last;
     },

@@ -19,7 +19,7 @@ console.log('장부 꼴');
 t('키·버전·설정 기본값 — 계획서 3.2 그대로', () => {
   assert.equal(BOOK_KEY, 'mailtrackBook');
   assert.equal(BOOK_VERSION, 2, '2 = 받을 곳을 받는 사람(To)에서만 세운다');
-  assert.deepEqual({ ...DEFAULTS }, { mcpUrl: 'http://localhost:5001/mcp', userEmail: '', sentDays: 30, windowDays: 90, ownByAddress: true, useHeaders: false, autoRefreshMin: 10, requireAccept: false });
+  assert.deepEqual({ ...DEFAULTS }, { mcpUrl: 'http://localhost:5001/mcp', userEmail: '', sentDays: 30, windowDays: 90, ownByAddress: true, useHeaders: false, autoRefreshMin: 10, requireAccept: false, autoAcceptSent: true });
 });
 t('normalizeBook — 없거나 깨진 것은 기본값', () => {
   const empty = { v: 2, me: '', settings: { ...DEFAULTS }, items: [], syncedUntil: '', lastSync: { at: 0, ok: false, error: '', fetched: 0, linked: 0, kind: '' } };
@@ -28,8 +28,16 @@ t('normalizeBook — 없거나 깨진 것은 기본값', () => {
   assert.deepEqual(normalizeBook([1, 2]), empty);
   const b = normalizeBook({ me: ' ME@KRS.co.kr ', settings: { sentDays: '14', windowDays: -3, ownByAddress: false, useHeaders: 'yes', autoRefreshMin: 0, mcpUrl: '  ', requireAccept: 'on' }, items: 'x' });
   assert.equal(b.me, ME, '주소는 소문자·공백 없이');
-  assert.deepEqual(b.settings, { mcpUrl: DEFAULTS.mcpUrl, userEmail: '', sentDays: 14, windowDays: 90, ownByAddress: false, useHeaders: false, autoRefreshMin: 0, requireAccept: false }, 'requireAccept 는 true 일 때만 켜진다');
+  assert.deepEqual(b.settings, { mcpUrl: DEFAULTS.mcpUrl, userEmail: '', sentDays: 14, windowDays: 90, ownByAddress: false, useHeaders: false, autoRefreshMin: 0, requireAccept: false, autoAcceptSent: true }, 'requireAccept 는 true 일 때만 켜진다');
   assert.deepEqual(b.items, []);
+});
+t('보낸메일 자동 인증 — 옛 장부는 기본 켜짐, 끈 값은 유지하고 잘못된 값은 끈다', () => {
+  const read = (settings) => normalizeBook({ settings }).settings.autoAcceptSent;
+  assert.equal(read({ requireAccept: true }), true);
+  assert.equal(read({ autoAcceptSent: true }), true);
+  const off = normalizeBook({ settings: { autoAcceptSent: false } });
+  assert.equal(normalizeBook(off).settings.autoAcceptSent, false);
+  for (const value of ['true', 'false', 1, {}, null]) assert.equal(read({ autoAcceptSent: value }), false);
 });
 t('normalizeBook — 같은 id 는 앞의 것만, id 없는 항목은 버림, 항목마다 status·subjectKey 를 다시 셈, 두 번 불러도 같다', () => {
   const raw = {

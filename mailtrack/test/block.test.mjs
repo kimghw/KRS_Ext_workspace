@@ -3,7 +3,7 @@
 // 본문 꼴은 2026-10-16 실제 알림의 표 모양을 따르되 주소는 가짜다.
 import assert from 'node:assert/strict';
 
-import { BLOCK_FROM, isBlockFrom, isNotice, noticeSubject, mayMatch, mayHold, parseNotice, unwrapNotice, heldOpen, acceptLink } from '../block.js';
+import { BLOCK_FROM, isBlockFrom, isNotice, noticeSubject, mayMatch, mayHold, parseNotice, unwrapNotice, heldOpen, acceptLink, autoNotice } from '../block.js';
 import { newItem, normalizeItem, normalizeReply } from '../model.js';
 import { applyReplies, heldKeyOf, linkReply, matchAll, scoreOf, setReview } from '../match.js';
 
@@ -207,6 +207,72 @@ t('acceptLink — 알림 본문의 [인증 허용+수신] 링크(글자 참조�
     { url: 'http://block.krs.co.kr/mail/set_opt.php?ea=A1&id=Z', expires: '' });
   assert.equal(acceptLink(''), null);
   assert.equal(acceptLink(null), null);
+});
+
+console.log('보낸메일 자동 인증용 알림');
+const now = Date.parse('2026-10-16T03:00:00Z');
+const subject = 'Re: 자료 & 견적';
+const outer = notice('n-auto', subject);
+const ea = 'A1'.repeat(16), token = 'b2'.repeat(64);
+const target = `http://block.krs.co.kr:80/mail/set_opt.php?ea=${ea}&amp;id=${token}`;
+const button = (url = target, label = '[인증 허용+수신]') => `<a href="${url}" target="_blank"><b>${label}</b></a>`;
+const autoHtml = (extra = {}, links = button()) => noticeHtml({ subject: 'Re: 자료 &amp; 견적', from: 'Kim@Foo.com', ...extra }).replace('</body>', links + '</body>');
+const parsed = {
+  id: outer.id, subject, from: 'kim@foo.com', to: ME, receivedAt: outer.receivedAt, expires: '2026-11-05T11:23:00+09:00',
+  url: target.replace(':80/', '/').replace('&amp;', '&'),
+};
+t('autoNotice — 본문과 알림 머리를 맞춰 원 발신자·수신자·제목, 알림 id·시각, 그 알림의 허용 링크와 만료 시각만 돌려준다', () => {
+  const content = autoHtml({ envelope: 'kim@foo.com', to: ME.toUpperCase() },
+    button(target.replace(ea, 'C'.repeat(32)), '[수신]') + button() + button(parsed.url, '[Accept Authentication + Reception]'));
+  assert.deepEqual(autoNotice(outer, { contentType: 'html', content }, now), parsed);
+  const https = target.replace('http:', 'https:').replace(':80/', ':443/');
+  assert.deepEqual(autoNotice(outer, autoHtml({}, button(https)), now), { ...parsed, url: parsed.url.replace('http:', 'https:') });
+  const nested = content.replace('<body>', '<body><table><tr><td>본문<table><tr><td>').replace('</body>', '</td></tr></table></td></tr></table></body>');
+  assert.deepEqual(autoNotice(outer, nested, now), parsed, '바깥 표의 td 안에 알림 표가 있어도 첫 줄 Subject 를 읽는다');
+});
+t('autoNotice — 보안 알림인지, 나에게 온 한 통인지, 시각·제목·알림 id 가 확실한지 확인한다', () => {
+  for (const patch of [
+    { from: A('not-block@example.org') }, { sender: A('not-block@example.org') }, { isDraft: true }, { subject }, { subject: subject + ' [인증 요청] 아무 글' },
+    { subject: subject + ' [인증 요청] 다른 제목' + TAIL },
+    { subject: '[AntiSpam] ' + subject + TAIL }, { subject: '자료 & 견적' + TAIL }, { id: ' ' }, { receivedAt: 'invalid' },
+    { receivedAt: '2026-10-17T01:00:00Z' }, { receivedAt: '2026-09-31T02:23:48Z' }, { to: [] }, { to: [A('other@krs.co.kr')] }, { to: [A(ME), A('other@krs.co.kr')] },
+  ]) assert.equal(autoNotice({ ...outer, ...patch }, autoHtml(), now), null, JSON.stringify(patch));
+  assert.equal(autoNotice(null, autoHtml(), now), null);
+  assert.equal(autoNotice(outer, null, now), null);
+  assert.equal(autoNotice(outer, autoHtml(), NaN), null);
+  const spam = '[AntiSpam] 스팸 리포트';
+  assert.equal(autoNotice(notice('spam', spam), autoHtml({ subject: spam }), now), null);
+});
+t('autoNotice — 알림 본문에 원 메일의 제목과 주소 하나씩, 일치하는 Envelope From 이 있어야 한다', () => {
+  for (const extra of [
+    { subject: '' }, { subject: '자료 &amp; 견적' }, { from: '', envelope: parsed.from }, { envelope: '' }, { envelope: 'other@foo.com' },
+    { from: 'x@@foo.com' }, { from: 'x@foo..com' }, { from: 'kim@foo.com; other@foo.com' }, { to: ME + ', other@krs.co.kr' }, { to: '' },
+    { header: '다른 사람 &lt;other@foo.com&gt;' },
+  ]) assert.equal(autoNotice(outer, autoHtml(extra), now), null, JSON.stringify(extra));
+  assert.equal(autoNotice(outer, autoHtml().replace('</tbody>', row('From', 'other@foo.com') + '</tbody>'), now), null, '발신자 행이 여럿');
+  assert.equal(autoNotice(outer, autoHtml().replace('</tbody>', row('Subject', '다른 건') + '</tbody>'), now), null, '제목 행이 여럿');
+});
+t('autoNotice — 한국 시각 만료 전만, 불명확한 시각은 수동으로 남긴다', () => {
+  for (const invalid of ['', '2027-02-29 11:23', '2026-11-05 24:00', '2026-11-05 11:60', '2026-11-05 11:239', '2026-11-05 11:23 Authentication expiration time : 2026-11-06 11:23']) {
+    assert.equal(autoNotice(outer, autoHtml().replace('2026-11-05 11:23', invalid), now), null, invalid);
+  }
+  assert.equal(autoNotice(outer, autoHtml(), Date.parse(parsed.expires)), null);
+  assert.deepEqual(autoNotice(outer, autoHtml(), Date.parse(parsed.expires) - 1), parsed);
+});
+t('autoNotice — 주소·경로·포트·두 인자를 엄격히 확인하고 단추 사이에 모순이 있으면 열지 않는다', () => {
+  for (const url of [
+    target.replace('http:', 'ftp:'), target.replace('block.', 'x@block.'), target.replace('block.', 'other.'), target.replace(':80/', ':8080/'),
+    target.replace('/mail/', '/else/'), target.replace('/mail/', '/else/../mail/'), target.replace('set_opt.php', 'other.php'), target + '#', target + '#here',
+    target.replace(ea, 'A'.repeat(31)), target.replace(ea, 'G'.repeat(32)), target.replace(token, '1'.repeat(127)), target.replace(token, 'Z'.repeat(128)),
+    target + '&amp;opt=index', target + '&amp;ea=' + ea, target + '&amp;id=' + token, target.replace('?ea=', '?other='), target.split('&amp;')[0],
+  ]) assert.equal(autoNotice(outer, autoHtml({}, button(url)), now), null, url);
+  for (const buttons of [
+    '', button(target, '[수신]'), button().replace('href=', 'data-href='), button().replace('href=', 'href="x" href='),
+    `<!--${button()}-->`, `<script>${button()}</script>`, `<style>${button()}</style>`,
+    button() + button(target.replace(ea, 'D'.repeat(32)), '[Accept Authentication + Reception]'),
+    button() + button(target.replace(token, 'D'.repeat(128))), button() + button(target, '[인증 차단]'), button(target, '[Reception]') + button(),
+    button() + button(target.replace(token, 'D'.repeat(128)).replace(ea, 'C'.repeat(32)), '[수신]'),
+  ]) assert.equal(autoNotice(outer, autoHtml({}, buttons), now), null, buttons);
 });
 
 console.log(`\n${pass} passed`);

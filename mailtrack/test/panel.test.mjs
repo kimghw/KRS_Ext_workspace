@@ -365,7 +365,7 @@ console.log('화면 뼈대 · 보이기');
 t('#mail 안에 머리·등록 대화·목록·상세·설정이 서고(id 는 mt 접두), 보이기 전에는 숨어 있다', () => {
   for (const id of ['mtState', 'mtAuth', 'mtRefresh', 'mtRegister', 'mtStamp', 'mtSummary', 'mtReg', 'mtRegDays', 'mtRegQ', 'mtRegList', 'mtRegGo', 'mtRegCancel',
     'mtList', 'mtEmpty', 'mtDetail', 'mtBack', 'mtStatus', 'mtExpect', 'mtSent', 'mtReplies', 'mtMerge', 'mtMergeTpl', 'mtMergeFiles', 'mtMergeHdr', 'mtMergeMode',
-    'mtMergeGo', 'mtMergeReport', 'mtAllZip', 'mtRemove', 'mtSettings', 'mtUrl', 'mtUserEmail', 'mtOwnByAddress', 'mtUseHeaders', 'mtRequireAccept', 'mtProbe']) {
+    'mtMergeGo', 'mtMergeReport', 'mtAllZip', 'mtRemove', 'mtSettings', 'mtUrl', 'mtUserEmail', 'mtOwnByAddress', 'mtUseHeaders', 'mtRequireAccept', 'mtAutoAcceptSent', 'mtProbe']) {
     assert.ok($(id) && $('mail').contains($(id)), `${id} 가 #mail 안에 없습니다`);
   }
   assert.equal($('mtSettings').tagName, 'DETAILS');
@@ -1106,7 +1106,31 @@ t('설정 칸은 장부의 설정으로 선다', () => {
   assert.equal($('mtAutoMin').value, '10');
   assert.ok($('mtOwnByAddress').checked);
   assert.ok(!$('mtUseHeaders').checked);
+  assert.ok($('mtAutoAcceptSent').checked, '이 설정이 없는 옛 장부도 기본 켜짐');
+  assert.match($('mtAutoAcceptSent').closest('label').textContent, /보낸메일 자동 인증.*새로 온 인증 요청.*받는 주소.*제목.*인증 허용\+수신.*허용 목록/);
   assert.equal($('mtSetState').textContent, 'localhost:5001');
+});
+await ta('보낸메일 자동 인증 — 끄고 다시 켜면 각각 저장하고 장부의 값으로 그린다', async () => {
+  const input = $('mtAutoAcceptSent');
+  for (const on of [false, true]) {
+    const n = callsOf(s, 'settings').length;
+    check(input, on);
+    await until(() => callsOf(s, 'settings').length === n + 1);
+    assert.deepEqual(callsOf(s, 'settings').at(-1), ['settings', { autoAcceptSent: on }]);
+    assert.equal(book.settings.autoAcceptSent, on);
+    assert.equal(input.checked, on);
+  }
+});
+await ta('보낸메일 자동 인증 — 끄기를 저장하지 못하면 원래 설정을 보이고 오류를 알린다', async () => {
+  const save = s.settings;
+  s.settings = async () => { throw new Error('storage broken'); };
+  try {
+    check($('mtAutoAcceptSent'), false);
+    await until(() => $('mtSetMsg').textContent.includes('저장하지 못했습니다'));
+    assert.ok($('mtAutoAcceptSent').checked);
+  } finally {
+    s.settings = save;
+  }
 });
 await ta('MCP 주소는 이 PC 만 — 다른 호스트·다른 꼴은 저장하지 않고, 바르면 저장하고 다시 확인한다', async () => {
   const n = callsOf(s, 'settings').length;

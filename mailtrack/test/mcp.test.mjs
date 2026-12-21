@@ -192,6 +192,19 @@ await ta("fetchInbox: status 'partial'(일부 쪽 실패)은 받은 만큼 쓴�
   const mails = await make(fake).fetchInbox({ since: '2026-09-30', excludeFrom: [G.ME] });
   assert.equal(mails.length, 5);
 });
+await ta('fetchInbox: 자동 인증에 쓸 조회는 일부 실패·대체 도구 한도를 나와 임시보관을 빼기 전에 판별한다', async () => {
+  const opts = { since: '2026-09-30', withStatus: true };
+  const normal = await make(createMcpFake()).fetchInbox(opts);
+  assert.ok(normal.mails.length && !normal.incomplete);
+  const partial = createMcpFake({ responses: { test_handler: () => G.inboxResponse({ partial: true }) } });
+  assert.equal((await make(partial).fetchInbox(opts)).incomplete, true);
+  const fake = createMcpFake({ tools: G.TOOL_NAMES.filter((n) => n !== 'test_handler'), responses: {
+    mail_fetch_filter: () => G.listShape(Array.from({ length: 50 }, (_, i) => ({ id: String(i), isDraft: i === 0 }))),
+  } });
+  const r = await make(fake).fetchInbox(opts);
+  assert.equal(r.mails.length, 49);
+  assert.equal(r.incomplete, true);
+});
 await ta('fetchInbox: 서버에 test_handler 가 없으면 mail_fetch_filter(exclude_params) 로 · fallback:true 면 바로', async () => {
   const tools = G.TOOL_NAMES.filter((n) => n !== 'test_handler');
   const fake = createMcpFake({ tools });

@@ -39,8 +39,9 @@ export const BOOK_VERSION = 2;
  * · ownByAddress: 내 도메인 받는 사람은 주소마다 센다 · useHeaders: 받은 메일의 internetMessageHeaders(In-Reply-To·References·Auto-Submitted)도 받아 본다
  * · autoRefreshMin: 탭을 열 때 마지막 갱신이 이만큼 지났으면 저절로 새로 고친다(0 이면 안 함)
  * · requireAccept: 켜면 회신이 와도 사람이 수락해야 센다(받을 곳이 완료가 된다). 끄면(기본) 회신이 오면 바로 세고, 거부로 되돌린다.
+ * · autoAcceptSent: 실제 보낸 메일의 받는 주소와 제목이 맞는 새 회신에 인증 허용+수신을 요청한다.
  */
-export const DEFAULTS = Object.freeze({ mcpUrl: 'http://localhost:5001/mcp', userEmail: '', sentDays: 30, windowDays: 90, ownByAddress: true, useHeaders: false, autoRefreshMin: 10, requireAccept: false });
+export const DEFAULTS = Object.freeze({ mcpUrl: 'http://localhost:5001/mcp', userEmail: '', sentDays: 30, windowDays: 90, ownByAddress: true, useHeaders: false, autoRefreshMin: 10, requireAccept: false, autoAcceptSent: true });
 
 export const EXPECT_STATES = ['open', 'done', 'excluded'];
 export const REPLY_KINDS = ['reply', 'auto', 'ndr', 'candidate'];
@@ -87,12 +88,14 @@ export function domainOf(address) {
 // 국내 웹메일(기관·대학)은 회신·전달을 콜론 없이 괄호로 붙인다 — "[RE][원 제목]"·"[RE]Re: [RE]원 제목"·"[FW] 원 제목"(2026-12-17 자문 위원 회신이 이 꼴이라 후보로만 이어졌다).
 const SUBJECT_HEAD = /^\s*(?:(?:re|fw|fwd|aw|wg|sv|답장|회신|전달)\s*(?:\[\d+\])?\s*[:：]|\[\s*(?:re|fw|fwd|답장|회신|전달)\s*\]\s*[:：]?|\[\s*(?:외부|외부\s*메일|external|ext|spam|스팸)\s*\]|\(\s*(?:외부|external)\s*\))\s*/i;
 /** 견주기용 제목 — 머리표를 반복해 떼고 공백을 접고 소문자. 회신 제목이 보낸 제목과 같은지(점수 2)·포함하는지(점수 1) 보는 데 쓴다. */
-export function normalizeSubject(s) {
+export function normalizeSubject(s, { replyOnly = false } = {}) {
   let x = str(s).replace(/\s+/g, ' ').trim();
   for (let i = 0; i < 32; i++) {
-    const y = x.replace(SUBJECT_HEAD, '');
-    if (y === x) break;
-    x = y;
+    const head = SUBJECT_HEAD.exec(x)?.[0];
+    if (!head) break;
+    // 일반 회신 추적은 전달·스팸 표시도 떼지만 보낸메일 자동 인증에서는 그런 제목을 제외한다.
+    if (replyOnly && /fw|wg|전달|spam|스팸/i.test(head)) return '';
+    x = x.slice(head.length);
   }
   return x.replace(/\s+/g, ' ').trim().toLowerCase();
 }
@@ -523,6 +526,7 @@ export function normalizeSettings(raw) {
     useHeaders: o.useHeaders === true,
     autoRefreshMin: intIn(o.autoRefreshMin, 0, 1440, DEFAULTS.autoRefreshMin),
     requireAccept: o.requireAccept === true,
+    autoAcceptSent: Object.hasOwn(o, 'autoAcceptSent') ? o.autoAcceptSent === true : DEFAULTS.autoAcceptSent,
   };
 }
 
@@ -554,6 +558,8 @@ export function normalizeBook(raw) {
     settings: normalizeSettings(o.settings),
     items: uniqBy(arr(o.items).map(normalizeItem).filter(Boolean).map(upgrade), 'id'),
     ...(pendingConsults.length ? { pendingConsults } : {}),
+    // 자동 인증을 켠 시각 또는 마지막으로 확인한 시각(ms). 강제 새로고침·등록으로 회신 조회 창을 넓혀도 거슬러 올라가지 않는다.
+    ...(Number.isSafeInteger(o.autoAcceptAfter) && o.autoAcceptAfter > 0 ? { autoAcceptAfter: o.autoAcceptAfter } : {}),
     syncedUntil: str(o.syncedUntil),
     lastSync: { at: num(ls.at), ok: ls.ok === true, error: str(ls.error), fetched: num(ls.fetched), linked: num(ls.linked), kind: str(ls.kind) },
   };

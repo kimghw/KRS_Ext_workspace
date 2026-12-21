@@ -59,6 +59,7 @@ ooxml/hwp.js        한글 옛 형식(.hwp) 읽기 — 본문·표 칸·삽입 �
 | `match.js` | `classify`·`keyOf`·`scoreOf`·`matchAll`(opts.autoCount)·`applyReplies`·`setExpect`·`linkReply`·`unlinkReply`·`setReview`·`setCounted`(= setReview)·`judgeReply`(저절로 한 수락·거부), 메일 더하기·고치기 `headsOf`·`attachMail`·`detachMail`·`editExpect`·`addExpect`·`relatedOf`, 내가 뒤에 보낸 회신 `sentKeysOf`·`sentScoreOf`·`matchSent`·`applySent` |
 | `judge.js` | 회신의 수락·거부 판정(아래 **회신 판정**) — `wantedOf`(그 곳에 바란 것)·`judgeInput`(Claude 에 보낼 글)·`readVerdict`(답 검증 — 코드만)·`ruleVerdict`(자동 회신·배달 실패)·`judgeable`·`judgeLine`(카드의 한 줄)·`JUDGE_REASONS`, 차례 `createJudge`(Claude CLI 차례 `lock` 을 서류 확인과 같이 쓰고 먼저 돈다) |
 | `block.js` | `BLOCK_FROM`·`isBlockFrom`·`isNotice`(스팸 리포트 빼고)·`noticeSubject`(꼬리 `[인증 요청] …` 떼기)·`mayMatch`(본문을 받아 볼 알림)·`parseNotice`(본문 표)·`unwrapNotice`·`acceptLink`(`[인증 허용+수신]` 링크와 인증 만료 시각 — `BLOCK_HOST` 의 것만) |
+| `autoaccept.js` | 보낸메일 자동 인증. `block.js`의 `autoNotice`로 검증한 알림을 보낸 편지함과 대조(`matchesSent`, `planAutoAccept`)하고 요청 직전에 설정과 수신 여부를 다시 확인한다(`canAccept`). |
 | `mcp/outlook.js` | `createOutlook({ url, userEmail, fetch })` → `probe`·`run(api => …)`(세션 하나에 여러 도구)·`listSent`·`fetchDetails`·`fetchSent`(내가 뒤에 보낸 회신 찾기)·`fetchInbox`·`attachmentMeta`·`downloadAll`·`saveOnServer`, `describe(e)` |
 | `store/book.js` · `store/vault.js` | 장부(줄 세운 `update`, `onChange`) · 금고(`idbBackend`·`memoryBackend`, `putBody`·`putFile`·`bodies`·`files`·`putPdf`·`pdfByDigest`·`pdfDigests`·`removeItem`·`usage`) |
 | `ooxml/zipread.js` · `xml.js` · `xlsx.js` · `docx.js` · `merge.js` | ZIP 읽기(store·deflate, CRC·크기·항목 수 한도) · XML 손질 · 엑셀 병합 · 워드 병합 · 입구(`mergeKind`·`mergedName`·`mergeOffice`) |
@@ -488,9 +489,9 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
    키는 남긴다(어디서 온 답이었는지) — 그 받을 곳의 유일한 센 회신이었으면 수동 아닌 받을 곳은 다시 `open`. 둘 다 `manual`·`reviewedAt`. 거부한 메일 id 는 이미 이은 것이라 다음 갱신이
    다시 잇지 않고, 그 사람이 다시 보내면 새 회신으로 선다. `연결`(linkReply)도 수락이다. `pending` 으로 되돌리는 길은 없다(수락↔거부로만 바꾼다).
 6. **조회 창(sinceOf)** — 열린 항목(닫지 않고 완료 아님)의 보낸 때(이미 한 번 훑었으면 `syncedUntil`) 중 가장 이른 것 − 1시간, 단 `windowDays`(기본 90일)보다 앞으로는 가지 않는다.
-   열린 항목이 없으면 조회하지 않는다. 잇기에는 닫지 않은 모든 항목을 준다(완료 뒤 온 회신도 붙게). 패널 머리의 공용 새로고침(`reload`)은 `force` — 완료 항목도 보낸 때부터 다시 훑는다.
+   열린 항목이 없으면 회신 추적은 쉬고, 보낸메일 자동 인증이 켜져 있으면 새 알림을 확인한다. 잇기에는 닫지 않은 모든 항목을 준다(완료 뒤 온 회신도 붙게). 패널 머리의 공용 새로고침(`reload`)은 `force` — 완료 항목도 보낸 때부터 다시 훑는다.
    자문 메일과 받을 것을 정한 일반 메일은 받을 곳이 다 회신해도 닫을 때까지 훑는다(서류·파일을 나눠 보낸다).
-7. **언제** — 새로고침 단추 · 탭을 열 때(마지막 갱신이 `autoRefreshMin`(10분)보다 오래됐고 서버가 살아 있고 열린 항목이 있으면) · 등록 직후 · 공용 새로고침. 백그라운드 알람은 없다.
+7. **언제** — 새로고침 단추 · 탭을 열 때(마지막 갱신이 `autoRefreshMin`(10분)보다 오래됐고 서버가 살아 있고 열린 항목이나 자동 인증 조회 기간이 있으면) · 등록 직후 · 공용 새로고침. 백그라운드 알람은 없다.
 8. **메일 보안이 붙잡은 회신(block.js)** — 2026-10-16 사용자 지정 "보낸 메일의 경우 block@krs.co.kr 로 수신한 메일까지 조회해서 회신 확인". 외부 메일 중 사내 메일 보안이 인증을
    기다리며 붙잡은 것은 받은 편지함에 오지 않고 block@krs.co.kr 이 **인증 요청 알림**을 보낸다 — 제목 `<원 제목> [인증 요청] 본 메일은 인증 요청 메일 입니다. [Certification request] …`
    (길면 잘림), 본문 표 `Mail Information`(Subject·From·To·Date)·`Sender Information`(Envelope From·Header From = 이름). 갱신은 받은 메일 중 이 주소의 알림(같은 주소의
@@ -500,8 +501,19 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
    사람이 알림의 `[수신]` 을 누르면 원 메일이 받은 편지함에 와 다음 갱신이 **따로** 잇고(본문·첨부와 함께) 그것이 센다. 같은 사람·같은 제목(머리표 뗀 것)의 원 메일이 알림보다 늦게
    이어지면 그 알림은 풀린 것이다(`heldOpen` — 원 메일 하나는 알림 하나만 푼다). 2026-12-16 사용자 지정("이건 왜 2건이지?" — 한 위원의 회신 한 통이 알림 카드와 원 메일 카드 둘로 보였다 ·
    "일단 보완메일은 인증 필요하다는 알림 정도만 주면 좋을듯 해"): 알림은 세지 않고(`normalizeReply` 가 `counted:false` 로, 옛 장부에서 알림으로 센 받을 곳은 읽을 때 회신대로 다시 맞춘다)
-   수락·거부·연결도 받지 않는다 — 화면에는 **보안 인증 필요** 알림으로만. 보낸 사람을 메일 보안에 미리(저절로) 등록하는 것은 하지 않는다 — 사람이 `인증` 을 누를 때만
-   알림의 `[인증 허용+수신]` 을 연다(2026-12-19, 위 **메일 화면**).
+   수락·거부·연결도 받지 않는다. 화면에는 **보안 인증 필요** 알림으로 보인다. 사람이 `인증`을 누르면 알림의 `[인증 허용+수신]`을 연다(위 **메일 화면**).
+
+   **메일 설정 → 보낸메일 자동 인증**(`autoAcceptSent`, 2026-12-20)은 기존 장부와 새 설치 모두 기본으로 켜진다. 발신자를 허용 목록에 추가하고 붙잡힌 메일을 받도록 요청한다.
+   끄면 수동 인증만 남고 이미 허용한 발신자 목록은 바뀌지 않는다.
+
+   - 메일 탭을 처음 열거나 갱신한 시각, 다시 켠 시각, 서버·계정을 바꾼 시각 이후의 알림만 본다. 강제 갱신도 이 기준을 지킨다. 추적에 등록하지 않은 메일도 보낸 편지함에서 확인한다.
+   - 알림의 제목·받는 계정과 본문 표의 제목·To가 같고 원 발신 주소와 Envelope From이 같아야 한다. 조회 창(`windowDays`, 기본 90일) 안의 보낸 편지함에서 최대 200통을 조회한다.
+     알림보다 앞서 내 계정에서 보낸 **한 통**의 To에 원 발신 주소가 있고 회신 머리표를 뗀 제목이 같아야 한다. 참조·도메인·부분 제목·전달·자동 회신·배달 실패·이미 원문이 온 건은 제외한다.
+   - 인증 만료 전이고 알림의 허용 단추가 같은 링크를 가리킬 때만 그 링크를 쓴다. 서버·경로·`ea`와 `id`의 형식을 검사하고 다른 동작 단추와 `id`가 같은지 본다. 링크를 조합하지 않는다.
+     받은 메일 조회가 불완전하거나 대조에 실패하면 자동 인증을 건너뛰고 새로고침 결과에 알린다.
+   - 처리 구간을 장부에 먼저 저장한다(`autoAcceptAfter`, 밀리초). 자동 요청은 배경 탭에서 한 번만 열고, 결과는 해당 탭에서 확인한다. 활동 로그에는 요청 수만 남긴다.
+     메일 탭을 보고 있으면 20초 뒤 한 번 새로고침한다. 탭 열기 실패는 직접 인증으로 남긴다. 원문이 도착해야 추적 중인 메일의 회신으로 이어진다.
+
    **자문 메일은 제목이 달라도 찾는다**(2026-12-16 사용자 지정: "인증안된 메일도 검색해서 확인해 주고 인증이 필요한건 인증이라고 표기해줘"): 자문 메일을 보낸 뒤에 온 알림은 모두 본문을 받아(`mayHold`)
    위원이 보낸 것이면 후보로, 위원 쪽 서버(같은 도메인이나 그 아래)의 배달 실패 통지면 그 위원의 `ndr` 로 잇는다(`heldKeyOf` — 같은 도메인 위원이 둘이면 잇지 않는다). `[수신]` 으로 온 원 메일도
    제목이 다르면 후보로 이어져 알림이 풀리고, 세는 것은 사람이 `연결` 할 때다. 같은 위원의 다른 자문 메일에 이어진 알림도 이 메일을 보낸 뒤에 온 것이면 이 메일의 줄에 **인증** 으로 보인다(`panel.js` `heldByKey`).
@@ -521,7 +533,7 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 
 ## 저장
 
-- **장부** `chrome.storage.local["mailtrackBook"]` — `{ v:2, me, settings:{ mcpUrl, userEmail, sentDays, windowDays, ownByAddress, useHeaders, autoRefreshMin, requireAccept }, items, syncedUntil, lastSync }`.
+- **장부** `chrome.storage.local["mailtrackBook"]` — `{ v:2, me, settings:{ mcpUrl, userEmail, sentDays, windowDays, ownByAddress, useHeaders, autoRefreshMin, requireAccept, autoAcceptSent }, items, syncedUntil, autoAcceptAfter?, lastSync }`.
   항목은 보낸 메일 하나(받을 곳·회신 메타·첨부 메타·양식·상태·닫음). 회신에는 `review`(pending·accepted·rejected)·`reviewedAt` — 없는 옛 회신은 `pending` 으로 선다.
   일반 메일의 받을 것은 `asks: { list:[{id, kind, label, check}], savedAt, source, edited?, review?, marks? }`(더한 칸 — 없으면 칸이 없다, `model.js normalizeAsks`),
   Claude 가 저절로 만드는 표시는 `askAuto: { read:[메일 id], state?:'made'|'none'|'failed', at?, error?, human? }`(더한 칸 — 자문 메일·옛 항목에는 없다, `normalizeAskAuto`).
@@ -592,6 +604,7 @@ node mailtrack/test/<파일>.test.mjs        # 하나만
 | `judge.test.mjs` | 회신 판정 — `judgeReply`(정한 것 적기·덮지 않기·제안만·정하지 못함·후보 수락), 보낼 글(바란 것·요청·인용 떼기·가리기), 답 검증·규칙, 차례(한 번씩·실패 되풀이 없음·Claude 없으면 안 함), **두 통으로 나눠 받은 서류 2/8 → 8/8 완료**(첫 통의 수신 유지·거부하면 빠짐)·뒤에 온 서류를 씀, 패널의 판정 줄·칩·확인 필요 수 |
 | `asks.test.mjs` | 받을 것 — 장부 꼴(`normalizeAsks`·자문에는 붙지 않음·`sinceOf`)·인용 떼기·가리기·id·받을 곳마다 세기·판정과 사람 표시·`stageOf` 상태·일반 문서 글 읽기·제안과 판정(근거 없는 받음은 확인 필요)·sync 의 저장·표시·등록의 메일마다 실패 · 저절로 만들기(`askAuto` 꼴·읽을 차례·더하기만·`sync.autoAsks` 의 받을 것 없음·실패·사람이 저장한 뒤에는 쓰지 않음) |
 | `block.test.mjs` | 메일 보안 알림 — 가리기(스팸 리포트 빼고)·제목 꼬리·본문 표(HTML)와 글 본문·풀기·본문을 받아 볼 알림 고르기, 푼 알림은 점수 2 로 잇되 세지 않는다, 원 메일이 오면 풀림(heldOpen)·옛 장부 다시 맞춤·수락/거부/연결 안 받음(sync.test 에는 갱신 한 바퀴) · `acceptLink`(한·영 단추, `&amp;` 풀기, 만료 시각, 다른 단추·다른 서버·http(s) 아닌 링크는 아님, 글 본문) |
+| `autoaccept.test.mjs` · `autoaccept-panel.test.mjs` | 보낸메일 자동 인증의 주소·제목 대조, 등록·미등록 메일, 설정 저장, 중복 요청·이미 받은 원문·오류 처리, 여러 창에서 동시에 갱신하거나 끄기 |
 | `sync.test.mjs` | 등록(한 세션·주의/오류 나누기)·갱신(창·새로 이어진 것만·던지지 않음)·수동 조작·지우기·서버에 저장·병합 호출 · 메일 더하기(본문 받기·더한 메일의 회신 세기·따로 등록 옮기기·묶음은 받는 사람의 위원에게만)·받을 곳 고치기 · 내가 뒤에 보낸 회신(같은 세션의 보낸 편지함·본문은 금고·세지 않음·못 읽으면 주의만·이 기능 전에 훑은 항목은 보낸 때부터·같은 새로고침의 새 회신 대화·한도에 닿으면 주의) — 기록은 금고 정리 실패만 |
 | `store.test.mjs` | 장부의 줄 세우기·onChange, 금고(메모리·가짜 IndexedDB — v2 의 PDF 칸·v1 에서 올리기) |
 | `pdfs.test.mjs` | 받은 첨부의 PDF 저장(2026-12-20) — 갈래·지문, 저절로 바꾸기(문서는 다리·그림은 브라우저·PDF 그대로·ZIP 안까지·거부한 회신·닫은 항목·금고에 없는 첨부 빼기·한 번 본 것·새 패널에서도 다시 안 함), 실행 환경 없음(바꾸지 않음·5분 뒤 다시 묻기)·다리 끊김(담지 않고 다음에), 파일 하나 실패(까닭을 담고 다시 안 함·판을 올리면 다시)·다른 항목의 같은 파일, ZIP(PDF 로·ZIP 안의 파일 이름·원본으로 넣은 것의 목록·실행 환경이 없으면 원본 그대로) |

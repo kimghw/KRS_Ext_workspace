@@ -82,6 +82,10 @@ export function createMailPanel(deps = {}) {
   const outlook = createOutlook({ url: () => settings().mcpUrl, userEmail: () => settings().userEmail, ...(fetch ? { fetch } : {}) });
   sync = createSync({
     outlook, book, vault,
+    // 메일 보안의 결과 탭을 열되 지금 보는 탭은 그대로 둔다. 창이 여럿이면 같은 확인 구간을 한 창만 처리한다.
+    requestAccept: (url) => view.openTab ? view.openTab(url, { active: false }) : chrome.tabs.create({ url, active: false }),
+    acceptLock: (fn) => globalThis.navigator?.locks?.request
+      ? navigator.locks.request('mailtrack-auto-accept', fn) : fn(),
     ...(merge ? { merge } : {}),
     ...(typeof deps.now === 'function' ? { now: deps.now } : {}),
     // 등록·갱신·서버에 저장·병합의 기록은 화면이 남긴다(한 일마다 한 줄) — sync 는 화면이 모르는 것(금고 지우기 실패)만 이 줄로 말한다.

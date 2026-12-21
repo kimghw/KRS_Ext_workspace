@@ -233,7 +233,7 @@ export function createOutlook({ url = MCP_URL_DEFAULT, userEmail = '', open = KR
     },
 
     /* 받은 메일(갱신) — since 이후, 임시보관·나(excludeFrom) 제외, 오래된 것부터. test_handler 가 없는 서버면 mail_fetch_filter(50건 한도) */
-    async fetchInbox(c, { since, top = 500, excludeFrom = [], useHeaders = false, fallback = false } = {}) {
+    async fetchInbox(c, { since, top = 500, excludeFrom = [], useHeaders = false, fallback = false, withStatus = false } = {}) {
       const from = isoOf(since);
       if (!from) throw err('args', 'fetchInbox: since(조회 시작 시각)가 없습니다 — 없으면 메일함 전체를 읽게 됩니다');
       const ex = uniq([].concat(excludeFrom || []).map((a) => str(a).toLowerCase()));
@@ -244,11 +244,16 @@ export function createOutlook({ url = MCP_URL_DEFAULT, userEmail = '', open = KR
         try { j = await call(c, TOOLS.inbox, { filter_params, ...(ex.length ? { client_filter: { exclude_from_address: ex } } : {}), select_params, top }); }
         catch (e) { if (describe(e).kind !== 'notool') throw e; }
       }
+      const limit = j ? top : 50;
       if (!j) j = await call(c, TOOLS.inboxFallback, { filter_params, ...(ex.length ? { exclude_params: { exclude_from_address: ex } } : {}) });
       // 서버가 모든 폴더(보낸 편지함 포함)를 읽으므로 한 번 더 거른다 — 서버 쪽 제외가 빠져도(옛 서버·대체 도구) 결과가 같게
-      return [].concat(j.value || []).filter((m) => m && m.id).map(mailOf)
+      const listed = [].concat(j.value || []);
+      const mails = listed.filter((m) => m && m.id).map(mailOf)
         .filter((m) => !m.isDraft && !ex.includes(m.from.address))
         .sort(byTime(1));
+      // 자동 인증 때는 원문이 이미 왔는지 확인해야 해서 일부만 읽은 경우를 따로 알린다.
+      const incomplete = listed.length >= limit || j.status === 'partial' || !!j['@odata.nextLink'];
+      return withStatus ? { mails, incomplete } : mails;
     },
 
     /* 본문 + 첨부 목록 — 50개씩, 물은 차례로 */
