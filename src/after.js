@@ -9,7 +9,8 @@
 // 처음에는 사전정산대로 골라져 있고, 카드에서 손으로 바꾸거나 항공권을 넣으면 그 날짜의 편이 비행기로 바뀐다 —
 // 두 편이 같은 날이면 시각으로 가린다. 항공권이 한 편뿐이면 나머지 편은 KTX 다. 항공권을 넣었거나 편을 바꿨을 때만
 // 두 편을 교통비 내역으로 넣고, 사전정산 그대로면 넣지 않는다(사전정산의 값이 선다).
-// **기차표는 증빙으로 받지 않는다 — KTX 는 운임표의 정가로 넣는다.** 당일 출장의 증빙은 **그 출장지에서 결제한 영수증**이다.
+// **KTX 는 운임표의 정가로 넣는다 — 기차표·버스표의 금액은 쓰지 않는다.** 표는 출장의 근거로만 받는다(2026-12-21 사용자 지정:
+// "교통비는 출장 근거로 처리"). 당일 출장의 증빙은 **그 출장지에서 결제한 영수증**이나 **출장 기간에 탄 기차·버스표**다.
 //
 // 읽지 못한 **필수** 값이 있으면 올리지 않고 무엇이 비었는지 말한다 — 틀린 값으로 올리느니 비워 두고 사람이 채우게 한다.
 // 영수증에 적힌 그 밖의 정보(조식 포함·예약번호 …)는 notes 로 알린다.
@@ -77,6 +78,11 @@ function planeHours(ticket) {
 const fileName = (r) => r.file?.name || r.summary || '문서';
 
 const shortDay = (s) => (DATE_RE.test(s || '') ? `${+s.slice(5, 7)}/${+s.slice(8)}` : '?');
+/** 이름표 뒤의 조사 '으로/로' — 받침이 없거나 ㄹ 받침이면 '로'(출장 근거로 · 당일출장 증명으로). */
+export const ro = (w) => {
+  const c = String(w || '').charCodeAt(String(w || '').length - 1) - 0xac00;
+  return c >= 0 && c <= 11171 && c % 28 !== 0 && c % 28 !== 8 ? '으로' : '로';
+};
 
 /* ------------------------------------------------------------ 숙박 줄 */
 
@@ -398,7 +404,8 @@ export function lodgeKnown(row, haveRows) {
 /**
  * 증빙 한 장이 무엇의 증명이고 그렇게 쓸 수 있는가(2026-10-03 사용자 지정). 카드가 읽은 문서 옆에 적는다.
  *   항공권·항공 영수증 → "항공기 증명"            숙박 영수증·예약서 → "숙박 증빙"
- *   기차표·버스표      → 증빙으로 받지 않는다(KTX 는 운임표의 정가로 넣는다)
+ *   기차표·버스표      → 출장의 근거(2026-12-21 사용자 지정: "교통비는 출장 근거로 처리") — 당일 출장이면 "당일출장 증명", 1박 이상이면
+ *                        "출장 근거". **출장 기간 안에 탄 표**여야 한다(승차일 — 기록의 flightDate). 운임은 쓰지 않는다(KTX 는 운임표의 정가로 넣는다)
  *   그 밖의 영수증     → "당일출장 증명" — **그 출장지에서, 출장 기간 안에 결제한 영수증**이어야 한다(1박 이상이면 "출장지 영수증").
  *                        출장지에서 결제했는지는 영수증을 읽을 때 가린다(input.yaml receipt 의 atDestination).
  * @returns {{label: string, ok: boolean, note: string}} ok 가 거짓이면 note 가 그 까닭이다
@@ -409,11 +416,17 @@ export function evidenceOf(record, trip) {
   // 사후정산에 올리지도 담당자에게 보내지도 않는다(periodMiss).
   const warn = periodMiss(record, trip);
   const off = (label) => ({ label, ok: false, note: warn, warn });
+  const multi = nightsBetween(trip?.from, trip?.to) >= 1;
   if (FLIGHT.has(type)) return warn ? off('항공기 증명') : { label: '항공기 증명', ok: true, note: '', warn: '' };
   if (LODGING.has(type)) return warn ? off('숙박 증빙') : { label: '숙박 증빙', ok: true, note: '', warn: '' };
-  if (GROUND.has(type)) return { label: '기차·버스표', ok: false, note: '증빙으로 받지 않습니다(KTX 는 운임표의 정가로 넣습니다)', warn: '' };
+  if (GROUND.has(type)) {
+    const label = multi ? '출장 근거' : '당일출장 증명';
+    // 승차일을 못 읽은 표는 어느 날 탄 것인지 몰라 근거가 되지 못한다 — 사람이 `확정`하면 쓴다(record.confirmed).
+    if (!DATE_RE.test(record.flightDate || '') && !record.confirmed) return { label, ok: false, note: '승차일을 읽지 못했습니다', warn: '' };
+    return warn ? off(label) : { label, ok: true, note: '', warn: '' };
+  }
   if (type !== 'other_receipt') return { label: '모르는 문서', ok: false, note: `무슨 문서인지 읽지 못했습니다${text(record?.summary) ? `(${text(record.summary)})` : ''}`, warn: '' };
-  const label = nightsBetween(trip?.from, trip?.to) >= 1 ? '출장지 영수증' : '당일출장 증명';
+  const label = multi ? '출장지 영수증' : '당일출장 증명';
   const note = record.atDestination === false ? `출장지에서 결제한 영수증이 아닙니다${text(record.payPlace) ? `(${text(record.payPlace)})` : ''}`
     : record.atDestination !== true ? '출장지에서 결제한 것인지 영수증에서 확인하지 못했습니다'
       : !record.payDate ? '결제일을 읽지 못했습니다'
@@ -507,6 +520,7 @@ export const needsAfter = (record) => LODGING.has(record?.docType) || FLIGHT.has
  * 해서 올리고 해당 없는거는 문서보관에 알림표지 하고 확정 해주기 전까지는 보내기 해도 같이 보내지 말고").
  *   숙박 증빙      묵은 기간(체크인~체크아웃)이 출장 기간 안이어야 한다 — 결제일은 보지 않는다(미리 결제한다)
  *   항공권         탑승일(왕복이면 돌아오는 날도)이 출장 기간 안이어야 한다
+ *   기차표·버스표   승차일(왕복이면 돌아오는 날도)이 출장 기간 안이어야 한다
  *   그 밖의 영수증  결제일이 출장 기간 안이어야 한다
  * 날짜를 읽지 못했으면 안 맞다고 하지 않는다(모르는 것이다). 사람이 이 출장의 증빙이 맞다고 확정한 기록(record.confirmed —
  * src/evidence.js 의 confirm)은 맞는 것으로 친다.
@@ -524,9 +538,9 @@ export function periodMiss(record, trip) {
     const [ci, co] = [day(record.checkIn), day(record.checkOut)];
     return out(ci) || out(co) ? `묵은 기간(${[ci, co].filter(Boolean).map(shortDay).join('~')})이 ${period} 밖입니다` : '';
   }
-  if (FLIGHT.has(type)) {
+  if (FLIGHT.has(type) || GROUND.has(type)) {
     const off = [day(record.flightDate), day(record.retDate)].filter(out);
-    return off.length ? `탑승일(${off.map(shortDay).join('·')})이 ${period} 밖입니다` : '';
+    return off.length ? `${FLIGHT.has(type) ? '탑승일' : '승차일'}(${off.map(shortDay).join('·')})이 ${period} 밖입니다` : '';
   }
   if (type === 'other_receipt') return out(day(record.payDate)) ? `결제일(${shortDay(record.payDate)})이 ${period} 밖입니다` : '';
   return '';
@@ -540,11 +554,12 @@ export function periodMiss(record, trip) {
  *   정산금액에서 되셈한다(lodgeOf·lodgeSettle). 외화 금액의 원화 값과 상한액 초과는 올리기 전에 사람에게 묻는다(lodgeAsk).
  * - 교통: 가는 편·오는 편이 한 줄씩이다. 항공권을 그 날짜·시각의 편에 앉혀 그 편을 비행기로 바꾸고(항공권이 한 편뿐이면 나머지
  *   편은 KTX), 항공권을 넣었거나 편이 사전정산과 달라졌을 때만 두 편을 넣는다. 편의 값은 비행기면 항공권, 사전정산에 같은 교통편의
- *   줄이 있으면 그 줄, 기차면 운임표의 정가다 — 값을 모르는 편은 넣지 않고 notes 에 적는다. 기차표·버스표는 쓰지 않는다.
+ *   줄이 있으면 그 줄, 기차면 운임표의 정가다 — 값을 모르는 편은 넣지 않고 notes 에 적는다. 기차표·버스표의 금액은 쓰지 않는다(출장의 근거로만 — 아래).
  *   항공권의 필수(일자·출발지·도착지·합계)를 못 읽었으면 problems 다. 항공권이 있으면 항공 마일리지 블록도 켠다
  *   (항공권 출장 = 예, 업무 항공마일리지 발생 = 예, 항공사, 마일리지 공제 = 예). 신규 마일리지는 문서에 적혀 있으면 그 값이고,
  *   없으면 항공 마일리지 표(air-mileage.yaml)에서 편마다 찾는다 — 일반석과 특실·비즈니스의 적립률이 다르다. 표에 없으면 비워 두고 알린다.
- * - 그 밖의 영수증은 여비계산서에 넣을 칸이 없다. 출장지에서 결제한 것이면(당일출장 증명) 확인했다고 notes 에, 아니면 skipped 에 적는다
+ * - 그 밖의 영수증과 기차표·버스표는 여비계산서에 넣을 칸이 없다. 출장지에서 결제한 영수증이나 출장 기간에 탄 표면(당일출장 증명·출장 근거)
+ *   확인했다고 notes 에, 아니면 skipped 에 적는다
  *   (확인한 것은 패널이 보관함에 담아 둔다 — 담당자에게 보낼 때 같이 간다).
  * - 조건에 맞지 않는 것(당일인데 숙박)과 모르는 문서는 넣지 않고 skipped 에 적는다.
  *
@@ -751,8 +766,11 @@ export function afterPlan(records, { trip, detail = {}, picks = {}, workplace = 
     if (!LODGING.has(r.docType) && !FLIGHT.has(r.docType)) {
       const e = evidenceOf(r, trip);
       // 여비계산서에는 영수증을 붙일 칸이 없다 — 패널이 보관함(src/evidence.js)에 담아 두었다가 담당자에게 보낼 때 같이 보낸다.
-      if (e.ok) notes.push(`${fileName(r)}: ${e.label}으로 확인했습니다(출장지에서 ${shortDay(r.payDate)} 결제)`);
-      else if (r.docType === 'other_receipt') skipped.push(`${fileName(r)}: ${e.label}으로 쓸 수 없습니다 — ${e.note}`);
+      // 기차표·버스표는 출장의 근거로만 쓴다 — 교통비 줄은 편(가는 편·오는 편)에서 나온다(KTX 는 운임표의 정가).
+      const ride = GROUND.has(r.docType)
+        ? [DATE_RE.test(r.flightDate || '') ? shortDay(r.flightDate) : '', text(r.depPlace) && text(r.arrPlace) ? `${text(r.depPlace)}→${text(r.arrPlace)}` : '', '승차'].filter(Boolean).join(' ') : '';
+      if (e.ok) notes.push(`${fileName(r)}: ${e.label}${ro(e.label)} 확인했습니다(${ride || `출장지에서 ${shortDay(r.payDate)} 결제`})`);
+      else if (r.docType === 'other_receipt' || GROUND.has(r.docType)) skipped.push(`${fileName(r)}: ${e.label}${ro(e.label)} 쓸 수 없습니다 — ${e.note}`);
       else skipped.push(`${fileName(r)}: ${e.label} — ${e.note}`);
     }
     if (text(r.extra)) {

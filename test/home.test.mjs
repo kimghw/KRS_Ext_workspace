@@ -1068,7 +1068,7 @@ console.log('근태(출장·외근·휴가)도 예약과 같은 모양으로 섞
     const storage = fakeStorage();
     const keep = fakeKeep({
       'lunch.png': { ok: true, kept: true, name: 'lunch.png', label: '출장지 영수증', note: '', todo: false },
-      'ktx.png': { ok: true, kept: false, name: 'ktx.png', label: '기차·버스표', note: '증빙으로 받지 않습니다(KTX 는 운임표의 정가로 넣습니다)' },
+      'ktx.png': { ok: true, kept: false, name: 'ktx.png', label: '출장 근거', note: '승차일을 읽지 못했습니다' },
     }, { storage });
     const m = await mount({ storage, plans: fakePlans(HR), trips: fakeTrips([doc501, doc502]), keep });
     const over = drag(m, tripLis(m)[0].querySelector('.krs-mine-when'), [], 'dragover');
@@ -1082,7 +1082,7 @@ console.log('근태(출장·외근·휴가)도 예약과 같은 모양으로 섞
     assert.deepEqual(m.up.calls.map((c) => [c.docNo, c.row.seq, c.me]), [['X-4', '501', '김거화']], '여러 장을 넣어도 사후정산에 올리는 것은 다 담은 뒤 한 번이다');
     const li = tripLis(m)[0];
     assert.equal(li.querySelector('.krs-mine-drop').textContent,
-      'hotel.png: 숙박 증빙으로 보관했습니다 · lunch.png: 출장지 영수증으로 보관했습니다 · ktx.png: 기차·버스표 ✗ — 증빙으로 받지 않습니다(KTX 는 운임표의 정가로 넣습니다)'
+      'hotel.png: 숙박 증빙으로 보관했습니다 · lunch.png: 출장지 영수증으로 보관했습니다 · ktx.png: 출장 근거 ✗ — 승차일을 읽지 못했습니다'
       + ' · 사후정산을 올렸습니다 — 숙박 고양호텔 1박 110,000원');
     assert.ok(li.querySelector('.krs-mine-drop').classList.contains('error'), '못 받은 것이 있으면 그렇게 보인다');
     assert.deepEqual(filesOfLi(li), [['lodge', true], ['ticket', false], ['proof', true]]);

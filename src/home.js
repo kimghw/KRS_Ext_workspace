@@ -54,6 +54,7 @@ import { BACK_KEY, SENT_KEY, STAGES_KEY, backWeeksOf, settledBy, stagesFresh, st
 import { TRANSPORTS, tripDocFor, tripStage, tripIconState, legsOfRows, pickOfRow, describeTrans } from './travel.js';
 import { MARKS_KEY } from './evidence.js';
 import { INTAKE_LIMIT } from './intake.js';
+import { ro } from './after.js';
 import { UP_BUSY_KEY, upBusy } from './afterup.js';
 import { READ_POOL, mapPool } from './pool.js';
 import { COMMUTE_WEEK_KEY, COMMUTE_FIX_KEY, recentBreaches, faultText } from './commute.js';
@@ -1151,7 +1152,7 @@ export function createHomeCard(doc, deps = {}) {
           bad = true;
           lines.push(`${r.name}: ${r.label} ⚠ ${r.warn} — ${HELD_HOW}`);
         } else if (r?.ok && r.kept) {
-          lines.push(`${r.name}: ${r.label}으로 보관했습니다`);
+          lines.push(`${r.name}: ${r.label}${ro(r.label)} 보관했습니다`);
           todo ||= !!r.todo;
         } else {
           bad = true;

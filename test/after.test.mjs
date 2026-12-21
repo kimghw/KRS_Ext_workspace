@@ -2,7 +2,7 @@
 // 교통비는 가는 편·오는 편에서 나온다: 처음에는 사전정산대로, 표를 넣거나 카드에서 고르면 그 편이 바뀐다.
 // DOM·네트워크 없이 돈다. 폼 칸 이름(lodge_*, tr_*, air_*)은 2026-10-03 실제 사후정산 입력 화면 소스와 같다.
 import assert from 'node:assert/strict';
-import { afterNeed, afterPlan, afterSummary, afterFields, nightsBetween, evidenceOf, evidenceName, shortFileName, FILE_NAME_MAX, periodMiss, needsAfter, AFTER_TRANSPORT, PRE_PLANE } from '../src/after.js';
+import { afterNeed, afterPlan, afterSummary, afterFields, nightsBetween, evidenceOf, evidenceName, shortFileName, FILE_NAME_MAX, periodMiss, needsAfter, ro, AFTER_TRANSPORT, PRE_PLANE } from '../src/after.js';
 import { lodgeAsk, lodgeSettle, lodgeOver, lodgeChoices, lodgeApproval, lodgeDecide, lodgePickAmount, lodgeAmountChoices } from '../src/after.js';
 import { lodgeReason, lodgeComment, lodgeCommentWith, lodgeCommentWithout, LODGE_OVER_REASON } from '../src/after.js';
 import { TRAVEL_RULES } from '../src/travelspec.js';
@@ -42,13 +42,24 @@ t('카드에서 가는 편·오는 편에 비행기를 골랐으면 사전정산
   assert.deepEqual([a.plane, a.needed, a.why], [true, true, '당일 · 비행기']);
   assert.equal(afterNeed(DAY, { transports: ['Train'] }, { back: { t: 'train', g: 'first' } }).needed, false, '기차 특실로 바꾼 것은 비행기가 아니다');
 });
-t('증빙은 무엇의 증명인지 가른다 — 항공권은 항공기 증명, 숙박은 숙박 증빙. 기차표·버스표는 증빙으로 받지 않는다(KTX 는 정가)', () => {
+t('증빙은 무엇의 증명인지 가른다 — 항공권은 항공기 증명, 숙박은 숙박 증빙', () => {
   assert.deepEqual(evidenceOf(rec({ docType: 'flight_ticket' }), DAY), { label: '항공기 증명', ok: true, note: '', warn: '' });
   assert.deepEqual(evidenceOf(rec({ docType: 'flight_receipt' }), TRIP), { label: '항공기 증명', ok: true, note: '', warn: '' });
   assert.deepEqual(evidenceOf(rec({ docType: 'lodging_receipt' }), TRIP), { label: '숙박 증빙', ok: true, note: '', warn: '' });
-  assert.deepEqual(['train_ticket', 'bus_ticket'].map((docType) => evidenceOf(rec({ docType }), DAY)),
-    Array(2).fill({ label: '기차·버스표', ok: false, note: '증빙으로 받지 않습니다(KTX 는 운임표의 정가로 넣습니다)', warn: '' }));
   assert.deepEqual(evidenceOf(rec({ docType: 'unknown', summary: '메모' }), DAY), { label: '모르는 문서', ok: false, note: '무슨 문서인지 읽지 못했습니다(메모)', warn: '' });
+});
+// 2026-12-21 사용자 지정: "교통비는 출장 근거로 처리 하도록 수정해줘"
+t('기차표·버스표는 출장의 근거다 — 출장 기간에 탄 표면 당일 출장은 당일출장 증명, 1박 이상은 출장 근거. 승차일을 못 읽었으면 쓰지 않고, 기간 밖이면 알린다', () => {
+  assert.deepEqual(['train_ticket', 'bus_ticket'].map((docType) => evidenceOf(rec({ docType, flightDate: '2026-09-09' }), DAY)),
+    Array(2).fill({ label: '당일출장 증명', ok: true, note: '', warn: '' }));
+  assert.deepEqual(evidenceOf(rec({ docType: 'train_ticket', flightDate: '2026-09-10' }), TRIP), { label: '출장 근거', ok: true, note: '', warn: '' });
+  assert.deepEqual(evidenceOf(rec({ docType: 'train_ticket' }), DAY), { label: '당일출장 증명', ok: false, note: '승차일을 읽지 못했습니다', warn: '' });
+  assert.deepEqual(evidenceOf(rec({ docType: 'train_ticket', confirmed: true }), DAY), { label: '당일출장 증명', ok: true, note: '', warn: '' }, '사람이 확정한 표는 쓴다');
+  const miss = '승차일(9/12)이 출장 기간(9/9) 밖입니다';
+  assert.deepEqual(evidenceOf(rec({ docType: 'bus_ticket', flightDate: '2026-09-12' }), DAY), { label: '당일출장 증명', ok: false, note: miss, warn: miss });
+  assert.equal(periodMiss(rec({ docType: 'train_ticket', flightDate: '2026-09-09', retDate: '2026-09-11' }), TRIP), '승차일(9/11)이 출장 기간(9/9~9/10) 밖입니다', '왕복표는 돌아오는 날도 본다');
+  assert.equal(needsAfter(rec({ docType: 'train_ticket', flightDate: '2026-09-09' })), false, '사후정산에 올릴 것은 아니다');
+  assert.deepEqual(['출장 근거', '당일출장 증명', '출장지 영수증', '증빙', '서울', ''].map(ro), ['로', '으로', '으로', '으로', '로', '로'], '이름표 뒤의 조사');
 });
 t('당일 출장의 증빙은 그 출장지에서, 출장일에 결제한 영수증이다 — 다른 곳의 영수증이나 어디서 결제했는지 모르는 영수증은 쓸 수 없다', () => {
   const lunch = rec({ docType: 'other_receipt', vendor: '○○식당', payDate: '2026-09-09', payPlace: '경기 고양시 일산서구', atDestination: true, total: 12000 });
@@ -292,11 +303,13 @@ console.log('교통비 내역 — 가는 편·오는 편. 항공권을 넣으면
       [['go', 'none', null, null, '안 탐 — 이 편의 교통편 줄을 지웁니다'], ['back', 'site', { t: 'train', g: 'standard' }, p.legs[1].row, null]]);
     assert.deepEqual([trans(p).map((r) => r.slice(0, 3)), p.touched, p.problems], [[['2026-09-10', '서울', '부산']], true, []]);
   });
-  t('기차표는 증빙으로 받지 않는다 — 넣어도 편이 바뀌지 않고 교통비 내역도 생기지 않는다(KTX 는 운임표의 정가)', () => {
+  t('기차표는 출장의 근거로만 쓴다 — 넣어도 편이 바뀌지 않고 교통비 내역도 생기지 않는다(KTX 는 운임표의 정가). 확인했다고 알린다', () => {
     const ktx = rec({ docType: 'train_ticket', flightDate: '2026-09-10', depPlace: '서울역', arrPlace: '부산역', depTime: '18:00', seatClass: '특실', total: 78400, file: { ...PNG, name: 'ktx.png' } });
     const p = afterPlan([ktx], { trip: TRIP, detail: TRAIN });
     assert.deepEqual([p.trans, p.picks, p.touched, p.air], [[], {}, false, null]);
-    assert.deepEqual(p.skipped, ['ktx.png: 기차·버스표 — 증빙으로 받지 않습니다(KTX 는 운임표의 정가로 넣습니다)']);
+    assert.deepEqual([p.skipped, p.notes], [[], ['ktx.png: 출장 근거로 확인했습니다(9/10 서울역→부산역 승차)']]);
+    const blind = afterPlan([{ ...ktx, flightDate: null }], { trip: DAY, detail: TRAIN });
+    assert.deepEqual([blind.skipped, blind.notes], [['ktx.png: 당일출장 증명으로 쓸 수 없습니다 — 승차일을 읽지 못했습니다'], []]);
     const withFlight = afterPlan([back, ktx], { trip: TRIP, detail: NONE, workplace: '부산' });
     assert.deepEqual(trans(withFlight)[0], ['2026-09-09', '부산', '서울', AFTER_TRANSPORT.train, '일반석', 54400], '나머지 편의 KTX 는 기차표의 값(78,400)이 아니라 정가다');
   });

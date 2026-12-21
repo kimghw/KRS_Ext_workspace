@@ -18,7 +18,7 @@ console.log('언제 보낼 수 있는가');
 t('숙박도 비행기도 없으면(당일) 사전정산을 마친 뒤 당일증빙이 있을 때 보낸다', () => {
   assert.deepEqual(gate({ trip: DAY, stage: pre(true), need: { needed: false }, kept: [KEPT[0]] }), [true, true, 'day', '']);
   assert.deepEqual(gate({ trip: DAY, stage: pre(false), need: { needed: false }, kept: [KEPT[0]] }), [false, false, 'day', '사전정산이 완료된 뒤에 보냅니다']);
-  assert.deepEqual(gate({ trip: DAY, stage: pre(true), need: { needed: false }, kept: [] }), [false, true, 'day', '당일증빙(출장지에서 결제한 영수증)을 넣어 주세요']);
+  assert.deepEqual(gate({ trip: DAY, stage: pre(true), need: { needed: false }, kept: [] }), [false, true, 'day', '당일증빙(출장지에서 결제한 영수증이나 기차·버스표)을 넣어 주세요']);
 });
 // 2026-10-05 사용자 지정: "출장 기간동안의 내용이 아니면 … 문서보관에 알림표지 하고 확정 해주기 전까지는 보내기 해도 같이 보내지 말고"
 t('출장 기간과 안 맞아 알림 표시(warn)가 붙은 증빙은 확정하기 전에는 보내는 것에 들지 않는다 — 무엇이 빠지는지 한 줄로 말하고, 당일증빙으로도 치지 않는다', () => {
@@ -26,7 +26,7 @@ t('출장 기간과 안 맞아 알림 표시(warn)가 붙은 증빙은 확정하
   assert.deepEqual(sendable([KEPT[0], held, KEPT[1]]), [KEPT[1], KEPT[0]], '알림 표시가 붙은 것은 빠지고, 남은 것은 뱃지 차례(숙박비 → 항공권 → 현지)로 모인다(2026-11-20 사용자 지정)');
   assert.deepEqual([sendable(null), heldNote(KEPT), heldNote(null)], [[], '', '']);
   assert.equal(heldNote([KEPT[0], held, { ...held, name: '제주.png' }]), '출장 기간과 안 맞아 확정하지 않은 증빙 2장은 보내지 않습니다 — 늦은점심.png · 제주.png');
-  assert.deepEqual(gate({ trip: DAY, stage: pre(true), need: { needed: false }, kept: [held] }), [false, true, 'day', '당일증빙(출장지에서 결제한 영수증)을 넣어 주세요']);
+  assert.deepEqual(gate({ trip: DAY, stage: pre(true), need: { needed: false }, kept: [held] }), [false, true, 'day', '당일증빙(출장지에서 결제한 영수증이나 기차·버스표)을 넣어 주세요']);
   assert.deepEqual(gate({ trip: DAY, stage: pre(true), need: { needed: false }, kept: [held, KEPT[0]] }), [true, true, 'day', '']);
   assert.deepEqual(gate({ trip: TRIP, stage: post(true), need: null, kept: [held] }), [true, true, 'after', ''], '숙박·비행기 출장은 여비계산서만이라도 나간다');
 });
@@ -48,7 +48,7 @@ t('숙박·비행기 출장은 보관한 증빙이 없어도 보낸다 — 여�
   assert.deepEqual(gate({ trip: TRIP, stage: post(true), need: null, kept: [] }), [true, true, 'after', '']);
   assert.deepEqual(gate({ trip: TRIP, stage: pre(false), need: { needed: true }, kept: [] }), [false, false, 'after', '사전정산을 완료한 뒤에 사후정산을 저장하고 보냅니다'],
     '사전정산을 완료하기 전에는 그래도 못 보낸다');
-  assert.deepEqual(gate({ trip: DAY, stage: pre(true), need: { needed: false }, kept: [] }), [false, true, 'day', '당일증빙(출장지에서 결제한 영수증)을 넣어 주세요']);
+  assert.deepEqual(gate({ trip: DAY, stage: pre(true), need: { needed: false }, kept: [] }), [false, true, 'day', '당일증빙(출장지에서 결제한 영수증이나 기차·버스표)을 넣어 주세요']);
 });
 t('완료한 사후정산을 다시 작성하는 중이면(reopen) 완료하기 전처럼 저장·확정이 남아 있다(2026-10-04 사용자 지정) — 당일 출장에는 해당 없다', () => {
   const settle = (o) => sendGate(o).settle;

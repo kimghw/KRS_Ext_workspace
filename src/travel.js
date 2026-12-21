@@ -464,7 +464,7 @@ export function describePlan(plan) {
 // 교통비 내역이 된다(2026-10-03 사용자 지정). 여기는 무엇을 올릴지만 셈한다 — 묶는 것은 src/after.js, 올리는 것은 src/trip.js 다.
 
 export const LEGS = [{ key: 'go', label: '가는 편' }, { key: 'back', label: '오는 편' }];
-/** 편에 앉히는 표 — 항공권뿐이다. 기차표는 증빙으로 받지 않고 KTX 는 운임표의 정가로 넣는다(2026-10-03 사용자 지정). */
+/** 편에 앉히는 표 — 항공권뿐이다. KTX 는 운임표의 정가로 넣는다(2026-10-03 사용자 지정) — 기차표·버스표는 편에 앉히지 않고 출장의 근거로만 받는다(2026-12-21). */
 const FLIGHT_DOCS = new Set(['flight_ticket', 'flight_receipt']);
 const TRANS_KEYS = ['date', 'dep', 'arr', 'transport', 'grade', 'total'];
 
@@ -686,7 +686,7 @@ export function picksWithTickets(picks, seats, site = {}) {
  * 가는 편·오는 편의 선택을 교통편 줄로 짓는다 — 카드가 편마다 무엇이 올라갈지 보여 주고, src/after.js 가 사후정산의 교통비 내역으로 쓴다.
  *
  * 편마다 — 비행기면 그 편에 앉은 항공권의 구간·요금이고(특실로 골랐으면 등급 칸만 특실이다), 사전정산에 이미 같은 교통편
- * (기차·비행기는 같은 등급)의 줄이 있으면 그 줄 그대로이며, 기차면 **운임표(ktx-fares.yaml)의 정가**다(기차표는 받지 않는다). 비행기·버스인데 항공권도 사전정산의 줄도 없으면
+ * (기차·비행기는 같은 등급)의 줄이 있으면 그 줄 그대로이며, 기차면 **운임표(ktx-fares.yaml)의 정가**다(기차표의 금액은 쓰지 않는다). 비행기·버스인데 항공권도 사전정산의 줄도 없으면
  * 요금을 몰라 problem 에 적는다(짐작으로 채우지 않는다). 손대지 않은 편은 사전정산의 줄 그대로다. 줄의 수단 값은 사전정산 화면의
  * 것(Train·Airplane·Bus)이다.
  *

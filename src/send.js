@@ -105,7 +105,7 @@ export function sendGate({ trip, stage, need, kept, reopen = false }) {
   const settle = kind === 'after' && (reopen || !(stage.phase === 'post' && stage.done));
   // 당일 출장은 당일증빙이 그 출장의 증명이라 있어야 보낸다. 숙박·비행기 출장은 증빙이 없으면 여비계산서만 보낸다.
   // 출장 기간과 안 맞아 확정을 기다리는 증빙은 없는 것으로 친다(sendable).
-  if (kind === 'day' && !sendable(kept).length) return { ready: false, staged: true, settle, kind, why: '당일증빙(출장지에서 결제한 영수증)을 넣어 주세요' };
+  if (kind === 'day' && !sendable(kept).length) return { ready: false, staged: true, settle, kind, why: '당일증빙(출장지에서 결제한 영수증이나 기차·버스표)을 넣어 주세요' };
   return { ready: true, staged: true, settle, kind, why: '' };
 }
 

@@ -67,15 +67,23 @@ await ta('항공권은 항공기 증명으로(아직 안 올림), 출장지에�
   assert.deepEqual(kept.map((k) => [k.name, k.label, !!k.todo, 'record' in k]), [['ticket.png', '항공기 증명', true, true], ['lunch.png', '출장지 영수증', false, false]]);
   assert.equal(kept[0].date, '2026-09-09', '항공권의 날짜는 탑승일이다');
 });
-await ta('증빙으로 쓸 수 없는 문서는 담지 않고 까닭을 답한다 — 출장지에서 결제하지 않은 영수증, 기차표', async () => {
+await ta('증빙으로 쓸 수 없는 문서는 담지 않고 까닭을 답한다 — 출장지에서 결제하지 않은 영수증, 승차일을 못 읽은 기차표', async () => {
   const { store, mirrored } = fakeStore();
   const read = fakeRead(RECORDS);
   const cafe = await intakeEvidence(ask(png('cafe.png')), { store, read });
   const ktx = await intakeEvidence(ask(png('ktx.png')), { store, read });
   assert.deepEqual([cafe.ok, cafe.kept, cafe.label, cafe.note], [true, false, '출장지 영수증', '출장지에서 결제한 영수증이 아닙니다(부산 해운대)']);
-  assert.deepEqual([ktx.kept, ktx.label], [false, '기차·버스표']);
-  assert.match(ktx.note, /증빙으로 받지 않습니다/);
+  assert.deepEqual([ktx.kept, ktx.label, ktx.note], [false, '출장 근거', '승차일을 읽지 못했습니다']);
   assert.deepEqual([await store.list('TR-1'), mirrored], [[], []]);
+});
+// 2026-12-21 사용자 지정: "교통비는 출장 근거로 처리 하도록 수정해줘"
+await ta('출장 기간에 탄 기차표는 출장의 근거로 담는다 — 당일 출장이면 당일출장 증명이다. 사후정산에 올릴 것은 아니다', async () => {
+  const { store } = fakeStore();
+  const read = fakeRead({ 'ktx.png': { ...RECORDS['ktx.png'], flightDate: '2026-09-09', total: 53700 } });
+  const multi = await intakeEvidence(ask(png('ktx.png')), { store, read });
+  const day = await intakeEvidence(ask(png('ktx.png'), { docNo: 'TR-2', trip: { ...TRIP, to: '2026-09-09' } }), { store, read });
+  assert.deepEqual([multi.kept, multi.label, multi.todo, day.kept, day.label, day.todo], [true, '출장 근거', false, true, '당일출장 증명', false]);
+  assert.deepEqual((await store.list('TR-2')).map((k) => [k.name, k.label, k.date, !!k.warn]), [['ktx.png', '당일출장 증명', '2026-09-09', false]]);
 });
 // 2026-10-05 사용자 지정: "출장 기간동안의 내용이 아니면 알림을 줘 안맞다고, 맞는것만 선별취급 해서 올리고 해당 없는거는 문서보관에 알림표지 하고
 // 확정 해주기 전까지는 보내기 해도 같이 보내지 말고"

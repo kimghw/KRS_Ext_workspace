@@ -279,7 +279,7 @@ await open('TR-2');
 t('사전정산을 쓰는 중인 출장 카드: 칸의 이름이 "사전정산"이고 완료 버튼과 증빙 칸이 있다', () => {
   assert.deepEqual(head(), ['사전정산', '작성 중 · 당일']);
   assert.equal(doneBtn().textContent, '사전정산 완료');
-  assert.match(card().querySelector('.at-after-drop .at-file').textContent, /출장지에서 결제한 영수증\(당일출장 증명\)을 넣으면 사전정산을 완료\(확정\)하고 보관하고/);
+  assert.match(card().querySelector('.at-after-drop .at-file').textContent, /출장지에서 결제한 영수증이나 기차·버스표\(당일출장 증명\)를 넣으면 사전정산을 완료\(확정\)하고 보관하고/);
   assert.match(card().querySelector('.at-send-how').textContent, /사전정산이 완료된 뒤에 보냅니다/, '여비증빙 송부는 아직 때가 아니다');
 });
 doneBtn().click();
@@ -315,13 +315,27 @@ t('여비증빙 송부 칸이 열린다 — 사전정산이 완료됐고 보낼 
   assert.ok(card().querySelector('.at-send button[data-act="send-go"]'));
 });
 
+// 2026-12-21 사용자 지정: "교통비는 출장 근거로 처리 하도록 수정해줘" — 당일 출장에 넣은 KTX 표가 "증빙으로 받지 않습니다"로 막혀 사전정산이 확정되지 않았다.
+console.log('당일 출장 — 그날 탄 기차표도 출장의 근거다: 사전정산을 확정하고 당일출장 증명으로 보관한다');
+await open('TR-2');
+await evidence.remove('TR-2', '점심.png');
+await drop(146000, 'ktx.png', { docType: 'train_ticket', flightDate: '2026-09-20', depPlace: '부산', arrPlace: '대전', depTime: '07:00', seatClass: '일반석', total: 33100, summary: 'KTX 부산→대전 승차권' });
+await ta('기차표를 읽어 당일출장 증명으로 확인하고 → 사전정산을 확정하고 → 보관한다. 올리지 않았다는 잘못은 없다', async () => {
+  assert.deepEqual(site.calls, ['confirm:146000']);
+  assert.deepEqual((await evidence.list('TR-2')).map((k) => [k.label, k.name, !!k.warn]), [['당일출장 증명', 'ktx.png', false]]);
+  assert.equal(card().querySelector('.at-after > .at-after-note:not(.error) > span').textContent,
+    '사전정산을 완료(확정)했습니다 · 증빙 1장을 보관했습니다(ktx.png) — 담당자에게 보낼 때 같이 갑니다 · 당일 출장이고 비행기를 타지 않아 사후정산은 올리지 않습니다');
+  assert.equal(card().querySelector('.at-after-note.error'), null);
+  assert.match(card().querySelector('.at-send-how').textContent, /당일출장 증명 1장 → PDF 1개/);
+});
+
 console.log('쓸 수 없는 증빙이면 확정하지 않는다');
 await open('TR-1');
 await drop(145580, 'ktx.png', { docType: 'train_ticket', summary: 'KTX 서울→부산 승차권' });
-await ta('기차표는 증빙으로 받지 않는다 — 사전정산도 그대로 작성 중이다. 버리지는 않고 ⚠ 표시로 보관해 둔다(2026-11-20 사용자 지정 — 무슨 증빙인지는 사람이 뱃지로 정한다)', async () => {
+await ta('승차일을 못 읽은 기차표는 출장의 근거로 쓰지 않는다 — 사전정산도 그대로 작성 중이다. 버리지는 않고 ⚠ 표시로 보관해 둔다(2026-11-20 사용자 지정 — 무슨 증빙인지는 사람이 뱃지로 정한다)', async () => {
   assert.deepEqual([site.calls, st.trips.rows.find((r) => r.seq === '145580').pre], [[], '작성']);
   assert.deepEqual(head(), ['사전정산', '작성 중 · 1박']);
-  assert.deepEqual((await evidence.list('TR-1')).map((k) => [k.name, !!k.warn, k.record?.docType]), [['ktx.png', true, 'train_ticket']]);
+  assert.deepEqual((await evidence.list('TR-1')).map((k) => [k.name, k.warn, k.record?.docType]), [['ktx.png', '승차일을 읽지 못했습니다', 'train_ticket']]);
 });
 
 console.log('1박 출장 — 숙박 영수증을 넣으면 사전정산을 확정한 뒤 사후정산을 올린다');

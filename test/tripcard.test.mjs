@@ -368,11 +368,11 @@ await ta('보관 중인 증빙은 × 로 뺀다 — 사이트에는 아무것도
   assert.equal(site.posts.length, 2);
 });
 await drop('ktx.png', 'image/png', { ...blank, docType: 'train_ticket', summary: 'KTX 서울→부산 승차권' });
-await ta('기차표는 증빙으로 받지 않는다 — 편도 바뀌지 않고 올라가지도 않는다. ⚠ 표시로 보관만 한다(2026-11-20)', async () => {
+await ta('승차일을 못 읽은 기차표는 출장의 근거로 쓰지 않는다 — 편도 바뀌지 않고 올라가지도 않는다. ⚠ 표시로 보관만 한다(2026-11-20 · 2026-12-21)', async () => {
   assert.equal(site.posts.length, 2);
   assert.deepEqual((await evidence.list('TR-1')).map((k) => [k.name, !!k.warn]), [[FLIGHT_BACK, false], [TRAIN, true]]);
   assert.deepEqual(keptRows().map((r) => [r[0], r[2]]), [['오는 항공권', false], ['현지', true]], '숙박·항공이 아닌 것의 뱃지는 현지다');
-  assert.deepEqual([...doc.querySelectorAll('#atList .at-after-docs li')].map((li) => li.textContent), [`기차·버스표 ✗ · ${TRAIN} — 증빙으로 받지 않습니다(KTX 는 운임표의 정가로 넣습니다)`]);
+  assert.deepEqual([...doc.querySelectorAll('#atList .at-after-docs li')].map((li) => li.textContent), [`출장 근거 ✗ · ${TRAIN} — 승차일을 읽지 못했습니다`]);
   assert.deepEqual(legs().map((l) => l.on), [['plane']]);
 });
 doc.querySelector(`#atList .at-kept button[data-act="kept-drop"][data-name="${TRAIN}"]`).click();   // 아래의 장면은 기차표 없이 간다
@@ -506,7 +506,7 @@ await ta('출장지 영수증 — 읽어서 이름표를 붙여 담기만 한다
   assert.deepEqual([...sendBox().querySelectorAll('.at-send-files li span')].map((n) => n.textContent), [`항공기 증명 · ${FLIGHT_BACK}`, `출장지 영수증 · ${MEAL}`]);
 });
 await addDone('ktx.png', 'image/png', { ...blank, docType: 'train_ticket', summary: 'KTX 서울→부산 승차권' });
-await ta('그 증명으로 쓸 수 없다고 읽힌 문서(기차표)도 완료한 출장에 넣은 것이면 보낼 증빙으로 담는다 — 읽지 않고 담던 자리다', async () => {
+await ta('그 증명으로 쓸 수 없다고 읽힌 문서(승차일을 못 읽은 기차표)도 완료한 출장에 넣은 것이면 보낼 증빙으로 담는다 — 읽지 않고 담던 자리다', async () => {
   assert.equal(site.posts.length, 2);
   assert.deepEqual((await evidence.list('TR-1')).map((k) => [k.label, k.name]), [['항공기 증명', FLIGHT_BACK], ['출장지 영수증', MEAL], ['증빙', TRAIN]]);
   assert.equal(doneBox().querySelector('.at-after-head strong').textContent, '정산 내역');
