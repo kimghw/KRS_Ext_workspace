@@ -9,7 +9,8 @@
 //   자문 내역·비용을 적는다. 건 줄의 '이 건에 파일 더하기' 아이콘으로 고르거나 그 줄 위에 끌어 놓은 파일·ZIP 은 새 건을 짓지 않고 그 건에 든다
 //   (2026-12-15 "자문파일을 추가해서 자문3이면 현재 파일에 파일을 추가 하고 싶은데." — 병합과 같다). 그 건의 파일이 ZIP 안에 있으면 낱개 파일은 그 ZIP 의
 //   본문 바로 뒤에 넣고, 그 건이 한 자문의 본문이면 "[자문4-2] 본문 - 제목" 으로 이름을 붙이고 이미 든 본문은 "[자문4-1] 본문 - 제목" 으로 바꾼다(같은 날 "따로 두지 말고 같이 둬. [자문] 본문2 이런식으로 두면 되잖아" → "첫번째 문서는 자문4-1, 두번째는 자문4-2"). 그 옆 '이 건 의견서 만들기' 아이콘은 그 건의 파일만 Claude 로 읽어
-//   그 건의 의견서 문항만 만든다(같은 날 "특정 파일에 대해서만 의견서 만들기 … 그 해당 자문건에 대해서" — gmopinionbox.js make). 비용을 비운 건은 자문 내역 탭의 건당 자문료를 따른다. 공문에는 '공문 첨부'가 켜진 보고서·자문의견서를 종류별로 묶는다.
+//   그 건의 의견서 문항만 만든다(같은 날 "특정 파일에 대해서만 의견서 만들기 … 그 해당 자문건에 대해서" — gmopinionbox.js make). 그 옆 'Part 로 나누기' 는 그 건의 파일을
+//   Claude(consultSplit)가 정한 장 경계에서 Part 1 · Part 2 … 로 나눠 Part 마다 표지를 붙인 PDF 와 자문 건을 만든다(2026-12-22 "part1, part2 로 분리 … 표지까지" — src/consultsplit.js). 비용을 비운 건은 자문 내역 탭의 건당 자문료를 따른다. 공문에는 '공문 첨부'가 켜진 보고서·자문의견서를 종류별로 묶는다.
 //   자문 요청 메일에도 붙는다(2026-12-14 "보고서에 메일 붙여야지." — 줄의 '메일 첨부' 를 끄면 안 붙인다. 메일 탭의 첨부 목록·한도는 gmmailbox.js).
 // 자문위원 탭 — 명단·이력을 붙여 넣거나(Ctrl+V) 파일·ZIP 으로 넣으면 Claude 가 성명·소속·직위·메일을 뽑아 줄로 넣는다(문서 읽기와 같은 작업 — read). Claude 가 닿지
 //   않으면 붙여 넣은 글만 규칙으로 읽는다(src/consult.js peopleFromText). 사람마다 맡을 자문 건을 번호 단추로 고른다(머리의 건 단추는 모두에게).
@@ -27,8 +28,10 @@
 import {
   blankConsult, normalizeConsult, addFiles, removeSource, setFileWork, mergeAll, splitAll, addWork, removeWork, setWork, autoReport,
   addExpert, removeExpert, setExpert, toggleExpertWork, toggleWorkForAll, absorb, consultFromCases, casesFrom, sameCases, consultStats,
-  peopleFromText, junkEntry, baseName, setHours, mailOn, opinionFileKind, opinionDisplayName, firstPart, partName, partRenames, MAX_EXPERTS, MAX_WORKS, MAX_FILES,
+  peopleFromText, junkEntry, baseName, setHours, mailOn, opinionFileKind, opinionDisplayName, firstPart, partName, partRenames, splitWork, MAX_EXPERTS, MAX_WORKS, MAX_FILES,
 } from './src/consult.js';
+import { splittable, splitSource, splitInput, planSplit, buildParts, canvasCover, SPLIT_COUNTS } from './src/consultsplit.js';
+import { opinionBytes } from './src/opiniondraft.js';
 import { GRADES, WRITTEN_FEE, gradeOf, gradeFee, isWritten, hoursOf } from './src/consultfee.js';
 import { moneyOf, won, consultTotal } from './src/gongmun.js';
 import { toBase64 } from './src/consultattach.js';
@@ -91,6 +94,8 @@ function typingIn(target) {
 const ICON_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
 const ICON_FILE_ADD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6m-3-3h6"/></svg>';
 const ICON_OPINION = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>';
+/** 건 줄의 'Part 로 나누기' — 가운데를 점선으로 자른 문서. */
+const ICON_SPLIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v5"/><path d="M14 3l5 5v2"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/><path d="M3 12.5h2.5m3 0h2.5m3 0h2.5m3 0H21"/></svg>';
 
 /** 긴 글을 줄 단위로 max 자 안의 조각들로 — 한 줄이 max 를 넘으면 그 줄은 자른다. */
 function chunkText(text, max = TEXT_ROOM) {
@@ -118,6 +123,7 @@ function chunkText(text, max = TEXT_ROOM) {
  */
 export function createConsultBox({
   doc = document, current = () => null, tab = () => '', changed = () => {}, read = null, askOpinion = null, askLocation = null, today = () => '',
+  askSplit = null, toPdf = null, pdfText = null, drawCover = null,
   openBlob = async (blob, name) => {
     const url = URL.createObjectURL(blob);
     setTimeout(() => URL.revokeObjectURL(url), 600_000);
@@ -130,13 +136,15 @@ export function createConsultBox({
   const off = { update() {}, onPaste: () => false, absorbRead() {}, isBusy: () => false, attachmentIssue: () => '', state: {} };
   if (!el.experts || !el.works) return off;
   // busy: 탭마다 넣거나 읽는 중 · msg: 탭마다 상태 줄 · shape: 지금 그려 둔 줄의 꼴 · seed: 작업 한 벌마다 모형을 지을 때 본 초안의 표
-  const tabState = () => ({ busy: { experts: false, works: false }, msg: { experts: null, works: null }, shape: '', fileShape: '' });
+  // split: 건 줄의 'Part 로 나누기' 칸 하나(열려 있으면 — 어느 건·파일, 몇 개로, 단계, Claude 가 나눈 것)
+  const tabState = () => ({ busy: { experts: false, works: false }, msg: { experts: null, works: null }, shape: '', fileShape: '', split: null });
   const st = { ...tabState(), seed: new WeakMap(), normed: new WeakSet(), syncing: false };
   const panelOf = (t) => (t === 'experts' ? el.experts : el.works);
   const isOn = (kind) => CONSULT_KINDS.includes(kind);
   const work = (c = current()) => c && isOn(c.kind) && c.work ? c.work : null;
   const opinions = createOpinionBox({ panel: el.works, current: work, save: commit, ask: askOpinion, askLocation, download: openBlob, open: (key) => openFile(key) });
-  const isBusy = () => st.busy.experts || st.busy.works || opinions.isBusy();
+  const splitting = () => st.split?.phase === 'busy' || st.split?.phase === 'build';
+  const isBusy = () => st.busy.experts || st.busy.works || opinions.isBusy() || splitting();
   const attachmentIssue = () => st.busy.works ? '자문 파일을 준비하고 있습니다.' : opinions.attachmentIssue();
   const named = (w) => (Array.isArray(w?.draft?.cases) ? w.draft.cases : []).filter((r) => r && String(r.name || '').trim());
 
@@ -322,6 +330,14 @@ export function createConsultBox({
       + '<p class="gmc-note" data-note="experts"></p>';
   }
 
+  /** 건 줄의 'Part 로 나누기' 아이콘 — 나눌 수 있는 파일(PDF·워드·한글·파워포인트)이 든 건에서만 눌린다. */
+  function splitButton(targets, x, i, busy) {
+    const can = targets.some((f) => f.work === x.id && splittable(f.name));
+    const title = can ? '이 건 Part 로 나누기 — Claude(로컬 CLI · Opus)가 장이 시작하는 쪽에서 Part 1 · Part 2 … 로 나누고 Part 마다 표지를 붙입니다'
+      : 'PDF·워드·한글·파워포인트 파일이 든 건만 Part 로 나눌 수 있습니다';
+    return `<button type="button" class="icon gmc-add" data-act="split-open" title="${title}" aria-label="건 ${i + 1} Part 로 나누기" aria-expanded="false"${busy || (can ? '' : ' disabled')}>${ICON_SPLIT}</button>`;
+  }
+
   function worksHtml(w, m) {
     const lim = limits();
     const cap = (f) => (lim[f] ? ` maxlength="${lim[f]}"` : '');
@@ -343,7 +359,8 @@ export function createConsultBox({
         + '<span class="gmc-meta"><span data-meta></span><time data-opinion-time hidden></time></span>'
         + `<button type="button" class="icon gmc-add" data-act="add-file" title="이 건에 파일 더하기 — 파일 · ZIP (이 줄 위에 끌어 놓아도 됩니다)" aria-label="건 ${i + 1}에 파일 더하기"${busy}>${ICON_FILE_ADD}</button>`
         + `<input hidden type="file" multiple data-pick="works" data-into="${esc(x.id)}" aria-label="건 ${i + 1}에 넣을 파일 고르기"${busy} />`
-        + `<button type="button" class="icon gmc-add" data-act="opinion" title="이 건 의견서 만들기 — 이 건에 든 파일을 모두 Claude로 읽어 이 건의 문항만 새로 만듭니다" aria-label="건 ${i + 1} 의견서 만들기"${busy}>${ICON_OPINION}</button></div></li>`).join('')}</ol>`
+        + `<button type="button" class="icon gmc-add" data-act="opinion" title="이 건 의견서 만들기 — 이 건에 든 파일을 모두 Claude로 읽어 이 건의 문항만 새로 만듭니다" aria-label="건 ${i + 1} 의견서 만들기"${busy}>${ICON_OPINION}</button>`
+        + splitButton(targets, x, i, busy) + '</div><div class="gmc-split-host" data-split-host></div></li>').join('')}</ol>`
       + '<p class="gmc-note" data-note="works"></p>'
       + (m.works.length ? '<div data-opinions></div>' : '')
       + '<div data-work-files></div>';
@@ -519,6 +536,7 @@ export function createConsultBox({
       if (back) [...back.panel.querySelectorAll('[data-f], [data-act]')].find((n) => markOf(n) === back.mark)?.focus();
     }
     opinions.paint();
+    paintSplit();
     paintMeta();
   }
 
@@ -955,6 +973,224 @@ export function createConsultBox({
     }
   }
 
+  /* ---------------------------------------------------------- Part 로 나누기 */
+  // 2026-12-22 사용자 지정: "자문 제공받은 파일은 2가지 이상으로 자문 내역을 분리해서 part1, part2 로 분리할 수 있도록 해줘 cladue cli 이용해서 opus 이용해서 표지까지 만들어 주도록 해줘"
+  // 건 줄 아래 칸 — 고르기(파일·나눌 수) → Claude 로 나누기(PDF 로 바꾸기·쪽마다 글·Claude) → 나눈 것(Part 마다 쪽 범위·자문 내역·표지 글, 표지 보기) → 이대로 나누기
+  // (Part 마다 표지를 붙인 PDF 를 보관함에, Part 마다 자문 건 — src/consult.js splitWork). 재료(PDF·쪽 글)는 칸이 열린 동안만 둔다(같은 파일을 다시 나눌 때 다시 바꾸지 않게).
+
+  const splitHosts = new WeakMap();
+  let splitTimer = 0;
+  const elapsed = (ms) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)}분 ${Math.floor((ms % 60_000) / 1000)}초` : `${Math.floor(ms / 1000)}초`);
+
+  /** 단계에 따라 초마다 흐른 시간을 고친다 — 끝나면 멈춘다(검사에서 타이머가 남지 않게). */
+  function tick() {
+    if (splitting() && !splitTimer) {
+      splitTimer = setInterval(() => {
+        const n = el.works.querySelector('[data-split-time]');
+        if (n && st.split) n.textContent = elapsed(Date.now() - st.split.started);
+        if (!splitting()) tick();
+      }, 1000);
+    } else if (!splitting() && splitTimer) {
+      clearInterval(splitTimer);
+      splitTimer = 0;
+    }
+  }
+
+  function splitHtml(m, sp) {
+    const files = m.files.filter((f) => f.tab === 'works' && f.work === sp.id && splittable(f.name));
+    const file = files.find((f) => f.key === sp.key) || files[0];
+    const running = sp.phase === 'busy' || sp.phase === 'build';
+    const off = running ? ' disabled' : '';
+    const pick = files.length > 1
+      ? `<label class="gmc-split-field">나눌 파일<select data-split="file"${off}>${files.map((f) => `<option value="${esc(f.key)}"${f === file ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>`
+      : `<span class="gmc-split-file" title="${esc(file?.name)}">${esc(file?.name)}</span>`;
+    const count = `<label class="gmc-split-field">나눌 수<select data-split="count"${off}>${SPLIT_COUNTS.map((n) => `<option value="${n}"${sp.want === n ? ' selected' : ''}>${n}개</option>`).join('')}`
+      + `<option value="0"${sp.want === 0 ? ' selected' : ''}>Claude가 정함</option></select></label>`;
+    const head = `<div class="gmc-split-head"><strong>Part 로 나누기</strong>${pick}`
+      + `<button type="button" class="icon gmc-del" data-act="split-close" title="닫기" aria-label="Part 로 나누기 닫기"${off}>×</button></div>`;
+    const msg = sp.msg ? `<p class="gmc-split-msg ${esc(sp.msg.cls || '')}" role="status">${esc(sp.msg.text)}</p>` : '';
+    if (running) {
+      return `<div class="gmc-split" aria-busy="true">${head}<div class="gmo-progress"><span class="gmo-spin" aria-hidden="true"></span>`
+        + `<span class="gmo-step">${esc(sp.step)}</span><span class="gmo-time" data-split-time>${esc(elapsed(Date.now() - sp.started))}</span></div>${msg}</div>`;
+    }
+    const plan = sp.phase === 'plan' && sp.plan;
+    const run = `<button type="button" class="${plan ? 'ghost' : 'primary'} small" data-act="split-run">${plan ? '다시 나누기' : 'Claude로 나누기'}</button>`;
+    if (!plan) {
+      return `<div class="gmc-split">${head}<div class="gmc-split-line">${count}${run}</div>`
+        + '<p class="gmc-split-how">Claude(로컬 CLI · Opus)가 장이 시작하는 쪽에서 나누고 Part 마다 표지 글을 씁니다. 나눈 것을 보고 누르면 Part 마다 표지를 붙인 PDF 와 자문 건이 생깁니다. PDF 가 아니면 로컬 다리의 LibreOffice 로 PDF 로 바꿉니다.</p>'
+        + `${msg}</div>`;
+    }
+    const cover = [plan.issuer, plan.issued].filter(Boolean).join(' · ');
+    const parts = plan.parts.map((p, i) => `<li><div class="gmc-split-part"><b>Part ${p.no}</b><span class="gmc-split-scope">${esc(p.scope)}</span>`
+      + `<small>${p.from}~${p.to}쪽 · ${p.to - p.from + 1}쪽</small><button type="button" class="ghost small" data-act="split-cover" data-part="${i}">표지 보기</button></div>`
+      + (p.topic ? `<p class="gmc-split-topic">${esc(p.topic)}</p>` : '')
+      + (p.contents.length ? `<p class="gmc-split-contents">${esc(p.contents.join(' · '))}</p>` : '') + '</li>').join('');
+    return `<div class="gmc-split">${head}`
+      + `<p class="gmc-split-cover">표지 — 「${esc(plan.title)}」${cover ? ` · ${esc(cover)}` : ''}${plan.cover ? ` · 원문 표지 ${plan.cover}쪽은 Part 마다의 새 표지가 대신합니다` : ''}</p>`
+      + `<ol class="gmc-split-plan">${parts}</ol>${msg}`
+      + `<div class="gmc-split-line">${count}${run}<button type="button" class="primary small" data-act="split-apply">이대로 나누기</button></div></div>`;
+  }
+
+  /** 열린 칸을 그 건 줄 아래에 그린다 — 줄을 다시 그렸으면 새 자리에. 그 건이 없어졌으면(지웠다) 칸을 닫는다. */
+  function paintSplit() {
+    const w = work();
+    const m = w && modelOf(w);
+    if (st.split && !splitting() && !m?.works.some((x) => x.id === st.split.id)) st.split = null;
+    const sp = st.split;
+    for (const b of el.works.querySelectorAll('[data-act="split-open"]')) b.setAttribute('aria-expanded', String(!!sp && sp.id === b.closest('[data-work]')?.dataset.work));
+    for (const host of el.works.querySelectorAll('[data-split-host]')) {
+      const html = sp && m && host.closest('[data-work]')?.dataset.work === sp.id ? splitHtml(m, sp) : '';
+      if (splitHosts.get(host) === html) continue;
+      splitHosts.set(host, html);
+      host.innerHTML = html;
+    }
+    tick();
+  }
+
+  function openSplit(id) {
+    const m = modelOf(work());
+    if (!m) return;
+    if (splitting()) return void say('works', 'Part 로 나누는 중입니다 — 끝나면 다시 눌러 주세요.', 'warn');
+    if (st.split?.id === id) {
+      st.split = null;
+      return void paintSplit();
+    }
+    const files = m.files.filter((f) => f.tab === 'works' && f.work === id && splittable(f.name));
+    if (!files.length) return void say('works', 'PDF·워드·한글·파워포인트 파일이 든 건만 Part 로 나눌 수 있습니다', 'bad');
+    // 건에 파일이 여럿이면 가장 큰 것(본문)을 먼저 고른다.
+    const big = files.reduce((a, b) => (b.size > a.size ? b : a));
+    st.split = { id, key: big.key, want: 2, phase: 'pick', step: '', started: 0, plan: null, msg: null, source: '', pdf: null, pages: null, total: 0 };
+    paintSplit();
+    el.works.querySelector('[data-act="split-run"]')?.focus();
+  }
+
+  /** Claude 로 나누기 — 파일 꺼내기 → (PDF 가 아니면 다리로 PDF 로) → 쪽마다 글 → Claude(consultSplit) → 나눈 것. 그 사이 칸을 닫거나 카드를 바꾸면 버린다. */
+  async function runSplit() {
+    const w = work();
+    const m = w && modelOf(w);
+    const sp = st.split;
+    if (!m || !sp || splitting()) return;
+    const f = m.files.find((x) => x.key === sp.key && x.tab === 'works' && x.work === sp.id);
+    if (!f) {
+      sp.msg = { text: '나눌 파일이 이 건에 없습니다 — 칸을 닫고 다시 열어 주세요', cls: 'bad' };
+      return void paintSplit();
+    }
+    if (!askSplit) {
+      sp.msg = { text: 'Claude 연결(로컬 CLI 또는 API 키)이 없습니다 — 설정 › LLM 을 확인하세요', cls: 'bad' };
+      return void paintSplit();
+    }
+    const busy = st.busy;
+    const alive = () => st.split === sp && st.busy === busy && work() === w && w.consult === m;
+    Object.assign(sp, { phase: 'busy', started: Date.now(), plan: null, msg: null, step: `${f.name} 을(를) 꺼내는 중` });
+    paintSplit();
+    try {
+      if (sp.source !== f.key || !sp.pdf) {
+        const bytes = await opinionBytes(f, w.files || []);
+        if (!alive()) return;
+        const src = await splitSource({ name: f.name, bytes }, { toPdf, pdfText, progress: (s) => { if (alive()) { sp.step = s; paintSplit(); } } });
+        if (!alive()) return;
+        Object.assign(sp, { source: f.key, pdf: src.pdf, pages: src.pages, total: src.total });
+      }
+      sp.step = `Claude 가 ${sp.total}쪽을 읽고 나눌 자리와 표지 글을 쓰는 중`;
+      paintSplit();
+      const got = await askSplit(splitInput({ name: f.name, pages: sp.pages, total: sp.total, want: sp.want }));
+      if (!alive()) return;
+      if (!got?.data) throw new Error(got?.fails?.length ? got.fails.join(' · ') : 'Claude 연결(로컬 CLI 또는 API 키)이 없습니다');
+      sp.plan = planSplit(got.data, { total: sp.total, want: sp.want });
+      sp.phase = 'plan';
+      const said = [...sp.plan.notes, ...(got.notes || [])].filter(Boolean);
+      sp.msg = said.length ? { text: said.join(' · '), cls: 'warn' } : null;
+    } catch (err) {
+      if (!alive()) return;
+      sp.phase = 'pick';
+      sp.msg = { text: `나누지 못했습니다 — ${err?.message || err}`, cls: 'bad' };
+    } finally {
+      if (st.split === sp && sp.phase === 'busy') sp.phase = 'pick';
+      paintSplit();
+    }
+  }
+
+  /**
+   * 이대로 나누기 — Part 마다 표지를 붙인 PDF 를 짓고 보관함에 넣은 뒤(원본 이름 + " (Part n).pdf"), Part 마다 자문 건(splitWork). 원본은 자문 대상에서 빠지고,
+   * 따로 넣은 파일이면 메일·공문 첨부도 끈다(ZIP 안의 것은 그 ZIP 이 그대로 붙는다).
+   */
+  async function applySplit() {
+    const w = work();
+    const m = w && modelOf(w);
+    const sp = st.split;
+    if (!m || sp?.phase !== 'plan' || !sp.plan || st.busy.works) return;
+    const f = m.files.find((x) => x.key === sp.key && x.tab === 'works' && x.work === sp.id);
+    if (!f) {
+      sp.msg = { text: '나눌 파일이 이 건에서 빠졌습니다 — 칸을 닫고 다시 열어 주세요', cls: 'bad' };
+      return void paintSplit();
+    }
+    const n = sp.plan.parts.length;
+    const inherit = m.files.filter((x) => x.tab === 'works' && x.work === sp.id).length === 1;
+    if (m.works.length + n - (inherit ? 1 : 0) > MAX_WORKS || m.files.length + n > MAX_FILES) {
+      sp.msg = { text: `자문 건은 ${MAX_WORKS}건, 파일은 ${MAX_FILES}줄까지입니다 — 건을 줄이고 다시 눌러 주세요`, cls: 'bad' };
+      return void paintSplit();
+    }
+    const busy = st.busy;
+    const alive = () => st.split === sp && st.busy === busy && work() === w && w.consult === m;
+    busy.works = true;
+    Object.assign(sp, { phase: 'build', started: Date.now(), step: `Part ${n}개에 표지를 붙여 PDF 를 만드는 중`, msg: null });
+    paint();
+    let parts = null;
+    try {
+      parts = await buildParts(sp.pdf, sp.plan, { name: f.name, drawCover: drawCover || ((o) => canvasCover(o, doc)) });
+    } catch (err) {
+      if (alive()) sp.msg = { text: `Part 파일을 만들지 못했습니다 — ${err?.message || err}`, cls: 'bad' };
+    } finally {
+      busy.works = false;
+      if (st.split === sp) sp.phase = 'plan';
+    }
+    if (!alive()) return void (busy === st.busy && paint());
+    if (!parts) return void paint();
+    if (!m.files.includes(f) || f.work !== sp.id) {
+      sp.msg = { text: '나누는 동안 파일이 이 건에서 빠졌습니다 — 칸을 닫고 다시 열어 주세요', cls: 'bad' };
+      return void paint();
+    }
+    const taken = new Set((w.files || []).map((x) => x.name.toLowerCase()));
+    const kept = parts.map((p) => ({ name: uniqueName(p.name, taken), type: 'application/pdf', size: p.bytes.length, dataUrl: dataUrlOf(p.bytes, 'application/pdf'),
+      original: true, attachOnly: true, consult: 'works', from: f.name }));
+    const rows = kept.map((x, i) => ({ src: x.name, size: x.size, note: `${f.name}의 ${parts[i].from}~${parts[i].to}쪽 + 표지`, topic: sp.plan.parts[i]?.topic || '' }));
+    const leader = m.experts.filter((e) => e.works.includes(sp.id)).length;
+    const ids = splitWork(m, sp.id, f.key, rows);
+    if (!ids) {
+      sp.msg = { text: '자문 건·파일의 한도를 넘어 나누지 못했습니다', cls: 'bad' };
+      return void paint();
+    }
+    w.files = [...(w.files || []), ...kept];
+    if (!f.path) w.files = w.files.map((x) => (x.name === f.src && x.consult === 'works' ? { ...x, mail: false, hold: true } : x));
+    st.split = null;
+    const nums = ids.map((id) => m.works.findIndex((x) => x.id === id) + 1);
+    const first = m.works.find((x) => x.id === ids[0]);
+    say('works', [
+      `${f.name} 을(를) Part ${ids.length}개로 나눴습니다 — 건 ${nums.join('·')}`,
+      `원본은 자문 대상에서 뺐습니다${f.path ? '' : '(메일·공문 첨부도 껐습니다)'}`,
+      leader ? `그 건을 맡던 자문위원 ${leader}명이 Part 마다 맡습니다 — 자문위원 탭에서 고칩니다` : '',
+      inherit && first?.opinion?.form ? `건 ${nums[0]}의 의견서 문항은 나누기 전 파일로 만든 것입니다 — 건 줄의 의견서 아이콘으로 다시 만드세요` : '',
+    ].filter(Boolean).join(' · '));
+    commit({ files: true });
+  }
+
+  /** 나눈 것의 Part 표지를 그림으로 열어 본다(A4 세로). */
+  async function previewCover(i) {
+    const sp = st.split;
+    const part = sp?.plan?.parts[i];
+    if (!part) return;
+    const f = modelOf(work())?.files.find((x) => x.key === sp.key);
+    try {
+      const png = await (drawCover || ((o) => canvasCover(o, doc)))({ plan: sp.plan, part, width: 595.28, height: 841.89, name: f?.name || '' });
+      await openBlob(new Blob([png], { type: 'image/png' }), `Part ${part.no} 표지.png`);
+    } catch (err) {
+      if (st.split === sp) {
+        sp.msg = { text: `표지를 그리지 못했습니다 — ${err?.message || err}`, cls: 'bad' };
+        paintSplit();
+      }
+    }
+  }
+
   /* ---------------------------------------------------------- 누름·고침 */
 
   const tabOf = (node) => (el.experts.contains(node) ? 'experts' : 'works');
@@ -990,6 +1226,12 @@ export function createConsultBox({
       return;
     }
     if (!w) return;
+    // Part 로 나누기 칸 — 나눌 파일을 바꾸면 나눈 것을 버린다. 나눌 수는 다음 '다시 나누기' 에 쓴다.
+    if (t.dataset.split && st.split && !splitting()) {
+      if (t.dataset.split === 'count') st.split.want = Number(t.value) || 0;
+      if (t.dataset.split === 'file' && t.value !== st.split.key) Object.assign(st.split, { key: t.value, phase: 'pick', plan: null, msg: null });
+      return void paintSplit();
+    }
     if (t.dataset.act === 'replace-form') {
       const file = t.files?.[0];
       t.value = '';
@@ -1036,6 +1278,14 @@ export function createConsultBox({
     const act = btn.dataset.act;
     const t = tabOf(btn);
     if (act === 'open') return void openFile(btn.dataset.key);
+    if (act === 'split-open') return void openSplit(btn.closest('[data-work]')?.dataset.work || '');
+    if (act === 'split-close') {
+      if (!splitting()) st.split = null;
+      return void paintSplit();
+    }
+    if (act === 'split-run') return void runSplit();
+    if (act === 'split-apply') return void applySplit();
+    if (act === 'split-cover') return void previewCover(Number(btn.dataset.part));
     if (act === 'del-src') return void dropSource(t, btn.closest('[data-src]')?.dataset.src || '');
     if (act === 'add-file') {
       if (st.busy.works) return;

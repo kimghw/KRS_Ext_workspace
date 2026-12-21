@@ -334,6 +334,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       const { apiKey, cli } = ai();
       return askClaude('consultLocation', input, { files, apiKey, useNative: cli });
     },
+    // 자문 파일을 Part 로 나누고 표지 글 쓰기(2026-12-22 사용자 지정: "… claude cli 이용해서 opus 이용해서 표지까지") — 로컬 CLI 가 먼저(native/host.mjs MODEL, Opus), 없으면 API 키(같은 모델).
+    askSplit: (input) => {
+      const { apiKey, cli } = ai();
+      return askClaude('consultSplit', input, { apiKey, useNative: cli });
+    },
     read: async (src) => {
       const { apiKey, cli } = ai();
       return (await gongmunSmart(src, { kind: st.kind, today: today() }, { apiKey, useNative: cli })).record.cases || [];

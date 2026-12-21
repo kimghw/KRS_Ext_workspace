@@ -2178,6 +2178,35 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmc-add svg { width: 16px; height: 16px; }
 .gongmun .gmc-add:hover:not(:disabled) { background: var(--pick-soft); color: var(--pick); }
 .gongmun .gmc-item.over { border-radius: 8px; background: color-mix(in srgb, var(--pick) 12%, var(--surface)); outline: 1.5px dashed var(--pick); outline-offset: -1px; }
+/* 건 줄 아래의 'Part 로 나누기' 칸(2026-12-22 "part1, part2 로 분리 … 표지까지") — 고르기 → Claude 가 나눈 것 → 이대로 나누기. */
+.gongmun .gmc-split-host:empty { display: none; }
+.gongmun .gmc-add[data-act="split-open"][aria-expanded="true"] { background: var(--pick-soft); color: var(--pick); }
+.gongmun .gmc-split { display: grid; gap: 7px; margin: 6px 0 2px 26px; padding: 9px 10px; border: 1px solid color-mix(in srgb, var(--pick) 35%, var(--line)); border-radius: 10px; background: var(--surface); font-size: 12.5px; }
+.gongmun .gmc-split-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gongmun .gmc-split-head strong { flex: none; font-size: 13px; }
+.gongmun .gmc-split-head .gmc-del { margin-left: auto; }
+.gongmun .gmc-split-file { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.gongmun .gmc-split-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gongmun .gmc-split-line .gmc-split-field { margin-right: auto; }
+.gongmun .gmc-split-field { display: inline-flex; align-items: center; gap: 5px; min-width: 0; margin: 0; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.gongmun .gmc-split-head .gmc-split-field { flex: 1 1 auto; }
+.gongmun .gmc-split-field select { min-width: 0; min-height: 28px; margin: 0; padding: 2px 6px; font-size: 12.5px; }
+.gongmun .gmc-split-head .gmc-split-field select { flex: 1 1 auto; max-width: 100%; }
+.gongmun .gmc-split button.small { min-height: 28px; font-size: 12.5px; }
+.gongmun .gmc-split-how, .gongmun .gmc-split-cover { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.gongmun .gmc-split-cover { color: var(--fg); }
+.gongmun .gmc-split-plan { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.gongmun .gmc-split-plan li { padding: 6px 8px; border-radius: 8px; background: var(--surface-soft); }
+.gongmun .gmc-split-part { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.gongmun .gmc-split-part b { flex: none; color: var(--pick); font-size: 12.5px; }
+.gongmun .gmc-split-scope { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.gongmun .gmc-split-part small { flex: none; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.gongmun .gmc-split-part button.small { flex: none; min-height: 24px; padding: 0 6px; font-size: 11.5px; }
+.gongmun .gmc-split-topic, .gongmun .gmc-split-contents { margin: 3px 0 0; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.gongmun .gmc-split-contents { color: var(--muted); }
+.gongmun .gmc-split-msg { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.gongmun .gmc-split-msg.bad { color: var(--danger); }
+.gongmun .gmc-split-msg.warn { color: color-mix(in srgb, var(--mine) 70%, var(--fg)); }
 .gongmun .gmc-note { margin: 6px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .gongmun .gmc-note:empty { display: none; }
 .gongmun .gmo-box { display: grid; gap: 9px; min-width: 0; margin: 12px 0; padding: 11px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; container-type: inline-size; }

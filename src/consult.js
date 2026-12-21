@@ -289,6 +289,53 @@ export function splitAll(m) {
   return changed;
 }
 
+/**
+ * 건에 든 파일 하나를 Part 마다의 건으로 나눈다(2026-12-22 사용자 지정: "자문 제공받은 파일은 2가지 이상으로 자문 내역을 분리해서 part1, part2 로 분리할 수 있도록 해줘").
+ * parts 는 Part 차례의 나눈 파일([{ src, size, note?, topic? }] — 바이트는 화면이 보관함에 넣는다). 나눈 파일이 그 건의 하나뿐인 파일이면 Part 1 이 그 건을 잇고
+ * (자문위원·비용·의견서 문항), 아니면 Part 1 부터 새 건이다. 새 건은 그 건 바로 뒤에 차례대로 서고 그 건의 비용을 이으며, 그 건을 맡던 자문위원이 같이 맡는다.
+ * 원본 파일의 줄은 자문 대상에서 빠진다('자문 대상 아님'). 나눈 파일의 줄은 원본 줄 바로 뒤에 둔다.
+ * 자문 내역은 그 건에 적어 둔 것이 있으면 "<그것> (Part n)", 없으면 Part 의 것(topic). 대상 이름을 고쳐 둔 건이면 대상도 "<그것> (Part n)" — 아니면 파일 이름을 따른다.
+ * @returns {string[]|null} Part 마다의 건 id — 건·파일이 없거나 Part 가 둘이 안 되거나 한도(MAX_WORKS·MAX_FILES)를 넘으면 null(아무것도 바꾸지 않는다)
+ */
+export function splitWork(m, id, key, parts) {
+  const w = m.works.find((x) => x.id === id);
+  const f = m.files.find((x) => x.key === key && x.tab === 'works' && x.work === id);
+  const list = (Array.isArray(parts) ? parts : []).filter((p) => trim(p?.src));
+  if (!w || !f || list.length < 2 || list.length !== (parts || []).length) return null;
+  const inherit = filesOf(m, id).length === 1;
+  if (m.works.length + list.length - (inherit ? 1 : 0) > MAX_WORKS || m.files.length + list.length > MAX_FILES) return null;
+  const topic = w.topic.trim();
+  const report = w.named ? w.report.trim() : '';
+  const fresh = [];
+  const works = list.map((p, i) => {
+    if (i === 0 && inherit) return w;
+    const x = { id: `w${++m.seq}`, report: '', topic: '', fee: w.fee, named: false, manual: false };
+    fresh.push(x);
+    return x;
+  });
+  m.works.splice(m.works.indexOf(w) + 1, 0, ...fresh);
+  for (const [i, x] of works.entries()) {
+    const n = i + 1;
+    x.topic = topic ? `${topic} (Part ${n})` : str(list[i].topic);
+    if (report) {
+      x.report = `${report} (Part ${n})`;
+      x.named = true;
+    } else {
+      x.named = false;
+    }
+  }
+  for (const e of m.experts) if (e.works.includes(id)) e.works.push(...fresh.map((x) => x.id));
+  const rows = list.map((p, i) => ({
+    key: `f${++m.seq}`, tab: 'works', src: trim(p.src), path: '', name: baseName(p.src),
+    size: Number.isFinite(p.size) ? p.size : 0, work: works[i].id, note: trim(p.note),
+  }));
+  const after = m.files.findLastIndex((x) => x.src === f.src && x.tab === 'works');
+  m.files.splice(after + 1, 0, ...rows);
+  f.work = '';
+  sweep(m);
+  return works.map((x) => x.id);
+}
+
 /** 파일 없이 건을 더한다(손으로 — 회의 자문, 아직 받지 않은 보고서). */
 export function addWork(m, patch = {}) {
   if (m.works.length >= MAX_WORKS) return null;
