@@ -53,11 +53,28 @@ function formFields(xml) {
   return out;
 }
 
+// 위원이 Word 통합본을 PDF 로 저장해 보내면 문항마다 0~4점 다섯 칸이 ☐·☑ 글자로 남고 '응답 현황'·'n문항 평가 완료' 글은 없다
+// (2026-12-21 — 백준식 위원의 의견서 PDF 넷이 '평가 점수 확인 불가' 로 남아 위원이 끝나지 않던 것). 문항 번호(01~99 · 100)로 시작하는 줄부터
+// 그 뒤 처음 나오는 다섯 칸까지를 한 문항으로 본다(문항 글이 두 줄로 꺾여도 — 다음 문항 번호를 넘지는 않는다). 칸 하나라도 ☑·☒·■ 이면 응답.
+// 문항 수(총 n문항, 없으면 가장 큰 번호)만큼 문항 줄을 다 찾지 못하면 null — 지금처럼 '평가 점수 확인 불가'(빠진 줄을 미응답으로 세지 않는다).
+const BOX = '☐□☑☒■';
+const QNO = '(?:0[1-9]|[1-9]\\d|100)';
+const BOX_ROW = new RegExp(`(?:^|\\n)[ \\t]*(${QNO})[ \\t](?:(?!\\n[ \\t]*${QNO}[ \\t])[^${BOX}])*?((?:[${BOX}][ \\t]*){5})(?![${BOX}])`, 'g');
+function countBoxes(raw, declared) {
+  const seen = new Map();
+  for (const m of String(raw).matchAll(BOX_ROW)) seen.set(Number(m[1]), /[☑☒■]/.test(m[2]));
+  if (!seen.size) return null;
+  const total = declared || Math.max(...seen.keys());
+  for (let q = 1; q <= total; q++) if (!seen.has(q)) return null;
+  return { answered: [...seen].filter(([q, on]) => q <= total && on).length, total };
+}
+
 function opinionSignals(raw, title, checked, form = {}) {
   const s = compact(raw);
   const complete = s.match(/(?:^|\D)(100|[1-9]\d?)문항평가완료/);
   const missed = s.match(/미응답(100|[1-9]\d?)문항/);
   const declared = s.match(/총(100|[1-9]\d?)문항/);
+  if (checked === null && !complete && !missed) checked = countBoxes(raw, Number(declared?.[1]) || 0);
   const standard = checked !== null || complete || (declared && missed) || /영역별점수와총점|문항당4점영역당20점/.test(s);
   if (!standard && !/자문의견서|검토의견서/.test(s)) return '';
   const tag = raw.match(/\[자문\s*\d+\]\s*자문의견서/)?.[0];
@@ -86,7 +103,7 @@ function opinionSignals(raw, title, checked, form = {}) {
 
 // 고정 지급 서류 DOCX에는 빈 이력서·동의서와 '신분증 사본'·'통장 사본'이라는 자리 이름이 이미 있다.
 // 문서 제목·동의 안내문·은행명·날짜만으로는 작성이나 사본 첨부의 근거가 되지 않는다.
-function personalSignals(raw) {
+function personalSignals(raw, copiesOn = null) {
   const s = compact(raw);
   const lines = [];
   const consentAt = s.search(/전문가자문료지급및개인정보|개인정보[수집및·ㆍ이용제공(),.]{0,18}동의서/);
@@ -123,13 +140,24 @@ function personalSignals(raw) {
     const account = /\d(?:[-.]?\d){8,}/.test(copies);
     lines.push(['통장 사본', copies.includes('예금주') && '예금주', account ? '계좌번호 기재' : '계좌번호 확인 필요'].filter(Boolean).join(' · '));
   }
+  // PDF 증빙서류 쪽의 '신분증 사본'·'통장 사본' 이름표 아래에 붙은 그림(읽는 쪽이 재어 준 값 — 본문 글로는 속일 수 없다). 글자(OCR)로 번호를 읽지 못해도
+  // 사본이 붙어 있으면 그렇게 적는다 — consult.js 가 이것으로 수신을 정한다(2026-12-21 사용자 지정: "수신한 파일들중 수신된게 있는지 확인하면 되는데").
+  for (const [key, head] of [['id', '신분증'], ['bank', '통장 사본']]) {
+    if (copiesOn?.[key] !== true) continue;
+    const at = lines.findIndex(line => line === head || line.startsWith(head + ' · '));
+    if (at < 0) lines.push(head + ' · ' + COPY_SEEN);
+    else lines[at] += ' · ' + COPY_SEEN;
+  }
   return s.includes('(작성중)') ? lines.map(line => line + ' · 작성 중') : lines;
 }
+
+/** 증빙서류 쪽 이름표 아래에 사본 그림이 붙어 있다는 표시 — consult.js 가 같은 글로 찾는다. */
+export const COPY_SEEN = '사본 그림 있음';
 
 function summarize(raw, title = '', checked = null, form = {}) {
   const text = String(raw || '').slice(0, 64000).normalize('NFKC').trim();
   if (!text || /<(?:script|html|iframe)\b/i.test(text)) return '';
-  return [opinionSignals(text, title, checked, form), ...personalSignals(text)].filter(Boolean).join('\n');
+  return [opinionSignals(text, title, checked, form), ...personalSignals(text, form.copies)].filter(Boolean).join('\n');
 }
 
 /** 한 수신자의 실제 회신들에서 모은 첨부. text가 비면 파일명만 알며 수신 판단의 근거로 쓰지 않는다.
@@ -165,7 +193,10 @@ export async function collectEvidence(files, readText) {
     const got = await readText({ name, bytes: new Uint8Array(bytes), ...(pdf ? { sign: true } : {}) });
     const text = got && typeof got === 'object' ? String(got.text || '') : got;
     const sign = pdf && got && typeof got === 'object' && typeof got.sign === 'boolean' ? got.sign : null;
-    return summarize(text, '', null, sign === null ? {} : { sign });
+    // 증빙서류 쪽 이름표 아래의 사본 그림(copies — 2026-12-21)도 같은 길로 값만 따로 받는다.
+    const marks = pdf && got && typeof got === 'object' && got.copies && typeof got.copies === 'object' ? got.copies : null;
+    const copies = marks && (marks.id === true || marks.bank === true) ? { id: marks.id === true, bank: marks.bank === true } : null;
+    return summarize(text, '', null, { ...(sign === null ? {} : { sign }), ...(copies ? { copies } : {}) });
   }
   async function officeText(bytes, name) {
     const parts = await unpack(bytes, true);

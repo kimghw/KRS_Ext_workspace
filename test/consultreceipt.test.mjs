@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readConsultText, askConsultReceipt, signatureMark } from '../src/consultreceipt.js';
+import { readConsultText, askConsultReceipt, signatureMark, copyMarks } from '../src/consultreceipt.js';
 import { pageLayout, pdfLayout } from '../doctext/browser.js';
 
 test('PDF의 글자 층을 읽고 지급 양식의 사본 쪽만 OCR한다. 신뢰도가 낮은 사진은 수신 근거가 아니다', async () => {
@@ -131,4 +131,26 @@ test('실제 pdf.js(node 의 legacy 빌드)로 요약 쪽 PDF 를 읽어 서명�
   assert.equal(signatureMark(inked), true, '그린 서명');
   assert.equal(signatureMark(await pdfLayout(opinionPdf({ typed: '가상인' }), { open })), true, '친 서명');
   assert.equal(signatureMark(await pdfLayout(opinionPdf(), { open })), false, '빈 칸');
+});
+
+test('copyMarks — 증빙서류 쪽 이름표 아래의 큰 그림만 사본으로, 이름표가 없으면 모름. readConsultText 는 이름표가 있을 때만 copies 를 붙인다(2026-12-21)', async () => {
+  // 실제 지급 서류 PDF 3쪽의 자리(pdf.js — y 는 위로 큰 PDF 좌표): '■ 신분증 사본' 738 아래 241×152, '■ 통장 사본' 406 아래 230×292.
+  const t = (str, x, y) => ({ str, x, y, w: 20, h: 11 });
+  const texts = [t('증빙서류', 262, 773), t('■ 신분증', 70, 738), t('사본', 114, 738), t('■ 통장', 60, 406), t('사본', 101, 406), t('복사본 또는 온라인 화면 캡처본 가능', 141, 406)];
+  const idImg = { x: 177, y: 506, w: 241, h: 152 }, bankImg = { x: 182, y: 94, w: 230, h: 292 };
+  assert.deepEqual(copyMarks([{ texts, images: [idImg, bankImg] }]), { id: true, bank: true });
+  assert.deepEqual(copyMarks([{ texts, images: [idImg] }]), { id: true, bank: false }, '통장 이름표 아래에 그림이 없다');
+  assert.deepEqual(copyMarks([{ texts, images: [bankImg] }]), { id: false, bank: true }, '통장 그림은 신분증 이름표 아래가 아니다(다음 이름표에서 끊는다)');
+  assert.deepEqual(copyMarks([{ texts, images: [{ x: 462, y: 600, w: 53, h: 31 }] }]), { id: false, bank: false }, '서명 크기의 그림은 사본이 아니다');
+  assert.deepEqual(copyMarks([{ texts, images: [{ x: 177, y: 750, w: 100, h: 100 }] }]), { id: false, bank: false }, '이름표 위의 그림은 세지 않는다');
+  assert.deepEqual(copyMarks([{ texts: [t('신분증 사본을 붙여 주시고 통장 사본은 온라인 화면 캡처본도 가능합니다 — 안내 문장은 이름표가 아니다', 70, 700)], images: [idImg] }]), { id: null, bank: null });
+  assert.deepEqual(copyMarks([]), { id: null, bank: null });
+  // 쪽이 여럿이면 어느 쪽에서든 붙어 있으면 있음.
+  assert.deepEqual(copyMarks([{ texts: [], images: [] }, { texts, images: [idImg, bankImg] }]), { id: true, bank: true });
+
+  const engines = { pdfText: async () => ({ pages: ['전문가 이력서 및 개인정보 이용 동의서 '.repeat(12)] }), pdfPageImages: async () => [], ocrImages: async () => [],
+    pdfLayout: async () => [{ texts, images: [idImg, bankImg] }] };
+  const input = { name: '자문 서류.pdf', bytes: new Uint8Array([1]), sign: true };
+  assert.deepEqual(await readConsultText(input, engines), { text: '전문가 이력서 및 개인정보 이용 동의서 '.repeat(12).trim(), sign: null, copies: { id: true, bank: true } });
+  assert.equal('copies' in await readConsultText(input, { ...engines, pdfLayout: async () => [{ texts: [t('자문위원 성명', 70, 93)], images: [] }] }), false, '이름표가 없는 PDF(의견서)는 지금처럼 { text, sign }');
 });

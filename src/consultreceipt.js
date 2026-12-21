@@ -12,7 +12,51 @@ export async function readConsultText({ name, bytes, sign = false }, engines) {
   const text = await readText(name, bytes, eng);
   if (!sign) return text;
   if (!/\.pdf$/i.test(name) || typeof eng.pdfLayout !== 'function') return { text, sign: null };
-  return { text, sign: await Promise.resolve().then(() => eng.pdfLayout(bytes)).then(signatureMark).catch(() => null) };
+  const pages = await Promise.resolve().then(() => eng.pdfLayout(bytes)).catch(() => null);
+  if (!pages) return { text, sign: null };
+  let mark = null, copies = null;
+  try { mark = signatureMark(pages); } catch { mark = null; }
+  try { copies = copyMarks(pages); } catch { copies = null; }
+  // 증빙서류 쪽의 사본 그림(copyMarks)은 이름표가 있는 PDF 에서만 붙인다 — 의견서 PDF 의 답은 지금처럼 { text, sign }.
+  return copies && (copies.id !== null || copies.bank !== null) ? { text, sign: mark, copies } : { text, sign: mark };
+}
+
+/** 사본으로 치는 그림의 짧은 변의 아래 한도(pt) — 서명 그림(칸 안 43pt 안팎)·도장·글자 그림은 빼고, 신분증(한 변 150pt 안팎)·통장 사본은 넘는다. */
+const COPY_MIN = 60;
+/** 이름표 앞의 글머리표 — '■ 신분증 사본' 처럼. */
+const BULLET = /^[■□●○▪▫◆◇•·※*-]+/u;
+
+/**
+ * 지급 서류 PDF 의 증빙서류 쪽에 신분증·통장 사본 그림이 붙어 있는가(2026-12-21 — 백준식 위원의 지급 서류 PDF 3쪽 '■ 신분증 사본'·'■ 통장 사본' 이름표 아래에
+ * 그림이 한 장씩 있는데 글자(OCR)로 번호를 읽지 못해 둘 다 미수신이던 것. 사용자 지정: "수신한 파일들중 수신된게 있는지 확인하면 되는데").
+ * 같은 줄의 조각을 이은 글이 '신분증 사본'·'통장 사본' 으로 시작하는 짧은 줄을 이름표로 보고, 그 아래(다음 이름표 또는 쪽 끝까지)에 짧은 변이 COPY_MIN 을 넘는 그림이
+ * 있으면 true, 없으면 false, 이름표가 없으면 null. 그림의 내용은 보지 않고 보내지도 않는다 — 무엇이 붙었는지는 사람이 미리보기로 본다.
+ * @param {{texts:{str:string,x:number,y:number,w:number,h:number}[], images:{x:number,y:number,w:number,h:number}[]}[]} pages doctext/browser.js pdfLayout(y 는 위로 큰 PDF 좌표)
+ * @returns {{id:boolean|null, bank:boolean|null}}
+ */
+export function copyMarks(pages) {
+  const out = { id: null, bank: null };
+  for (const page of Array.isArray(pages) ? pages : []) {
+    const texts = (Array.isArray(page?.texts) ? page.texts : []).filter(t => Number.isFinite(t?.y));
+    const images = Array.isArray(page?.images) ? page.images : [];
+    const rows = [];
+    for (const t of [...texts].sort((a, b) => b.y - a.y || a.x - b.x)) {
+      const row = rows.find(r => Math.abs(r.y - t.y) <= Math.max(4, (t.h || 10) * 0.6));
+      if (row) row.parts.push(t);
+      else rows.push({ y: t.y, parts: [t] });
+    }
+    const labels = rows.flatMap(r => {
+      const line = compact(r.parts.sort((a, b) => a.x - b.x).map(p => p.str).join('')).replace(BULLET, '');
+      if (line.length > 40) return [];
+      return /^신분증사본/.test(line) ? [{ key: 'id', y: r.y }] : /^통장사본/.test(line) ? [{ key: 'bank', y: r.y }] : [];
+    });
+    for (const label of labels) {
+      const floor = Math.max(0, ...labels.filter(o => o.y < label.y).map(o => o.y));
+      const has = images.some(i => Math.min(i.w, i.h) >= COPY_MIN && i.y + i.h / 2 < label.y && i.y + i.h / 2 > floor);
+      out[label.key] = out[label.key] === true || has;
+    }
+  }
+  return out;
 }
 
 const compact = s => String(s || '').replace(/\s+/g, '');

@@ -150,3 +150,41 @@ test('PDF 자문의견서의 서명은 읽는 쪽이 서명란을 재어 준 값
   const old = await collectEvidence([{ name: 'ink.pdf', bytes: encode(body) }], ({ bytes }) => new TextDecoder().decode(bytes));
   assert.match(old.documents[0].text, / · 서명 확인 불가$/);
 });
+
+test('Word 통합본을 PDF 로 저장한 의견서 — 문항마다 ☐·☑ 다섯 칸을 세어 응답을 본다. 문항 줄을 다 찾지 못하면 세지 않는다(2026-12-21)', async () => {
+  // 실제 PDF(pdf.js 글자 층)의 꼴 — 문항 글이 두 줄로 꺾이고, 의견 칸에 숫자로 시작하는 줄이 끼며, '응답 현황'·'n문항 평가 완료' 글은 없다.
+  const row = (q, on, wrap) => String(q).padStart(2, '0') + ' 가상 문항 ' + q + (wrap ? '을 설명하\n였는가?' : '은 적절한가?') + ' ' + [0, 1, 2, 3, 4].map(k => (k === on ? '☑' : '☐')).join(' ');
+  const body = rows => '가상 보고서 외 1건 [자문4] 자문의견서\n작성일 2026. 12. 20.\n가. 목적 및 방향성 소계 ( 18 ) / 20점\n번호 평가 문항 0점 1점 2점 3점 4점\n'
+    + rows.join('\n') + '\n개인 평가 의견\n10 % 이상은 다시 볼 것\n종합 평가와 수정 제안 총 25문항 100점 만점\n영역별 점수와 총점 문항당 4점 영역당 20점\n총점 01~25 100점 89점';
+  const all = Array.from({ length: 25 }, (_, i) => row(i + 1, 3, i % 4 === 0));
+  const noted = [...all.slice(0, 11), '12 개 항목은 다시 볼 것', ...all.slice(11)];
+  const { documents } = await collectEvidence([
+    { name: 'full.pdf', bytes: encode(body(all)) },
+    { name: 'one-blank.pdf', bytes: encode(body(all.map((r, i) => (i === 6 ? row(7, -1, false) : r)))) },
+    { name: 'cut.pdf', bytes: encode(body(all.slice(0, 20))) },
+    { name: 'noted.pdf', bytes: encode(body(noted)) },
+  ], readText);
+  assert.match(documents[0].text, /^\[자문4\] 자문의견서 · 응답 25\/25 · 작성일 기재 · 서명 확인 불가$/);
+  assert.match(documents[1].text, / · 응답 24\/25 · 작성 중 · /);
+  assert.doesNotMatch(documents[2].text, /응답 \d/, '문항 줄이 모자라면 미응답으로 세지 않는다 — 평가 점수 확인 불가');
+  assert.match(documents[3].text, / · 응답 25\/25 · /, '의견 칸의 숫자 줄은 문항이 아니다');
+});
+
+test('지급 서류 PDF 의 증빙서류 쪽 사본 그림 — 읽는 쪽이 재어 준 값(copies)으로만 "사본 그림 있음". 본문 글로는 생기지 않는다(2026-12-21)', async () => {
+  const pay = '전문가 이력서 성명:가상인 소속:가상회사\n증빙서류\n■ 신분증 사본\n■ 통장 사본 복사본 또는 온라인 화면 캡처본 가능';
+  const marks = { 'both.pdf': { id: true, bank: true }, 'id.pdf': { id: true, bank: false } };
+  const read = ({ name, bytes, sign }) => {
+    const text = new TextDecoder().decode(bytes);
+    if (!sign) return text;
+    return marks[name] ? { text, sign: null, copies: marks[name] } : { text, sign: null };
+  };
+  const { documents } = await collectEvidence([
+    { name: 'both.pdf', bytes: encode(pay) }, { name: 'id.pdf', bytes: encode(pay) },
+    { name: 'none.pdf', bytes: encode(pay + '\n신분증 · 사본 그림 있음\n통장 사본 · 사본 그림 있음') },
+  ], read);
+  assert.match(documents[0].text, /^신분증 · 사본 그림 있음$/m);
+  assert.match(documents[0].text, /^통장 사본 · 사본 그림 있음$/m);
+  assert.match(documents[1].text, /^신분증 · 사본 그림 있음$/m);
+  assert.doesNotMatch(documents[1].text, /통장 사본 · 사본 그림/);
+  assert.doesNotMatch(documents[2].text, /사본 그림 있음/, '본문에 같은 글이 있어도 값이 없으면 생기지 않는다');
+});

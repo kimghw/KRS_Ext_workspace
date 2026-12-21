@@ -133,6 +133,44 @@ test('파일 이름이 신분증 사본이면 읽지 못해도 수신, 읽지 �
   assert.ok(origin?.messageId && origin.attachmentId);
 });
 
+test('파일 하나하나로 — 본문 제목 꼴이 다른 의견서 PDF 는 파일 이름의 주제로 건을 짓고, 신분증·통장은 지급 서류 PDF 의 사본 그림으로. Claude 가 미수신이라 해도(2026-12-21)', async () => {
+  const [p] = consultPeople(sample().items[0]);
+  // Word 통합본을 PDF 로 저장한 꼴 — 머리에 '<주제> [자문n] 자문의견서' 가 오고 '검토 범위' 줄이 없다. 문항마다 ☐·☑ 다섯 칸.
+  const boxes = Array.from({ length: 25 }, (_, q) => String(q + 1).padStart(2, '0') + ' 가상 문항 ☐ ☐ ☐ ☑ ☐').join('\n');
+  const opinionPdf = i => '가상 보고서 [자문' + i + '] 자문의견서\n작성일 2026. 12. 20.\n' + boxes + '\n총 25문항 100점 만점\n자문위원 성명 가상인 서명';
+  const pay = '전문가 이력서 성명:가상인 소속:가상회사\n개인정보 이용 동의서 성명:가상인 동의합니다.\n증빙서류\n■ 신분증 사본\n■ 통장 사본';
+  const zip = buildZip([
+    ...topics.map((t, i) => ({ name: '[자문' + (i + 1) + '] 자문의견서 - ' + t + '_가.pdf', data: opinionPdf(i + 1) })),
+    { name: '자문 서류_가상인.pdf', data: pay },
+  ]);
+  // 읽는 쪽(src/consultreceipt.js)은 PDF 마다 서명란(sign)과, 지급 서류면 사본 그림(copies)을 재어 값으로 준다.
+  const read = async ({ name, bytes, sign }) => {
+    const text = new TextDecoder().decode(bytes);
+    if (!sign) return text;
+    return name.startsWith('자문 서류') ? { text, sign: null, copies: { id: true, bank: true } } : { text, sign: true };
+  };
+  const asked = [];
+  const result = await checkConsult(p, [{ ...files[0], bytes: zip }], { readText: read, now, ask: async json => {
+    asked.push(JSON.parse(json));
+    return { checks: Array.from({ length: 8 }, (_, i) => ({ slot: i + 1, state: i < 6 ? 'missing' : 'received', source: i < 6 ? 0 : 5 })) };
+  } });
+  assert.deepEqual(result.checks, [
+    ...topics.map((t, i) => ({ state: 'received', name: '[자문' + (i + 1) + '] 자문의견서 - ' + t + '_가.pdf' })),
+    { state: 'received', name: '자문 서류_가상인.pdf' }, { state: 'received', name: '자문 서류_가상인.pdf' },
+    { state: 'received', name: '자문 서류_가상인.pdf' }, { state: 'received', name: '자문 서류_가상인.pdf' },
+  ]);
+  assert.ok(result.origins.every(o => o?.messageId === 'one'), '줄마다 그 파일이 근거');
+  assert.match(asked[0].documents[4].text, /^신분증 · 사본 그림 있음$/m, 'Claude 에는 단서 글만 — 그림은 보내지 않는다');
+  // 사본 그림을 재지 못한 PDF(이름표만 있고 그림 없음)는 지금처럼 Claude·글의 근거로만 — 그 파일로 수신이 되지 않는다.
+  const bare = await checkConsult(p, [{ ...files[0], bytes: zip }], { readText: async f => {
+    const got = await read(f);
+    return got && typeof got === 'object' ? { text: got.text, sign: got.sign } : got;
+  }, now, ask: async () => ({
+    checks: Array.from({ length: 8 }, (_, i) => ({ slot: i + 1, state: i < 6 ? 'missing' : 'received', source: i < 6 ? 0 : 5 })),
+  }) });
+  assert.ok(bare.checks.slice(4, 6).every(c => c.state !== 'received' && !c.name), JSON.stringify(bare.checks.slice(4, 6)));
+});
+
 test('과대 판정 차단 — 같은 의견서 두 부·미작성·미수신·지원하지 않는 첨부·근거 없는 답', async () => {
   const [p] = consultPeople(sample().items[0]);
   const data = [{ ...files[0], bytes: buildZip([

@@ -1,5 +1,5 @@
 // 자문 회신의 서류 확인. 수신자 한 명의 여러 회신을 합쳐 읽고, 보낸 양식·다른 위원의 서류·본문 인용은 넣지 않는다.
-import { collectEvidence } from './evidence.js';
+import { COPY_SEEN, collectEvidence } from './evidence.js';
 
 const common = ['신분증 사본', '통장 사본', '개인정보 이용 동의서', '이력서'];
 // Claude 가 답할 수 있는 상태. 판독 불가(unreadable — 글자를 읽지 못한 첨부가 그 서류)는 여기서만 정한다.
@@ -10,8 +10,11 @@ const lower = s => String(s || '').trim().toLowerCase();
 // (2: 2026-12-16 의견서는 서명·작성일·점수로, 신분증 사본은 파일 이름으로, 읽지 못한 첨부는 판독 불가.
 //  3: 2026-12-18 PDF 의견서의 서명은 이 PC 에서 서명란을 재어 본다 — 서명 확인 불가로 남았던 위원을 한 번 다시 검사한다.
 //  4: 2026-12-20 한글 옛 형식(.hwp) 읽기(12-19)를 판 3 에 얹었더니, 그 사이에 확장을 올린 브라우저는 hwp 를 읽지 못한 결과가 판 3 으로 남아 다시 검사하지 않았다
-//     (2026-12-20 사용자 지정: "클로드 로 서류확인은 수신 파일이 들어 오면 알아서 자동으로 진행해줘"). 첨부를 읽는 길이 바뀌면 판을 올린다 — 다른 때 들어간 변경과 판을 나누지 않는다).
-const RULES = 4;
+//     (2026-12-20 사용자 지정: "클로드 로 서류확인은 수신 파일이 들어 오면 알아서 자동으로 진행해줘"). 첨부를 읽는 길이 바뀌면 판을 올린다 — 다른 때 들어간 변경과 판을 나누지 않는다.
+//  5: 2026-12-21 Word 통합본을 PDF 로 저장한 의견서의 ☐·☑ 칸을 세어 평가 점수를 보고(evidence.js countBoxes), 지급 서류 PDF 증빙서류 쪽 이름표 아래의 사본 그림으로
+//     신분증·통장 사본 수신을 정한다(src/consultreceipt.js copyMarks) — '평가 점수 확인 불가'·미수신으로 남은 위원을 한 번 다시 검사한다
+//     (2026-12-21 사용자 지정: "진행중이라고 계속 나오네" · "수신한 파일들중 수신된게 있는지 확인하면 되는데 꼭 파일별로 판단되는지 확인하고")).
+const RULES = 5;
 
 const timeOf = x => { const t = Date.parse(String(x || '')); return Number.isFinite(t) ? t : 0; };
 
@@ -232,6 +235,8 @@ function topicIn(text, topics) {
 // 파일 이름에 신분증 종류와 '사본'이 있는 PDF·그림은 읽지 못해도 신분증 수신이다(2026-12-16 사용자 지정: "파일이름에 사본이라고 써있으면 그냥 주민등록증으로 처리 하자").
 const ID_NAME = /신분증|주민등록증|면허증|여권|외국인등록증|passport/i;
 const idCopy = name => ID_NAME.test(name) && /사본/.test(name) && /\.(?:pdf|png|jpe?g|webp|bmp|tiff?|heic)$/i.test(name);
+/** 요약(evidence.js)에 그 서류 줄이 '사본 그림 있음' 으로 섰는가 — 읽는 쪽이 이름표 아래 그림을 재어 준 값으로만 서는 글이다(본문 글로는 생기지 않는다). */
+const copySeen = (text, head) => String(text || '').split('\n').some(line => (line === head || line.startsWith(head + ' · ')) && line.split(' · ').includes(COPY_SEEN));
 
 /** 파일 이름으로 짐작한 서류 자리(1부터) — 글자를 읽지 못한 첨부를 판독 불가로 보일 자리. 모르면 0. */
 function slotOfName(name, topics) {
@@ -277,7 +282,12 @@ export async function checkConsult(person, files, { readText, ask, now = Date.no
     const number = opinionLine(doc.text).match(/\[자문\s*(\d+)\]/)?.[1];
     return number ? '자문' + Number(number) : '파일' + compact(doc.name.replace(/\.[^.]+$/, ''));
   };
-  const titleTopic = doc => topicIn(compact(opinionLine(doc.text).split(' · ')[0]), topics);
+  // 의견서의 건 — 본문 제목으로, 본문에서 제목을 찾지 못한 PDF(Word 통합본을 PDF 로 저장한 것 — 머리 꼴이 다르다)는 그 파일 이름의 주제로(2026-12-21 사용자 지정:
+  // "꼭 파일별로 판단되는지 확인하고" — 백준식 위원의 '[자문2] 자문의견서 - 화재 탐지와 비상 대응_백.pdf' 들이 Claude 의 짚음에만 기대던 것).
+  const titleTopic = doc => {
+    const byTitle = topicIn(compact(opinionLine(doc.text).split(' · ')[0]), topics);
+    return byTitle >= 0 ? byTitle : topicIn(compact(String(doc.name || '').replace(/\.[^.]+$/, '')), topics);
+  };
   // 문서가 온 회신의 받은 때 — 같은 서류가 두 통에 오면 뒤의 것을 쓴다(2026-12-18).
   const recency = doc => timeOf(attachments[doc.from]?.receivedAt);
   const latestOf = docs => {
@@ -305,8 +315,10 @@ export async function checkConsult(person, files, { readText, ask, now = Date.no
       const pool = mine.length ? latestOf(mine) : [];
       const best = pool.find(d => !opinionGaps(opinionLine(d.text)).length) || pool[0];
       if (best) return pick(judged(best), best);
-    } else if (slot === count + 1) {
-      const copies = documents.filter(d => idCopy(d.name));
+    } else if (slot === count + 1 || slot === count + 2) {
+      // 신분증은 파일 이름(사본)으로, 신분증·통장은 지급 서류 PDF 증빙서류 쪽 이름표 아래에 붙은 사본 그림으로(2026-12-21) 이 PC 에서 정한다 — 그 파일이 근거.
+      const head = slot === count + 1 ? '신분증' : '통장 사본';
+      const copies = documents.filter(d => (slot === count + 1 && idCopy(d.name)) || copySeen(d.text, head));
       const copy = copies.length ? latestOf(copies)[0] : null;
       if (copy) return pick({ state: 'received', name: copy.name }, copy);
     }
