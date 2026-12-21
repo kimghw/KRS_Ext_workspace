@@ -46,26 +46,32 @@ const replyOf = (id) => ({
 });
 
 /**
- * sync 흉내 — refresh 는 시작한 때(t0)를 마지막 갱신으로 적는다(sync.js 와 같다). gate 가 있으면 그동안 붙잡힌다. incoming 에 넣어 둔 회신을 그때 장부에 잇는다.
- * probe 는 up 이 거짓이면 꺼진 서버(offline).
+ * sync 흉내 — refresh 는 시작한 때(t0)를 마지막 갱신으로 적는다(sync.js 와 같다). gate 가 있으면 그동안 붙잡힌다. incoming 에 넣어 둔 회신을 그때 장부에 잇는다(arrive).
+ * probe 는 up 이 거짓이면 꺼진 서버(offline), probeGate 가 있으면 그동안 붙잡힌다.
  */
 function fakeSync(book, now) {
   const item = () => book.items[0];
   const s = {
-    calls: [], gate: null, incoming: [], up: true, stored: [],
+    calls: [], gate: null, probeGate: null, incoming: [], up: true, stored: [],
     book: () => book,
     async load() { s.calls.push(['load']); return book; },
-    async probe() { s.calls.push(['probe']); return s.up ? OK_PROBE : OFF_PROBE; },
+    async probe() {
+      s.calls.push(['probe']);
+      if (s.probeGate) await s.probeGate;
+      return s.up ? OK_PROBE : OFF_PROBE;
+    },
+    /** 회신 하나를 장부에 잇고 그 첨부를 금고에 둔다(refresh 가 하는 것). */
+    arrive(r) {
+      item().replies.push(r);
+      item().expect[0].state = 'done';
+      for (const a of r.attachments) s.stored.push({ itemId: 'C', messageId: r.id, attachmentId: a.id, name: a.name, bytes: new TextEncoder().encode('[자문1] 자문의견서\n선적 전 점검 검토 범위 본문\n25문항 평가 완료') });
+    },
     async refresh(o) {
       s.calls.push(['refresh', o]);
       const t0 = now();
       if (s.gate) await s.gate;
       const got = s.incoming.splice(0);
-      for (const r of got) {
-        item().replies.push(r);
-        item().expect[0].state = 'done';
-        for (const a of r.attachments) s.stored.push({ itemId: 'C', messageId: r.id, attachmentId: a.id, name: a.name, bytes: new TextEncoder().encode('[자문1] 자문의견서\n선적 전 점검 검토 범위 본문\n25문항 평가 완료') });
-      }
+      for (const r of got) s.arrive(r);
       book.lastSync = { at: t0, ok: true, error: '', fetched: 3, linked: got.length };
       return { ok: true, fetched: 3, linked: got.length, at: t0 };
     },
@@ -262,4 +268,55 @@ test('서버가 꺼져 있으면 먼저 확인만 하고(틱마다 묻지 않는
   await until(() => refreshes().length === 1, '살아나면 갱신');
   await settle();
   assert.equal(panel.state().conn.state, 'ok');
+});
+
+test('서버 확인을 기다린 사이 설정을 껐거나 서류 검사가 Claude 차례를 쥐었으면 그 차례는 갱신하지 않고, 풀린 뒤 다음 차례에 한 번(2026-12-21 검토)', async (t) => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const inputs = [];
+  const ask = async (input) => {
+    inputs.push(input);
+    await held;
+    const { requests } = JSON.parse(input);
+    return { checks: requests.map((r) => ({ slot: r.slot, state: 'missing', source: 0 })) };
+  };
+  const book = makeBook();
+  const { panel, $, refreshes, settle, advance, s } = await open(t, { book, ask });
+  const probes = () => s.calls.filter((c) => c[0] === 'probe').length;
+  const gate = () => { let go; s.probeGate = new Promise((r) => { go = r; }); return () => { s.probeGate = null; go(); }; };
+  // 꺼진 서버 — 갱신할 때가 되면 먼저 확인한다. 그 확인이 붙잡힌 사이 사람이 저절로 갱신을 끈다.
+  s.up = false;
+  $('mtProbe').click();
+  await until(() => panel.state().conn.state === 'offline', '꺼짐');
+  s.up = true;
+  let go = gate();
+  const before = probes();
+  await advance(10 * MIN);
+  await until(() => probes() === before + 1, '갱신 전에 서버 확인(붙잡힘)');
+  book.settings.autoRefreshMin = 0;
+  go();
+  await until(() => panel.state().conn.state === 'ok' && !panel.state().auto, '확인 끝');
+  await wait(60);
+  assert.equal(refreshes().length, 0, '확인을 기다린 사이 끈 설정을 따른다');
+  // 다시 꺼진 서버. 켜자마자 확인이 붙잡힌 사이 회신이 들어와 서류 검사가 Claude 차례를 쥔다.
+  s.up = false;
+  $('mtProbe').click();
+  await until(() => panel.state().conn.state === 'offline', '다시 꺼짐');
+  s.up = true;
+  go = gate();
+  book.settings.autoRefreshMin = 10;
+  await until(() => probes() === before + 3, '켜자 갱신 전에 서버 확인(붙잡힘)');
+  s.arrive(replyOf('r1'));
+  await panel.applyPersonalSync();   // 다시 그리기 — 들어온 회신 첨부를 서류 검사로 잇는다
+  await until(() => inputs.length === 1, '서류 검사가 Claude 차례를 쥠');
+  go();
+  await until(() => panel.state().conn.state === 'ok' && !panel.state().auto, '확인 끝');
+  await wait(60);
+  assert.equal(refreshes().length, 0, '확인을 기다린 사이 시작한 서류 검사와 겹치지 않는다');
+  release();
+  await until(() => refreshes().length === 1, '검사가 끝난 뒤 다음 차례');
+  await settle();
+  await wait(60);
+  assert.equal(refreshes().length, 1, '한 번만');
+  assert.deepEqual(refreshes()[0], ['refresh', { force: false }]);
 });

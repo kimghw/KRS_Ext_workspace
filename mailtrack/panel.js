@@ -170,7 +170,7 @@ export function createMailPanel({
     wired: false, shown: false, book: null,
     // 연결 칩 — state: idle·checking·ok·offline·auth·notool·error, authUrl 은 로그인 창 주소(auth 일 때만). probe 는 마지막 확인 결과.
     conn: { state: 'idle', text: '', authUrl: '' }, probe: null, probeFail: '', probeRun: null, refreshRun: null, bg: null, tick: null,
-    // 열어 둔 동안의 저절로 갱신(autoTick) — 도는 것(auto), 마지막으로 해 본 때(autoAt — 서버가 꺼져 갱신하지 못해도 autoRefreshMin 마다 한 번만), 마지막 실패 글(autoFail — 같은 실패는 한 번만 적는다).
+    // 열어 둔 동안의 저절로 갱신(autoTick) — 도는 것(auto), 실패한 서버 확인의 때(autoAt — 서버가 꺼져 있으면 다시 확인도 autoRefreshMin 뒤에), 마지막 실패 글(autoFail — 같은 실패는 한 번만 적는다).
     auto: null, autoAt: 0, autoFail: '',
     // 보는 곳 — 목록(list) 또는 상세(detail, itemId).
     view: 'list', itemId: null,
@@ -472,20 +472,33 @@ export function createMailPanel({
    * 열어 둔 동안 — 틱(tickMs)마다 마지막 갱신에서 autoRefreshMin 이 지났으면 회신을 찾는다(2026-12-21 사용자 지정: "이게 시간이 왜 오래걸리고 … 수신하면 클로드로 바로
    * 분석할 수 있도록 해줘" — 탭을 열 때만 찾아 14:39 에 온 위원 회신을 15:45 에야 잡았다). 찾은 회신 첨부는 갱신 끝의 paint() 가 판정(judge)·서류 검사(consult)로 잇는다.
    * 이번 차례는 건너뛰고 다음 틱에 다시 본다: 0(끔)·갱신이나 서버 확인 중·Claude CLI 차례(cliLock — 판정·서류 검사·받을 것 확인)를 누가 쥐었을 때·
-   * 등록 대화·고치기 칸·병합 중(사람이 하던 것을 다시 그려 흔들지 않게). 서버가 연결됨·로그인 필요가 아니면 먼저 확인하고(살아나면 갱신), 확인도 갱신처럼
-   * autoRefreshMin 마다 한 번만(꺼진 서버에 틱마다 묻지 않게 — st.autoAt).
+   * 등록 대화·고치기 칸·병합 중(사람이 하던 것을 다시 그려 흔들지 않게). 서버가 연결됨·로그인 필요가 아니면 먼저 확인하고(살아나면 갱신), 확인이 실패하면
+   * 다음 확인도 autoRefreshMin 뒤에(꺼진 서버에 틱마다 묻지 않게 — st.autoAt). 확인을 기다린 사이 서류 검사가 Claude 차례를 쥐었거나 설정을 껐거나
+   * 사람이 새로고침·등록을 시작했을 수 있으니 갱신 직전에 같은 조건을 다시 본다(2026-12-21 검토 — astra).
    */
   async function autoTick() {
-    if (!st.shown || st.refreshRun || st.probeRun || cliLock.active || st.reg.open || st.edit || st.merging) return;
-    const min = Number(settingsOf().autoRefreshMin) || 0;
-    if (min <= 0) return;
-    const last = Math.max(Number(st.book?.lastSync?.at) || 0, st.autoAt || 0);
-    if (last && now() - last < min * 60_000) return;
-    if (!autoWork()) return;
-    st.autoAt = now();
-    if (!['ok', 'auth'].includes(st.conn.state) && !(await runProbe())) return;
-    if (!st.shown || st.refreshRun) return;
+    if (!autoReady(st.autoAt)) return;
+    if (!['ok', 'auth'].includes(st.conn.state)) {
+      if (!(await runProbe())) {
+        st.autoAt = now();
+        return;
+      }
+      if (!autoReady()) return;
+    }
     await refresh({ force: false, why: '저절로', quiet: true });
+  }
+
+  /**
+   * 지금 저절로 찾아도 되는가 — 보이고, 갱신·서버 확인·Claude CLI 차례·등록 대화·고치기·병합 중이 아니고, 켜져 있고(autoRefreshMin > 0), 마지막 갱신(과 since —
+   * 실패한 서버 확인의 때)에서 그만큼 지났고, 찾을 까닭(autoWork)이 있다. autoTick 이 서버 확인 앞뒤로 부른다.
+   */
+  function autoReady(since = 0) {
+    if (!st.shown || st.refreshRun || st.probeRun || cliLock.active || st.reg.open || st.edit || st.merging) return false;
+    const min = Number(settingsOf().autoRefreshMin) || 0;
+    if (min <= 0) return false;
+    const last = Math.max(Number(st.book?.lastSync?.at) || 0, since || 0);
+    if (last && now() - last < min * 60_000) return false;
+    return autoWork();
   }
 
   /** 틱 — "마지막 갱신 n분 전" 을 고치고 저절로 갱신할 때인지 본다. 도는 저절로 갱신은 st.auto 에 남긴다(검사가 기다린다). */
