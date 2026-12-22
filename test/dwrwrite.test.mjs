@@ -334,3 +334,24 @@ test('한 작성기로 여러 날 — 탭은 하나', async () => {
   assert.deepEqual(Object.keys(site.db).sort(), ['2026-10-01', '2026-10-02']);
   await w.close();
 });
+
+test('한 날 여러 줄(more — 2026-12-04 "외근 따로, 업무 따로") — 줄마다 그 행에 채워 한 번에 저장하고 다시 읽어 다 맞아야 됐다. 같은 행이면 시간을 더하고 내용을 잇는다. 한 줄이라도 행이 없으면 아무것도 쓰지 않는다. 저장해 둔 그대로면 제출만', async () => {
+  const { api, site } = fakeEclass();
+  const w = writerFor(api);
+  const r = await w.writeDay({ ...DAY, title: B, hours: 4, content: '시제품 회의', more: [{ title: A, work: '245852', hours: 4, content: '시험 준비' }] });
+  assert.deepEqual([r.ok, r.status, r.row, r.rowName], [true, 'saved', '12', `${B} · ${A}`]);
+  assert.deepEqual(site.db['2026-10-02'].rows, { 12: { text: '시제품 회의', hour: '4', min: '0' }, 9: { text: '시험 준비', hour: '4', min: '0' } });
+  assert.equal(site.log.filter((x) => x[0] === 'save').length, 1, '한 번 저장');
+  assert.equal(site.db['2026-10-02'].time, '8,30,17,30', '근무시간은 trip 일 때만');
+  // 저장해 둔 그 두 줄 그대로면 제출만.
+  const s = await w.writeDay({ ...DAY, title: B, hours: 4, content: '시제품 회의', op: 'submit', more: [{ title: A, work: '245852', hours: 4, content: '시험 준비' }] });
+  assert.equal(s.status, 'submitted');
+  // 같은 행 — 하나로.
+  const m = await w.writeDay({ ...DAY, date: '2026-10-05', hours: 2, content: '외근 회의', more: [{ title: A, hours: 6.5, content: '시험 준비' }] });
+  assert.equal(m.status, 'saved');
+  assert.deepEqual(site.db['2026-10-05'].rows, { 8: { text: '외근 회의\n시험 준비', hour: '8', min: '30' } });
+  // 한 줄이라도 행이 없으면 던지고 쓰지 않는다.
+  await assert.rejects(w.writeDay({ ...DAY, date: '2026-10-06', more: [{ title: '없는 업무', hours: 2, content: 'x' }] }), /없는 업무/);
+  assert.equal(site.db['2026-10-06'], undefined);
+  await w.close();
+});

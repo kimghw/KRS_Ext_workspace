@@ -15,9 +15,12 @@
 // 사용자 ID 는 처음 한 번 e-Class 홈 머리글에서 알아내 저장소에 둔다(USER_KEY). 고른 기간과 카드를 접었는지는 저장소에 둔다(RANGE_KEY·OPEN_KEY). 머리의 두 아이콘은 일일 업무 작성 화면과 대시보드 원본을 새 탭으로 연다.
 //
 // 일일 업무 짜기(2026-10-29 사용자 지정: "여기 목표에 맞도록 일일 업무보고를 신청할 수 있도록 해줘. 꼭 딱 맞출 필요는 없고 목표 총 합을 100%로 변경해서 목표와 실제 값이
-// 비슷하게 달성할 수 있도록 해줘. 다만, 근태 내역을 보고 출장/외근의 경우 과제에 맞도록 없거나 모모하면 나두고") — 업무 비율 아래에 마지막으로 적은 날 다음날부터 오늘까지
-// (60일까지)의 근무일을 HR 근태현황에서 읽어(workPlan — src/hr.js hrWorkPlan, 하루 한 번 DAYS_KEY 에 담는다) 날마다 업무를 짠다(src/dwrplan.js). 목표를 100% 로 늘인 값과
+// 비슷하게 달성할 수 있도록 해줘. 다만, 근태 내역을 보고 출장/외근의 경우 과제에 맞도록 없거나 모모하면 나두고") — 업무 비율 아래에 오늘에서 석 달 앞까지(PLAN_BACK_MONTHS —
+// 2026-12-04 사용자 지정: "업무를 할당하지 못하면 날짜기관 상관없이 3개월까지는 그냥 볼 수 있게" — 마지막으로 적은 날 다음날부터 60일까지이던 것을 바꿈) 아직 적지 않은
+// 근무일을 HR 근태현황에서 읽어(workPlan — src/hr.js hrWorkPlan, 하루 한 번 DAYS_KEY 에 담는다) 날마다 업무를 짠다(src/dwrplan.js). 목표를 100% 로 늘인 값과
 // 지금·쓴 뒤의 실제를 견주는 작은 표, 날마다 한 줄(날짜 · 업무 고르기(두기) · 시간 · 상태 / 업무내용)이 선다. 사람이 고르거나 고친 날은 그대로 두고(edits) 나머지를 다시 짠다.
+// 일부만 외근인 날은 외근 줄과 업무 줄 두 줄이다(2026-12-04 사용자 지정: "외근의 경우 외근 따로, 업무 따로" — src/dwrplan.js entriesOf). 줄마다 id(날짜 · '날짜~out' · '날짜~work')로
+// 고르고 고친다. 그 날의 줄들은 기록 하나로 한 번에 쓴다(more) — 외근 줄의 업무를 저절로 맞추지 못했으면(사람이 두기로 정하지 않았으면) 그 날은 쓰지 않고 남긴다.
 // 머리의 아이콘으로 짠 날을 e-Class 에 저장(작성중)하거나 제출한다(두 번 누름) — 날마다 dwr.write 기록 하나(actions/spec/dwr/write.yaml)를 디스패처로 돌리고, 작성 화면은
 // 뒤 탭 하나(src/dwrwrite.js createDwrWriter)로 차례로 쓴 뒤 닫는다. 저장·제출한 날은 DONE_KEY 에 적어 둔다 — 저장만 한 날은 그 내용 그대로 다시 서고 제출할 수 있다.
 // 다 쓰면 대시보드를 다시 받는다. workPlan·actions 를 주지 않으면(검사) 이 칸은 서지 않는다.
@@ -39,12 +42,15 @@ import { BOOK_KEY } from './src/rnd.js';
 import { nameKey } from './src/rnderp.js';
 import { DWR_HOME, DWR_WRITE, USER_KEY, RANGE_KEY, OPEN_KEY, RANGES, DWR_TTL_MS, rangeOf, hoursText, fetchUserId, fetchDashboard } from './src/dwr.js';
 import { SHARE_KEY, normalizeShare, myRates, workShare } from './src/workshare.js';
-import { HOURS_MAX, CONTENT_MAX, workDays, historyOf, planItems, planDays, forecastOf } from './src/dwrplan.js';
+import { HOURS_MAX, CONTENT_MAX, workDays, entriesOf, historyOf, planItems, planDays, forecastOf } from './src/dwrplan.js';
 import { createDwrWriter } from './src/dwrwrite.js';
 
 /** 하루 한 번 읽어 두는 HR 근태현황 — { day: 읽은 날, from, to, rows }. */
 export const DAYS_KEY = 'dwrDays';
-/** 이 카드가 저장·제출한 날 — { [YYYY-MM-DD]: { status: 'saved'|'submitted', key, label, title, work, hours, content, trip, at } }. */
+/**
+ * 이 카드가 저장·제출한 날 — { [YYYY-MM-DD]: { status: 'saved'|'submitted', rows: [{ id, part, key, label, title, work, hours, content, trip }], at } }.
+ * 2026-12-04 전에 적은 것은 rows 없이 한 줄의 칸(key · label · title · work · hours · content · trip)이 바로 있다 — 그대로 읽는다(savedRows).
+ */
 export const DONE_KEY = 'dwrDone';
 /** 고른 탭 — 'watch'(모니터링) · 'plan'(계획) · 'assign'(업무할당). */
 export const TAB_KEY = 'dwrTab';
@@ -55,10 +61,10 @@ export const AUTO_KEY = 'dwrAuto';
 export const AUTO_HOUR = 17;
 /** 패널이 열려 있는 동안 자동 저장 때가 되었는지 보는 간격. */
 const AUTO_TICK_MS = 5 * 60_000;
-/** 짜는 날은 마지막으로 적은 날 다음날부터 — 그래도 오늘에서 이만큼 앞까지만. */
-export const PLAN_BACK_DAYS = 60;
-/** 적어 둔 저장·제출을 이만큼 지나면 버린다. */
-const DONE_KEEP_DAYS = 90;
+/** 짜는 날은 오늘에서 이만큼(달) 앞부터 — 그 사이 아직 적지 않은 근무일은 뒤에 적은 날이 있어도 보인다(2026-12-04). */
+export const PLAN_BACK_MONTHS = 3;
+/** 적어 둔 저장·제출을 이만큼 지나면 버린다(짜는 기간보다 길게). */
+const DONE_KEEP_DAYS = 100;
 /** 제출의 두 번째 누름을 기다리는 동안. */
 const ARM_MS = 4000;
 
@@ -80,6 +86,12 @@ const ymdOf = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDat
 /** YYYY-MM-DD 에 n 일. */
 const shift = (s, n) => { const [y, m, d] = s.split('-').map(Number); return ymdOf(new Date(y, m - 1, d + n)); };
 const dow = (s) => { const [y, m, d] = s.split('-').map(Number); return DOW[new Date(y, m - 1, d).getDay()]; };
+/** YYYY-MM-DD 에서 n 달 앞(그 달에 그 날이 없으면 달 끝). */
+const monthsBack = (s, n) => { const [y, m, d] = s.split('-').map(Number); const last = new Date(y, m - 1 - n + 1, 0).getDate(); return ymdOf(new Date(y, m - 1 - n, Math.min(d, last))); };
+/** 저장해 둔 날의 줄들 — rows 가 없으면(2026-12-04 전의 꼴) 한 줄. */
+const savedRows = (dn, date) => (Array.isArray(dn?.rows) ? dn.rows : [{ id: date, part: '', key: dn.key, label: dn.label, title: dn.title, work: dn.work, hours: dn.hours, content: dn.content, trip: dn.trip }]);
+/** 저절로 맞추지 못해 비어 있는 외근·업무 줄(사람이 두기로 정한 것은 아님) — 그 날은 쓰지 않고 남긴다. */
+const heldOf = (parts) => parts.some((p) => p.part && !p.key && p.why !== '두기');
 /** 짠 날의 형편 — 카드 줄의 상태 칸 글. */
 const STATE_TEXT = { busy: '쓰는 중…', saved: '저장함', submitted: '제출함', exists: '이미 있음', unverified: '확인 필요', fail: '안 됨', filled: '채움' };
 
@@ -108,7 +120,7 @@ export function createDwrBox({
   const call = { fetchUserId, fetchDashboard, ...api };
   // data: 받은 것 { rows } · at: 받은 때 · share: 더한 업무 · me: 내 이름 · rates: 장부에서 찾은 내 참여율(src/workshare.js myRates) · adding: 더하기 줄이 열렸나
   // book: R&D 장부(계획의 개발내용) · days: HR 근태현황 { day, from, to, rows } · daysError · daysLoading · done: 이 카드가 저장·제출한 날(DONE_KEY) ·
-  // edits: 사람이 정한 날 { 날짜: { key, hours?, content? } } · progress: 쓰는 동안·쓴 뒤 날마다의 형편 { 날짜: { state, note } } · writing: 'save'|'submit'|null · armed: 제출 첫 누름 ·
+  // edits: 사람이 정한 줄 { 줄 id: { key, hours?, content? } } · progress: 쓰는 동안·쓴 뒤 날마다의 형편 { 날짜: { state, note } } · writing: 'save'|'submit'|null · armed: 제출 첫 누름 ·
   // works: e-Class 업무 목록(null 이면 아직 모른다) · worksError · worksLoading · tab: 고른 탭(TABS) · auto: 매일 자동 저장(AUTO_KEY) · autoBusy: 그것을 보는 중
   const st = {
     range: 'year', id: '', data: null, at: 0, error: null, loading: false, run: null, share: { items: [], goals: {}, links: {} }, me: '', rates: null, adding: false,
@@ -306,17 +318,14 @@ export function createDwrBox({
 
   /* ------------------------------------------------------------ 일일 업무 짜기 */
 
-  /** 짤 날의 기간 — 마지막으로 적은 날 다음날부터 오늘까지(PLAN_BACK_DAYS 까지). 짤 날이 없으면 null. */
+  /**
+   * 짤 날의 기간 — 오늘에서 석 달(PLAN_BACK_MONTHS) 앞부터 오늘까지. 그 사이 적은 날은 planNow 가 뺀다 — 업무를 못 골라 두기로 남은 날은 뒤에 적은 날이 있어도 보인다
+   * (2026-12-04 사용자 지정: "업무를 할당하지 못하면 날짜기관 상관없이 3개월까지는 그냥 볼 수 있게"). 대시보드를 아직 못 받았으면 null.
+   */
   function planSpan() {
     if (!st.data) return null;
     const to = today();
-    const last = st.data.rows[0]?.date || '';
-    const back = shift(to, -PLAN_BACK_DAYS);
-    const from = last && shift(last, 1) > back ? shift(last, 1) : back;
-    // 저장만 해 둔 날은 대시보드에 실려도 제출할 수 있게 그 날부터 본다.
-    const saved = Object.entries(st.done).filter(([, v]) => v.status === 'saved').map(([d]) => d).filter((d) => d >= back).sort()[0];
-    const start = saved && saved < from ? saved : from;
-    return start <= to ? { from: start, to } : null;
+    return { from: monthsBack(to, PLAN_BACK_MONTHS), to };
   }
 
   /** HR 근태현황을 읽는다 — 오늘 읽어 둔 것이 그 기간을 덮으면 그것을 쓴다. 못 읽으면 까닭을 적는다(던지지 않는다). */
@@ -373,14 +382,23 @@ export function createDwrBox({
     if (!span || !st.days) return null;
     const written = new Set(st.data.rows.map((r) => r.date));
     const { s, history } = basis();
-    const days = workDays(st.days.rows, span)
-      .filter((d) => st.done[d.date]?.status !== 'submitted' && (!written.has(d.date) || st.done[d.date]?.status === 'saved'))
-      .map((d) => {
-        const dn = st.done[d.date];
-        if (dn?.status === 'saved') return { ...d, fixed: true, key: dn.key, label: dn.label, title: dn.title, work: dn.work || '', hours: dn.hours, content: dn.content, saved: true };
-        const e = st.edits.get(d.date);
-        return e ? { ...d, fixed: true, key: e.key, hours: e.hours ?? d.hours, content: e.content } : d;
-      });
+    // 줄마다(일부만 외근인 날은 외근 줄 · 업무 줄). 저장만 해 둔 날은 저장한 그 줄들 그대로.
+    const days = [];
+    const savedDone = new Set();
+    for (const d of entriesOf(workDays(st.days.rows, span))) {
+      const dn = st.done[d.date];
+      if (dn?.status === 'submitted' || (written.has(d.date) && dn?.status !== 'saved')) continue;
+      if (dn?.status === 'saved') {
+        if (savedDone.has(d.date)) continue;
+        savedDone.add(d.date);
+        for (const r of savedRows(dn, d.date)) {
+          days.push({ ...d, id: r.id || d.date, part: r.part || '', trip: !!r.trip, reason: r.trip ? d.reason : '', fixed: true, key: r.key, label: r.label, title: r.title, work: r.work || '', hours: r.hours, content: r.content, saved: true });
+        }
+        continue;
+      }
+      const e = st.edits.get(d.id);
+      days.push(e ? { ...d, fixed: true, key: e.key, hours: e.hours ?? d.hours, content: e.content } : d);
+    }
     const projects = new Map((st.book?.projects || []).filter((p) => p?.id).map((p) => [`prj:${p.id}`, p]));
     const planOf = (key) => (projects.has(key) ? planItems(projects.get(key), today()) : []);
     const plan = planDays({ lines: s.lines, minutes: s.minutes, share: st.share, days, history, planOf, works: st.works });
@@ -393,23 +411,25 @@ export function createDwrBox({
     if (p) return { text: p.state === 'busy' && p.note ? p.note : STATE_TEXT[p.state] || p.state, cls: p.state, tip: p.note || '' };
     if (d.saved) return { text: '저장함', cls: 'saved', tip: '이 카드가 e-Class 에 저장(작성중)해 둔 날 — 제출하면 저장된 그대로 제출합니다' };
     if (d.trip) return { text: d.kind || '출장', cls: 'trip', tip: [d.status, d.reason].filter(Boolean).join(' — ') };
+    if (d.part === 'work') return { text: '외근 외', cls: '', tip: `${d.status} — 외근 시각 밖의 업무(위 외근 줄과 같이 씁니다)` };
     return { text: '', cls: '', tip: '' };
   }
 
   function dayHtml(d, lines) {
-    const date = esc(d.date);
+    const id = esc(d.id || d.date);
     const state = stateOf(d);
     const opts = lines.map((L) => `<option value="${esc(L.key)}"${L.key === d.key ? ' selected' : ''}>${esc(L.label)}</option>`).join('');
     const lost = d.key && !lines.some((L) => L.key === d.key) ? `<option value="${esc(d.key)}" selected>${esc(d.label || d.key)}</option>` : '';
     const lock = d.saved || !!st.writing ? ' disabled' : '';
     const tip = d.key ? d.title : d.why;
-    return `<li class="dwr-day${d.key ? '' : ' dwr-day-off'}${d.trip ? ' dwr-day-trip' : ''}" data-date="${date}">`
+    const name = `${md(d.date)}${d.part === 'out' ? ' 외근' : d.part === 'work' ? ' 업무' : ''}`;
+    return `<li class="dwr-day${d.key ? '' : ' dwr-day-off'}${d.trip ? ' dwr-day-trip' : ''}${d.part === 'work' ? ' dwr-day-more' : ''}" data-date="${esc(d.date)}" data-id="${id}">`
       + `<span class="dwr-day-date">${md(d.date)} ${dow(d.date)}</span>`
-      + `<select data-day-key="${date}" aria-label="${md(d.date)} 업무" title="${esc(tip)}"${lock}>${lost}${opts}<option value=""${d.key ? '' : ' selected'}>두기</option></select>`
-      + `<span class="dwr-num"><input class="dwr-rate" type="number" min="0.5" max="${HOURS_MAX}" step="0.5" value="${esc(d.hours)}" data-day-hours="${date}" aria-label="${md(d.date)} 시간"${lock}>시간</span>`
+      + `<select data-day-key="${id}" aria-label="${name} 업무" title="${esc(tip)}"${lock}>${lost}${opts}<option value=""${d.key ? '' : ' selected'}>두기</option></select>`
+      + `<span class="dwr-num"><input class="dwr-rate" type="number" min="0.5" max="${HOURS_MAX}" step="0.5" value="${esc(d.hours)}" data-day-hours="${id}" aria-label="${name} 시간"${lock}>시간</span>`
       + `<span class="dwr-day-state${state.cls ? ` dwr-st-${state.cls}` : ''}" title="${esc(state.tip)}">${esc(state.text)}</span>`
       + (d.key
-        ? `<input class="dwr-day-text" maxlength="${CONTENT_MAX}" value="${esc(d.content)}" placeholder="업무내용을 적어 주세요" data-day-content="${date}" aria-label="${md(d.date)} 업무내용"${lock}>`
+        ? `<input class="dwr-day-text" maxlength="${CONTENT_MAX}" value="${esc(d.content)}" placeholder="업무내용을 적어 주세요" data-day-content="${id}" aria-label="${name} 업무내용"${lock}>`
         : `<span class="dwr-day-why">${esc(d.why)}${d.reason ? ` — ${esc(d.reason)}` : ''}</span>`)
       + '</li>';
   }
@@ -511,8 +531,10 @@ export function createDwrBox({
     const plan = planNow();
     if (!plan) { el.innerHTML = ''; return; }
     const ready = plan.days.some((d) => d.key);
-    const count = plan.days.filter((d) => d.key).length;
-    const detail = `${when} · ${plan.days.length ? `${count}일${plan.days.length > count ? ` (둘 ${plan.days.length - count}일)` : ''}` : '쓸 날 없음'}`;
+    // 날 수는 날짜로 센다 — 외근 줄·업무 줄은 한 날이다. 그 날의 줄이 하나라도 짜였고 남긴 줄이 없으면 쓸 날, 아니면 둘 날.
+    const dates = [...new Set(plan.days.map((d) => d.date))];
+    const count = dates.filter((date) => { const parts = plan.days.filter((d) => d.date === date); return parts.some((d) => d.key) && !heldOf(parts); }).length;
+    const detail = `${when} · ${dates.length ? `${count}일${dates.length > count ? ` (둘 ${dates.length - count}일)` : ''}` : '적지 않은 근무일 없음'}`;
     // 다시 읽기를 못 했으면 전에 읽어 둔 근태로 짜고 그렇다고 적는다.
     const stale = st.daysError ? `<p class="dwr-msg error">근태현황을 다시 읽지 못했습니다(${md(st.days.day)}에 읽은 것으로 짰습니다) — ${esc(st.daysError.message)}</p>` : '';
     el.innerHTML = head(detail, ready)
@@ -523,58 +545,76 @@ export function createDwrBox({
     if (was >= 0) el.querySelectorAll('input,select')[was]?.focus();
   }
 
-  /** 사람이 그 날을 정한다 — 업무를 고르거나(두기면 key null) 시간·내용을 고치면 그 날은 그대로 두고 다른 날을 다시 짠다. */
-  function editDay(date, patch) {
+  /** 사람이 그 줄(id — 날짜, 일부만 외근인 날은 '날짜~out' · '날짜~work')을 정한다 — 업무를 고르거나(두기면 key null) 시간·내용을 고치면 그 줄은 그대로 두고 다른 줄을 다시 짠다. */
+  function editDay(id, patch) {
     const plan = planNow();
-    const d = plan?.days.find((x) => x.date === date);
+    const d = plan?.days.find((x) => x.id === id);
     if (!d || d.saved) return;
-    const base = st.edits.get(date) || { key: d.key, hours: d.hours, content: d.content };
+    const base = st.edits.get(id) || { key: d.key, hours: d.hours, content: d.content };
     const next = { ...base, ...patch };
     // 업무를 바꾸면 내용은 그 업무의 것으로 다시(사람이 적은 내용이 아니면).
     if ('key' in patch && patch.key !== base.key && !base.typed) next.content = undefined;
     if ('content' in patch) next.typed = true;
-    st.edits.set(date, next);
+    st.edits.set(id, next);
     paint();
+  }
+
+  /** 짠 줄을 날짜로 묶는다 — { date, parts(그 날의 줄), rows(업무를 고른 줄), held(저절로 맞추지 못한 외근·업무 줄이 있다), saved, empty(내용이 빈 줄이 있다) }. */
+  function groupsOf(days) {
+    const by = new Map();
+    for (const d of days) { if (!by.has(d.date)) by.set(d.date, []); by.get(d.date).push(d); }
+    return [...by].map(([date, parts]) => {
+      const rows = parts.filter((p) => p.key);
+      return { date, parts, rows, held: heldOf(parts), saved: parts.some((p) => p.saved), empty: rows.some((p) => !String(p.content || '').trim()) };
+    });
   }
 
   /**
    * 저장(save)·제출(submit) — 짠 날마다 dwr.write 기록 하나를 지어 디스패처로 차례로 돌린다. 작성 화면은 뒤 탭 하나로 쓰고 닫는다. 다 쓰면 대시보드를 다시 받는다.
+   * 일부만 외근인 날은 외근 줄·업무 줄을 기록 하나로(첫 줄 + more) 같이 쓴다 — 외근 줄의 업무를 저절로 맞추지 못한 날(held)은 쓰지 않는다.
    * dates 를 주면 그 날만(매일 자동 저장은 오늘 하루). auto 는 매일 자동 저장 — 확인은 사람이 켜 둔 '매일'이고, 활동 로그와 끝 글에 그렇다고 적는다.
    */
   async function writeAll(op, { dates = null, auto = false } = {}) {
     const plan = planNow();
-    const days = (plan?.days || []).filter((d) => !dates || dates.includes(d.date));
-    const todo = days.filter((d) => d.key && String(d.content || '').trim() && d.hours > 0 && (op === 'submit' || !d.saved));
-    const empty = days.filter((d) => d.key && !String(d.content || '').trim()).length;
-    if (!todo.length) { st.note = empty ? `업무내용이 빈 날(${empty}일)을 채워 주세요` : '쓸 날이 없습니다'; return paint(); }
+    const groups = groupsOf((plan?.days || []).filter((d) => !dates || dates.includes(d.date)));
+    const todo = groups.filter((g) => g.rows.length && !g.held && !g.empty && g.rows.every((p) => p.hours > 0) && (op === 'submit' || !g.saved));
+    const empty = groups.filter((g) => g.empty).length;
+    const held = groups.filter((g) => g.held && !g.empty).length;
+    const skip = [empty ? `업무내용이 빈 ${empty}일` : '', held ? `외근·업무 줄의 업무를 못 맞춘 ${held}일` : ''].filter(Boolean).join(' · ');
+    if (!todo.length) { st.note = empty ? `업무내용이 빈 날(${empty}일)을 채워 주세요` : held ? `외근·업무 줄의 업무를 고르거나 두기로 정해 주세요(${held}일)` : '쓸 날이 없습니다'; return paint(); }
     st.writing = op;
-    st.note = empty ? `업무내용이 빈 ${empty}일은 건너뜁니다` : '';
-    for (const d of todo) st.progress.delete(d.date);
+    st.note = skip ? `${skip}은 건너뜁니다` : '';
+    for (const g of todo) st.progress.delete(g.date);
     paint();
     const writer = createWriter();
     const tally = new Map();
     let stopped = false;
     try {
-      for (const d of todo) {
-        st.progress.set(d.date, { state: 'busy', note: '' });
+      for (const g of todo) {
+        st.progress.set(g.date, { state: 'busy', note: '' });
         paint();
         let state = 'fail';
         try {
-          const input = { date: d.date, title: d.title, ...(d.work ? { work: d.work } : {}), label: d.label, hours: d.hours, content: String(d.content).trim(), trip: !!d.trip, op };
+          const one = (p) => ({ title: p.title, ...(p.work ? { work: p.work } : {}), label: p.label, hours: p.hours, content: String(p.content).trim() });
+          const [first, ...rest] = g.rows;
+          // 작성 화면의 근무시간 09:00~18:00 은 종일 출장·외근(한 줄)일 때만 — 일부만 외근인 날은 근태에 실근무시간이 있다.
+          const input = { date: g.date, ...one(first), trip: g.parts.length === 1 && !!first.trip, op, ...(rest.length ? { more: rest.map(one) } : {}) };
           const { record } = actions.build('dwr.write', { input, preset: { today: today(), me: st.me } });
+          const what = g.rows.map((p) => `${p.part === 'out' ? '외근 ' : ''}${p.label} ${p.hours}시간`).join(' + ');
           const r = await actions.run(record, {
-            confirmed: record.hash, writer, text: `일일 업무 ${md(d.date)} ${d.label} ${d.hours}시간 ${op === 'submit' ? '제출' : '저장'}${auto ? ' (매일 자동)' : ''}`,
-            onStage: (text) => { st.progress.set(d.date, { state: 'busy', note: text }); paint(); },
+            confirmed: record.hash, writer, text: `일일 업무 ${md(g.date)} ${what} ${op === 'submit' ? '제출' : '저장'}${auto ? ' (매일 자동)' : ''}`,
+            onStage: (text) => { st.progress.set(g.date, { state: 'busy', note: text }); paint(); },
           });
           state = r?.status || (r?.ok ? 'saved' : 'fail');
-          st.progress.set(d.date, { state, note: r?.note || '' });
+          st.progress.set(g.date, { state, note: r?.note || '' });
           if (r?.ok && (state === 'saved' || state === 'submitted')) {
-            st.done[d.date] = { status: state, key: d.key, label: d.label, title: d.title, work: d.work || '', hours: d.hours, content: input.content, trip: !!d.trip, at: now() };
-            st.edits.delete(d.date);
+            const rows = g.rows.map((p) => ({ id: p.id || g.date, part: p.part || '', key: p.key, label: p.label, title: p.title, work: p.work || '', hours: p.hours, content: String(p.content).trim(), trip: !!p.trip }));
+            st.done[g.date] = { status: state, rows, at: now() };
+            for (const p of g.parts) st.edits.delete(p.id);
             storage.set({ [DONE_KEY]: st.done });
           }
         } catch (err) {
-          st.progress.set(d.date, { state: 'fail', note: err?.message || String(err) });
+          st.progress.set(g.date, { state: 'fail', note: err?.message || String(err) });
           // 로그인이 풀렸으면 남은 날도 안 된다 — 멈추고 까닭(eclass 열기)을 둔다.
           if (err instanceof AuthError) { st.error = err; stopped = true; }
         }
@@ -585,7 +625,8 @@ export function createDwrBox({
     } finally {
       await Promise.resolve(writer.close()).catch(() => {});
       st.writing = null;
-      st.note = (auto ? `매일 자동 저장(${md(today())}) — ` : '') + [...tally].map(([k, n]) => `${STATE_TEXT[k] || k} ${n}일`).join(' · ');
+      // 건너뛴 날(내용이 빈 날 · 외근·업무 줄을 못 맞춘 날)도 끝 글에 남긴다 — 남긴 날이 말없이 빠지지 않게.
+      st.note = (auto ? `매일 자동 저장(${md(today())}) — ` : '') + [...[...tally].map(([k, c]) => `${STATE_TEXT[k] || k} ${c}일`), ...(skip ? [`${skip}은 건너뜀`] : [])].join(' · ');
       paint();
     }
     // 대시보드를 다시 받아 실제를 다시 센다(근태는 그대로라 다시 읽지 않는다). 로그인이 풀려 멈췄으면 받지 않는다 — 까닭이 지워진다.
@@ -620,9 +661,9 @@ export function createDwrBox({
       if (span && !plan) return;
       st.auto = { ...st.auto, last: day };
       storage.set({ [AUTO_KEY]: st.auto });
-      const d = plan?.days.find((x) => x.date === day);
-      if (d?.key && String(d.content || '').trim() && !d.saved) return await writeAll('save', { dates: [day], auto: true });
-      st.note = `매일 자동 저장(${md(day)}) — ${!d ? '쓸 날이 아닙니다(이미 적었거나 근무일이 아님)' : d.saved ? '이미 저장해 두었습니다' : !d.key ? '두기라 쓰지 않았습니다' : '업무내용이 비어 쓰지 않았습니다'}`;
+      const g = groupsOf((plan?.days || []).filter((x) => x.date === day))[0];
+      if (g?.rows.length && !g.held && !g.empty && !g.saved) return await writeAll('save', { dates: [day], auto: true });
+      st.note = `매일 자동 저장(${md(day)}) — ${!g ? '쓸 날이 아닙니다(이미 적었거나 근무일이 아님)' : g.saved ? '이미 저장해 두었습니다' : g.held ? '외근·업무 줄의 업무를 못 맞춰 쓰지 않았습니다' : !g.rows.length ? '두기라 쓰지 않았습니다' : '업무내용이 비어 쓰지 않았습니다'}`;
       paint();
     } finally {
       st.autoBusy = false;

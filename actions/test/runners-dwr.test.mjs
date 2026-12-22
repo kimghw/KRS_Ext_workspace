@@ -30,7 +30,23 @@ await ta('명세 — 일일 업무 갈래의 쓰기 하나, 확인이 있어야 
   assert.equal(e.runner, 'dwr.write');
   assert.equal(e.status || 'live', 'live');
   assert.equal(ACTIONS.domains.dwr.log, 'dwr');
-  assert.deepEqual(Object.keys(e.fields), ['date', 'title', 'work', 'label', 'hours', 'content', 'trip', 'op']);
+  assert.deepEqual(Object.keys(e.fields), ['date', 'title', 'work', 'label', 'hours', 'content', 'more', 'trip', 'op']);
+});
+
+await ta('같은 날 다른 줄(more — 2026-12-04 "외근 따로, 업무 따로") — 작성기에 그대로(label 은 빼고) 넘긴다. 비면 넘기지 않는다. 줄의 업무명·시간·내용이 없으면 관문이 막는다', async () => {
+  const d = createDispatcher({ spec: ACTIONS, now: () => NOW });
+  registerDwr(d, { createDwrWriter: () => assert.fail('카드의 작성기가 있으면 새로 열지 않는다') });
+  const w = fakeWriter();
+  const more = [{ title: '시험/인증업무>AIP 기술검토 및 관리', work: '245852', label: 'AIP', hours: 4, content: 'AIP 검토' }];
+  const { record } = d.build('dwr.write', { input: { ...INPUT, hours: 4, more }, preset: PRESET });
+  await d.run(record, { confirmed: record.hash, writer: w });
+  assert.deepEqual(w.calls[0][0].more, [{ title: more[0].title, work: '245852', hours: 4, content: 'AIP 검토' }]);
+  const { record: r2 } = d.build('dwr.write', { input: { ...INPUT, more: [] }, preset: PRESET });
+  await d.run(r2, { confirmed: r2.hash, writer: w });
+  assert.equal('more' in w.calls[1][0], false);
+  for (const bad of [{ title: '' }, { hours: 0 }, { content: '' }]) {
+    assert.throws(() => d.build('dwr.write', { input: { ...INPUT, more: [{ ...more[0], ...bad }] }, preset: PRESET }), ActionError, JSON.stringify(bad));
+  }
 });
 
 await ta('카드가 넘긴 작성기로 그 날을 쓴다 — 칸 그대로(label 은 기록·로그에만), 작성기는 닫지 않는다(카드가 다 쓰고 닫는다). 결과는 그대로, 로그 한 줄', async () => {

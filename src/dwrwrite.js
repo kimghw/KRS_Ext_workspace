@@ -19,6 +19,8 @@
 //   · 그 날 어느 업무에든 이미 내용이 있거나 그 날 적은 것이 있으면('E') 쓰지 않는다(exists) — 고치기·덮어쓰기는 하지 않는다. 제출만은 그 날 그 줄 하나에 같은 내용이 있을 때(이 패널이 저장해 둔 날) 그대로 제출한다.
 //   · 저장한 뒤 작성 화면을 처음부터 다시 열어 그 날 그 줄의 내용이 보낸 것과 같은지 본다 — 포스트백 뒤 화면의 칸은 보낸 글을 되돌려 줄 뿐이라 저장의 증거가 아니다. 다르면 됐다고 하지 않는다.
 //   · 제출은 다시 읽기가 맞은 뒤에만 누른다(원본의 제출 전용 모드 — 저장된 그대로 제출). 삭제·확정은 하지 않는다.
+//   · 한 날에 줄이 여럿일 수 있다(more — 일부만 외근인 날의 외근 줄·업무 줄, 2026-12-04 사용자 지정: "외근의 경우 외근 따로, 업무 따로"). 줄마다 업무 목록의 행을 찾아
+//     한 화면에 다 채우고 한 번 저장한다. 두 줄이 같은 행이면 시간을 더하고 내용을 줄바꿈으로 잇는다. 하나라도 행을 못 찾으면 아무것도 쓰지 않는다.
 // 뒤 탭 — 작성 화면은 뒤 탭으로 열고(주소 끝 #krsws-dwr) 다 쓰면 닫는다(close). 그 탭의 알림·확인 창은 dwrhook.js 가 받아 둔다(창이 뜨면 뒤 탭의 스크립트가 멈춘다) —
 // 작성기가 열려 있는 동안만 등록한다. 기다리기는 패널 쪽이 한다(뒤 탭의 타이머는 늦춰진다 — src/gmwrite.js 와 같다).
 // 저장 단추의 화면 검사(chkForm)는 확인 창 없이 알림만 띄운다. 저장·제출을 실제로 누르는 것은 사람이 패널에서 한다.
@@ -26,7 +28,7 @@
 import { ORIGIN } from './config.js';
 import { AuthError, directFetch } from './net.js';
 import { DWR_WRITE, LOGIN_MESSAGE } from './dwr.js';
-import { hourParts, matchRow } from './dwrplan.js';
+import { CONTENT_MAX, HOURS_MAX, hourParts, matchRow } from './dwrplan.js';
 
 /** 작성기가 여는 탭의 주소 — 끝의 #krsws-dwr 가 dwrhook.js 에게 이 탭이라고 알린다. */
 export const WRITE_URL = `${DWR_WRITE}#krsws-dwr`;
@@ -458,11 +460,11 @@ export function createDwrWriter({ api = globalThis.chrome, wait = sleep, now = D
     return { moved, dialogs: Array.isArray(dialogs) ? dialogs : [] };
   }
 
-  /** 그 날 그 줄을 서버에서 다시 읽는다 — 작성 화면을 처음부터 다시 열고 날짜를 옮긴다. */
-  async function readBack(date, row) {
+  /** 그 날을 서버에서 다시 읽는다 — 작성 화면을 처음부터 다시 열고 날짜를 옮긴다. text(행) 는 그 행의 저장된 내용. */
+  async function readBack(date) {
     const f = await setDate(date, { fresh: true });
     const grid = await exec(f, pageGrid, []);
-    return { f, grid, text: grid?.filled?.find((x) => x.row === row)?.text ?? '' };
+    return { f, grid, text: (row) => grid?.filled?.find((x) => x.row === row)?.text ?? '' };
   }
 
   /** 제출 — 그 날 그 줄의 저장된 내용이 맞은 화면(f)에서 btn_submit. */
@@ -477,26 +479,38 @@ export function createDwrWriter({ api = globalThis.chrome, wait = sleep, now = D
 
   /**
    * 한 날 쓰기.
-   * @param {{date: string, title: string, work?: string, hours: number, content: string, trip?: boolean, op?: 'save'|'submit'}} day work 는 카드에서 고른 e-Class 업무 번호 — 그 줄이 있으면 업무명보다 먼저
+   * @param {{date: string, title: string, work?: string, hours: number, content: string, trip?: boolean, op?: 'save'|'submit',
+   *   more?: {title: string, work?: string, hours: number, content: string}[]}} day work 는 카드에서 고른 e-Class 업무 번호 — 그 줄이 있으면 업무명보다 먼저.
+   *   more 는 그 날의 다른 줄(일부만 외근인 날의 업무 줄) — 같은 화면에 같이 채워 한 번에 저장한다
    * @param {{onStage?: (text: string) => void, dry?: boolean}} [opts] dry 면 칸만 채우고 저장하지 않는다(실제 화면 검사용)
    * @returns {Promise<{ok: boolean, status: 'saved'|'submitted'|'exists'|'filled'|'unverified', row: string, rowName: string, note: string, dialogs?: object[]}>}
-   *   exists 는 그 날 이미 적은 업무가 있어 쓰지 않은 것(ok false). 업무 목록에 맞는 줄이 없거나·날짜를 못 옮기거나·저장이 막히면 던진다.
+   *   row·rowName 은 첫 줄의 행(줄이 여럿이면 rowName 은 ' · ' 로 이은 이름들). exists 는 그 날 이미 적은 업무가 있어 쓰지 않은 것(ok false).
+   *   업무 목록에 맞는 줄이 없거나·날짜를 못 옮기거나·저장이 막히면 던진다.
    */
   async function writeDay(day, { onStage = () => {}, dry = false } = {}) {
-    const { date, title, work = '', content, trip = false, op = 'save' } = day;
-    const { h, m } = hourParts(day.hours);
+    const { date, title, work = '', content, trip = false, op = 'save', more = [] } = day;
+    const items = [{ title, work, hours: day.hours, content }, ...(Array.isArray(more) ? more : []).map((x) => ({ title: x.title, work: x.work || '', hours: x.hours, content: x.content }))];
     onStage('작성 화면 여는 중…');
     let f = await setDate(date);
     const grid = await exec(f, pageGrid, []);
-    const hit = matchRow(grid?.rows || [], title, work);
-    if (!hit.row) throw new Error(hit.why);
-    const row = hit.row.row;
-    const base = { row, rowName: hit.row.name, note: '' };
+    // 줄마다 업무 목록의 행 — 하나라도 없으면 아무것도 쓰지 않는다. 같은 행은 하나로(시간을 더하고 내용을 잇는다).
+    const byRow = new Map();
+    for (const it of items) {
+      const hit = matchRow(grid?.rows || [], it.title, it.work);
+      if (!hit.row) throw new Error(hit.why);
+      const x = byRow.get(hit.row.row);
+      if (x) { x.hours = Math.min(HOURS_MAX, x.hours + Number(it.hours || 0)); x.content = `${x.content}\n${it.content}`.slice(0, CONTENT_MAX); }
+      else byRow.set(hit.row.row, { row: hit.row.row, name: hit.row.name, hours: Number(it.hours || 0), content: String(it.content) });
+    }
+    const rows = [...byRow.values()];
+    const row = rows[0].row;
+    const base = { row, rowName: rows.map((x) => x.name).join(' · '), note: '' };
     const filled = grid.filled || [];
     if (filled.length || grid.edit) {
       const nameOf = (r) => grid.rows.find((x) => x.row === r)?.name || `${r}번 줄`;
-      // 이 패널이 저장해 둔 날(그 줄 하나에 같은 내용)이면 제출만 한다 — 저장된 그대로.
-      if (op === 'submit' && filled.length === 1 && filled[0].row === row && sameText(filled[0].text, content)) {
+      // 이 패널이 저장해 둔 날(그 행들에만 같은 내용)이면 제출만 한다 — 저장된 그대로.
+      const same = filled.length === rows.length && rows.every((x) => filled.some((y) => y.row === x.row && sameText(y.text, x.content)));
+      if (op === 'submit' && same) {
         if (dry) return { ...base, ok: true, status: 'filled', note: '저장된 내용이 있어 제출만 할 날입니다' };
         return submit(f, date, base, onStage);
       }
@@ -504,11 +518,15 @@ export function createDwrWriter({ api = globalThis.chrome, wait = sleep, now = D
       return { ...base, ok: false, status: 'exists', note: `그 날 이미 적은 업무가 있어 쓰지 않았습니다${names ? `(${names})` : ''}` };
     }
     onStage('칸 채우는 중…');
-    const put = await exec(f, pageFill, [{ row, content, h, m, trip }]);
-    if (!put?.content) throw new Error(`업무내용 칸(txtWork${row})을 찾지 못했습니다`);
     const notes = [];
-    if (!put.hour) notes.push('투입시간 칸을 찾지 못했습니다');
-    if (trip && put.time?.some((x) => !x)) notes.push('근무시간을 09:00~18:00 으로 맞추지 못했습니다');
+    for (const [i, x] of rows.entries()) {
+      const { h, m } = hourParts(x.hours);
+      // 근무시간 09:00~18:00 은 한 번만(첫 줄).
+      const put = await exec(f, pageFill, [{ row: x.row, content: x.content, h, m, trip: trip && i === 0 }]);
+      if (!put?.content) throw new Error(`업무내용 칸(txtWork${x.row})을 찾지 못했습니다`);
+      if (!put.hour) notes.push(rows.length > 1 ? `${x.name} 의 투입시간 칸을 찾지 못했습니다` : '투입시간 칸을 찾지 못했습니다');
+      if (trip && i === 0 && put.time?.some((t) => !t)) notes.push('근무시간을 09:00~18:00 으로 맞추지 못했습니다');
+    }
     base.note = notes.join(' · ');
     if (dry) return { ...base, ok: true, status: 'filled' };
     onStage('저장 중…');
@@ -517,8 +535,9 @@ export function createDwrWriter({ api = globalThis.chrome, wait = sleep, now = D
     if (bad) throw new Error(`저장하지 못했습니다 — ${bad}`);
     if (!saved.moved) throw new Error('저장을 눌렀지만 화면이 바뀌지 않았습니다 — e-Class 에서 그 날을 확인해 주세요');
     onStage('저장한 것을 다시 읽는 중…');
-    const back = await readBack(date, row);
-    if (!sameText(back.text, content)) throw new Error('저장한 뒤 그 날을 다시 열었더니 그 줄의 내용이 보낸 것과 다릅니다 — e-Class 에서 확인해 주세요');
+    const back = await readBack(date);
+    const off = rows.find((x) => !sameText(back.text(x.row), x.content));
+    if (off) throw new Error(`저장한 뒤 그 날을 다시 열었더니 ${rows.length > 1 ? `「${off.name}」 줄의` : '그 줄의'} 내용이 보낸 것과 다릅니다 — e-Class 에서 확인해 주세요`);
     if (op !== 'submit') return { ...base, ok: true, status: 'saved', dialogs: saved.dialogs };
     f = back.f;
     return submit(f, date, base, onStage);

@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  hrDate, cleanReason, workDays, historyOf, planItems, targetsOf, tripLine, forecastOf, planDays, contentOf, hourParts, matchRow, workOf, TRIP_HOURS,
+  hrDate, cleanReason, workDays, entriesOf, outHoursOf, historyOf, planItems, targetsOf, tripLine, forecastOf, planDays, contentOf, hourParts, matchRow, workOf, TRIP_HOURS,
 } from '../src/dwrplan.js';
 import { normalizeShare } from '../src/workshare.js';
 
@@ -220,4 +220,22 @@ test('업무 목록 줄 찾기 — 같은 이름(여럿이면 첫 줄 — 원본
   const ids = [{ row: '8', name: A, id: '242546' }, { row: '9', name: A, id: '245852' }];
   assert.equal(matchRow(ids, A, '245852').row.row, '9');
   assert.equal(matchRow(ids, A, '111').row.row, '8');
+});
+
+test('일부만 외근(2026-12-04 "외근 따로, 업무 따로") — 외근 시각(점심 빼고)만큼 외근 줄, 그 날 시간의 나머지는 업무 줄. 종일 외근·출장·시각을 못 읽은 외근은 한 줄', () => {
+  assert.deepEqual([outHoursOf('외근(13:00~17:00)'), outHoursOf('외근(12:00~14:00)'), outHoursOf('외근(09:00~18:00)'), outHoursOf('외근(09:00~10:00), 외근(15:00~16:30)'), outHoursOf('국내출장(07:00~23:59)'), outHoursOf('')], [4, 1, 8, 2.5, 0, 0]);
+  const days = workDays([
+    HR('2026-10-01', { sWorkHour: '', workCodeKindName: '외근', workRsn: 'H2HY 실증 회의', workStatus: '외근(13:00~17:00)' }),
+    HR('2026-10-02', { sWorkHour: '', sStartTime: '', workCodeKindName: '외근', workStatus: '외근(09:00~18:00)' }),
+    HR('2026-10-05', { sWorkHour: '', workCodeKindName: '외근', workRsn: 'x' }),
+    HR('2026-10-06', { sWorkHour: '', workCodeKindName: '국내출장', workStatus: '국내출장(13:00~17:00)' }),
+    HR('2026-10-07', { sWorkHour: '6' }), HR('2026-10-07', { sWorkHour: '', workCodeKindName: '외근', workRsn: 'y', workStatus: '외근(09:00~11:00)' }),
+  ]);
+  assert.deepEqual(days.map((d) => [d.date, d.hours, d.out]), [['2026-10-01', 8, 4], ['2026-10-02', 8, 0], ['2026-10-05', 8, 0], ['2026-10-06', 8, 0], ['2026-10-07', 6, 2]], '실근무시간이 있으면 그것이 그 날 시간');
+  const e = entriesOf(days);
+  assert.deepEqual(e.map((x) => [x.id, x.part, x.hours, x.trip, x.reason]), [
+    ['2026-10-01~out', 'out', 4, true, 'H2HY 실증 회의'], ['2026-10-01~work', 'work', 4, false, ''],
+    ['2026-10-02', '', 8, true, ''], ['2026-10-05', '', 8, true, 'x'], ['2026-10-06', '', 8, true, ''],
+    ['2026-10-07~out', 'out', 2, true, 'y'], ['2026-10-07~work', 'work', 4, false, ''],
+  ]);
 });

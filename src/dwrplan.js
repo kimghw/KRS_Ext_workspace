@@ -7,6 +7,9 @@
 //     날마다 그 목표에 가장 못 미친 업무를 고른다. 실제는 카드가 고른 기간의 것에서 시작한다 — 카드에 보이는 실제가 목표에 다가가게. 목표가 없는 업무와 기타는 고르지 않는다.
 //   출장·외근 날 — 그 근태의 사유(workRsn)에 업무의 별칭(더한 업무는 이름)이 들었거나 과제명에만 있는 낱말이 둘 넘게 들었으면 그 업무로 쓴다.
 //     맞는 업무가 없거나 둘 이상이면 그 날은 짜지 않고 둔다(사람이 고를 수 있다).
+//   하루 중 일부만 외근인 날(2026-12-04 사용자 지정: "외근의 경우 외근 따로, 업무 따로 이렇게 들어 가야할거 같아") — 근태내역의 외근 시각(workStatus '외근(13:00~17:00)' —
+//     점심 12~13시는 뺀다)만큼 외근 줄, 그 날 시간(실근무시간 — 외근 날은 근태에 그것이 없는 일이 많아 없으면 계획 근무시간, 그것도 없으면 8)의 나머지는 업무 줄
+//     (목표에 맞춰 고른다)로 나눈다(entriesOf). 외근 시각을 못 읽었거나 나머지가 30분이 안 되면(09:00~18:00 외근) 종일 외근 — 전처럼 한 줄 8시간. 출장은 늘 한 줄.
 //   업무명 — 그 줄에 e-Class 업무를 골라 두었으면 그것(2026-10-30 사용자 지정: "저기서 일일업무리스트를 어떤걸 매칭할 건지 선택할 수 있게 해줘" — 업무 번호까지;
 //     2026-10-29 "AIP 업무는 이걸로 하게 해줘" 의 「시험/인증업무>AIP 기술검토 및 관리」도 이것으로 옮겼다), 아니면 그 업무로 가장 최근에 적은 일일 업무의 업무명.
 //     적은 적이 없으면 과제명·더한 업무의 이름. e-Class 업무 목록(작성 화면의 업무 목록 — src/dwrwrite.js fetchWorkList)을 알면 그 목록에서 맞는 업무를 찾아
@@ -22,6 +25,10 @@ import { currentYear, fileLog } from './rnd.js';
 export const TRIP_RE = /출장|외근/;
 /** 출장·외근 날의 투입시간 — 근무시간 09:00~18:00 (근태에 실근무시간이 없다). */
 export const TRIP_HOURS = 8;
+/** 외근 줄 — 근태 종류가 이것이면 하루 중 외근 시각만 외근 줄이고 나머지는 업무 줄이다(출장은 늘 하루). */
+export const OUT_RE = /외근/;
+/** 점심 — 외근 시각에서 뺀다. */
+const LUNCH = [12 * 60, 13 * 60];
 /** 업무마다 돌려 쓰는 지난 내용의 수. */
 export const POOL_MAX = 10;
 /** 내용 한 칸의 한도. */
@@ -49,10 +56,27 @@ export function cleanReason(s) {
 }
 
 /**
+ * 근태내역의 외근 시각(시간) — '외근(13:00~17:00)' → 4. 여럿이면 더하고, 점심(12~13시)과 겹친 것은 뺀다. 30분 단위로 내린다. 못 읽으면 0.
+ * @param {string} status
+ */
+export function outHoursOf(status) {
+  let min = 0;
+  for (const m of String(status ?? '').matchAll(/외근\s*\(\s*(\d{1,2}):(\d{2})\s*~\s*(\d{1,2}):(\d{2})\s*\)/g)) {
+    const a = +m[1] * 60 + +m[2];
+    const b = +m[3] * 60 + +m[4];
+    if (!(b > a)) continue;
+    min += b - a - Math.max(0, Math.min(b, LUNCH[1]) - Math.max(a, LUNCH[0]));
+  }
+  return Math.floor(min / 30) / 2;
+}
+
+/**
  * 근태현황의 줄들 → 일일 업무를 쓸 수 있는 근무일(날짜 차례). 실근무시간이 있거나(칸이 비었으면 출근 시각이 있거나) 출장·외근인 날만.
  * 투입시간은 실근무시간(없으면 계획 근무시간, 그것도 없으면 8), 출장·외근 날은 8. 한 날에 줄이 여럿이면 하나로 — 하나라도 출장·외근이면 출장·외근 날이다.
+ * 하루 중 일부만 외근인 날(출장이 아니고, 근태내역에서 외근 시각을 읽었고, 그 날 시간의 나머지가 30분은 되는 날)은 hours 가 그 날 시간(실근무시간, 없으면 계획
+ * 근무시간, 그것도 없으면 8), out 이 외근 시각이다 — entriesOf 가 두 줄로 나눈다. 나머지 날은 out 0.
  * @param {object[]} rows HR /wrk/wrkwork/wrkworkplan100 의 줄 { workDate, sWorkHour, sStartTime, planWorkHour, workCodeKindName, workRsn, workStatus }
- * @returns {{date: string, hours: number, trip: boolean, kind: string, reason: string, status: string}[]}
+ * @returns {{date: string, hours: number, trip: boolean, kind: string, reason: string, status: string, out: number}[]}
  */
 export function workDays(rows, { from = '', to = '9999-12-31' } = {}) {
   const by = new Map();
@@ -63,14 +87,19 @@ export function workDays(rows, { from = '', to = '9999-12-31' } = {}) {
     const trip = TRIP_RE.test(kind);
     const raw = String(r?.sWorkHour ?? '').trim();
     const h = Number(raw);
-    const worked = raw && Number.isFinite(h) ? h > 0 : !!String(r?.sStartTime ?? '').trim();
+    const started = !!String(r?.sStartTime ?? '').trim();
+    const worked = raw && Number.isFinite(h) ? h > 0 : started;
     if (!worked && !trip) continue;
     const plan = Number(r?.planWorkHour);
+    // 그 날 시간 — 실근무시간(외근 줄의 것도), 없으면 계획 근무시간. 일부만 외근인 날을 나누는 데 쓴다.
+    const real = h > 0 ? h : 0;
+    const planned = plan > 0 ? plan : 0;
     const hours = trip ? TRIP_HOURS : h > 0 ? h : plan > 0 ? plan : TRIP_HOURS;
     const reason = cleanReason(r?.workRsn);
     const status = cleanReason(r?.workStatus);
+    const outH = trip && OUT_RE.test(kind) ? outHoursOf(r?.workStatus) : 0;
     const d = by.get(date);
-    if (!d) { by.set(date, { date, hours, trip, kind, reason: trip ? reason : '', status }); continue; }
+    if (!d) { by.set(date, { date, hours, trip, kind, reason: trip ? reason : '', status, real, planned, outH, away: trip && !OUT_RE.test(kind) }); continue; }
     // 같은 날 줄이 또 — 출장·외근이 이긴다(사유는 잇는다), 아니면 긴 시간.
     if (trip) {
       d.reason = cleanReason([d.trip ? d.reason : '', reason].filter(Boolean).join(','));
@@ -78,9 +107,34 @@ export function workDays(rows, { from = '', to = '9999-12-31' } = {}) {
       d.trip = true;
       d.hours = TRIP_HOURS;
     } else if (!d.trip) d.hours = Math.max(d.hours, hours);
+    d.real = Math.max(d.real, real);
+    d.planned = Math.max(d.planned, planned);
+    d.outH += outH;
+    d.away ||= trip && !OUT_RE.test(kind);
     d.status = cleanReason([d.status, status].filter(Boolean).join(','));
   }
-  return [...by.values()].map((d) => ({ ...d, hours: Math.min(HOURS_MAX, Math.round(d.hours * 10) / 10) })).sort((a, b) => a.date.localeCompare(b.date));
+  const tenth = (v) => Math.min(HOURS_MAX, Math.round(v * 10) / 10);
+  return [...by.values()].map(({ real, planned, outH, away, ...d }) => {
+    // 일부만 외근 — 출장이 아니고, 외근 시각을 읽었고, 그 날 시간의 나머지가 30분은 되는 날.
+    const total = real || planned || TRIP_HOURS;
+    const part = d.trip && !away && outH > 0 && total - outH >= 0.5;
+    return { ...d, hours: tenth(part ? total : d.hours), out: part ? tenth(outH) : 0 };
+  }).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * 근무일 → 짤 줄. 하루 한 줄(id 는 날짜, part ''), 일부만 외근인 날(out > 0)은 두 줄 — 외근 줄(id '날짜~out', part 'out', 외근 시각만큼, 출장·외근으로 —
+ * 사유에 맞는 업무 · 내용은 사유)과 업무 줄(id '날짜~work', part 'work', 나머지 시간, 출장·외근이 아님 — 목표에 맞춰 고른다). 두 줄은 e-Class 에 그 날 한 번에 같이 쓴다.
+ * @param {ReturnType<typeof workDays>} days
+ */
+export function entriesOf(days) {
+  const out = [];
+  for (const d of days || []) {
+    if (!(d.out > 0)) { out.push({ ...d, id: d.date, part: '' }); continue; }
+    out.push({ ...d, id: `${d.date}~out`, part: 'out', hours: d.out, trip: true });
+    out.push({ ...d, id: `${d.date}~work`, part: 'work', hours: Math.round((d.hours - d.out) * 10) / 10, trip: false, reason: '' });
+  }
+  return out;
 }
 
 /**

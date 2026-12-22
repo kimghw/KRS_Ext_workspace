@@ -3220,10 +3220,55 @@ export const ACTIONS = {
           "example": "선급규정 및 국제표준 비교를 통한 규정 공백 분석",
           "max": 500
         },
+        "more": {
+          "type": "list",
+          "label": "같은 날 다른 줄",
+          "desc": "그 날 같이 쓰는 다른 줄 — 일부만 외근인 날의 업무 줄(외근 시각 밖의 시간, 목표에 맞춰 고른 업무). 비면 한 줄",
+          "read": "그 날 다른 업무를 따로 적으라고 했을 때만 — 줄마다 업무명·시간·내용. 아니면 빈 목록",
+          "llm": true,
+          "ui": true,
+          "max": 3,
+          "item": {
+            "title": {
+              "type": "string",
+              "required": true,
+              "desc": "업무명(위 title 과 같은 뜻)",
+              "read": "업무 목록에 있는 업무명 그대로",
+              "max": 120
+            },
+            "work": {
+              "type": "string",
+              "desc": "업무 번호(위 work 와 같은 뜻)",
+              "read": "모르면 null",
+              "max": 20
+            },
+            "label": {
+              "type": "string",
+              "desc": "카드에 보이는 업무 이름 — 기록과 활동 로그에만",
+              "read": "모르면 null",
+              "max": 40
+            },
+            "hours": {
+              "type": "number",
+              "required": true,
+              "desc": "그 줄의 투입시간(시간)",
+              "read": "그 업무에 쓴 시간",
+              "min": 0.5,
+              "max": 24
+            },
+            "content": {
+              "type": "string",
+              "required": true,
+              "desc": "그 줄의 업무내용",
+              "read": "그 업무로 한 일. 지어내지 않습니다",
+              "max": 500
+            }
+          }
+        },
         "trip": {
           "type": "boolean",
           "label": "출장·외근",
-          "desc": "출장·외근 날이면 참 — 작성 화면의 전체 근무시간을 09:00~18:00 으로(근태에 실근무시간이 없다)",
+          "desc": "종일 출장·외근 날이면 참 — 작성 화면의 전체 근무시간을 09:00~18:00 으로(근태에 실근무시간이 없다). 일부만 외근인 날(more 가 있는 날)은 거짓",
           "read": "그 날이 출장·외근이면 true",
           "llm": true,
           "ui": true,

@@ -360,7 +360,7 @@ const { DAYS_KEY, DONE_KEY, TAB_KEY, AUTO_KEY } = await import('../dwrbox.js');
 const HRROW = (date, more = {}) => ({ workDate: date.replace(/-/g, ''), sWorkHour: '8', sStartTime: '0830', planWorkHour: '8', workCodeKindName: '통상근무', workRsn: '', workStatus: '', ...more });
 const HRROWS = [
   HRROW('2026-10-01'),
-  HRROW('2026-10-02', { sWorkHour: '', workCodeKindName: '외근', workRsn: '고압 드라이브 시제품 회의', workStatus: '외근(13:00~17:00)' }),
+  HRROW('2026-10-02', { sWorkHour: '', workCodeKindName: '외근', workRsn: '고압 드라이브 시제품 회의', workStatus: '외근(09:00~18:00)' }),
   HRROW('2026-10-03', { sWorkHour: '', sStartTime: '', workCodeKindName: '' }),
   HRROW('2026-10-05', { sWorkHour: '', workCodeKindName: '국내출장', workRsn: 'K-Battery Show 참석', workStatus: '국내출장(07:00~23:59)' }),
 ];
@@ -399,12 +399,12 @@ const planDaysOf = (doc) => [...doc.querySelectorAll('#dwrPlan .dwr-day')].map((
 });
 const goalRows = (doc) => [...doc.querySelectorAll('#dwrPlan .dwr-goals li')].map((li) => [...li.children].map((x) => x.textContent));
 
-test('짜기 — 마지막으로 적은 날 다음날부터 오늘까지 HR 근태현황을 읽어(하루 한 번 담아 둔다) 날마다 업무를 짜고, 목표를 합 100% 로 늘인 표와 날마다 한 줄을 그린다', async () => {
+test('짜기 — 오늘에서 석 달 앞부터 오늘까지 HR 근태현황을 읽어(하루 한 번 담아 둔다) 날마다 업무를 짜고, 목표를 합 100% 로 늘인 표와 날마다 한 줄을 그린다', async () => {
   const { doc, box, store, asked } = planBox();
   await ready(box);
-  assert.deepEqual(asked.hr, [{ from: '2026-10-01', to: '2026-10-27' }], '9/30 까지 적었다');
+  assert.deepEqual(asked.hr, [{ from: '2026-07-27', to: '2026-10-27' }], '석 달 앞부터(2026-12-04 — 마지막으로 적은 날과 상관없이) — 적은 날은 짜기가 뺀다');
   assert.equal(store[DAYS_KEY].day, '2026-10-27');
-  assert.equal(doc.querySelector('#dwrPlan .dwr-plan-span').textContent, '10/1~10/27 · 2일 (둘 1일)', '계획 탭의 머리 — 탭 이름이 제목이다');
+  assert.equal(doc.querySelector('#dwrPlan .dwr-plan-span').textContent, '7/27~10/27 · 2일 (둘 1일)', '계획 탭의 머리 — 탭 이름이 제목이다');
   assert.deepEqual([...doc.querySelectorAll('#dwrPlan [data-plan]')].map((b) => b.dataset.plan), ['reload', 'save', 'submit'], '머리의 아이콘 — 근태 다시 읽기·저장·제출');
   // 올해 적은 2430분(SSCB 1170 · B 960) + 짠 960분 — 쓴 뒤 SSCB 1650 / 3390 · B 1440 / 3390(기타 300분은 그대로라 딱 맞지는 않는다).
   assert.deepEqual(goalRows(doc), [['목표 50% → 100%', '목표', '지금', '쓴 뒤'], ['SSCB', '60%', '48%', '49%'], [B, '40%', '40%', '42%']]);
@@ -536,7 +536,7 @@ test('e-Class 업무(2026-10-30 "어떤걸 매칭할 건지 선택할 수 있게
   for (let i = 0; i < 6; i++) await settle();
   const w = asked.writes.find((d) => d.date === '2026-10-01');
   assert.deepEqual([w.title, w.work, w.content], [A, '245852', '시제품 회의']);
-  assert.equal(store[DONE_KEY]['2026-10-01'].work, '245852');
+  assert.equal(store[DONE_KEY]['2026-10-01'].rows[0].work, '245852');
 
   // 첫 칸(저절로 맞추기)은 고른 것을 지운다.
   change(doc, doc.querySelector('#dwrAssign [data-link="prj:b"]'), '');
@@ -574,7 +574,7 @@ test('짜기 — 근태를 못 읽으면 까닭(로그인이면 eclass 열기). 
 
   const late = boxWith({ today: '2026-09-30', extra: { workPlan: async () => HRROWS, actions: createDispatcher(), createWriter: () => ({}) } });
   await ready(late.box);
-  assert.equal(late.doc.querySelector('#dwrPlan .dwr-plan-span').textContent, '오늘까지 다 적었습니다', '계획 탭이 비어 보이지 않게');
+  assert.equal(late.doc.querySelector('#dwrPlan .dwr-plan-span').textContent, '6/30~9/30 · 적지 않은 근무일 없음', '계획 탭이 비어 보이지 않게');
   assert.ok(late.doc.querySelector('#dwrPlan [data-auto="daily"]'), '수동 · 매일은 그래도 선다');
   const off = boxWith();
   await ready(off.box);
@@ -692,4 +692,55 @@ test('매일 자동 저장(2026-10-30 "매일 5시 이후에 자동으로 실행
   for (let i = 0; i < 12; i++) await settle();
   assert.deepEqual(late.asked.writes.map((d) => [d.date, d.op]), [['2026-10-27', 'save']]);
   assert.equal(late.store[AUTO_KEY].last, '2026-10-27');
+});
+
+test('짤 날은 석 달 앞부터(2026-12-04 "업무를 할당하지 못하면 날짜기관 상관없이 3개월까지는 그냥 볼 수 있게") — 마지막으로 적은 날보다 앞이어도 적지 않은 근무일은 선다. 석 달보다 앞은 아니다', async () => {
+  const hr = async () => [HRROW('2026-07-24'), HRROW('2026-07-27'), HRROW('2026-09-28'), HRROW('2026-09-29'), HRROW('2026-10-01')];
+  const { doc, box } = planBox({ hr });
+  await ready(box);
+  assert.deepEqual(planDaysOf(doc).map((d) => d[0]), ['7/27 월', '9/28 월', '10/1 목'], '9/29 는 적었다 · 7/24 는 석 달 밖');
+});
+
+test('일부만 외근인 날(2026-12-04 "외근의 경우 외근 따로, 업무 따로") — 외근 줄(외근 시각 · 사유에 맞는 업무 · 내용은 사유)과 업무 줄(나머지 · 목표에 맞춰)로 서고, 한 기록(more)으로 같이 쓴다', async () => {
+  const hr = async () => [HRROW('2026-10-01'), HRROW('2026-10-02', { sWorkHour: '', workCodeKindName: '외근', workRsn: '고압 드라이브 시제품 회의', workStatus: '외근(13:00~17:00)' })];
+  const { doc, box, store, asked } = planBox({ hr });
+  await ready(box);
+  assert.deepEqual(planDaysOf(doc), [
+    ['10/1 목', 'SSCB', '8', '', `${A} 작업`],
+    ['10/2 금', B, '4', '외근', '고압 드라이브 시제품 회의'],
+    ['10/2 금', 'SSCB', '4', '외근 외', `${A} 작업`],
+  ]);
+  assert.equal(doc.querySelector('#dwrPlan .dwr-plan-span').textContent, '7/27~10/27 · 2일', '날 수는 날짜로 센다');
+  assert.ok(doc.querySelector('#dwrPlan [data-day-key="2026-10-02~out"]') && doc.querySelector('#dwrPlan [data-day-key="2026-10-02~work"]'));
+  // 업무 줄만 고친다 — 외근 줄은 그대로.
+  change(doc, doc.querySelector('#dwrPlan [data-day-content="2026-10-02~work"]'), '시험 준비');
+  doc.querySelector('#dwrPlan [data-plan="save"]').click();
+  for (let i = 0; i < 6; i++) await settle();
+  const w = asked.writes.find((d) => d.date === '2026-10-02');
+  assert.deepEqual([w.title, w.hours, w.content, w.trip, w.more], [B, 4, '고압 드라이브 시제품 회의', false, [{ title: A, hours: 4, content: '시험 준비' }]], '근무시간 09~18 은 종일 외근일 때만');
+  assert.equal(asked.writes.length, 2, '날마다 한 번');
+  assert.equal(asked.logs[1].text, `일일 업무 10/2 외근 ${B} 4시간 + SSCB 4시간 저장`);
+  assert.deepEqual(store[DONE_KEY]['2026-10-02'].rows.map((r) => [r.id, r.part, r.key, r.hours]), [['2026-10-02~out', 'out', 'prj:b', 4], ['2026-10-02~work', 'work', 'prj:a', 4]]);
+  assert.deepEqual(planDaysOf(doc).slice(1).map((d) => [d[1], d[2], d[3]]), [[B, '4', '저장함'], ['SSCB', '4', '저장함']], '저장한 두 줄이 그대로 다시 선다');
+});
+
+test('일부만 외근인 날 — 외근 줄의 업무를 못 맞추면 그 날은 쓰지 않고 남긴다. 외근 줄을 두기로 정하면 업무 줄만 쓴다. 예전 꼴로 저장해 둔 날은 한 줄로 읽는다', async () => {
+  const hr = async () => [HRROW('2026-10-01'), HRROW('2026-10-02', { sWorkHour: '', workCodeKindName: '외근', workRsn: 'SOC 자문', workStatus: '외근(09:00~11:00)' })];
+  const { doc, box, asked } = planBox({ hr });
+  await ready(box);
+  assert.deepEqual(planDaysOf(doc).slice(1).map((d) => [d[1], d[2], d[4]]), [['', '2', '사유에 맞는 업무가 없습니다 — SOC 자문'], [B, '6', `${B} 작업`]]);
+  assert.equal(doc.querySelector('#dwrPlan .dwr-plan-span').textContent, '7/27~10/27 · 1일 (둘 1일)');
+  doc.querySelector('#dwrPlan [data-plan="save"]').click();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(asked.writes.map((d) => d.date), ['2026-10-01']);
+  assert.equal(doc.querySelector('#dwrPlan .dwr-plan-note').textContent, '저장함 1일 · 외근·업무 줄의 업무를 못 맞춘 1일은 건너뜀');
+  // 외근 줄을 두기로 정하면(사람이) 업무 줄만 쓴다.
+  change(doc, doc.querySelector('#dwrPlan [data-day-key="2026-10-02~out"]'), '');
+  doc.querySelector('#dwrPlan [data-plan="save"]').click();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(asked.writes.slice(1).map((d) => [d.date, d.title, d.hours, d.more]), [['2026-10-02', B, 6, undefined]]);
+
+  const old = planBox({ hr, saved: { [DONE_KEY]: { '2026-10-01': { status: 'saved', key: 'prj:b', label: B, title: B, work: '', hours: 8, content: '예전 저장', trip: false, at: 1 } } } });
+  await ready(old.box);
+  assert.deepEqual(planDaysOf(old.doc)[0], ['10/1 목', B, '8', '저장함', '예전 저장']);
 });
