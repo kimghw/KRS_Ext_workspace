@@ -57,6 +57,44 @@ async function panel(t, saved = {}) {
   return { $, box, type, runs, experts: ctx.consult.experts };
 }
 
+test('기존 양식과 직접 수정한 본문에서도 선택한 위원의 회신 기한을 표시하고 발송한다', async t => {
+  const template = { subject: '요청', body: '2. 자문 일자: {자문기간}\n3. 자문 방식: {자문방식장소}' };
+  const ctx = context();
+  ctx.consult.experts[0].replyBy = '2026-12-28';
+  for (const tpl of [template, mailOf('consult')]) {
+    const c = composeMail('consult', { ...draft, from: '', to: '' }, { ...ctx, template: tpl });
+    const one = consultMailText(c, c.people[0]);
+    assert.match(one, /2\. 회신 기한: 2026\. 12\. 28\./);
+    assert.equal(one.match(/2026\. 12\. 28\./g).length, 1);
+    assert.doesNotMatch(one, /\[자문기간\]|2027/);
+    assert.ok(!c.missing.includes('자문기간'));
+  }
+  const separate = composeMail('consult', draft, { ...ctx, template });
+  assert.match(consultMailText(separate, separate.people[0]), /자문 일자: 2026\. 12\. 10\..*12\. 16\..*\n회신 기한: 2026\. 12\. 28\./);
+
+  const body = '안내\n2. 자문 일자: 12월 22일 오전 회신(일정 확인 부탁드립니다)\n추가 안내';
+  const saved = { [MAIL_KEY]: { consult: { body, split: true } }, [MAIL_TEMPLATES_KEY]: { consult: template } };
+  const { $, box, experts, runs } = await panel(t, saved);
+  experts[0].replyBy = '2026-12-28';
+  box.update();
+  assert.match($('gmMailBody').value, /2026\. 12\. 28\. 오전 회신\(일정 확인 부탁드립니다\)/);
+  assert.match($('gmMailPeople').textContent, /회신 12\/28/);
+  $('gmMailPreview').click();
+  assert.match($('gmMailRendered').textContent, /2026\. 12\. 28\. 오전 회신/);
+  $('gmMailDraft').click();
+  await settle();
+  $('gmMailSend').click();
+  $('gmMailSend').click();
+  await settle();
+  assert.equal(runs.length, 6);
+  for (const offset of [0, 3]) {
+    assert.match(runs[offset].input.body, /2026\. 12\. 28\. 오전 회신/);
+    assert.match(runs[offset + 1].input.body, /2027\. 1\. 5\. 오전 회신/);
+    assert.doesNotMatch(runs[offset + 1].input.body, /12\. 28\.|12월 22일/);
+  }
+  assert.equal(saved[MAIL_KEY].consult.body, body);
+});
+
 test('예전 기본 본문은 기한을 반영하고, 한 통의 받는 사람을 바꾸면 그 위원의 기한만 남는다', async t => {
   const old = mailOf('consult').body.replace('회신 기한: {회신기한}\n', '');
   const saved = { [MAIL_TEMPLATES_KEY]: { consult: { subject: '저장한 제목', body: old } } };

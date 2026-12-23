@@ -277,7 +277,7 @@ export function createMailBox({
       const issues = new Map();
       for (const p of list) {
         const { body } = consultMailOpening(consultMailDraftText(st.composed, p));
-        for (const issue of mailProblems({ ...shared, to: p.to.join(', '), subject: subjectFor(p), body: consultMailValue(body, p), missing: st.composed.missing })) {
+        for (const issue of mailProblems({ ...shared, to: p.to.join(', '), subject: subjectFor(p), body: consultMailValue(body, p, [p], st.composed.autoDeadline), missing: st.composed.missing })) {
           if (!issues.has(issue)) issues.set(issue, []);
           issues.get(issue).push(p.name);
         }
@@ -312,7 +312,7 @@ export function createMailBox({
     const text = consultMailDraftText(c, p);
     const opening = each ? consultMailOpening(text) : { prefix: '', body: text };
     if (switched || doc.activeElement !== el.subject) el.subject.value = consultMailSubject(c, p);
-    if (switched || doc.activeElement !== el.body) el.body.value = consultMailValue(opening.body, p, p ? [p] : recipients(c));
+    if (switched || doc.activeElement !== el.body) el.body.value = consultMailValue(opening.body, p, p ? [p] : recipients(c), c.autoDeadline);
     groupOpening = opening.prefix;
     const table = each ? p?.table || '' : st.composed?.table || '';
     el.preview.hidden = false;
@@ -362,6 +362,7 @@ export function createMailBox({
             + `<input type="checkbox" data-key="${esc(p.key)}" aria-label="${esc(p.name)} 위원에게 보내기"${p.to.length && !s.off.includes(p.key) ? ' checked' : ''}${off(p) ? ' disabled' : ''}>`
             + `<button type="button" class="gm-mail-who" data-pick="${esc(p.key)}" aria-pressed="${p === pick}" title="이 위원의 메일과 템플릿을 봅니다">`
             + `<span class="gm-mail-name">${esc(p.name)}</span><span class="gm-mail-to1">${esc(p.to.join(', ') || '메일 주소 없음')}</span></button>`
+            + (p.replyBy ? `<span class="gm-mail-count" title="회신 기한 ${esc(p.replyBy)}">회신 ${esc(p.replyBy.slice(5).replace('-', '/'))}</span>` : '')
             + (p.count ? `<span class="gm-mail-count" title="${esc(p.documents.join('\n'))}">${p.count}건</span>` : '')
             + (last ? `<span class="gm-mail-when" title="마지막으로 보낸 때">보냄 ${esc(whenText(last.at))}</span>` : '')
             + '</li>';
@@ -1084,10 +1085,10 @@ export function createMailBox({
     field.addEventListener('focus', () => {
       if (!st.composed) return;
       const raw = field === el.subject ? st.composed.subjectSource ?? st.composed.subject : consultMailDraftText(st.composed, selected()).slice(groupOpening.length);
-      if (raw !== field.value && (field === el.subject || raw.includes(MAIL_NAME_TOKEN) || raw.includes(MAIL_TITLE_TOKEN) || raw.includes(MAIL_REPLY_BY_TOKEN))) field.value = raw;
+      if (raw !== field.value && (field === el.subject || st.composed.autoDeadline || raw.includes(MAIL_NAME_TOKEN) || raw.includes(MAIL_TITLE_TOKEN) || raw.includes(MAIL_REPLY_BY_TOKEN))) field.value = raw;
     });
     field.addEventListener('blur', () => {
-      if (st.composed) field.value = field === el.subject ? consultMailSubject(st.composed, selected()) : consultMailValue(field.value, selected(), recipients());
+      if (st.composed) field.value = field === el.subject ? consultMailSubject(st.composed, selected()) : consultMailValue(field.value, selected(), recipients(), st.composed.autoDeadline);
     });
   }
   el.subject.addEventListener('input', () => {

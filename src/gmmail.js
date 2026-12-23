@@ -211,13 +211,39 @@ export function consultMailTemplateBody(text) {
     .replace(/^[ \t]*\{자문주제목록\}[ \t]*$/gm, MAIL_TABLE_TOKEN);
 }
 
+// 이전 양식과 직접 고친 카드에는 {회신기한}이 없을 수 있다. 저장한 원문은 유지하고
+// 수신자별로 렌더링할 때만 보완한다. 기간이 있는 자문이나 별도 일정은 바꾸지 않는다.
+const DATE_LINE = /^[ \t]*(?:2[.)][ \t]*)?자문[ \t]*일자[ \t]*[:：][^\r\n]*$/m;
+const EMPTY_PERIOD = /^([ \t]*(?:2[.)][ \t]*)?)자문[ \t]*일자[ \t]*[:：][ \t]*(?:\[자문기간\]|\{자문기간\})?[ \t]*$/m;
+const DEADLINE_LINE = /^[ \t]*회신[ \t]*기한[ \t]*[:：][ \t]*\{회신기한\}[ \t]*(?:\r?\n|$)/m;
+function deadlineSource(text) {
+  if (EMPTY_PERIOD.test(text) && (!text.includes(MAIL_REPLY_BY_TOKEN) || DEADLINE_LINE.test(text))) {
+    return text.replace(DEADLINE_LINE, '').replace(EMPTY_PERIOD, '$1회신 기한: ' + MAIL_REPLY_BY_TOKEN);
+  }
+  if (text.includes(MAIL_REPLY_BY_TOKEN)) return text;
+  // '12월 28일 오전 회신(…)'처럼 기한을 직접 적은 안내의 시각과 부연은 남긴다.
+  const label = /^[ \t]*(?:2[.)][ \t]*)?(회신[ \t]*기한|자문[ \t]*일자)[ \t]*[:：][ \t]*/m.exec(text);
+  if (label) {
+    const at = label.index + label[0].length;
+    const date = /^(?:(?:\d{4}년[ \t]*)?\d{1,2}월[ \t]*\d{1,2}일|(?:\d{4}[./-][ \t]*)?\d{1,2}[./-][ \t]*\d{1,2}\.?)/.exec(text.slice(at));
+    if (date) {
+      const rest = text.slice(at + date[0].length);
+      const due = label[1].startsWith('회신') || /^[ \t]*(?:오전|오후)?[ \t]*(?:\d{1,2}시)?[ \t]*(?:까지)?[ \t]*회신/.test(rest);
+      if (due && !/^[ \t]*(?:[~～–-]|부터)/.test(rest)) return text.slice(0, at) + MAIL_REPLY_BY_TOKEN + rest;
+    }
+  }
+  if (/^[ \t]*회신[ \t]*기한[ \t]*[:：]/m.test(text)) return text;
+  return text.replace(DATE_LINE, line => line + '\n회신 기한: ' + MAIL_REPLY_BY_TOKEN);
+}
+
 // 제목·본문의 공통 원문은 유지하고 수신자가 정해진 뒤에만 호칭과 회신 기한을 채운다.
-export function consultMailValue(text, person, recipients = []) {
+export function consultMailValue(text, person, recipients = [], autoDeadline = false) {
   if (!person) text = text.replace(/\{자문위원명\}[ \t]*\{자문위원직급\}님?/g, '수신자 제위');
   let deadline = '';
-  if (text.includes(MAIL_REPLY_BY_TOKEN)) {
+  if (autoDeadline || text.includes(MAIL_REPLY_BY_TOKEN)) {
     const people = person ? [person] : recipients;
     deadline = people.filter(p => p.replyBy).map(p => (people.length > 1 ? p.name + ' ' : '') + dotDate(p.replyBy)).join(' · ');
+    if (deadline && autoDeadline) text = deadlineSource(text);
     // 빈 기본 안내는 한 줄째 뺀다. 직접 쓴 문장에 자리를 끼운 경우에는 문장을 남긴다.
     if (!deadline) text = text.replace(/^[ \t]*(?:회신[ \t]*기한[ \t]*[:：][ \t]*)?\{회신기한\}[ \t]*(?:\r?\n|$)/m, '');
   }
@@ -351,7 +377,7 @@ export function consultMailDraftText(composed, person = null) {
 /** 한 통 발송과 위원별 발송 모두 같은 원문을 사용한다. */
 export function consultMailText(composed, person = null, recipients = composed.people) {
   const text = consultMailDraftText(composed, person);
-  return consultMailValue(person ? consultMailTemplateBody(text) : text, person, recipients);
+  return consultMailValue(person ? consultMailTemplateBody(text) : text, person, recipients, composed.autoDeadline);
 }
 
 // 다른 문장을 편집할 때 현재 위원의 금액이 다음 위원의 초안으로 복사되지 않도록 한다.
@@ -466,6 +492,7 @@ export function composeMail(kind, draft, ctx = {}, recipe = RECIPE) {
   const body = table ? source : source.replaceAll(MAIL_TABLE_TOKEN, '{자문주제목록}');
   const c = compose(kind, d, mailCtx, { title: tpl.subject, body, form: '' });
   const out = { subject: c.title, bodySource: consultBodySource(withAttachments(withSubmission(c.body.trimEnd(), m, web), attachmentList), table), rate, table, people, attachmentList, missing: c.missing };
+  if (kind === 'consult' && !tpl.omitReplyBy && people.some(p => p.replyBy)) out.autoDeadline = true;
   out.summary = firstTopicSummary(d.subject);
   out.byAssignment = !!table && !!topics && String(d.subject).trim() === topics;
   if (out.byAssignment && ctx.edits?.subject == null && tpl.subject.includes(MAIL_SUMMARY_TOKEN)) {
@@ -473,6 +500,7 @@ export function composeMail(kind, draft, ctx = {}, recipe = RECIPE) {
     out.subjectSource = fillTemplate(tpl.subject, { ...varsFor(kind, d, mailCtx), 자문주제요약: MAIL_SUMMARY_TOKEN }).text;
   }
   out.body = consultMailText(out);
+  if (out.autoDeadline) out.missing = leftMarks(out.missing, out.subject, out.body);
   const edits = ctx.edits;
   if (edits?.subject == null && edits?.body == null) return out;
   const keys = mailTemplateKeys(kind, m);
