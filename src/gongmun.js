@@ -855,8 +855,18 @@ function consultRoster(expert, affiliation, people = []) {
   }).filter(Boolean).join(' · ');
 }
 
-/** 이전 양식·직접 편집한 공문의 개요에서 표준 자문일자와 성명만 나열한 위원 줄을 보완한다. */
-export function refreshConsultOverview(body, vars) {
+/** 이전 양식·직접 편집한 공문의 개요에서 표준 주제·일자·위원 줄을 보완한다. */
+export function refreshConsultOverview(body, vars, subject) {
+  // 제목 안에도 가운데점이 있을 수 있다. 공문 주제 줄이 원본과 일치할 때만 입력한 줄 단위로 나눈다.
+  const topics = linesOf(subject);
+  if (topics.length > 1) {
+    body = body.replace(/^([ \t]*)((?:\(?\d+[.)][ \t]*)?자문[ \t]*주제[ \t]*[:：])[ \t]*([^\r\n]*?)[ \t]*$/m,
+      (line, indent, label, value) => {
+        if (value !== vars.자문주제 && value !== '[자문주제]') return line;
+        const items = topics.map(title => indent + '    - ' + title.replace(/^-\s+/, ''));
+        return [indent + label, ...items].join(body.includes('\r\n') ? '\r\n' : '\n');
+      });
+  }
   // 다른 문구를 고칠 때 본문에 같이 저장된 기간도 갱신한다. 시각·부연 등을 직접 적은 줄은 그대로 둔다.
   if (vars.자문기간) {
     body = body.replaceAll('[자문기간]', vars.자문기간).replace(
@@ -1759,7 +1769,8 @@ export function compose(kind, draft, ctx = {}, tpl = templateOf(kind, null)) {
   const title = fillTemplate(tpl.title, vars, lists);
   const template = kind === 'consult' && !vars.첨부 ? tpl.body.replace(/^※ 첨 *부\s*\n\{첨부\}$/m, '끝.') : tpl.body;
   const body = fillTemplate(template, vars, lists);
-  if (kind === 'consult') body.text = refreshConsultOverview(body.text, vars);
+  // 메일은 공문 양식(form) 없이 같은 채우기 함수를 쓴다. 주제 목록은 메일의 자체 형식을 따른다.
+  if (kind === 'consult') body.text = refreshConsultOverview(body.text, vars, tpl.form ? draft.subject : undefined);
   return { title: title.text.trim(), body: body.text, form: tpl.form, missing: [...new Set([...title.missing, ...body.missing])] };
 }
 

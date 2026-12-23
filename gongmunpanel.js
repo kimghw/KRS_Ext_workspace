@@ -3158,7 +3158,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (document.activeElement !== el.title) el.title.value = w.title ?? c.title;
     if (document.activeElement !== el.body) {
       const saved = st.kind === 'consult' && w.body != null
-        ? refreshConsultFees(refreshConsultOverview(w.body, varsFor(st.kind, draft, ctx)), c.body) : w.body;
+        ? refreshConsultFees(refreshConsultOverview(w.body, varsFor(st.kind, draft, ctx), draft.subject), c.body) : w.body;
       el.body.value = preview ? c.body : saved ?? c.body;
     }
     paintBodyTables();
@@ -3412,7 +3412,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const source = docDraft(w);
     if (kind === 'consult') {
       const ctx = docCtxOf(w);
-      body = refreshConsultFees(refreshConsultOverview(body, varsFor(kind, source, ctx)), compose(kind, source, ctx, tplOf()).body);
+      body = refreshConsultFees(refreshConsultOverview(body, varsFor(kind, source, ctx), source.subject), compose(kind, source, ctx, tplOf()).body);
     }
     const form = tplOf().form;
     const p = projectOf(w);

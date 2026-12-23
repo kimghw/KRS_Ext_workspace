@@ -1456,7 +1456,7 @@ export const RECIPE = {
         "자문주제": {
           "from": "subject",
           "show": "join",
-          "desc": "자문 주제 — 여러 건이면 A · B"
+          "desc": "공문의 자문주제 항목은 두 건부터 제목마다 아래 줄에 - 표시"
         },
         "자문주제요약": {
           "from": "subject",

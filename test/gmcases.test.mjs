@@ -8,6 +8,7 @@ import { JSDOM } from 'jsdom';
 
 import {
   fillTemplate, bodyHtml, compose, consultAuto, consultTotal, refreshConsultOverview, varsFor, casesOf, caseFee, fromRecord, draftForRecord, tableHtml, cellsOf, isTableLine, mergeDraft, writePlan,
+  templateKey, templateOf,
 } from '../src/gongmun.js';
 import { caseRecipients } from '../gmmailbox.js';
 import { readRecipe, checkRecipe } from '../tools/gen-gongmun.mjs';
@@ -98,6 +99,29 @@ test('읽은 기록 → 초안 — 자문 건을 옮기고 전체 예산을 세�
   assert.ok(none.notes.some((n) => n.includes('자문 건')));
   // 문서를 더 넣어 다시 읽어도 사용자가 고친 표(touched 'cases')는 둔다
   assert.deepEqual(mergeDraft({ cases: [CASES[1]] }, { cases: CASES }, ['cases']).cases, [CASES[1]]);
+});
+
+test('자문주제 두 건부터 전후 공문과 전자결재 HTML에서 제목마다 한 줄씩 들여쓴다', () => {
+  const draft = consultAuto({ cases: CASES }).draft;
+  const expected = '    (1) 자문주제 :\n        - 절연 설계 검토\n        - 운송 안전 검토\n    (2) 자문일자';
+  for (const stage of ['before', 'after']) {
+    const tpl = templateOf(templateKey('consult', stage), null);
+    const { body } = compose('consult', draft, CTX, tpl);
+    assert.ok(body.includes(expected), body);
+    const html = writePlan('consult', { body, draft }, CTX).values.html;
+    assert.ok(html.includes('자문주제 :</div><div>' + '&nbsp;'.repeat(8) + '- 절연 설계 검토</div><div>' + '&nbsp;'.repeat(8) + '- 운송 안전 검토</div>'));
+  }
+  const single = compose('consult', { ...draft, subject: '운송 · 보관 기준' }, CTX);
+  assert.match(single.body, /자문주제 : 운송 · 보관 기준\n {4}\(2\) 자문일자/);
+  const subject = '운송 · 보관 기준\r\n\r\n화재 예방';
+  const vars = varsFor('consult', { ...draft, subject }, CTX);
+  const saved = '직접 쓴 문구\r\n    (1) 자문주제 : 운송 · 보관 기준 · 화재 예방\r\n다음 항목';
+  const refresh = body => refreshConsultOverview(body, vars, subject);
+  const updated = refresh(saved);
+  assert.equal(updated, '직접 쓴 문구\r\n    (1) 자문주제 :\r\n        - 운송 · 보관 기준\r\n        - 화재 예방\r\n다음 항목');
+  assert.equal(refresh(updated), updated);
+  const custom = saved.replace('화재 예방', '화재 예방(별도 검토)');
+  assert.equal(refresh(custom), custom);
 });
 
 test('공문 본문 — 자문 내용 표는 위원마다 한 줄(자문 건수·자문료 합 — 2026-12-19), 자 문 료 줄에는 합계와 건당 × 건수를 넣는다', () => {

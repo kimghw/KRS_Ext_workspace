@@ -77,12 +77,12 @@ t('저장한 자문 메일은 예전 제출 안내만 갱신하고 직접 고친
   const custom = before + '별도 양식에 작성하여 회신해 주세요.' + after;
   assert.equal(render(custom), custom);
 });
-t('자문 주제 여러 건 — 메일 본문은 줄마다 번호, 제목은 첫 주제 외 n건, 공문 본문은 · 로 잇는다(빈 줄은 뺀다)', () => {
+t('자문 주제 여러 건 — 메일 본문은 줄마다 번호, 제목은 첫 주제 외 n건, 공문은 제목마다 - 로 나열한다(빈 줄은 뺀다)', () => {
   const many = { ...DRAFT, subject: '절연 설계 검토\n냉각 구조 검토\n\n 시험 절차 검토 ' };
   const c = composeMail('consult', many, CTX);
   assert.equal(c.subject, '[자문 요청] 절연 설계 검토 외 2건');
   assert.match(c.body, /1\. 자문 주제\n {3}\[자문1\] 절연 설계 검토\n {3}\[자문2\] 냉각 구조 검토\n {3}\[자문3\] 시험 절차 검토\n2\. 자문 일자/);
-  assert.match(compose('consult', many, CTX).body, /자문주제 : 절연 설계 검토 · 냉각 구조 검토 · 시험 절차 검토/);
+  assert.match(compose('consult', many, CTX).body, /자문주제 :\n {8}- 절연 설계 검토\n {8}- 냉각 구조 검토\n {8}- 시험 절차 검토\n {4}\(2\) 자문일자/);
 });
 t('주제를 따로 적지 않은 서면 자문은 건별 내역과 보고서로 제목을 짓고 본문에서는 배정표로 주제 목록을 대체한다', () => {
   const cases = [
