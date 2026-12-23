@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/commit-push.mjs\"",
+            "timeout": 30,
+            "statusMessage": "커밋·푸시할 것이 남았는지 확인 중…"
+          }
+        ]
+      }
+    ]
+  }
+}
