@@ -113,7 +113,7 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
     const who = [[l.user, l.rank].filter(Boolean).join(' '), l.seats > 1 ? `${l.seats}명` : '', l.months > 0 ? `${l.months}개월` : ''].filter(Boolean).join(' · ');
     const m = lineMoney(l, rate);
     const sum = m.amount != null ? won(m.amount) : m.fx?.amount != null ? moneyText(m.fx.amount, m.fx.currency) : '';
-    return `<span class="gm-sub-name">${escapeHtml(planName(l) || '새 구독')}</span><span class="gm-sub-who">${escapeHtml(who)}</span><b class="gm-sub-sum">${escapeHtml(sum)}</b>`;
+    return `<span class="gm-sub-name${planName(l) ? '' : ' new'}">${escapeHtml(planName(l) || '새 구독')}</span><span class="gm-sub-who">${escapeHtml(who)}</span><b class="gm-sub-sum">${escapeHtml(sum)}</b>`;
   }
 
   /** 줄 아래의 합계 — 월 합계 · 연 합계 · 합계. 외화 줄이 있으면 내는 화폐대로의 몫을 괄호로 병기한다. 못 셈한 줄이 있으면 서지 않는다(머리가 그렇다고 알린다). */
@@ -145,7 +145,8 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       : customPlan ? `<div class="gm-sub-row">${field('플랜 이름', input('plan', l.plan, { ph: '예) Team' }))}</div>` : '';
     return `<li class="gm-sub" data-i="${i}"><details class="gm-sub-fold"${closed ? '' : ' open'}>`
       // 머리 — 눌러 접고 편다. 줄의 단추(사용자·삭제)는 접힌 줄에도 있게 여기 둔다.
-      + `<summary><span class="gm-sub-head" data-head>${headHtml(l, rate)}</span>`
+      // 번호 — 줄을 가른다(2026-12-23 사용자 지정: "이전구독 새로운 구독  구분이 안간다"). 펴서 적는 줄은 강조색, 접힌 줄은 옅게(sidepanel.css).
+      + `<summary><span class="gm-sub-no" aria-hidden="true">${i + 1}</span><span class="gm-sub-head" data-head>${headHtml(l, rate)}</span>`
       + `<button type="button" class="ghost small gm-sub-user" data-act="sub-user"${full ? ' disabled' : ''} title="이 줄과 같은 요금제에 사용자를 더합니다 — 사용자만 비운 줄이 바로 아래에 섭니다" aria-label="구독 ${i + 1}번째 줄과 같은 요금제에 사용자 더하기">${ICON_USER_ADD}사용자</button>`
       + `<button type="button" class="ghost small" data-act="sub-del" aria-label="구독 ${i + 1}번째 줄 지우기">삭제</button></summary><div class="gm-sub-body">`
       + `<div class="gm-sub-row">${field('서비스사', serviceSel)}${customService ? '' : field('플랜 종류', planSel, 'wide')}</div>${names}`

@@ -1879,6 +1879,14 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .gongmun .gm-sub-user { display: inline-flex; align-items: center; gap: 3px; color: var(--pick); }
 .gongmun .gm-sub-user svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .gongmun .gm-sub-body { display: flex; flex-direction: column; gap: 6px; padding: 0 9px 9px; }
+/* 적어 둔 줄과 적는 줄을 가른다(2026-12-23 "이전구독 새로운 구독  구분이 안간다") — 줄마다 번호, 접힌(적어 둔) 줄은 옅은 바탕, 펴서 적는 줄은 강조색 테두리와 머리 바탕.
+   아직 서비스를 고르지 않은 줄의 이름(새 구독)은 강조색. */
+.gongmun .gm-sub-no { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gongmun .gm-sub:has(> .gm-sub-fold:not([open])) { background: color-mix(in srgb, var(--surface) 55%, var(--surface-soft)); }
+.gongmun .gm-sub:has(> .gm-sub-fold[open]) { border-color: color-mix(in srgb, var(--pick) 55%, var(--line)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--pick) 12%, transparent); }
+.gongmun .gm-sub-fold[open] > summary { margin-bottom: 8px; border-radius: 9px 9px 0 0; background: var(--pick-soft); }
+.gongmun .gm-sub-fold[open] > summary .gm-sub-no { background: var(--pick); color: #fff; }
+.gongmun .gm-sub-name.new { color: var(--pick); }
 .gongmun .gm-sub-row { display: flex; gap: 6px; min-width: 0; }
 .gongmun .gm-sub-field { display: flex; flex: 1 1 0; flex-direction: column; gap: 3px; min-width: 0; color: var(--muted); font-size: 11px; }
 .gongmun .gm-sub-field.narrow { flex: 0 1 68px; }

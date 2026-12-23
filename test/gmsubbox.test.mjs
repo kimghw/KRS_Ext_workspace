@@ -126,6 +126,9 @@ await ta('＋ 구독 줄은 다른 종을 넣는 새 줄이다 — 서비스사�
   const added = state.w.draft.subs[1];
   assert.deepEqual([added.service, added.plan, added.price, added.months, added.start, added.user], ['', '', null, 3, '2027-02-01', '']);
   assert.equal(q('[data-i="1"] [data-k="servicePick"]').value, '', '서비스사를 고르게 비어 있다');
+  // 적어 둔 줄과 새 줄이 갈린다 — 번호가 붙고, 서비스를 고르기 전의 줄만 강조색 '새 구독'이다.
+  assert.deepEqual([...box.querySelectorAll('.gm-sub')].map((li) => [li.querySelector('.gm-sub-no').textContent, li.querySelector('.gm-sub-name').textContent, li.querySelector('.gm-sub-name').classList.contains('new'), li.querySelector('details').open]),
+    [['1', 'Google AI Plus', false, false], ['2', '새 구독', true, true]]);
   pick('[data-i="1"] [data-k="servicePick"]', 'ChatGPT');
   click('[data-act="sub-add"]');
   pick('[data-i="2"] [data-k="servicePick"]', 'Google AI');
@@ -176,6 +179,9 @@ await ta('구독 줄은 접었다 편다 — 접힌 줄의 머리에 플랜 · �
   assert.ok(q('[data-i="0"] summary [data-act="sub-user"]') && q('[data-i="0"] summary [data-act="sub-del"]'), '사용자·삭제는 접힌 줄에도 있게 머리에 둔다');
   click('[data-i="0"] [data-act="sub-user"]');
   assert.deepEqual([fold(0).open, fold(1).open], [false, true], '셈이 끝난 줄은 접히고 새 줄이 펴진다');
+  // 줄마다 번호가 붙고, 아직 서비스를 고르지 않은 줄만 '새 구독'(강조)이다(2026-12-23 사용자 지정: "이전구독 새로운 구독  구분이 안간다").
+  assert.deepEqual([...box.querySelectorAll('.gm-sub summary .gm-sub-no')].map((n) => n.textContent), ['1', '2']);
+  assert.deepEqual([...box.querySelectorAll('.gm-sub-name')].map((n) => [n.textContent, n.classList.contains('new')]), [['ChatGPT Pro 100', false], ['ChatGPT Pro 100', false]]);
   // 사용자가 접힌 줄을 펴면 다시 그려도 펴진 채다.
   fold(0).open = true;
   fold(0).dispatchEvent(new window.Event('toggle'));
