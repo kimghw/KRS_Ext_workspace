@@ -881,7 +881,7 @@ test('자문위원 탭 — 명단을 붙여 넣으면 Claude 가 읽어 줄로 �
   env.tab = 'works';
   assert.equal(env.paste(env.doc.body, '홍길동')[1], false, '자문 파일 탭은 글을 받지 않는다');
   assert.equal(asked.length, 1);
-  // 직접 더하기 · 지우기
+  // 위원 추가 · 지우기
   env.$('#gmExperts [data-act="add-expert"]').click();
   assert.equal(m.experts.length, 3);
   assert.equal(env.doc.activeElement, env.$$('#gmExperts .gmc-experts [data-f="name"]')[2]);
@@ -891,6 +891,34 @@ test('자문위원 탭 — 명단을 붙여 넣으면 Claude 가 읽어 줄로 �
   env.$$('#gmExperts [data-act="del-expert"]')[2].click();
   assert.deepEqual(m.experts.map((x) => x.name), ['백준식', '전현진']);
   assert.ok(env.changes.length >= 6 && env.changes.slice(1).every((c) => c.files === false));
+});
+
+// 2026-12-23 사용자 지정: "… 위워 추가 로 이름 바꿔저. 사람 아이콘을 넣어주면 더 좋고"(원문은 spec/gongmun.md)
+test('자문위원 탭의 위원 추가 단추 — 사람+더하기 아이콘과 글자, 빈 상자·compact 모두 같고 아이콘을 눌러도 빈 줄이 생긴다', () => {
+  const env = boot({ tab: 'experts' });
+  const btn = () => env.$('#gmExperts [data-act="add-expert"]');
+  const shape = (b) => {
+    const svg = b.querySelector('svg');
+    assert.ok(svg, '사람 아이콘');
+    assert.equal(svg.getAttribute('aria-hidden'), 'true');
+    assert.equal(svg.getAttribute('viewBox'), '0 0 24 24');
+    assert.equal(b.firstElementChild, svg, '아이콘이 글자 앞');
+    assert.equal(svg.querySelector('circle')?.getAttribute('r'), '3.5');
+    assert.equal(svg.querySelector('path')?.getAttribute('d'), 'M2.5 19.5v-.5A5 5 0 0 1 7.5 14h3a5 5 0 0 1 5 5v.5M19 8v6M16 11h6', 'R&D 탭 사람 더하기와 같은 그림');
+    assert.equal(b.textContent, '위원 추가');
+    return b.innerHTML;
+  };
+  assert.ok(!env.$('#gmExperts .gmc-intake').classList.contains('compact'), '위원이 없으면 큰 상자');
+  const empty = shape(btn());
+  // 같은 함수를 쓰는 자문 파일 탭 단추는 아이콘 없이 그대로
+  const addWork = env.$('#gmWorks [data-act="add-work"]');
+  assert.equal(addWork.innerHTML, '＋ 파일 없이 건 더하기');
+  // 아이콘(그림 선) 위를 눌러도 단추를 누른 것과 같다
+  btn().querySelector('path').dispatchEvent(new env.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.equal(env.work.consult.experts.length, 1);
+  assert.equal(env.doc.activeElement, env.$('#gmExperts .gmc-experts [data-f="name"]'));
+  assert.ok(env.$('#gmExperts .gmc-intake').classList.contains('compact'), '위원이 있으면 compact');
+  assert.equal(shape(btn()), empty, '위원이 있어도 같은 단추');
 });
 
 test('자문위원별 회신 기한은 명단 보완·재배정·다시 열기 후에도 그 위원에게만 남고 공문 표에는 들어가지 않는다', () => {
@@ -957,7 +985,7 @@ test('자문위원 탭 — Claude 로 읽지 못하면 붙여 넣은 글을 규�
   assert.ok(status().classList.contains('warn'));
   env.paste(env.doc.body, '이 글에는 사람 이름이 없습니다 그냥 문장\n그냥 설명하는 문장입니다.');
   await settle();
-  assert.match(status().textContent, /자문위원 정보를 뽑지 못했습니다 — ＋ 직접 더하기로 적어 주세요/);
+  assert.match(status().textContent, /자문위원 정보를 뽑지 못했습니다 — 위원 추가로 적어 주세요/);
   assert.ok(status().classList.contains('bad'));
   // 같은 사람을 다시 붙여 넣으면 늘지 않는다
   env.paste(env.doc.body, '백준식\tHD한국조선해양\t팀장');

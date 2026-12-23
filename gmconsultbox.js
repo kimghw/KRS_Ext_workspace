@@ -95,6 +95,8 @@ function typingIn(target) {
 const ICON_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>';
 const ICON_FILE_ADD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6m-3-3h6"/></svg>';
 const ICON_OPINION = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>';
+/** 자문위원 탭의 '위원 추가' — 사람 + 더하기(R&D 탭 '사람 더하기' #rdSupportAdd 와 같은 그림). */
+const ICON_PERSON_ADD = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5v-.5A5 5 0 0 1 7.5 14h3a5 5 0 0 1 5 5v.5M19 8v6M16 11h6"/></svg>';
 /** 건 줄의 'Part 로 나누기' — 가운데를 점선으로 자른 문서. */
 const ICON_SPLIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v5"/><path d="M14 3l5 5v2"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/><path d="M3 12.5h2.5m3 0h2.5m3 0h2.5m3 0H21"/></svg>';
 
@@ -306,12 +308,13 @@ export function createConsultBox({
     }).join('')}</ul>`;
   }
 
-  function intakeHtml(t, has, lead, more, how, act, actText) {
+  /** 끌어 놓는 칸과 그 옆 단추 하나. icon 은 단추 글자 앞에 그대로 넣는 SVG(상수만 — 글자 actText 는 esc 를 거친다). */
+  function intakeHtml(t, has, lead, more, how, act, actText, icon = '') {
     const busy = st.busy[t];
     return `<div class="gm-intake gmc-intake${has ? ' compact' : ''}" data-zone="${t}" aria-busy="${busy}">`
       + `<label class="gm-drop" title="${esc(how)}"><input type="file" multiple data-pick="${t}"${busy ? ' disabled' : ''} />`
       + `<span class="gm-drop-lead">${ICON_UP}<span>${esc(busy ? '넣는 중…' : has ? more : lead)}</span></span><span class="gm-drop-how">${esc(how)}</span></label>`
-      + `<div class="gm-intake-actions"><button type="button" class="ghost small" data-act="${act}">${esc(actText)}</button></div></div>`
+      + `<div class="gm-intake-actions"><button type="button" class="ghost small" data-act="${act}">${icon}${esc(actText)}</button></div></div>`
       + `<p class="gmc-status" data-status="${t}" role="status" aria-live="polite"></p>`;
   }
 
@@ -338,7 +341,7 @@ export function createConsultBox({
     const lim = limits();
     const text = (ph, f, v, extra = '') => `<input type="text" data-f="${f}" value="${esc(v)}" placeholder="${ph}" aria-label="${ph}" autocomplete="off" spellcheck="false"${lim[f] ? ` maxlength="${lim[f]}"` : ''}${extra} />`;
     return intakeHtml('experts', m.experts.length || sourcesOf(m, 'experts').length, '자문위원 명단·이력을 넣으세요', '명단·이력 더 넣기 — 붙여넣기 · 파일 · ZIP',
-      '붙여넣기(Ctrl+V) · 파일 · ZIP — 성명·소속·직위·메일을 뽑아 넣습니다', 'add-expert', '＋ 직접 더하기')
+      '붙여넣기(Ctrl+V) · 파일 · ZIP — 성명·소속·직위·메일을 뽑아 넣습니다', 'add-expert', '위원 추가', ICON_PERSON_ADD)
       + filesHtml(w, m, 'experts')
       + '<div class="gmc-head"><strong data-count="experts"></strong><span class="gmc-sum" data-sum="experts"></span></div>'
       + rateHtml(m, written)
@@ -895,7 +898,7 @@ export function createConsultBox({
       const found = sum.added || sum.filled;
       const head = found
         ? [sum.added ? `자문위원 ${sum.added}명을 더했습니다` : '', sum.filled ? `${sum.filled}명은 빈 칸을 채웠습니다` : '', sum.works ? `자문 건 ${sum.works}건을 지었습니다` : ''].filter(Boolean).join(' · ')
-        : fails.length === jobs.length ? '자문위원 정보를 뽑지 못했습니다 — ＋ 직접 더하기로 적어 주세요' : '새로 더할 자문위원이 없습니다 — 이미 있는 사람입니다';
+        : fails.length === jobs.length ? '자문위원 정보를 뽑지 못했습니다 — 위원 추가로 적어 주세요' : '새로 더할 자문위원이 없습니다 — 이미 있는 사람입니다';
       const why = ruled ? `Claude 로 읽지 못해 줄마다 나눠 넣었습니다 — 확인해 주세요(${fails[0]})` : fails.length ? `읽지 못한 것 ${fails.length}번 — ${fails[0]}` : '';
       say('experts', [head, why, ...notes].filter(Boolean).join(' · '), found && !fails.length ? '' : found ? 'warn' : 'bad');
     } finally {

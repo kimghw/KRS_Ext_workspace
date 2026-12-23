@@ -2231,6 +2231,9 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
    그 아래 상태 줄 · 머리(수·전체 예산) · 줄(자문위원·자문 건은 두 줄씩 — 성명·소속·직위 / 메일·맡을 건, 대상·비용 / 자문 내역·파일·위원 수) · 올린 파일. */
 .gongmun .gm-consult[hidden] { display: none; }
 .gongmun .gmc-intake .gm-intake-actions { margin-top: 6px; }
+/* 자문위원 탭의 '위원 추가'(2026-12-23 "… 위워 추가 로 이름 바꿔저. 사람 아이콘을 넣어주면 더 좋고" — spec/gongmun.md) — 사람+더하기 아이콘을 12px 글자에 맞춰 줄이고 한 줄에 세운다. 색은 글자색(currentColor). */
+.gongmun .gmc-intake [data-act="add-expert"] { gap: 4px; white-space: nowrap; }
+.gongmun .gmc-intake [data-act="add-expert"] svg { width: 15px; height: 15px; }
 .gongmun .gmc-status { margin: 6px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .gongmun .gmc-status:empty { display: none; }
 .gongmun .gmc-status.bad { color: var(--danger); }
