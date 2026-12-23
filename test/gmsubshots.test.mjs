@@ -31,8 +31,8 @@ t('기본 요금표의 서비스마다 요금제 화면이 있고 그림 파일�
     }
   }
 });
-t("첨부 목록의 종류 '요금제 화면'이 구매 갈래에 있다", () => {
-  assert.equal(RECIPE.purposes.purchase.attach.parts[SHOT_PART], '요금제 화면');
+t("첨부 목록의 종류 '구독 요금제(플랜)'이 구매 갈래에 있다(2026-12-23 사용자 지정: \"첨부파일 이름도 이렇게 바꿔줘\" — 전에는 '요금제 화면')", () => {
+  assert.equal(RECIPE.purposes.purchase.attach.parts[SHOT_PART], '구독 요금제(플랜)');
 });
 t('구독 줄의 서비스 — 이름이 있는 것만, 겹친 것은 한 번', () => {
   assert.deepEqual(servicesIn([{ service: 'Claude', plan: 'Pro' }, { service: ' claude ', plan: 'Max' }, { plan: 'x' }, { service: 'ChatGPT' }]), ['Claude', 'ChatGPT']);

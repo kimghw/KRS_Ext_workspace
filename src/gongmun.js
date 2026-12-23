@@ -21,7 +21,7 @@ import { RECIPE } from './gmrecipe.js';
 import { currentYear, yearsOf, fileLog, noteLogs, logLines, periodText, yearLabel, supportRefs, MAX_PROJECTS as RND_MAX_PROJECTS } from './rnd.js';
 import { orderBudgetOf, acctRowFor, soleOrderRow } from './eacct.js';
 import { feeSummary, isWritten, WRITTEN, WRITTEN_FEE } from './consultfee.js';
-import { subLinesOf, isBuying, sumSubs } from './gmsubscribe.js';
+import { subLinesOf, isBuying, sumSubs, subDocLine, planName as subPlanName, VENDOR_SUFFIX } from './gmsubscribe.js';
 
 /* ------------------------------------------------------------ 저장소 키 */
 
@@ -1768,7 +1768,11 @@ const SHOW = {
  * 틀 자리 하나의 값 — row 는 초안(목록 자리면 그 줄)이다. 비었고 or 가 me 면 내 이름, 칸 이름이면 그 칸의 값(자리의 꼴로 — 한 칸 꼴일 때).
  * 목록 자리의 or 는 그 줄의 키가 먼저고, 줄에 없으면 초안(parent)의 칸이다(자문 건의 금액 — 비면 건당 금액).
  */
+/** 구독 줄의 꼴(레시피 body_spec.yaml 의 show subPlan·subUser·subPeriod·subCost) → src/gmsubscribe.js subDocLine 의 키. 환율은 초안(parent)의 fxRate 다. */
+const SUB_SHOW = { subPlan: 'plan', subUser: 'user', subPeriod: 'period', subCost: 'cost' };
+
 const slotValue = (slot, row, me, parent = null) => {
+  if (SUB_SHOW[slot.show]) return subDocLine(row, parent?.fxRate)[SUB_SHOW[slot.show]];
   const from = [].concat(slot.from);
   const args = from.map((k) => row?.[k]);
   if (slot.show === 'consultRoster') args.push(row.people);
@@ -1808,7 +1812,8 @@ function groupValue(slot, rows, me, parent) {
 /** 틀의 목록({{#이름}} … {{/이름}})마다 줄의 값 — 레시피 body_spec.yaml 의 lists. group 이 있으면 묶은 줄마다 한 줄이다. */
 const listsFor = (kind, draft = {}, me = '') => Object.fromEntries(Object.entries((RECIPE.purposes[kind] || RECIPE.purposes.purchase).lists)
   .map(([name, l]) => {
-    const rows = Array.isArray(draft?.[l.from]) ? draft[l.from] : [];
+    // 구독 줄은 이름이 있는 줄(품목이 되는 줄)만 적는다 — 서비스·플랜을 아직 고르지 않은 줄은 뺀다.
+    const rows = l.from === 'subs' ? subLinesOf(draft?.subs).filter((r) => subPlanName(r)) : Array.isArray(draft?.[l.from]) ? draft[l.from] : [];
     const slots = Object.entries(l.vars);
     if (l.group) return [name, groupRows(rows, l.group).map((g) => Object.fromEntries(slots.map(([n, slot]) => [n, groupValue(slot, g, me, draft)])))];
     return [name, rows.map((row) => Object.fromEntries(slots.map(([n, slot]) => [n, slotValue(slot, row, me, draft)])))];
@@ -1859,13 +1864,27 @@ export function consultDetail(draft = {}, ctx = {}) {
  * 틀에 넣을 값. 공통 자리(부서·과제·계정·첨부 — 레시피 registries/vars.yaml)는 여기서 채우고, 갈래의 자리는 레시피 body_spec.yaml 의 vars
  * (어느 칸을 어떤 꼴로)대로 채운다.
  */
-export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult, works, origin = null, terms, consultCosts } = {}) {
+/** 사람 이름의 열쇠 — 공백을 뺀 이름(직급 표 ranks 의 키). */
+export const rankKey = (name) => String(name ?? '').replace(/\s/g, '');
+
+/**
+ * 이름에 직급을 붙인다 — "김거화" → "김거화 수석"(2026-12-23 사용자 지정: "공문에도 직급을 같이 넣어줘"). ranks 는 { 이름(공백 없이): 직급 } —
+ * 패널이 e-Class 인명에서 알아 둔 것이다. 모르는 사람·이미 그 직급으로 끝나는 이름은 그대로.
+ */
+export function withRank(name, ranks) {
+  const n = String(name ?? '').trim();
+  const rank = n ? String(ranks?.[rankKey(n)] ?? '').trim() : '';
+  return rank && !n.endsWith(rank) ? `${n} ${rank}` : n;
+}
+
+export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult, works, origin = null, terms, consultCosts, ranks = null } = {}) {
   if (kind === 'consult') draft = pricedConsult(draft, consultCosts);
   const p = normalizePreset(preset);
   const name = project?.name || '';
   const vars = {
     부서: p.dept, 기안자: me, 과제명: name, 과제별명: project?.alias || name, 과제번호: project?.code || '', 연구기간: project?.period || '',
-    과제책임자: project?.lead || '',
+    // 과제책임자는 직급을 알면 같이 적는다(ranks — withRank).
+    과제책임자: withRank(project?.lead || '', ranks),
     과제개요: project?.about || (name ? `「${name}」 과제를 수행하고 있습니다` : ''),
     계정: String(draft.account || '').trim() || project?.account || KINDS[kind]?.account || '',
     오늘: dotDate(today),
@@ -1898,6 +1917,10 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
 export function compose(kind, draft, ctx = {}, tpl = templateOf(kind, null)) {
   const vars = varsFor(kind, draft, ctx);
   const lists = listsFor(kind, kind === 'consult' ? { ...draft, cases: ctx.consultCosts?.cases ?? namedCases(draft?.cases) } : draft, ctx.me);
+  // instead — 그 목록에 줄이 있고 이 틀이 그 목록을 쓰면 대신할 목록은 비운다(구독 품의: {{#구독}} 로 적고 {{#품목}} 은 적지 않는다). 틀에 없으면(고쳐 둔 내 양식) 그대로 둔다.
+  for (const [name, l] of Object.entries((RECIPE.purposes[kind] || {}).lists || {})) {
+    if (l.instead && lists[name]?.length && String(tpl.body || '').includes(`{{#${name}}}`)) lists[l.instead] = [];
+  }
   const title = fillTemplate(tpl.title, vars, lists);
   const template = kind === 'consult' && !vars.첨부 ? tpl.body.replace(/^※ 첨 *부\s*\n\{첨부\}$/m, '끝.') : tpl.body;
   const body = fillTemplate(template, vars, lists);
@@ -2394,7 +2417,8 @@ export const DOC_NAMES = { ...RECIPE.docNames };
 
 /** 첨부로 저장할 파일 이름 — 견적서_업체_2026-10-07.pdf. label 은 첨부 목록의 문서 이름(교육 견적서·교육 내용 …). */
 export function attachName(kind, draft, today, label = '') {
-  const who = whoOf(kind, draft).replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 30);
+  // 구독의 구매처 뒤에 붙는 말("… 웹페이지")은 파일 이름에 넣지 않는다 — 구독요금제(플랜)_Anthropic,OpenAI_2026-12-23.pdf.
+  const who = whoOf(kind, draft).replace(new RegExp(`\\s*${VENDOR_SUFFIX}$`), '').replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 30);
   const doc = (label || KINDS[kind]?.doc || '첨부').replace(/[\\/:*?"<>|\s]+/g, '');
   return `${doc}${who ? `_${who}` : ''}_${today || ''}.pdf`.replace(/_\.pdf$/, '.pdf');
 }

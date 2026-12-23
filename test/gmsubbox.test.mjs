@@ -76,7 +76,7 @@ await ta('서비스사·플랜을 고르고 기간·직급을 적으면 금액�
   assert.match(q('[data-amount]').textContent, /1,794,000원.*299,000원 × 6개월/);
   assert.equal(q('[data-total]').textContent, '합계 1,794,000원');
   const d = state.w.draft;
-  assert.deepEqual([d.total, d.gist, d.vendor, d.items.length], [1794000, 'ChatGPT Pro 200 구독', 'OpenAI', 1]);
+  assert.deepEqual([d.total, d.gist, d.vendor, d.items.length], [1794000, 'ChatGPT Pro 200 구독', 'OpenAI 웹페이지', 1]);
   assert.equal(d.items[0].spec, '사용자 홍길동 책임연구원 · 6개월 · 월 299,000원 · 부가세 포함');
   // 원화 줄뿐이면 환율 칸은 없다.
   assert.equal(q('[data-sub="rate"]'), null);
@@ -271,11 +271,54 @@ await ta('직접 입력 — 요금표에 없는 서비스·플랜과 요금을 �
   type('[data-i="0"] [data-k="service"]', 'Copilot');
   type('[data-i="0"] [data-k="plan"]', 'Business');
   type('[data-i="0"] [data-k="price"]', '29,000');
-  assert.deepEqual([state.w.draft.total, state.w.draft.gist, state.w.draft.vendor], [348000, 'Copilot Business 구독', 'GitHub']);
+  assert.deepEqual([state.w.draft.total, state.w.draft.gist, state.w.draft.vendor], [348000, 'Copilot Business 구독', 'GitHub 웹페이지']);
   // 다시 그려도 직접 입력 칸이 남는다.
   sub.paint();
   assert.equal(q('[data-i="0"] [data-k="service"]').value, 'Copilot');
   assert.equal(q('[data-k="servicePick"]').value, '__custom');
+});
+
+// 2026-12-23 사용자 지정: "사람 이름 넣으면 직급을 추천해주거나 자동을 넣어 줄 수 있을거 같은데"
+await ta('사용자 이름을 적으면 직급을 찾아 넣는다 — 하나면 저절로, 동명이인이면 직급 칸의 추천 목록, 적어 둔 직급·못 찾은 이름은 그대로', async () => {
+  const asked = [];
+  const table = { 윤세웅: ['책임'], 김철수: ['선임', '수석'], 없는사람: [] };
+  const ranks = async (name) => { asked.push(name); if (name === '오류') throw new Error('로그인 필요'); return table[name] || []; };
+  const wait = () => new Promise((r) => setTimeout(r, 10));
+  const { sub, state, store, q, type, click } = await boot({ more: { ranks } });
+  sub.start();
+  type('[data-i="0"] [data-k="user"]', '윤세웅');
+  await wait();
+  assert.deepEqual([state.w.draft.subs[0].user, state.w.draft.subs[0].rank, q('[data-i="0"] [data-k="rank"]').value], ['윤세웅', '책임', '책임']);
+  assert.equal(q('[data-i="0"] [data-k="rank"]').getAttribute('list'), 'gmSubRanks');
+  assert.deepEqual(store[SUB_BOOK_KEY].people, { 윤세웅: '책임' }, '다음을 위해 남긴다');
+  // 동명이인 — 넣지 않고 추천만.
+  click('[data-act="sub-add"]');
+  type('[data-i="1"] [data-k="user"]', '김철수');
+  await wait();
+  assert.equal(state.w.draft.subs[1].rank, '');
+  assert.deepEqual([...q('#gmSubRanks').options].map((o) => o.value), ['선임', '수석']);
+  // 못 찾았거나 조회가 실패하면 그대로 둔다.
+  type('[data-i="1"] [data-k="user"]', '없는사람');
+  type('[data-i="1"] [data-k="user"]', '오류');
+  await wait();
+  assert.equal(state.w.draft.subs[1].rank, '');
+  // 직급을 이미 적은 줄은 묻지 않고, 적어 둔 사람은 조회 없이 바로 든다.
+  const before = asked.length;
+  type('[data-i="1"] [data-k="rank"]', '원급');
+  type('[data-i="1"] [data-k="user"]', '윤세웅');
+  await wait();
+  assert.deepEqual([state.w.draft.subs[1].rank, asked.length], ['원급', before], '적은 직급을 덮지 않는다');
+  click('[data-act="sub-add"]');
+  type('[data-i="2"] [data-k="user"]', '윤세웅');
+  assert.deepEqual([state.w.draft.subs[2].rank, asked.length], ['원급', before], '마지막에 적어 둔 직급이 조회 없이 든다');
+  // 찾는 사이 사용자를 바꾸면 넣지 않는다.
+  click('[data-act="sub-add"]');
+  const slow = q('[data-i="3"] [data-k="user"]');
+  table.느린사람 = ['수석'];
+  type('[data-i="3"] [data-k="user"]', '느린사람');
+  type('[data-i="3"] [data-k="user"]', '없는사람');
+  await wait();
+  assert.deepEqual([state.w.draft.subs[3].user, state.w.draft.subs[3].rank, slow.isConnected], ['없는사람', '', true]);
 });
 
 await ta('사용자와 직급을 적어 두면 다음에 이름만 적어도 직급이 든다', async () => {

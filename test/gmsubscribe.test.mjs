@@ -144,7 +144,7 @@ t('합계·품목 요지·구매처 — 환율이 없으면 합계는 비고 까
   const got = sumSubs(LINES, 1450);
   assert.equal(got.total, 1914000 + 954000);
   assert.equal(got.gist, 'Claude Max·ChatGPT Pro 100 구독');
-  assert.equal(got.vendor, 'Anthropic, OpenAI');
+  assert.equal(got.vendor, 'Anthropic, OpenAI 웹페이지', '구독의 구매처는 서비스사 뒤에 웹페이지(2026-12-23 사용자 지정: "라. 구매처 : Anthropic, OpenAI 웹페이지")');
   assert.deepEqual(got.notes, ['구독 1번째 줄(Claude Max) — 부가세 포함 여부 확인']);
   assert.deepEqual(foreignOf(LINES), ['USD']);
 });
@@ -195,9 +195,22 @@ t('subscribeAuto — 품목 표·합계·품목 요지·구매처·요약을 채
   assert.equal(got.draft.summary, 'Claude Max·ChatGPT Pro 100 구독을 구매하고자');
   const c = compose('purchase', got.draft, { me: '홍길동', today: '2026-12-23' });
   assert.equal(c.title, 'Claude Max·ChatGPT Pro 100 구독 구매 품의');
-  assert.match(c.body, /\(1\) 구매품 : Claude Max 구독\n\s+- 사양 : 사용자 홍길동 책임연구원 · 2027\. 1\. ~ 2027\. 12\. \(12개월\) · 월 \$110 · 합계 \$1,320 · 환율 1,450원\/USD\n/);
+  // 2026-12-23 사용자 지정: "구매 공문에서 템플릿을 이렇게 수정해줘" · "앞 공간에 탭을 하나씩 넣어줘" — 구독 플랜·사용자·사용 기간·구매 금액, 항목은 한 단계 들여 쓴다.
+  assert.ok(c.body.includes([
+    '    나. 구매 내역',
+    '        (1) 구독 플랜 : Claude Max 구독',
+    '            - 사용자 : 홍길동 책임연구원',
+    '            - 사용 기간 : 2027. 1. ~ 2027. 12. (12개월)',
+    '            - 구매 금액 : 1,914,000원(월 $110, 합계 $1,320 · 환율 1,450원/USD)',
+    '        (2) 구독 플랜 : ChatGPT Pro 100 구독',
+    '            - 사용자 : 김철수',
+    '            - 사용 기간 : 6개월',
+    '            - 구매 금액 : 954,000원(월 159,000원, 부가세 포함)',
+    '    다. 구매금액 : 2,868,000원 (VAT 포함)',
+  ].join('\n')), c.body);
+  assert.doesNotMatch(c.body, /구매품 :|- 사양 :/, '구독 줄에서 지은 품목 표는 본문에 한 번 더 적지 않는다');
   assert.match(c.body, /구매금액 : 2,868,000원 \(VAT 포함\)/);
-  assert.match(c.body, /구매처 : Anthropic, OpenAI/);
+  assert.match(c.body, /\n {4}라\. 구매처 : Anthropic, OpenAI 웹페이지\n/);
   assert.equal(overLimit('purchase', got.draft).over, false);
   // 다시 셈해도 바뀌는 것이 없다.
   assert.deepEqual(subscribeAuto(got.draft).changed, []);
@@ -273,7 +286,7 @@ t('에이전트가 구독 줄·환율을 고치면(관문을 지난 답) 초안�
   const done = applyAgent('purchase', blankDraft('purchase'), data);
   assert.deepEqual(done.changed, ['fxRate', 'subs']);
   const got = subscribeAuto(done.draft, { touched: done.changed }).draft;
-  assert.deepEqual([got.total, got.gist, got.vendor, got.items[0].qty], [1914000, 'Claude Max 구독', 'Anthropic', 12]);
+  assert.deepEqual([got.total, got.gist, got.vendor, got.items[0].qty], [1914000, 'Claude Max 구독', 'Anthropic 웹페이지', 12]);
 });
 
 // 2026-12-23 사용자 지정: "사용자를 넣으면 기안자랑 사용자가 같지 않으면 참조로 사용자를 넣어줘"

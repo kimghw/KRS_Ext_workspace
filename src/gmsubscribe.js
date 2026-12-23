@@ -285,11 +285,39 @@ export function itemOfLine(line, rate = null) {
   };
 }
 
+/** 구독의 구매처 뒤에 붙는 말 — "Anthropic, OpenAI 웹페이지". */
+export const VENDOR_SUFFIX = '웹페이지';
+
+/**
+ * 구독 줄 하나 → 공문 본문의 네 줄(2026-12-23 사용자 지정: "구매 공문에서 템플릿을 이렇게 수정해줘" — 레시피 purchase/body_spec.yaml 의 lists.구독):
+ *   plan    구독 플랜 — "Claude Max 구독"(품목 표의 이름과 같다)        user    사용자 — "윤세웅 책임"(인원이 둘 이상이면 " · 2명")
+ *   period  사용 기간 — "2027. 1. ~ 2027. 12. (12개월)"                 cost    구매 금액 — "1,848,000원(월 $110, 합계 $1,320 · 환율 1,400원/USD, 부가세 포함)"
+ * 구매 금액의 괄호는 요금(인원이 둘 이상이면 × n명) · 외화면 외화 합계와 환율 · 부가세 표시(모르면 뺀다)다. 셈하지 못한 줄의 구매 금액은 빈 글이다.
+ */
+export function subDocLine(line, rate = null) {
+  const l = lineOf(line);
+  const name = planName(l);
+  const cost = lineCost(l, rate);
+  const fx = lineMoney(l, rate).fx;
+  const foreign = !!l.currency && l.currency !== 'KRW';
+  const detail = [
+    `${priceText(l)}${priceText(l) && cost.seats > 1 ? ` × ${cost.seats}명` : ''}`,
+    [fx?.amount != null ? `합계 ${moneyText(fx.amount, fx.currency)}` : '', foreign && numOf(rate) > 0 ? `환율 ${numOf(rate).toLocaleString('ko-KR')}원/${l.currency}` : ''].filter(Boolean).join(' · '),
+    l.vat ? VAT_LABEL[l.vat] : '',
+  ].filter(Boolean).join(', ');
+  return {
+    plan: name ? `${name}${(l.cycle || 'month') === 'year' ? ' 연간' : ''} 구독` : '',
+    user: [[l.user, l.rank].filter(Boolean).join(' '), cost.seats > 1 ? `${cost.seats}명` : ''].filter(Boolean).join(' · '),
+    period: periodText(l),
+    cost: cost.amount == null ? '' : `${moneyText(cost.amount)}${detail ? `(${detail})` : ''}`,
+  };
+}
+
 /**
  * 구독 줄들 → 품목 표·합계·품목 요지·구매처와 알림.
  *   items  이름이 있는 줄마다 한 줄            total  모든 줄을 셈했으면 그 합, 하나라도 못 셈했으면 null
  *   gist   플랜 이름(겹친 것은 한 번) + " 구독" — 둘까지는 가운뎃점으로 잇고 셋부터 "… 외 N건 구독"
- *   vendor 서비스사(없으면 서비스 이름)를 처음 나온 차례로      notes  못 셈한 까닭·확인할 것(줄 번호와 함께)
+ *   vendor 서비스사(없으면 서비스 이름)를 처음 나온 차례로 + " 웹페이지"      notes  못 셈한 까닭·확인할 것(줄 번호와 함께)
  */
 export function sumSubs(lines, rate = null) {
   const list = subLinesOf(lines);
@@ -311,7 +339,8 @@ export function sumSubs(lines, rate = null) {
     if (vendor && !vendors.some((v) => same(v, vendor))) vendors.push(vendor);
   });
   const gist = !names.length ? '' : names.length <= 2 ? `${names.join('·')} 구독` : `${names[0]} 외 ${names.length - 1}건 구독`;
-  return { items, total: items.length ? total : null, gist, vendor: vendors.join(', '), notes };
+  // 구독은 서비스사의 웹페이지에서 산다 — 구매처에 그렇게 적는다(2026-12-23 사용자 지정: "라. 구매처 : Anthropic, OpenAI 웹페이지 -- 이것도 이렇게").
+  return { items, total: items.length ? total : null, gist, vendor: vendors.length ? `${vendors.join(', ')} ${VENDOR_SUFFIX}` : '', notes };
 }
 
 /** 줄에 외화가 있는가 — 있으면 그 화폐들(환율 칸을 보일지·이름). */

@@ -47,8 +47,10 @@ const ICON_USER_ADD = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9
  *   kindOf(글) → 'name'|'url'|'path'|'' · allow() 사이트 접근 권한(누른 자리에서) · research(이름) → {service, provider, url, plans, note} ·
  *   capture(주소) → {files, text, url} · local(경로) → 파일 · read(files, text) → 요금표 줄들. 없으면 가져오기 칸이 서지 않는다.
  * @param {Function} [deps.onShots] 요금제 화면이 바뀐 뒤 부른다(패널이 첨부를 다시 맞춘다)
+ * @param {((name: string) => Promise<string[]>)|null} [deps.ranks] 사람 이름의 직급 후보(패널이 e-Class 인명에서 찾는다 — 2026-12-23 사용자 지정: "사람 이름 넣으면 직급을
+ *   추천해주거나 자동을 넣어 줄 수 있을거 같은데"). 하나면 직급 칸에 저절로 넣고, 여럿이면(동명이인) 직급 칸의 추천 목록으로 보인다. 없으면 전에 적어 둔 직급만 쓴다.
  */
-export function createSubBox({ box, escapeHtml, work, me = () => '', today = () => '', onChange, storage = null, shots = null, source = null, onShots = () => {} }) {
+export function createSubBox({ box, escapeHtml, work, me = () => '', today = () => '', onChange, storage = null, shots = null, source = null, onShots = () => {}, ranks = null }) {
   /** 저장소 — 따로 주지 않으면 확장의 것(부를 때 본다 — 검사는 패널을 만든 뒤에 갈아 끼우기도 한다). */
   const store = () => storage || globalThis.chrome?.storage?.local;
   let book = normalizeSubBook(null);
@@ -61,6 +63,8 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
   const shotInfo = new Map();
   /** 요금표에 등록됐는데 요금제 화면이 없는 서비스(구독 줄에 없는 것) — refreshShots 가 채운다. */
   let unshot = [];
+  /** 직급 칸의 추천 목록 — 마지막에 찾은 이름의 직급 후보(동명이인이라 여럿일 때). */
+  let rankHints = [];
   /** 줄마다의 접힘 — 작업(초안)마다 따로, true 면 접힌 줄. 줄을 더하고 지울 때 자리를 맞춘다. 기록에는 들지 않는다. */
   const folds = new WeakMap();
 
@@ -153,7 +157,7 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       + `<div class="gm-sub-row">${field('기간(개월)', input('months', l.months ?? '', { mode: 'numeric', ph: '12' }), 'narrow')}`
       // 시작은 월까지만 고른다 — 초안에는 그 달 1일로 든다(onInput).
       + `${field('시작월', input('start', String(l.start || '').slice(0, 7), { type: 'month' }))}${field('인원', input('seats', l.seats ?? '', { mode: 'numeric', ph: '1' }), 'narrow')}</div>`
-      + `<div class="gm-sub-row">${field('사용자', input('user', l.user, { ph: '이름', list: 'gmSubPeople' }))}${field('직급', input('rank', l.rank, { ph: '예) 책임연구원' }))}</div>`
+      + `<div class="gm-sub-row">${field('사용자', input('user', l.user, { ph: '이름', list: 'gmSubPeople' }))}${field('직급', input('rank', l.rank, { ph: '예) 책임', list: 'gmSubRanks' }))}</div>`
       + `<div class="gm-sub-row gm-sub-price">${field('요금', input('price', l.price != null ? l.price.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '', { mode: 'decimal', ph: '요금' }))}`
       + `${field('화폐', `<select data-k="currency">${CURRENCIES.map((c) => option(c, c, (l.currency || 'KRW') === c)).join('')}</select>`, 'narrow')}`
       + `${field('결제', `<select data-k="cycle">${CYCLES.map((c) => option(c, CYCLE_LABEL[c] || c, (l.cycle || 'month') === c)).join('')}</select>`, 'narrow')}`
@@ -202,7 +206,7 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       if (info === undefined) return `<span class="gm-subs-shot">${escapeHtml(name)} …</span>`;
       if (!info) return `<span class="gm-subs-shot none" title="첨부할 요금제 화면이 없습니다 — 가져오기 칸에 요금제 주소나 파일 경로를 주면 찍어서 첨부합니다">${escapeHtml(name)} 없음</span>`;
       const what = [info.origin === 'default' ? '기본' : info.source || '받은 것', info.at, info.n > 1 ? `${info.n}장` : ''].filter(Boolean).join(' · ');
-      return `<span class="gm-subs-shot has" title="공문에 '요금제 화면'으로 첨부합니다${info.url ? ` — ${escapeHtml(info.url)}` : ''}">${escapeHtml(name)} <small>${escapeHtml(what)}</small>`
+      return `<span class="gm-subs-shot has" title="공문에 '구독 요금제(플랜)'로 첨부합니다${info.url ? ` — ${escapeHtml(info.url)}` : ''}">${escapeHtml(name)} <small>${escapeHtml(what)}</small>`
         + `${info.origin === 'saved' ? `<button type="button" class="ghost small" data-act="shot-drop" data-service="${escapeHtml(name)}" title="받은 요금제 화면을 버립니다 — 기본 화면이 있으면 그것으로 돌아갑니다" aria-label="${escapeHtml(name)} 요금제 화면 버리기">×</button>` : ''}</span>`;
     }).join('');
     return `<p class="gm-subs-shots"><span class="gm-subs-shots-label">요금제 화면</span>${chips}${lacking}</p>`;
@@ -276,7 +280,8 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       + `<ol class="gm-subs-list">${list.map((l, i) => lineHtml({ ...l, custom: raw(w)[i]?.custom }, i, rate, !!closed[i], list.length >= MAX_LINES)).join('')}</ol>`
       + `<p class="gm-subs-sums" data-sums>${sumsHtml(list, rate)}</p>`
       + `<button type="button" class="ghost small gm-subs-add" data-act="sub-add"${list.length >= MAX_LINES ? ' disabled' : ''} title="다른 서비스·플랜의 줄을 더합니다 — 같은 요금제에 사용자를 더하려면 그 줄의 '사용자'">＋ 구독 줄</button>`
-      + `<datalist id="gmSubPeople">${Object.keys(book.people).map((n) => `<option value="${escapeHtml(n)}"></option>`).join('')}</datalist></div></details>`;
+      + `<datalist id="gmSubPeople">${Object.keys(book.people).map((n) => `<option value="${escapeHtml(n)}"></option>`).join('')}</datalist>`
+      + `<datalist id="gmSubRanks">${rankHints.map((r) => `<option value="${escapeHtml(r)}"></option>`).join('')}</datalist></div></details>`;
     if (at) {
       const node = at.sub ? box.querySelector(`[data-sub="${at.sub}"]`) : box.querySelector(`[data-i="${at.i}"] [data-k="${at.k}"]`);
       node?.focus();
@@ -385,6 +390,28 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
     if (slot && !!slot.firstElementChild !== foreignOf(list).length > 0) slot.innerHTML = rateHtml(list, rate);
   }
 
+  /**
+   * 사용자 이름의 직급을 찾아 넣는다 — 적어 둔 적이 없는 사람이고 직급 칸이 비었을 때(deps.ranks — e-Class 인명). 후보가 하나면 직급 칸에 넣고 다음을 위해 남기며,
+   * 여럿이면 직급 칸의 추천 목록으로 보인다. 찾는 사이 사용자를 바꿨거나 직급을 적었으면 건드리지 않는다. 못 찾으면(로그인 풀림 …) 그대로 둔다.
+   */
+  async function fillRank(w, i, name) {
+    const got = await Promise.resolve().then(() => ranks(name)).catch(() => []);
+    const cur = subLinesOf([raw(w)[i]])[0];
+    if (work() !== w || !cur || cur.user !== name || cur.rank || !Array.isArray(got) || !got.length) return;
+    if (got.length > 1) {
+      rankHints = got.slice(0, 8);
+      const list = box.querySelector('#gmSubRanks');
+      if (list) list.innerHTML = rankHints.map((r) => `<option value="${escapeHtml(r)}"></option>`).join('');
+      return;
+    }
+    commit(w, raw(w).map((x, n) => (n === i ? { ...x, rank: got[0] } : x)));
+    book = normalizeSubBook({ ...book, people: { ...book.people, [name]: got[0] } });
+    keep();
+    const node = box.querySelector(`[data-i="${i}"] [data-k="rank"]`);
+    if (node && !node.value.trim()) node.value = got[0];
+    refresh(w);
+  }
+
   /** 요금표의 줄에서 요금을 베낀다. */
   const priced = (l, p) => ({ ...l, service: p.service, provider: p.provider, plan: p.plan, price: p.price, currency: p.currency, cycle: p.cycle, vat: p.vat });
 
@@ -443,7 +470,7 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       } else if ((k === 'user' || k === 'rank') && l.user && l.rank && book.people[l.user] !== l.rank) {
         book = normalizeSubBook({ ...book, people: { ...book.people, [l.user]: l.rank } });
         keep();
-      }
+      } else if (k === 'user' && l.user && !l.rank && ranks) fillRank(w, i, l.user);
       return;
     }
     const plans = catalog();

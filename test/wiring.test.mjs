@@ -1770,7 +1770,7 @@ console.log('공문 탭');
     assert.match(body, new RegExp(`「${PROJECT}」 과제를 수행하고 있습니다`));
     assert.match(body, /34인치 모니터를 구매하고자 아래와 같이 품의하오니/);
     // 가. 과제 개요(2026-10-16 사용자 지정: "구매양식에 과제 개요가 들어가 있질 않음") — 그 뒤로 구매 내역·구매금액… 이 한 칸씩 밀린다.
-    assert.match(body, new RegExp(`가\\. 과제 개요\\n {4}\\(1\\) 과 제 명 : ${PROJECT}\\n {4}\\(2\\) 과제번호 : RND-20-2026\\n {4}\\(3\\) 과제책임자 : 박기도\\n나\\. 구매 내역`));
+    assert.match(body, new RegExp(` {4}가\\. 과제 개요\\n {8}\\(1\\) 과 제 명 : ${PROJECT}\\n {8}\\(2\\) 과제번호 : RND-20-2026\\n {8}\\(3\\) 과제책임자 : 박기도\\n {4}나\\. 구매 내역`));
     assert.match(body, /다\. 구매금액 : 989,000원 \(VAT 포함\)/);
     assert.match(body, /마\. 구매계정 : 연구활동비\(연구실운용비\)/);
     assert.match(doc.getElementById('gmNeed').textContent, /부서\(공문 설정\)/, '부서는 아직 비어 있다');
@@ -2090,7 +2090,7 @@ console.log('공문 탭');
   });
   t('틀에 쓰는 이름은 접지 않고 본문 틀 아래에 무리마다 — 누르면 본문 틀의 커서 자리에 들어간다', () => {
     assert.equal(doc.getElementById('gmVars').closest('details'), doc.getElementById('gmTplBox'), '양식 칸 말고 다른 접힘 안에 있지 않다');
-    assert.deepEqual([...doc.querySelectorAll('#gmVars .gm-var-label')].map((n) => n.textContent), ['공통', '구매', '품목마다', '꾸밈']);
+    assert.deepEqual([...doc.querySelectorAll('#gmVars .gm-var-label')].map((n) => n.textContent), ['공통', '구매', '품목마다', '구독마다', '꾸밈']);
     assert.ok(doc.querySelector('#gmVars button[data-ins="{품목요지}"]')?.title.length > 0, '뜻은 툴팁');
     assert.equal(doc.querySelectorAll('#gmVars code.gm-var').length, 3, '{이름:은}·{이름?}·{이름~}(2026-12-14) 은 꼴이라 누르지 않는다');
     const body = doc.getElementById('gmTplBody');
@@ -2385,10 +2385,12 @@ console.log('공문 탭 — 구매: 구독 품의(2026-12-23 사용자 지정: "
     assert.equal(doc.querySelector('#gmSubs [data-total]').textContent, '합계 954,000원');
     assert.equal(doc.querySelector('#gongmun [data-key="total"]').value, '954,000');
     assert.equal(doc.querySelector('#gongmun [data-key="gist"]').value, 'ChatGPT Pro 100 구독');
-    assert.equal(doc.querySelector('#gongmun [data-key="vendor"]').value, 'OpenAI');
+    assert.equal(doc.querySelector('#gongmun [data-key="vendor"]').value, 'OpenAI 웹페이지', '구독의 구매처는 서비스사 뒤에 웹페이지(2026-12-23)');
     assert.match(doc.getElementById('gmItems').textContent, /ChatGPT Pro 100 구독.*사용자 김거화 책임연구원 · 6개월 · 월 159,000원 · 부가세 포함.*954,000원/);
     assert.equal(doc.getElementById('gmTitle').value, 'ChatGPT Pro 100 구독 구매 품의');
-    assert.match(doc.getElementById('gmBody').value, /구매품 : ChatGPT Pro 100 구독[\s\S]*구매금액 : 954,000원 \(VAT 포함\)[\s\S]*구매처 : OpenAI/);
+    // 구독 품의의 본문 — 구독 플랜·사용자·사용 기간·구매 금액, '아래' 의 항목은 한 단계 들여 쓴다(2026-12-23 사용자 지정: "구매 공문에서 템플릿을 이렇게 수정해줘" · "앞 공간에 탭을 하나씩 넣어줘").
+    assert.match(doc.getElementById('gmBody').value, / {4}나\. 구매 내역\n {8}\(1\) 구독 플랜 : ChatGPT Pro 100 구독\n {12}- 사용자 : 김거화 책임연구원\n {12}- 사용 기간 : 6개월\n {12}- 구매 금액 : 954,000원\(월 159,000원, 부가세 포함\)\n {4}다\. 구매금액 : 954,000원 \(VAT 포함\)\n {4}라\. 구매처 : OpenAI 웹페이지\n/);
+    assert.doesNotMatch(doc.getElementById('gmBody').value, /구매품 :/);
     assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'), '1,000만원 이하라 한도에 걸리지 않는다');
   });
   doc.querySelector('#gmSubs [data-act="sub-add"]').click();
@@ -2507,20 +2509,20 @@ console.log('공문 탭 — 구매: 구독 줄의 서비스에 맞춰 요금제 
   await ta('ChatGPT 줄이면 기본 요금제 화면 두 장이 요금제 화면으로 첨부되고 초안과 함께 저장된다', async () => {
     await settle(520);
     const attach = store.gongmunDraft.purchase.draft.attach;
-    assert.deepEqual(attach, [{ label: '요금제 화면', files: ['요금제_ChatGPT_2026-12-23_1.png', '요금제_ChatGPT_2026-12-23_2.png'] }]);
-    assert.match(doc.getElementById('gmSource').textContent, /첨부 · 요금제 화면 2장/);
+    assert.deepEqual(attach, [{ label: '구독 요금제(플랜)', files: ['요금제_ChatGPT_2026-12-23_1.png', '요금제_ChatGPT_2026-12-23_2.png'] }]);
+    assert.match(doc.getElementById('gmSource').textContent, /첨부 · 구독 요금제\(플랜\) 2장/);
     assert.match(doc.querySelector('#gmSubs .gm-subs-shots').textContent, /ChatGPT.*기본 · 2026-12-23 · 2장/);
-    assert.match(doc.getElementById('gmBody').value, /요금제 화면/, '공문 본문의 첨부 줄에 든다');
+    assert.match(doc.getElementById('gmBody').value, /※ 첨 부\n {4}1\. 구독 요금제\(플랜\) 1부\. {2}끝\.$/, '공문 본문의 첨부 줄에 든다 — 이름은 구독 요금제(플랜)(2026-12-23 사용자 지정: "첨부파일 이름도 이렇게 바꿔줘")');
   });
   pick('#gmSubs [data-i="0"] [data-k="servicePick"]', 'Claude');
   await ta('서비스를 Claude 로 바꾸면 ChatGPT 화면은 빠지고 Claude 화면이 든다', async () => {
     await settle(520);
-    assert.deepEqual(store.gongmunDraft.purchase.draft.attach, [{ label: '요금제 화면', files: ['요금제_Claude_2026-12-23.png'] }]);
+    assert.deepEqual(store.gongmunDraft.purchase.draft.attach, [{ label: '구독 요금제(플랜)', files: ['요금제_Claude_2026-12-23.png'] }]);
   });
   doc.querySelector('#gmSubs [data-act="sub-del"]').click();
   await ta('구독 줄을 지우면 요금제 화면도 첨부에서 빠진다', async () => {
     await settle(520);
-    assert.ok(!(store.gongmunDraft.purchase.draft.attach || []).some((a) => a.label === '요금제 화면'));
+    assert.ok(!(store.gongmunDraft.purchase.draft.attach || []).some((a) => a.label === '구독 요금제(플랜)'));
   });
 }
 

@@ -23,7 +23,7 @@ import { structure, systemPrompt, promptOf, InputError } from '../src/input.js';
 import { checkSpec } from '../tools/gen-input.mjs';
 import { TASKS } from '../src/input.js';
 import { INPUT_SPEC } from '../src/inputspec.js';
-import { DOC_NAMES, whoOf, agentInput, applyAgent, hasAgent, nextYearProject } from '../src/gongmun.js';
+import { DOC_NAMES, whoOf, agentInput, applyAgent, hasAgent, nextYearProject, withRank, rankKey } from '../src/gongmun.js';
 import { gongmunInput, gongmunSetupSmart } from '../src/llm.js';
 
 let pass = 0;
@@ -130,11 +130,12 @@ t('내 양식 — 갈래마다 여러 개 등록·고르기·고치기·지우�
 });
 t('틀에 쓰는 이름 — 공통·갈래·목록 안·꾸밈 무리, 누르면 넣을 글', () => {
   const g = VAR_GROUPS.purchase;
-  assert.deepEqual(g.map((x) => x.label), ['공통', '구매', '품목마다', '꾸밈']);
+  assert.deepEqual(g.map((x) => x.label), ['공통', '구매', '품목마다', '구독마다', '꾸밈']);
   assert.ok(g[0].vars.some(([tok, , ins]) => tok === '{과제별명}' && ins === '{과제별명}'));
   assert.ok(g[1].vars.some(([tok]) => tok === '{품목요지}'));
   assert.deepEqual(g[2].vars.slice(0, 3).map(([tok, , ins]) => [tok, ins]), [['{{#품목}} … {{/품목}}', '{{#품목}}\n{{/품목}}'], ['{번호}', '{번호}'], ['{품목명}', '{품목명}']]);
-  assert.deepEqual(g[3].vars.map(([tok, , ins]) => ins), ['', '', '{차례}', '{세부차례}', '', '| 머리 | 머리 |'], '꼴({이름:은}·{이름?}·{이름~})은 넣지 않는다 — 표 줄은 넣는다(2026-12-14)');
+  assert.deepEqual(g[3].vars.map(([tok, , ins]) => ins), ['{{#구독}}\n{{/구독}}', '{번호}', '{구독플랜}', '{사용자}', '{사용기간}', '{구매금액}'], '구독 줄마다(구독 품의 — 2026-12-23)');
+  assert.deepEqual(g[4].vars.map(([tok, , ins]) => ins), ['', '', '{차례}', '{세부차례}', '', '| 머리 | 머리 |'], '꼴({이름:은}·{이름?}·{이름~})은 넣지 않는다 — 표 줄은 넣는다(2026-12-14)');
   assert.deepEqual(VAR_GROUPS.edu.map((x) => x.label), ['공통', '교육', '꾸밈']);
   assert.deepEqual(Object.keys(VAR_GROUPS), KIND_ORDER, '공문의 모든 갈래');
 });
@@ -195,6 +196,19 @@ t('교육 — 교육명·기간·교육비, 참석자는 나', () => {
 });
 t('외화 문서는 원화로 고쳐 달라고 알린다', () => {
   assert.match(fromRecord('purchase', { currency: 'USD', total: 500 }).notes.join(), /USD/);
+});
+
+// 2026-12-23 사용자 지정: "사람 이름 넣으면 직급을 추천해주거나 자동을 넣어 줄 수 있을거 같은데. 공문에도 직급을 같이 넣어줘"
+t('공문의 과제책임자에 직급을 같이 적는다 — 직급을 아는 사람만(이름의 공백은 보지 않는다), 모르면 이름만', () => {
+  const ranks = { 박기도: '수석', 김거화: '책임' };
+  assert.deepEqual([withRank('박기도', ranks), withRank('박 기도', ranks), withRank('홍길동', ranks), withRank('', ranks), withRank('박기도', null)], ['박기도 수석', '박 기도 수석', '홍길동', '', '박기도']);
+  assert.equal(withRank('박기도 수석', { [rankKey('박기도 수석')]: '수석' }), '박기도 수석', '이미 직급으로 끝나면 다시 붙이지 않는다');
+  const project = { name: '차단기 과제', lead: '박기도', code: 'RS-1', period: '2026.04.01 ~ 2029.12.31' };
+  const draft = { ...blankDraft('purchase', { me: '김거화' }), gist: '모니터', vendor: 'A상사', total: 900000 };
+  assert.equal(varsFor('purchase', draft, { me: '김거화', project, ranks }).과제책임자, '박기도 수석');
+  assert.match(compose('purchase', draft, { me: '김거화', project, ranks }).body, /과제책임자 : 박기도 수석\n/);
+  assert.match(compose('purchase', draft, { me: '김거화', project }).body, /과제책임자 : 박기도\n/);
+  assert.match(compose('edu', blankDraft('edu', { me: '김거화' }), { me: '김거화', project, ranks }).body, /과제책임자 : 박기도 수석\n/, '과제 개요가 있는 다른 갈래도 같다');
 });
 
 console.log('한도');
@@ -339,24 +353,25 @@ t('구매 — 기본 양식의 첫 줄·요약·품목·합계·계정·첨부',
   assert.equal(lines[0], `1. 연구본부 수소전기추진연구팀은 「${PROJECT.name}」 과제를 수행하고 있습니다.`);
   assert.equal(lines[1], '2. 이와 관련하여 34인치 모니터 외 1건을 구매하고자 아래와 같이 품의하오니 재가하여 주시기 바랍니다.');
   assert.ok(lines.includes('------------ 아   래 ------------'));
-  assert.ok(lines.includes('    (1) 구매품 : 34인치 모니터'));
-  assert.ok(lines.includes('        - 수량 : 1대'));
-  assert.ok(lines.includes('    (2) 구매품 : 모니터암'));
+  // '아래' 의 항목은 한 단계(네 칸)씩 들여 쓴다(2026-12-23 사용자 지정: "앞 공간에 탭을 하나씩 넣어줘").
+  assert.ok(lines.includes('        (1) 구매품 : 34인치 모니터'));
+  assert.ok(lines.includes('            - 수량 : 1대'));
+  assert.ok(lines.includes('        (2) 구매품 : 모니터암'));
   assert.ok(!lines.some((l) => /\[사양\]|\[수량\]/.test(l)), '빠져도 되는 칸은 줄째 빠진다');
   // 가. 과제 개요(2026-10-16 사용자 지정: "구매양식에 과제 개요가 들어가 있질 않음") — 교육·출장과 같은 네 줄, 비어도 되는 칸(번호·기간·책임자)은 빈 줄째 빠진다.
-  const at = lines.indexOf('가. 과제 개요');
+  const at = lines.indexOf('    가. 과제 개요');
   assert.ok(at > 0, '아래 다음에 가. 과제 개요');
-  assert.deepEqual(lines.slice(at + 1, at + 4), [`    (1) 과 제 명 : ${PROJECT.name}`, '    (2) 과제번호 : RND-20-2026', '    (3) 과제책임자 : 박기도'], '연구기간이 없으면 그 줄은 빠지고 차례를 잇는다');
-  assert.equal(lines[at + 4], '나. 구매 내역');
-  assert.ok(lines.includes('다. 구매금액 : 989,000원 (VAT 포함)'));
-  assert.ok(lines.includes('마. 구매계정 : 연구활동비(연구실운용비)'));
+  assert.deepEqual(lines.slice(at + 1, at + 4), [`        (1) 과 제 명 : ${PROJECT.name}`, '        (2) 과제번호 : RND-20-2026', '        (3) 과제책임자 : 박기도'], '연구기간이 없으면 그 줄은 빠지고 차례를 잇는다');
+  assert.equal(lines[at + 4], '    나. 구매 내역');
+  assert.ok(lines.includes('    다. 구매금액 : 989,000원 (VAT 포함)'));
+  assert.ok(lines.includes('    마. 구매계정 : 연구활동비(연구실운용비)'));
   assert.equal(lines.at(-1), '    1. 견적서 1부.  끝.');
   assert.deepEqual(c.missing, []);
 });
 t('과제 개요·계정을 적어 두면 그것을 쓴다', () => {
   const c = compose('purchase', blankDraft('purchase'), { ...CTX, project: { ...PROJECT, about: '친환경 선박용 MVDC 차단기 개발을 수행하고 있습니다', account: '연구재료비' } });
   assert.match(c.body, /^1\. 연구본부 수소전기추진연구팀은 친환경 선박용 MVDC 차단기 개발을 수행하고 있습니다\./);
-  assert.match(c.body, /마\. 구매계정 : 연구재료비\n바\. 용도 : \[용도\]/);
+  assert.match(c.body, /마\. 구매계정 : 연구재료비\n {4}바\. 용도 : \[용도\]/);
   assert.match(c.body, /구매계정 : 연구재료비/);
   assert.deepEqual(c.missing.sort(), ['구매사유', '업체', '요약', '용도', '품목요지', '합계'].sort());
 });
@@ -797,8 +812,9 @@ console.log('구매의뢰(구매요청서 KR_Purchase_Order — 총무팀 수신
 t('구매 — 제목은 그대로, 본문은 교육·출장처럼 가. 과제 개요부터(원본은 과제 개요를 빼는 lean 목적이었다 — 2026-10-16 사용자 지정으로 넣음)', () => {
   assert.equal(DEFAULT_TEMPLATES.purchase.title, '{품목요지} 구매 품의');
   const block = (kind) => DEFAULT_TEMPLATES[kind].body.split('\n').filter((l) => /과제 개요$|과 제 명|과제번호|연구기간|과제책임자/.test(l));
-  assert.deepEqual(block('purchase'), block('edu'), '과제 개요 다섯 줄은 교육과 같다');
-  assert.deepEqual(block('purchase'), block('trip'), '출장과도 같다');
+  // 구매는 '아래' 의 항목을 한 단계(네 칸) 더 들여 쓴다(2026-12-23 사용자 지정: "앞 공간에 탭을 하나씩 넣어줘") — 글은 같고 들여쓰기만 다르다.
+  assert.deepEqual(block('purchase'), block('edu').map((l) => `    ${l}`), '과제 개요 다섯 줄은 교육과 같다(한 단계 더 들여 쓴다)');
+  assert.deepEqual(block('purchase'), block('trip').map((l) => `    ${l}`), '출장과도 같다');
 });
 t('남은 것 — 과제·부서장·합의자·용도·구매사유', () => {
   assert.deepEqual(needs('purchase', blankDraft('purchase'), { preset: {}, project: null, projects: [] }),

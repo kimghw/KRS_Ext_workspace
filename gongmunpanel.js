@@ -28,7 +28,7 @@ import {
   KIND_KEY, PRESET_KEY, PROJECTS_KEY, TEMPLATES_KEY, DRAFT_KEY, RND_EXTRA_KEY,
   templateOf, templateKey, afterAttach, templatesOf, normalizeTemplates, pickTemplate, addTemplate, editTemplate, removeTemplate, MAX_TEMPLATES, normalizePreset, normalizeProjects, normalizeRndExtra, sameProject, fromRecord, blankDraft, summaryOf,
   overLimit, approvalLine, lineText, compose, needs, attachName, whoOf, DOC_NAMES, won, moneyOf, docNoCandidates, ROLE_LABEL,
-  mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, nextYearProject, projectRefs, moreLead, compareQuote, COMPARE_PART, lineRefs, subUserRefs,
+  mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, nextYearProject, projectRefs, moreLead, compareQuote, COMPARE_PART, lineRefs, subUserRefs, rankKey,
   docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_KEY, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase, subscribeAuto,
   consultAuto, pricedConsult, refreshConsultOverview, varsFor, casesOf, draftForRecord, tableHtml, isTableLine, cellsOf, consultDetail, CONSULT_DETAIL,
   josa, hasBatchim,
@@ -92,6 +92,9 @@ const SAVE_WAIT_MS = 400;
 const FILES_DB = 'krsGongmunFiles';
 /** 화면의 접힘·선택 탭은 초안 및 eclass 작성 결과 탭 ID와 별도로 저장한다. */
 const VIEW_KEY = 'gongmunView';
+/** 사람 이름 → 직급(e-Class 인명에서 알아 둔 것 — { 이름(공백 없이): '수석' }). 공문의 과제책임자 직급과 구독 사용자의 직급에 쓴다(2026-12-23). */
+const RANKS_KEY = 'gongmunRanks';
+const RANKS_MAX = 200;
 /** 오린 견적서(저장소에 두지 않는 것)를 비교작성 탭에 건네는 세션 저장소 키 — 창을 다 닫으면 사라진다. */
 const CUT_KEY = 'gongmunCut';
 /** 이 창의 표 — 저장한 초안에 적어 두어(by) 저장소 변화가 내가 쓴 것인지 가린다(사이드패널과 비교작성 탭이 같은 초안을 본다). */
@@ -197,7 +200,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   const st = {
     // writing 은 뒤 탭에 쓰는 중, lastTab 은 연 공문 창의 탭, writeDone 은 끝난 작성의 결과({ ok, docId, bad(안 된 단계 이름) } — 쓰기 전·쓰는 중은 null, 취소했으면 { cancelled }).
     // writeAbort 는 쓰는 동안의 AbortController — 작성 취소 단추가 abort 한다(2026-10-27). writeDocId 는 쓰는 창이 받은 문서번호 — 작성 취소가 임시보관함에서 지운다(같은 날).
-    kind: KIND_ORDER[0], loaded: false, busy: false, capturing: false, ready: true, reasonBusy: false, writing: false, lastTab: null, writeDone: null, writeAbort: null, writeDocId: '',
+    kind: KIND_ORDER[0], ranks: {}, loaded: false, busy: false, capturing: false, ready: true, reasonBusy: false, writing: false, lastTab: null, writeDone: null, writeAbort: null, writeDocId: '',
     preset: normalizePreset(null),
     // projects 는 저장된(이름이 있는) 과제, rows 는 공문 설정 칸에 펼쳐 둔 줄(아직 이름을 적지 않은 줄도 있다).
     projects: [], rows: [],
@@ -266,6 +269,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   };
   const subBox = createSubBox({
     box: el.subs, escapeHtml, work: () => (SUB_KINDS.has(st.kind) ? cur() : null), me, today, onChange: (w) => onSubsChange(w),
+    // 사용자 이름을 적으면 e-Class 인명에서 직급을 찾아 넣는다(rankCandidates).
+    ranks: (name) => rankCandidates(name),
     // 비교작성 탭은 파일을 갖지 않는다 — 요금제 화면·가져오기는 사이드패널에서만.
     ...(compareTab ? {} : { shots: subShots, source: subSource, onShots: (w) => syncSubShots(w) }),
   });
@@ -314,7 +319,39 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   const costsByDraft = new WeakMap();
   const costsOf = w => w && !w.merge ? costsByDraft.get(w.draft) : undefined;
   const outputDraft = w => pricedConsult(consultPeriodDraft(w), costsOf(w));
-  const ctxOf = (w) => ({ me: me(), preset: st.preset, project: projectOf(w), today: today(),
+  /**
+   * 사람의 직급(2026-12-23 사용자 지정: "사람 이름 넣으면 직급을 추천해주거나 자동을 넣어 줄 수 있을거 같은데. 공문에도 직급을 같이 넣어줘") — e-Class 인명(쪽지 받는 사람 찾기 —
+   * 읽기만, 직급은 '수석'·'책임' 꼴)에서 그 이름과 꼭 같은 사람들의 직급을 모은다. 하나로 정해지면 알아 둔다(st.ranks — 저장소 RANKS_KEY). 동명이인이라 갈리면 후보만 돌려준다.
+   * 조회가 실패하면(로그인 풀림·오프라인) 던진다 — 부른 쪽이 그대로 둔다.
+   * @returns {Promise<string[]>} 직급 후보(알아 둔 사람이면 그것 하나)
+   */
+  async function rankCandidates(name) {
+    const key = rankKey(name);
+    if (!key) return [];
+    if (st.ranks[key]) return [st.ranks[key]];
+    const list = await suggest(key);
+    const titles = [...new Set((list || []).filter((x) => rankKey(x.name) === key).map((x) => String(x.title || '').trim()).filter(Boolean))];
+    if (titles.length === 1) {
+      st.ranks = Object.fromEntries(Object.entries({ ...st.ranks, [key]: titles[0] }).slice(-RANKS_MAX));
+      Promise.resolve(chrome.storage.local.set({ [RANKS_KEY]: st.ranks })).catch(() => {});
+    }
+    return titles;
+  }
+  /** 직급 표 — 구독 칸에 적어 둔 사용자의 직급 위에 e-Class 인명에서 알아 둔 것을 얹는다. 공문의 과제책임자에 붙는다(src/gongmun.js withRank). */
+  const ranksNow = () => ({ ...Object.fromEntries(Object.entries(subBox.book().people || {}).map(([n, r]) => [rankKey(n), r])), ...st.ranks });
+  /** 고른 과제의 책임자 직급을 모르면 한 번 찾아 둔다 — 찾으면 공문을 다시 그린다. 실패하면 1분 뒤에야 다시 묻는다(칸을 고칠 때마다 묻지 않게). */
+  const rankAsked = new Map();
+  function learnLeadRank(w) {
+    const key = rankKey(projectOf(w)?.lead);
+    if (!key || st.compareTab || ranksNow()[key] || Date.now() - (rankAsked.get(key) || 0) < 60_000) return;
+    rankAsked.set(key, Date.now());
+    rankCandidates(key).then((titles) => {
+      // 찾았거나 판가름이 났으면(없음·동명이인) 이 패널에서는 다시 묻지 않는다.
+      rankAsked.set(key, Infinity);
+      if (titles.length === 1 && cur()) paintLive();
+    }).catch(() => {});
+  }
+  const ctxOf = (w) => ({ me: me(), preset: st.preset, project: projectOf(w), today: today(), ranks: ranksNow(),
     ...(st.kind === 'consult' && { consultCosts: costsOf(w) }) });
   const docCtxOf = (w) => ({ ...ctxOf(w), consult: w.consult?.edited ? w.consult : null, origin: originOf(w),
     terms: w.merge?.terms || consultTerms(w, undefined, undefined, costsOf(w)) });
@@ -2671,6 +2708,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       costsByDraft.set(w.draft, costs);
     }
     paintAcctRow(w);
+    learnLeadRank(w);
     const wasMerged = merged;
     merged = mergePicker.update(st.kind === 'consult' && !st.compareTab ? consultWorks() : [], mailBox.state.all, costs);
     if (merged || wasMerged) paintWrite();
@@ -4637,7 +4675,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   async function show() {
     el.root.classList.remove('hidden');
     if (!st.loaded) {
-      const saved = await chrome.storage.local.get([KIND_KEY, PROJECTS_KEY, RND_EXTRA_KEY, TEMPLATES_KEY, DRAFT_KEY, DELETED_CARDS, CLOUD_CHECKPOINT, VIEW_KEY, HIST_KEY, SEARCH_KEY]);
+      const saved = await chrome.storage.local.get([KIND_KEY, PROJECTS_KEY, RND_EXTRA_KEY, TEMPLATES_KEY, DRAFT_KEY, DELETED_CARDS, CLOUD_CHECKPOINT, VIEW_KEY, HIST_KEY, SEARCH_KEY, RANKS_KEY]);
+      const ranks = saved?.[RANKS_KEY];
+      st.ranks = ranks && typeof ranks === 'object' ? Object.fromEntries(Object.entries(ranks).filter(([n, r]) => n && typeof r === 'string' && r.trim()).slice(-RANKS_MAX)) : {};
       rememberDeleted(saved?.[DELETED_CARDS]);
       rememberDeleted(saved?.[CLOUD_CHECKPOINT]?.deletedCards);
       Object.assign(st.hist, normalizeHist(saved?.[HIST_KEY]));
