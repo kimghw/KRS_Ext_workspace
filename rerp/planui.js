@@ -1,6 +1,7 @@
-// kr_ext_rerp `lib/render.js` 의 과제집행비율 표 부분(0.8.3, 880a6bc)을 그대로 옮긴 것 — rateCell·pct·rateOf·아이콘·planBtn·planRow·planForm·budgetTable 과
-// 그 표가 쓰는 projectLink(deepLink). render.js 의 다른 부분(패널 틀·카드미청구·참여율·급여)은 옮기지 않았다. 몸통은 원본과 같고 머리의 import 와 꼬리의 export 만 다르다.
+// kr_ext_rerp `lib/render.js` 의 과제집행비율 표 부분(0.8.9, 3534659 — 처음 옮긴 것은 0.8.3 880a6bc)을 그대로 옮긴 것 — rateCell·pct·rateOf·아이콘·planBtn·planRow·planAutoRow·planForm·bgtNow·carryNote·staleLine·budgetTable(budgetTableBody) 과
+// 그 표가 쓰는 projectLink(deepLink). render.js 의 다른 부분(패널 틀·카드미청구·참여율·급여)은 옮기지 않았다. 몸통은 원본과 같고 머리의 import 와 꼬리의 export, budgetTableBody 의 [workspace] 두 곳(톱니·YAML 복사를 받을 수 있는 화면에서만 그림 — rerp/README.md "옮기며 바꾼 것")만 다르다.
 // `g.KRX_FMT`·`g.KRX_PLAN` 은 아래 shim `g` 로 그대로 읽는다. 출처·갱신 규칙은 rerp/README.md. 2026-10-19 원본 0.8.7(공유 (Plus) v2)의 예상 비용 아이콘 부분을 다시 옮김 — 원노트 가져오기(⬇ plan-import)·isProjectLead·ICON_IMPORT 는 원본이 걷어 내어 여기서도 지웠고, ⬆ plan-export 는 과제 폴더 주소 복사·↗ 는 예상비용.json(없으면 과제 폴더) 열기(plan.js pageOf).
+// 2026-12-24 원본 3534659 의 표를 다시 옮김 — 예산 칸은 올해 예산이고 이월·이자는 밑에 작게(bgtNow·carryNote), 인건비·간접비 "남은 잔액 모두 사용" 자동 줄(planAutoRow — plan.js itemPlan·projectView), 제외 비목까지 보는 톱니(bgt-all), 비목별 YAML 복사(plan-yaml), 표 위의 이전 기록 한 줄(staleLine).
 import FMT from './fmt.js';
 import PLAN from './plan.js';
 const g = { KRX_FMT: FMT, KRX_PLAN: PLAN };
@@ -35,6 +36,8 @@ const ICON_REPEAT = svgIcon('<polyline points="17 1 21 5 17 9"/><path d="M3 11V9
 const ICON_SAVE = svgIcon('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>');
 const ICON_EXPORT = svgIcon('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>');   // 공유 (Plus): 공유 폴더 주소 복사 (비목 머리글, 저장 아이콘 옆)
 const ICON_EXT = svgIcon('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>');
+const ICON_COPY = svgIcon('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>');   // 과제집행비율 비목 머리글 — 비목별 현재 사용·사용 예상·추가 집행 YAML 복사 (plan-yaml, 2026-12-02)
+const ICON_GEAR = svgIcon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>');   // 자주 사용 등록 고치기
 const planBtn = (prjNo, key) => `<button type="button" class="krext-plus-btn" data-act="plan-open" data-prj="${F.esc(prjNo)}" data-key="${F.esc(key)}" title="예상 비용 추가 (세목 · 수량 · 단가)">＋</button>`;
 /* 예상 비용 한 줄: 세목 · [−] 수량 [＋] × 단가 · −금액 · 예산 대비 비율. bgt 가 없으면(표에 없는 비목) 비율 생략.
  * 월간 구독(e.sub)은 수량이 "올해 남은 결제 횟수"로 자동 계산되므로 −/＋ 대신 "월간 N일" 표시 (툴팁에 남은 결제일 목록) */
@@ -54,6 +57,11 @@ function planRow(prjNo, key, e, bgt) {
     qtyBox = `<span class="krext-plan-qty"><button type="button" data-act="plan-qty" data-d="-1" ${ref} title="수량 −1">−</button><span class="krext-plan-qty-v" title="수량">${F.money(qty)}</span><button type="button" data-act="plan-qty" data-d="1" ${ref} title="수량 +1">＋</button></span>`;
   }
   return `<tr class="krext-bgt-plan${sub ? ' krext-bgt-sub' : ''}" title="${F.esc(tip)}"><td class="krext-bgt-nm"><span class="krext-plan-ind">↳</span> <span class="krext-plan-nm">${F.esc(e.name)}</span> ${qtyBox}<span class="krext-dim"> × ${F.money(unit)}</span>${acts}</td><td class="krext-num krext-dim">-</td><td class="krext-num">−${F.money(amt)}</td><td class="krext-num">${bgt > 0 && amt > 0 ? `<span class="krext-rate-plus krext-plan-rate">+${pct(amt / bgt * 100)}</span>` : '<span class="krext-dim">-</span>'}</td></tr>`;
+}
+/* 인건비·간접비 "남은 잔액 모두 사용" 자동 예상 줄 (lib/plan.js itemPlan — 저장하지 않고 그릴 때 계산, 설정 › 과제집행비율 비목 선택에서 끔) */
+function planAutoRow(amt, x) {
+  const tip = `남은 예산잔액 모두 사용: 예산잔액 ${F.money(x.bal)} 에서 적어 둔 예상 비용을 뺀 ${F.money(amt)}원을 쓸 것으로 봅니다 — 예상 잔액 0. 설정 › 과제집행비율 비목 선택의 "인건비·간접비는 예상 비용으로 남은 예산잔액을 모두 사용" 으로 켜고 끕니다`;
+  return `<tr class="krext-bgt-plan krext-bgt-auto" title="${F.esc(tip)}"><td class="krext-bgt-nm"><span class="krext-plan-ind">↳</span> <span class="krext-plan-nm">남은 잔액 모두 사용</span> <span class="krext-tag krext-tag-sub">자동</span></td><td class="krext-num krext-dim">-</td><td class="krext-num">−${F.money(amt)}</td><td class="krext-num">${x.bgt > 0 ? `<span class="krext-rate-plus krext-plan-rate">+${pct(amt / x.bgt * 100)}</span>` : '<span class="krext-dim">-</span>'}</td></tr>`;
 }
 /* 예상 비용 입력 폼 (한 번에 하나만 열림: state.planEdit). 값은 state.planDraft 에 있어 다시 그려도 입력이 유지된다.
  * "월간" 토글을 켜면 수량 −/＋ 대신 결제일(date) 입력과 남은 횟수가 나온다 */
@@ -77,20 +85,36 @@ function planForm(state, names) {
   </div><datalist id="krext-plan-names">${opts}</datalist></td></tr>`;
 }
 
+/* 예산 칸은 올해 예산(R&D ERP 과제예산신청의 예산(D) = 예산액(A) − 이월 − 이자), 예산잔액·예상 잔액·집행비율은 이월·이자를 더한 예산액(A) 기준 그대로
+ * (2026-12-04 사용자 "예산에 .. 올해 예산 이고, 예산잔액은 이월 포함으로 해줘, 예상 잔액도 이월금 포함이고"). ERP 는 이월금을 그 비목 예산에 합쳐 한 덩어리로 쓴다 — BGT_AMT = CARY_AMT + INTER_AMT + CALC_BGT_AMT 실측 */
+const bgtNow = (x) => (F.num(x.bgt) || 0) - (F.num(x.cary) || 0) - (F.num(x.inter) || 0);
+const carryNote = (cary, inter) => (cary || inter) ? `<span class="krext-bgt-cary" title="${F.esc(`전년도에서 넘어온 이월금${inter ? '·이자' : ''} — 예산잔액·집행비율은 이 금액을 더한 예산액(A)으로 계산 (R&D ERP 와 같음)`)}">${[cary ? `+이월 ${F.money(cary)}` : '', inter ? `+이자 ${F.money(inter)}` : ''].filter(Boolean).join(' ')}</span>` : '';
+/* 과제집행비율 표 위 한 줄 — 이전 기록(마지막 조회 · 공유 폴더에서 받은 것) */
+function staleLine(p, d) {
+  if (p.budgetShared) return `<div class="krext-sub krext-stale-line" title="R&amp;D ERP 에 접속하지 못해 공유 폴더(과제 폴더의 연차 파일)에 있는 더 최근 기록을 보입니다">⚠ 이전 기록 — 공유 폴더 · ${F.esc(p.budgetShared.by || '동료')} ${F.esc(F.fmtClock(p.budgetShared.at))} 조회</div>`;
+  if (d && d.staleSince) return `<div class="krext-sub krext-stale-line" title="R&amp;D ERP 에 접속하지 못해 마지막으로 조회한 기록을 보입니다">⚠ 이전 기록 — ${F.esc(F.fmtClock(d.staleSince))} 조회 (R&amp;D ERP 접속 안 됨)</div>`;
+  return '';
+}
 function budgetTable(p, s, state) {
+  return staleLine(p, state && state.data) + budgetTableBody(p, s, state);
+}
+function budgetTableBody(p, s, state) {
   if (p.budgetError) return `<div class="krext-sub krext-err">자금현황 조회 오류: ${F.esc(p.budgetError)}</div>`;
   const b = p.budget;
   if (!b) return `<div class="krext-sub krext-dim">자금현황 정보를 아직 불러오지 못했습니다. ↻ 새로고침 하세요.</div>`;
   const unbilled = b.unbilled || 0, req = b.reqAmt || 0, pending = b.pending || (unbilled + req);   // 미청구 카드 사용액 · 승인 전 신청금액 · 둘의 합
   if (!b.items.length && !pending) return `<div class="krext-sub krext-dim">비목별 예산 정보가 없습니다 (예산 미등록 또는 조회 권한 없음). <a href="${F.esc(projectLink(p.prjNo, '06'))}" target="_blank" rel="noopener">R&amp;D ERP 자금현황에서 확인 →</a></div>`;
   const multiRes = (b.resCount || 0) > 1;
-  // 설정에서 제외한 비목(인건비/연구수당/간접비)은 계산은 물론 표에서도 뺀다
-  const shown = b.items.filter((x) => !x.excluded);
-  if (!shown.length && !pending) return `<div class="krext-sub krext-dim">설정에서 제외한 비목을 빼면 남는 비목이 없습니다. <a href="${F.esc(projectLink(p.prjNo, '06'))}" target="_blank" rel="noopener">R&amp;D ERP 자금현황에서 확인 →</a></div>`;
+  // 설정에서 제외한 비목(인건비/연구수당/간접비)은 계산은 물론 표에서도 뺀다. 머리글 "비목" 옆 톱니(bgt-all, state.bgtAll — 과제별, 저장 안 함)를 누른 동안은
+  // 제외 비목도 흐리게 "합계 제외" 꼬리표를 달아 함께 보인다 — 합계·집행비율 계산은 그대로 (2026-12-01 사용자 "비목 우측에 설정 버튼 … 연구활동비, 인건비등 모든 항목을 볼 수 있게")
+  const exclN = state.bgtAll ? b.items.filter((x) => x.excluded).length : 0;   // [workspace] 톱니(bgt-all)를 받는 화면만 state.bgtAll(Set)을 둔다 — 없으면 톱니를 그리지 않고, 남는 비목이 없을 때의 안내도 전처럼 보인다
+  const all = !!(exclN && state.bgtAll && state.bgtAll.has(p.prjNo));
+  const shown = all ? b.items.slice() : b.items.filter((x) => !x.excluded);
+  if (!shown.length && !pending && !exclN) return `<div class="krext-sub krext-dim">설정에서 제외한 비목을 빼면 남는 비목이 없습니다. <a href="${F.esc(projectLink(p.prjNo, '06'))}" target="_blank" rel="noopener">R&amp;D ERP 자금현황에서 확인 →</a></div>`;
   // 예상 비용: 이 과제에 열린 입력 폼(pe), 과제 합계(pt), 감춤 여부. 세목 자동완성은 청구서 세목 빠른 선택 표시이름 + 이미 적어 둔 세목
   const P = g.KRX_PLAN, plans = (P && state.plans) || {};
   const pe = P && state.planEdit && state.planEdit.prjNo === p.prjNo ? state.planEdit : null;
-  const pt = P ? P.projectTotal(plans, p.prjNo) : { sum: 0, count: 0 };
+  const pt = P ? P.projectView(plans, p, s) : { sum: 0, count: 0, auto: 0 };   // sum 에는 인건비·간접비 "잔액 모두 사용" 자동분(합계에 넣는 비목만, pt.auto)도 들어 있음
   // 항목이 있는 과제는 기본으로 감춤(눈 아이콘으로 펼친 과제만 보임). 감춤이면 ＋·항목 줄·예상 반영 행을 모두 빼고 과제 행의 예상 잔액만 남긴다
   const hidden = !!(P && pt.count && !(state.planShown && state.planShown.has(p.prjNo)));
   const savedMark = state.planSaved && state.planSaved.prjNo === p.prjNo ? `<span class="krext-plan-saved${state.planSaved.error ? ' krext-err' : ''}${state.planSaved.busy ? ' krext-busy' : ''}">${F.esc(state.planSaved.text || (state.planSaved.error ? '저장 실패' : '저장됨'))}</span>` : '';
@@ -110,7 +134,11 @@ function budgetTable(p, s, state) {
   const eyeBtn = pt.count ? `<button type="button" class="krext-ico-btn${hidden ? ' krext-ico-off' : ''}" data-act="plan-hide" data-prj="${F.esc(p.prjNo)}" title="${hidden ? F.esc(`예상 비용 보이기 (${F.money(pt.count)}건 · ${F.money(pt.sum)}원 저장되어 있음. 기본은 감춤이며 이 화면에서만 펼쳐집니다)`) : '예상 비용 감추기 (＋ 버튼·항목 줄·예상 반영 행을 숨기고 과제 행의 예상 잔액만 남김)'}">${hidden ? ICON_EYE_OFF : ICON_EYE}</button>` : '';
   const oneBtns = (hidden || !syncOn) ? '' : `<button type="button" class="krext-ico-btn${syncErr ? ' krext-ico-err' : ''}" data-act="plan-export" ${ref} title="${F.esc(exportTip)}">${ICON_EXPORT}</button>`
     + (link ? `<a class="krext-ico-btn" href="${F.esc(link)}" target="_blank" rel="noopener" title="${F.esc(`${page.isFile ? '예상비용.json 열기' : '과제 폴더 열기'}: ${pageTxt} (SharePoint 에서 그대로 열립니다)`)}">${ICON_EXT}</a>` : '');
-  const icons = P && (pt.count || syncOn) ? `<span class="krext-plan-ico">${eyeBtn}<button type="button" class="krext-ico-btn" data-act="plan-persist" ${ref} title="${F.esc(saveTip)}">${ICON_SAVE}</button>${oneBtns}${savedMark}</span>` : '';
+  const gearBtn = exclN ? `<button type="button" class="krext-ico-btn${all ? ' krext-on' : ''}" data-act="bgt-all" ${ref} aria-pressed="${all}" title="${F.esc(all ? `모든 비목 보기 끄기 — 설정에서 제외한 비목 ${exclN}개를 다시 감춥니다` : `모든 비목 보기 — 설정에서 제외한 비목(인건비·연구수당·간접비 등) ${exclN}개도 표에 보입니다(합계·집행비율에는 넣지 않음)`)}">${ICON_GEAR}</button>` : '';
+  // 복사(plan-yaml, lib/plan.js yamlOf): 비목별 현재 사용 · 사용 예상 · 추가 집행 내역을 YAML 로 클립보드에 — 제외 비목도 모두 (2026-12-02)
+  const canCopy = ((state.data && state.data.projects) || []).some((x) => x && String(x.prjNo) === String(p.prjNo));   // [workspace] plan.js 의 plan-yaml 은 state.data.projects 에서 과제를 찾는다 — 그것을 두지 않은 화면에서는 눌러도 되지 않으므로 그리지 않는다
+  const copyBtn = P && canCopy ? `<button type="button" class="krext-ico-btn" data-act="plan-yaml" ${ref} title="비목별 YAML 복사 — 비목마다 예산(올해) · 이월 · 현재사용(승인액 + 승인전) · 예산잔액 · 추가집행예상(예상 비용) · 사용예상 · 예상잔액과 추가 집행 항목(세목·수량·단가·금액)을 YAML 로 클립보드에 넣습니다 (설정에서 제외한 비목도 합계제외: true 로 포함)">${ICON_COPY}</button>` : '';
+  const icons = P && (copyBtn || pt.count || syncOn || savedMark) ? `<span class="krext-plan-ico">${copyBtn}${(pt.count || syncOn) ? `${eyeBtn}<button type="button" class="krext-ico-btn" data-act="plan-persist" ${ref} title="${F.esc(saveTip)}">${ICON_SAVE}</button>${oneBtns}` : ''}${savedMark}</span>` : '';
   const names = pe ? Array.from(new Set([].concat(
     (s.quickPicks || []).map((q) => String(q).split('=')[0].trim()),
     Object.values(plans).flatMap((byKey) => Object.values(byKey).flatMap((l) => l.map((e) => e.name)))).filter(Boolean))) : [];
@@ -120,18 +148,22 @@ function budgetTable(p, s, state) {
   const seen = new Set();
   const rows = shown.map((x) => {
     const name = `${multiRes && x.res ? `<span class="krext-dim">${F.esc(x.res)}</span> ` : ''}${F.esc(x.exp || x.item || '-')}`;
-    const tags = `${x.dir ? ' <span class="krext-tag krext-tag-grey" title="직접비 비목">직접비</span>' : ''}${x.psnl ? ' <span class="krext-tag krext-tag-grey" title="인건비 비목">인건비</span>' : ''}`;
-    const tip = [x.item ? `예산항목 ${x.item}` : '', `예산액(A) ${F.money(x.bgt)}`, x.cary ? `이월 ${F.money(x.cary)}` : '', x.inter ? `이자 ${F.money(x.inter)}` : '',
+    const tags = `${x.excluded ? ' <span class="krext-tag krext-tag-grey" title="설정 › 집행비율에서 제외한 비목 — 합계·집행비율에 넣지 않음">합계 제외</span>' : ''}${x.dir ? ' <span class="krext-tag krext-tag-grey" title="직접비 비목">직접비</span>' : ''}${x.psnl ? ' <span class="krext-tag krext-tag-grey" title="인건비 비목">인건비</span>' : ''}`;
+    const tip = [x.item ? `예산항목 ${x.item}` : '', (x.cary || x.inter) ? `올해 예산 ${F.money(bgtNow(x))}` : '', x.cary ? `이월 ${F.money(x.cary)}` : '', x.inter ? `이자 ${F.money(x.inter)}` : '', `예산액(A) ${F.money(x.bgt)}${(x.cary || x.inter) ? ' (이월 포함)' : ''}`,
       `승인액(B) ${F.money(x.appr)}`, x.req ? `신청 ${F.money(x.req)}` : '', x.purch ? `구매요청 ${F.money(x.purch)}` : '', x.adj ? `예산조정 ${F.money(x.adj)}` : '', `예산잔액(A-B) ${F.money(x.bal)}`].filter(Boolean).join(' · ');
     const key = P ? P.itemKey(x) : ''; seen.add(key);
-    const list = (P && !hidden) ? P.listOf(plans, p.prjNo, key) : [];
-    let html = `<tr title="${F.esc(tip)}"><td class="krext-bgt-nm">${name}${tags}${P && !hidden ? planBtn(p.prjNo, key) : ''}</td><td class="krext-num">${F.money(x.bgt)}</td><td class="krext-num${x.bal < 0 ? ' krext-red' : ''}">${F.money(x.bal)}</td><td class="krext-num">${rateCell(x.rate, `승인액 ${F.money(x.appr)} / 예산액 ${F.money(x.bgt)}`)}</td></tr>`;
-    if (list.length) {   // 이 비목의 예상 비용을 뺀 잔액 / 더한 집행비율 — 항목 줄보다 먼저, 비목 행 바로 밑에 둔다 (총액은 합계의 예상 반영 행에 이미 있음. 2026-10-11 사용자)
-      const psum = P.sumOf(list);
-      const ptip = `예상 비용 ${F.money(list.length)}건 ${F.money(psum)}원 반영: 잔액 ${F.money(x.bal)} − ${F.money(psum)} · 집행비율 (승인액 ${F.money(x.appr)} + 예상 ${F.money(psum)}) / 예산액 ${F.money(x.bgt)}`;
-      html += `<tr class="krext-bgt-proj" title="${F.esc(ptip)}"><td class="krext-bgt-nm"><span class="krext-plan-ind">↳</span> 예상 반영 <span class="krext-dim">${F.money(list.length)}건 · ${F.money(psum)}원</span></td><td class="krext-num krext-dim">-</td><td class="krext-num${x.bal - psum < 0 ? ' krext-red' : ''}">${F.money(x.bal - psum)}</td><td class="krext-num">${rateCell(rateOf(x.appr + psum, x.bgt), `(승인액 + 예상) / 예산액`)}</td></tr>`;
+    const ip = P ? P.itemPlan(plans, p.prjNo, x, s) : null;
+    const list = (P && !hidden) ? ip.list : [];
+    const auto = (P && !hidden) ? ip.auto : 0;   // 인건비·간접비 "잔액 모두 사용" (설정 planAutoFull) — 적어 둔 항목을 빼고 남은 잔액
+    const autoTag = ip && ip.isAuto && !hidden ? ' <span class="krext-tag krext-tag-sub" title="설정 › 과제집행비율 비목 선택 › 인건비·간접비는 예상 비용으로 남은 예산잔액을 모두 사용 — 예상 잔액이 늘 0 (적어 둔 항목이 잔액보다 크면 그만큼 음수)">잔액 모두 사용</span>' : '';
+    let html = `<tr class="${x.excluded ? 'krext-bgt-excl' : ''}" title="${F.esc(tip)}"><td class="krext-bgt-nm">${name}${tags}${autoTag}${P && !hidden ? planBtn(p.prjNo, key) : ''}</td><td class="krext-num">${F.money(bgtNow(x))}${carryNote(x.cary, x.inter)}</td><td class="krext-num${x.bal < 0 ? ' krext-red' : ''}">${F.money(x.bal)}</td><td class="krext-num">${rateCell(x.rate, `승인액 ${F.money(x.appr)} / 예산액 ${F.money(x.bgt)}${(x.cary || x.inter) ? ' (이월 포함)' : ''}`)}</td></tr>`;
+    if (list.length || auto) {   // 이 비목의 예상 비용을 뺀 잔액 / 더한 집행비율 — 항목 줄보다 먼저, 비목 행 바로 밑에 둔다 (총액은 합계의 예상 반영 행에 이미 있음. 2026-10-11 사용자)
+      const psum = P.sumOf(list) + auto;
+      const ptip = `예상 비용 ${F.money(list.length)}건${auto ? ` + 남은 잔액 모두 사용 ${F.money(auto)}` : ''} = ${F.money(psum)}원 반영: 잔액 ${F.money(x.bal)} − ${F.money(psum)} · 집행비율 (승인액 ${F.money(x.appr)} + 예상 ${F.money(psum)}) / 예산액 ${F.money(x.bgt)}`;
+      html += `<tr class="krext-bgt-proj" title="${F.esc(ptip)}"><td class="krext-bgt-nm"><span class="krext-plan-ind">↳</span> 예상 반영 <span class="krext-dim">${list.length ? `${F.money(list.length)}건 · ` : ''}${F.money(psum)}원</span></td><td class="krext-num krext-dim">-</td><td class="krext-num${x.bal - psum < 0 ? ' krext-red' : ''}">${F.money(x.bal - psum)}</td><td class="krext-num">${rateCell(rateOf(x.appr + psum, x.bgt), `(승인액 + 예상) / 예산액`)}</td></tr>`;
     }
     if (P && !hidden) html += planRows(key, list, x.bgt);   // 항목 줄(수정 중이면 폼) + 새 항목 폼은 예상 반영 행 밑에
+    if (auto) html += planAutoRow(auto, x);   // 자동 "남은 잔액 모두 사용" 줄은 항목 줄 맨 밑 (고치기·지우기 없음 — 설정에서 끔)
     return html;
   }).join('');
   // 표에 없는 비목(설정에서 제외했거나 자금현황에서 사라진 비목)에 적어 둔 예상 비용도 보이게 (합계의 예상 반영에는 포함)
@@ -144,12 +176,14 @@ function budgetTable(p, s, state) {
   const ubTip = `승인 전 집행 ${F.money(pending)}원 = 미청구 ${F.money(unbilled)} + 승인전 ${F.money(req)}. 미청구: 이 과제 카드의 미청구 거래 ${F.money(b.unbilledCount || 0)}건 (같은 계좌를 쓰는 다른 과제와 공용인 거래 ${F.money(p.unbilledShared || 0)}건 제외) — 청구 전이라 비목이 정해지지 않아 예산잔액 합계에서 차감. 승인전: 청구(신청)했지만 결재가 끝나지 않은 금액 (자금현황 신청금액) — R&D ERP 예산잔액에는 이미 빠져 있어 잔액 열에는 미청구액만 표시. 집행비율에는 둘 다 더합니다.`;
   const ubName = `미청구 · 승인전 <span class="krext-tag" title="과제카드 미청구 사용액 (거래 건수)">과제카드 ${F.money(b.unbilledCount || 0)}건</span>${req > 0 ? ` <span class="krext-tag krext-tag-grey" title="청구(신청)했지만 승인 전인 금액 — 자금현황 신청금액. R&amp;D ERP 예산잔액(위 비목 행)에 이미 빠져 있어 이 행의 잔액 칸에서는 다시 빼지 않고, 집행비율에만 더합니다">승인전 ${F.money(req)}</span>` : ''}`;
   const ubRow = `<tr class="krext-bgt-unbilled" title="${F.esc(ubTip)}"><td class="krext-bgt-nm">${ubName}</td><td class="krext-num krext-dim">-</td><td class="krext-num${unbilled > 0 ? ' krext-red' : ''}" title="미청구액만 차감 (승인전 신청금액은 위 비목 잔액에 이미 반영)">${unbilled ? '−' + F.money(Math.abs(unbilled)) : '0'}</td><td class="krext-num">${pending > 0 ? `<span class="krext-rate-plus" title="(미청구 ${F.money(unbilled)} + 승인전 ${F.money(req)}) / 예산액 ${F.money(b.bgtAmt)}">+${pct(b.pendingRate)}</span>` : '<span class="krext-dim">-</span>'}</td></tr>`;
-  let foot = `<tr class="krext-bgt-total"><td>합계 <span class="krext-dim">(미청구 · 승인전 반영)</span></td><td class="krext-num">${F.money(b.bgtAmt)}</td><td class="krext-num${b.balAfter < 0 ? ' krext-red' : ''}">${F.money(b.balAfter)}</td><td class="krext-num">${rateCell(b.rateAll, `(승인액 ${F.money(b.apprAmt)} + 미청구 ${F.money(unbilled)} + 승인전 ${F.money(req)}) / 예산액 ${F.money(b.bgtAmt)}`)}</td></tr>`;
-  if (pt.count && !hidden) {   // 예상 비용까지 뺀 잔액 / 더한 집행비율
-    const ftip = `(승인액 ${F.money(b.apprAmt)} + 미청구 ${F.money(unbilled)} + 승인전 ${F.money(req)} + 예상 ${F.money(pt.sum)}) / 예산액 ${F.money(b.bgtAmt)}`;
-    foot += `<tr class="krext-bgt-proj" title="${F.esc(ftip)}"><td>예상 반영 <span class="krext-dim">(예상 ${F.money(pt.count)}건 · ${F.money(pt.sum)}원)</span></td><td class="krext-num krext-dim">-</td><td class="krext-num${b.balAfter - pt.sum < 0 ? ' krext-red' : ''}">${F.money(b.balAfter - pt.sum)}</td><td class="krext-num">${rateCell(rateOf(b.execAmt + pt.sum, b.bgtAmt), `(승인액 + 미청구 + 승인전 + 예상) / 예산액`)}</td></tr>`;
+  const incl = b.items.filter((x) => !x.excluded), sumOf = (f) => incl.reduce((t, x) => t + f(x), 0);   // 합계는 제외 비목을 뺀 값(b.bgtAmt 와 같은 기준)
+  const caryTot = sumOf((x) => F.num(x.cary) || 0), interTot = sumOf((x) => F.num(x.inter) || 0);
+  let foot = `<tr class="krext-bgt-total"><td>합계 <span class="krext-dim">(미청구 · 승인전 반영)</span></td><td class="krext-num"${(caryTot || interTot) ? ` title="${F.esc(`올해 예산 ${F.money(b.bgtAmt - caryTot - interTot)} + 이월 ${F.money(caryTot)}${interTot ? ` + 이자 ${F.money(interTot)}` : ''} = 예산액 ${F.money(b.bgtAmt)}`)}"` : ''}>${F.money(b.bgtAmt - caryTot - interTot)}${carryNote(caryTot, interTot)}</td><td class="krext-num${b.balAfter < 0 ? ' krext-red' : ''}">${F.money(b.balAfter)}</td><td class="krext-num">${rateCell(b.rateAll, `(승인액 ${F.money(b.apprAmt)} + 미청구 ${F.money(unbilled)} + 승인전 ${F.money(req)}) / 예산액 ${F.money(b.bgtAmt)}`)}</td></tr>`;
+  if ((pt.count || pt.auto) && !hidden) {   // 예상 비용까지 뺀 잔액 / 더한 집행비율 (합계에 넣는 인건비·간접비의 잔액 모두 사용 자동분 포함)
+    const ftip = `(승인액 ${F.money(b.apprAmt)} + 미청구 ${F.money(unbilled)} + 승인전 ${F.money(req)} + 예상 ${F.money(pt.sum)}${pt.auto ? ` — 인건비·간접비 잔액 모두 사용 ${F.money(pt.auto)} 포함` : ''}) / 예산액 ${F.money(b.bgtAmt)}`;
+    foot += `<tr class="krext-bgt-proj" title="${F.esc(ftip)}"><td>예상 반영 <span class="krext-dim">(예상 ${pt.count ? `${F.money(pt.count)}건${pt.auto ? ' + 잔액 모두 사용' : ''}` : '잔액 모두 사용'} · ${F.money(pt.sum)}원)</span></td><td class="krext-num krext-dim">-</td><td class="krext-num${b.balAfter - pt.sum < 0 ? ' krext-red' : ''}">${F.money(b.balAfter - pt.sum)}</td><td class="krext-num">${rateCell(rateOf(b.execAmt + pt.sum, b.bgtAmt), `(승인액 + 미청구 + 승인전 + 예상) / 예산액`)}</td></tr>`;
   }
-  return `<table class="krext-cards krext-bgt"><thead><tr><th>비목${icons}</th><th class="krext-num" title="예산액(A)">예산</th><th class="krext-num" title="예산잔액(A-B)">예산잔액</th><th class="krext-num" title="승인액(B) ÷ 예산액(A)">집행비율</th></tr></thead><tbody>${rows}${orphans}${ubRow}</tbody><tfoot>${foot}</tfoot></table>`;
+  return `<table class="krext-cards krext-bgt"><thead><tr><th>비목${gearBtn}${icons}</th><th class="krext-num" title="올해 예산 (전년도 이월금·이자 뺌 — 이월이 있으면 밑에 +이월 로 작게)">예산</th><th class="krext-num" title="예산잔액(A-B) — 예산액(A)은 올해 예산 + 이월 + 이자">예산잔액</th><th class="krext-num" title="승인액(B) ÷ 예산액(A, 올해 예산 + 이월 + 이자)">집행비율</th></tr></thead><tbody>${rows}${orphans}${ubRow}</tbody><tfoot>${foot}</tfoot></table>`;
 }
 
 export { budgetTable, planBtn, planRow, planForm, rateCell, rateOf, pct, projectLink, ICON_EYE, ICON_EYE_OFF, ICON_SAVE, ICON_EXPORT, ICON_EXT };

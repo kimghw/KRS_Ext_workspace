@@ -1,5 +1,6 @@
 // kr_ext_rerp 의 공유 (Plus) v2 검사 넷 — tests/sp-store.test.js(SharePoint 저장소 · 가짜 fetch·chrome) · tests/prjdoc.test.js(문서 모양·병합) · tests/prjdoc-sync.test.js(과제별 차례 · 가짜 store) · tests/staff-sync.test.js(사업비 병합)를
-// ESM 으로 옮겨 한 파일에 둔 것(파일마다 블록으로 감싸 이름이 겹치지 않게, 차례대로 await) + 끝에 rerp/sharesync.js(createShareSync 배선) 검사. 머리의 require·전역 별칭·n/failed/test 선언과 꼬리의 passed 출력만 뗐고 본문은 원본 그대로다.
+// ESM 으로 옮겨 한 파일에 둔 것(파일마다 블록으로 감싸 이름이 겹치지 않게, 차례대로 await) + 끝에 rerp/sharesync.js(createShareSync 배선) 검사. 머리의 require·전역 별칭·n/failed/test 선언과 꼬리의 passed 출력만 뗐고 본문은 원본 그대로다
+// (2026-12-24 에 더한 것 — 원본 3534659 의 parentCfg·crumbs · 집행 현황 exec · 참여 과제 목록이 없는 PC — 은 검사 자료의 이름과 개인 경로만 지어낸 것으로 바꿨다). 끝의 배선 검사에는 여기만의 것(파일 호환 · 빈 장부 · shareBrowse)도 있다.
 // 실 SharePoint 에는 닿지 않는다(가짜 fetch · 가짜 chrome · 메모리 폴더 트리) — 쿠키·다이제스트 값도 가짜. 복사본이 원본과 어긋났는지는 `node tools/rerp.mjs check`. 실행: node test/rerp-share.test.mjs (npm test 에 듦)
 import assert from 'node:assert';
 import SP from '../rerp/spstore.js';
@@ -1434,6 +1435,21 @@ const test = async (name, fn) => { try { await fn(); n++; console.log('ok  ', na
     }
   });
 
+  await test('parentCfg · crumbs: 문서함 뿌리까지만 위로(그 위는 null) · 경로 줄은 문서함부터 · 한글 이름은 칸마다 인코딩 (설정 [폴더 선택], 2026-12-04)', () => {
+    const c = SP.parseFolder('https://krclass-my.sharepoint.com/personal/me/Documents/업무/shared');
+    const up = SP.parentCfg(c);
+    assert.strictEqual(up.folderPath, '/personal/me/Documents/업무');
+    assert.strictEqual(up.url, 'https://krclass-my.sharepoint.com/personal/me/Documents/%EC%97%85%EB%AC%B4');
+    const root = SP.parentCfg(up);
+    assert.strictEqual(root.folderPath, '/personal/me/Documents');
+    assert.strictEqual(SP.parentCfg(root), null);
+    assert.deepStrictEqual(SP.crumbs(c).map((x) => x.name), ['Documents', '업무', 'shared']);
+    assert.strictEqual(SP.parseFolder(SP.crumbs(c)[1].url).folderPath, '/personal/me/Documents/업무');
+    assert.deepStrictEqual(SP.crumbs(root).map((x) => x.path), ['/personal/me/Documents']);
+    const team = SP.parseFolder('https://krclass.sharepoint.com/sites/RnD/Shared Documents/과제');
+    assert.deepStrictEqual([SP.parentCfg(team).folderPath, SP.parentCfg(SP.parentCfg(team))], ['/sites/RnD/Shared Documents', null]);
+  });
+
   })();
 }
 
@@ -1561,7 +1577,7 @@ const test = async (name, fn) => { try { await fn(); n++; console.log('ok  ', na
     const L = D.fromLocalYear('P1', 1, localOf(), META);
     const m = D.mergeYear(L, null, 100000, '나');
     assert.strictEqual(m.remoteChanged, true);
-    assert.deepStrictEqual(m.localChanged, { budget: false, staff: false, research: false, changes: false, alias: false, support: false, project: false });
+    assert.deepStrictEqual(m.localChanged, { budget: false, exec: false, staff: false, research: false, changes: false, alias: false, support: false, project: false });
     assert.deepStrictEqual([m.year, m.doc.updatedAt, m.doc.updatedBy, m.doc.project.prjNm, m.doc.project.alias, m.doc.year], [1, '1970-01-01T00:01:40.000Z', '나', '과제1', 'SSCB', { n: 1, start: '2026-04', end: '2026-12' }]);
     assert.deepStrictEqual(m.doc.budget.map((r) => r.name), ['인건비', '연구활동비']);
     assert.ok(m.doc.research.every((r) => !('prjNo' in r) && !('linkBy' in r) && !('src' in r)), '문서의 기록에는 연결 칸이 없다');
@@ -1756,7 +1772,7 @@ const test = async (name, fn) => { try { await fn(); n++; console.log('ok  ', na
       research: [D.cleanRec(rec('P1', 1, 'r3', 2)), D.cleanRec(rec('P1', 1, 'r0', 1, { id: '새것#1', name: '새것' }))],
       changes: [change('c15', '2026-10-03', '예산', 'ws', '1', '2')], updatedAt: new Date(7000).toISOString(), updatedBy: 'WS' });
     const m = D.mergeYear(L, R, 100000, '나');
-    assert.deepStrictEqual(m.localChanged, { budget: true, staff: true, research: true, changes: true, alias: true, support: false, project: true });
+    assert.deepStrictEqual(m.localChanged, { budget: true, exec: false, staff: true, research: true, changes: true, alias: true, support: false, project: true });
     const back = D.toLocalYear('P1', 1, local, m, { src: 'SSCB/1차년도.json' });
     // 사업비: P1@1 만 바뀜, P1@2 · P2@1 · 옛 키 P1 그대로(옛 키는 연차가 없어 이 연차 몫이 아님)
     assert.deepStrictEqual(Object.keys(back.staff.plans).sort(), ['P1', 'P1@1', 'P1@2', 'P2@1']);
@@ -1812,6 +1828,80 @@ const test = async (name, fn) => { try { await fn(); n++; console.log('ok  ', na
     const off = D.mergePlan(L, R, 100000, '나', { want: { plan: false } });
     assert.deepStrictEqual([off.doc.plan.items.map((e) => e.id), off.localChanged.plan, off.parts.plan, off.remoteChanged], [['a', 'g'], false, null, true], '과제명만 ERP 값으로 바뀜');
     assert.deepStrictEqual(D.toLocalPlan('P1', local, off).plan, { plans: local.plan.plans, del: local.plan.del });
+  });
+
+  /* 집행 현황(과제집행비율 표 — exec, 2026-12-04): 현재 연차 파일에만 · 시각 큰 쪽 · 내용이 같으면 파일 그대로(12시간 넘게 새로울 때만 씀) · 받으면 shareExec 몫 · 패널 덮기(overlayExec) */
+  const EXEC = (at, appr, extra) => Object.assign({ at, by: '동료', std: '10', bgtAmt: 120000000, apprAmt: appr, balAmt: 120000000 - appr, reqAmt: 0, rate: 1, unbilled: 0, pending: 0, exclNames: [],
+    items: [{ res: '', exp: '연구활동비', item: '', bgt: 43700000, appr, bal: 43700000 - appr, rate: 10, dir: true, psnl: false, excluded: false, secret: 'x' }] }, extra || {});
+  await test('exec: normalizeExec 는 아는 칸만 · 비목 없고 시각 없으면 null · 현재 연차 파일에만 실림 · serialize 왕복', async () => {
+    assert.strictEqual(D.normalizeExec(null), null);
+    assert.strictEqual(D.normalizeExec({ items: [] }), null);
+    const e = D.normalizeExec(EXEC(5, 100));
+    assert.strictEqual(e.items[0].secret, undefined);
+    assert.deepStrictEqual([e.at, e.by, e.apprAmt, e.items[0].exp, e.items[0].dir], [5, '동료', 100, '연구활동비', true]);
+    const local = Object.assign(localOf(), { exec: { P1: Object.assign({ n: 1 }, EXEC(5, 100)) } });
+    assert.strictEqual(D.fromLocalYear('P1', 1, local, META).exec.apprAmt, 100);
+    assert.strictEqual(D.fromLocalYear('P1', 2, local, META).exec, undefined, '다른 연차 파일에는 싣지 않음');
+    assert.strictEqual(D.fromLocalYear('P2', 1, local, META).exec, undefined);
+    const doc = D.mergeYear(D.fromLocalYear('P1', 1, local, META), null, 1000, '나').doc;
+    const keys = Object.keys(JSON.parse(D.serialize(doc)));
+    assert.ok(keys.indexOf('exec') === keys.indexOf('budget') + 1, 'budget 다음 차례');
+    assert.deepStrictEqual(D.parse(D.serialize(doc)).doc.exec, doc.exec);
+  });
+  await test('exec: mergeExec — 한쪽만 · 시각 큰 쪽 · 같은 내용은 파일 그대로(12시간 넘게 새로우면 씀)', async () => {
+    const H = D.EXEC_REFRESH_MS;
+    let m = D.mergeExec(EXEC(5, 100), null, false);
+    assert.deepStrictEqual([m.exec.at, m.localChanged, m.remoteChanged], [5, false, true]);
+    m = D.mergeExec(null, EXEC(5, 100), true);
+    assert.deepStrictEqual([m.exec.at, m.localChanged, m.remoteChanged], [5, true, false]);
+    m = D.mergeExec(EXEC(10, 200), EXEC(5, 100), true);
+    assert.deepStrictEqual([m.exec.apprAmt, m.localChanged, m.remoteChanged], [200, false, true]);
+    m = D.mergeExec(EXEC(5, 100), EXEC(10, 200), true);
+    assert.deepStrictEqual([m.exec.apprAmt, m.localChanged, m.remoteChanged], [200, true, false]);
+    m = D.mergeExec(EXEC(10, 100), EXEC(5, 100, { by: '홍' }), true);
+    assert.deepStrictEqual([m.exec.at, m.localChanged, m.remoteChanged], [5, false, false], '같은 내용 — 파일 그대로, 쓰지 않음');
+    m = D.mergeExec(EXEC(5 + H, 100), EXEC(5, 100), true);
+    assert.deepStrictEqual([m.exec.at, m.remoteChanged], [5 + H, true], '12시간 넘게 새로 확인 — 시각을 올려 씀');
+    m = D.mergeExec(EXEC(5, 100), EXEC(10, 100), true);
+    assert.deepStrictEqual([m.exec.at, m.localChanged, m.remoteChanged], [10, true, false], '같은 내용 · 파일이 새로움 — 시각만 받음');
+  });
+  await test('exec: mergeYear · toLocalYear — 받은 것은 { n, …exec } 로 · 끄면(want.exec false) 파일 그대로 · 로컬 집행 현황만 새로워도 씀', async () => {
+    const local = Object.assign(localOf(), { exec: { P1: Object.assign({ n: 1 }, EXEC(5, 100)) } });
+    const L = D.fromLocalYear('P1', 1, local, META);
+    const base = D.parse(D.serialize(D.mergeYear(L, null, 1000, '나').doc)).doc;
+    const R = Object.assign({}, base, { exec: EXEC(50, 300, { by: '홍길동' }) });
+    const m = D.mergeYear(L, R, 2000, '나');
+    assert.deepStrictEqual([m.localChanged.exec, m.remoteChanged, m.doc.exec.apprAmt], [true, false, 300]);
+    const back = D.toLocalYear('P1', 1, local, m);
+    assert.deepStrictEqual([back.exec.n, back.exec.at, back.exec.by, back.exec.apprAmt], [1, 50, '홍길동', 300]);
+    const off = D.mergeYear(L, R, 2000, '나', { want: { exec: false } });
+    assert.deepStrictEqual([off.localChanged.exec, off.parts.exec, off.doc.exec.apprAmt, off.remoteChanged], [false, null, 300, false]);
+    assert.strictEqual(D.toLocalYear('P1', 1, local, off).exec, null);
+    const newer = Object.assign({}, local, { exec: { P1: Object.assign({ n: 1 }, EXEC(90, 400)) } });
+    const m2 = D.mergeYear(D.fromLocalYear('P1', 1, newer, META), R, 3000, '나');
+    assert.deepStrictEqual([m2.localChanged.exec, m2.remoteChanged, m2.doc.exec.apprAmt, m2.doc.updatedBy], [false, true, 400, '나']);
+  });
+  await test('exec: overlayExec — 결과의 조회 시각보다 새로운 공유 값만 p.budget 으로(budgetShared) · 없으면 같은 객체', async () => {
+    const data = { ts: 100, staleSince: 50, projects: [{ prjNo: 'P1', budget: { items: [], apprAmt: 1 } }, { prjNo: 'P2', budget: { items: [], apprAmt: 2 } }] };
+    assert.strictEqual(D.overlayExec(data, {}), data);
+    assert.strictEqual(D.overlayExec(data, { P1: EXEC(40, 100) }), data, '남긴 결과(50)보다 오래됨');
+    const o = D.overlayExec(data, { P1: Object.assign({ n: 1 }, EXEC(60, 100)) });
+    assert.notStrictEqual(o, data);
+    assert.deepStrictEqual([o.projects[0].budget.apprAmt, o.projects[0].budget.at, o.projects[0].budgetShared, o.projects[1]], [100, undefined, { at: 60, by: '동료' }, data.projects[1]]);
+    assert.strictEqual(D.overlayExec(o, { P1: EXEC(60, 100) }), o, '이미 단 공유 값과 같은 시각 — 그대로');
+    assert.strictEqual(D.overlayExec(o, { P1: EXEC(70, 150) }).projects[0].budget.apprAmt, 150, '더 새 공유 값');
+    assert.strictEqual(data.projects[0].budget.apprAmt, 1, '원본은 그대로');
+  });
+  await test('exec: execData — 공유 기록만으로 패널 과제(과제명·책임자 · budgetShared · 카드 없음) · 비목 없는 기록은 빼고 · 없으면 null · toLocalYear 의 exec 에 과제명·책임자', async () => {
+    assert.strictEqual(D.execData({}), null);
+    assert.strictEqual(D.execData({ P1: { n: 1, items: [] } }), null);
+    const x = D.execData({ P2: Object.assign({ n: 1, prjNm: '과제2', rspr: '홍' }, EXEC(70, 200)), P1: Object.assign({ n: 3 }, EXEC(50, 100)) });
+    assert.deepStrictEqual([x.at, x.projects.map((p) => [p.prjNo, p.prjNm, p.rspr, p.count, p.cards.length, p.budget.apprAmt, p.budget.at, p.budgetShared.at])],
+      [70, [['P1', 'P1', '', 0, 0, 100, undefined, 50], ['P2', '과제2', '홍', 0, 0, 200, undefined, 70]]]);
+    const local = Object.assign(localOf(), { exec: { P1: Object.assign({ n: 1 }, EXEC(5, 100)) } });
+    const R = Object.assign({}, D.parse(D.serialize(D.mergeYear(D.fromLocalYear('P1', 1, local, META), null, 1000, '나').doc)).doc, { exec: EXEC(50, 300) });
+    const back = D.toLocalYear('P1', 1, local, D.mergeYear(D.fromLocalYear('P1', 1, local, META), R, 2000, '나'));
+    assert.deepStrictEqual([back.exec.prjNm, back.exec.rspr], ['과제1', META.rspr]);
   });
 
   })();
@@ -1916,6 +2006,7 @@ const test = async (name, fn) => { try { await fn(); n++; console.log('ok  ', na
         else if (part === 'alias') { st.aliases = clone(data.aliases); st.aliasesAt = clone(data.aliasesAt); }
         else if (part === 'support') st.support = clone(data.all);   // projectSupport 전체 맵(이 과제만 바뀐 것)
         else if (part === 'project') st.projects[prj] = Object.assign({}, st.projects[prj], clone(data));   // shareProjects[prj] 에 겹치듯
+        else if (part === 'exec') st.exec = Object.assign({}, st.exec, { [prj]: clone(data) });   // shareExec[prj] — { n, prjNm, rspr, …집행 현황 }
         else throw new Error('모르는 칸 ' + part);
       },
     };
@@ -2303,6 +2394,35 @@ const test = async (name, fn) => { try { await fn(); n++; console.log('ok  ', na
     assert.deepStrictEqual([r4.state.ok, r4.state.pages.P1.kind], [false, 'locked']);
   });
 
+  await test('R&D ERP 에 한 번도 닿지 못한 PC(참여 과제 목록 없음, 2026-12-04): 내 밑폴더의 과제 폴더는 모두 받는다 — 예상 비용 · 집행 현황(과제명·책임자와) · 쓰지 않음. 목록이 있으면 예전대로 그 과제만', async () => {
+    const EXEC = { at: 5000, by: '홍길동', std: '10', bgtAmt: 43700000, apprAmt: 29209811, balAmt: 14490189, rate: 66.84, items: [{ exp: '연구활동비', bgt: 43700000, appr: 29209811, bal: 14490189, rate: 66.84 }] };
+    const store = fakeStore({ [`${ME}/Documents`]: {} });
+    const a = memLocal(Object.assign(myLocal(), { exec: { P1: Object.assign({ n: 1 }, EXEC) } }));
+    await Y.run(deps(store, a));
+    assert.strictEqual(docOf(store, `${BASE}/SSCB`, '1차년도.json').exec.apprAmt, 29209811, 'A 가 집행 현황을 현재 연차 파일에 씀');
+    assert.strictEqual(docOf(store, `${BASE}/SSCB`, '2차년도.json').exec, undefined);
+    const b = memLocal({ projects: {} });
+    const n0 = store.calls.length;
+    const r = await Y.run(deps(store, b, { myPrjNos: [], names: {}, rsprs: {}, leadPrjNos: [] }));
+    assert.deepStrictEqual([r.state.ok, Object.keys(r.state.pages)], [true, ['P1']]);
+    const e = b.st.exec && b.st.exec.P1;
+    assert.deepStrictEqual(e && [e.n, e.prjNm, e.rspr, e.by, e.apprAmt, e.items.length], [1, '과제1', a.st.projects.P1.rspr, '홍길동', 29209811, 1]);
+    assert.deepStrictEqual(Object.values(b.st.plan.plans.P1 || {}).flat().map((x) => x.id).sort(), ['a', 'b'], '예상 비용도 받음');
+    assert.ok(!store.calls.slice(n0).some((c) => c.startsWith('put:') || c.startsWith('ensure')), '받기만 — 쓰거나 만들지 않음');
+    const c = memLocal({ projects: {} });
+    await Y.run(deps(store, c, { myPrjNos: ['P2'], leadPrjNos: [] }));
+    assert.strictEqual(c.st.exec, undefined, '참여 과제 목록이 있으면 거기 없는 폴더의 과제는 받지 않음');
+    // 동료가 공유한 과제 폴더(나와 공유)도 — 목록이 없으면 받고, 건너뜀(skip)으로 적지 않는다
+    const doc5 = D.serialize(D.mergeYear(D.fromLocalYear('P5', 1, { projects: { P5: { prjNm: '과제5', anl: 1 } }, exec: { P5: Object.assign({ n: 1 }, EXEC) } }, { who: '동료' }), null, 1, '동료').doc);
+    const st2 = fakeStore({ [`${ME}/Documents`]: {}, [`${YOUR_BASE}/X`]: { '1차년도.json': doc5 } }, { shared: [{ path: `${YOUR_BASE}/X`, ownerName: '동료' }] });
+    const d = memLocal({ projects: {} });
+    const r2 = await Y.run(deps(st2, d, { myPrjNos: [], names: {}, rsprs: {}, leadPrjNos: [] }));
+    assert.deepStrictEqual([Object.keys(r2.state.pages), r2.state.pages.P5.owner, d.st.exec && d.st.exec.P5.prjNm, Object.keys(r2.state.skip || {})], [['P5'], '동료', '과제5', []]);
+    const e2 = memLocal({ projects: {} });
+    const r3 = await Y.run(deps(st2, e2, { myPrjNos: ['P1'], leadPrjNos: [] }));
+    assert.deepStrictEqual([Object.keys(r3.state.pages).includes('P5'), Object.keys(r3.state.skip || {}).length], [false, 1], '목록이 있으면 예전대로 — 내 과제가 아니면 건너뜀으로 적음');
+  });
+
   await test('과제 하나만(only): 그 과제만 읽고 쓰며 pages 도 그것만 · 다른 과제의 색인은 그대로 둔다 · 참여 과제가 아니어도 로컬 자료가 있는 과제는 대상(폴더를 만든다)', async () => {
     const store = fakeStore({ [BASE]: {} });
     const me = memLocal({ aliases: { P1: 'SSCB' }, plan: { plans: { P1: { K: [item('a', 1)] }, P9: { K: [item('q', 1)] } }, del: {} } });
@@ -2653,6 +2773,120 @@ const test = async (name, fn) => { try { await fn(); n++; console.log('ok  ', na
     const r2 = await ss.send({ type: 'planSync', reason: 'manual' });
     assert.ok(r2.ok && !store.calls.slice(n0).includes(`read:${OTHER}/1차년도.json`), 'shareSkip 의 폴더는 이레 동안 다시 읽지 않음');
     assert.ok(!store.calls.slice(n0).some((c) => c.startsWith('rename:')), '이미 약칭이면 그대로');
+  });
+  /* 집행 현황(연차 파일의 exec — 과제집행비율 표, 2026-12-04 rerp): rerp 만 쓰고 여기서는 쓰지도 받지도 않는 칸. 아는 칸을 하나도 빠짐없이 채운 것(값은 지어낸 것) */
+  const EXEC = { at: 5000, by: '동료', std: '10', bgtAmt: 120000000, apprAmt: 45000000, balAmt: 75000000, reqAmt: 1000000, rate: 37.5, unbilled: 200000, unbilledCount: 3, pending: 50000, execAmt: 45250000, balAfter: 74750000, pendingRate: 0.04, unbilledRate: 0.17,
+    dirRate: 40, dirBgt: 100000000, dirAppr: 40000000, exclCount: 1, exclBgt: 5000000, exclAppr: 10, resCount: 2, exclNames: ['간접비'],
+    items: [{ res: '현금', resCd: '01', expCd: '110', exp: '연구활동비', item: '출장비', cary: 1000, inter: 20, calcBgt: 43701020, bgt: 43700000, purch: 10, req: 5, appr: 29000000, adj: -3, bal: 14700000, rate: 66.36, dir: true, psnl: false, excluded: false },
+      { res: '현물', resCd: '02', expCd: '190', exp: '간접비', item: '', cary: 0, inter: 0, calcBgt: 5000000, bgt: 5000000, purch: 0, req: 0, appr: 10, adj: 0, bal: 4999990, rate: 0, dir: false, psnl: true, excluded: true }] };
+  /* rerp 쪽 한 번 맞추기 — 같은 store 를 원본 background.js 와 같은 want(exec 포함)로. local 은 그 PC 의 storage.local 자리(받은 exec · 예상 비용 · 변경이력을 되돌려 넣는다) */
+  const rerpLocal = (extra) => Object.assign({ plan: { plans: {}, del: {} }, research: {}, staff: { plans: {}, del: {} }, aliases: { P1: 'SSCB' }, aliasesAt: { P1: 10 }, changes: {}, projects: { P1: { prjNm: '과제1', rspr: '나', anl: 1, stDt: '20260401', endDt: '20261231' } } }, extra || {});
+  const rerpRun = async (store, local, now) => {
+    const saved = [];
+    const { state } = await PRJDOC_SYNC.run({ store, io: { fetch: async () => { throw new Error('실 fetch 금지'); }, chrome: null }, base: cfgOf(BASE), driveHost: ORIGIN, names: { P1: '과제1' }, rsprs: { P1: '나' }, myPrjNos: ['P1'], leadPrjNos: ['P1'], aliases: { P1: 'SSCB' }, index: {}, discover: false,
+      want: { plan: true, exec: true, research: true, staff: true, budget: true, changes: true, alias: true, support: true }, who: '동료', now, loadLocal: async () => clone(local),
+      saveLocal: async (part, prj, data) => { saved.push(part); if (part === 'exec') local.exec = { [prj]: clone(data) }; else if (part === 'plan') local.plan = clone(data); else if (part === 'changes') local.changes[`${prj}@${data.year}`] = clone(data.list); else if (part === 'project') Object.assign(local.projects[prj], clone(data)); else throw new Error('모르는 칸 ' + part); } });
+    return { state, saved };
+  };
+  await test('파일 호환(rerp ↔ WORKSPACE): rerp 가 쓴 연차 파일의 집행 현황(exec)은 여기서 읽고 합치고 써도 한 칸도 안 바뀐다 — 받지도(saveLocal 없음) 번갈아 고치지도 않음 · 다른 rerp PC 는 그것을 그대로 받음 · 여기서 새로 만든 연차 파일에는 exec 없음', async () => {
+    assert.deepStrictEqual(PRJDOC.normalizeExec(EXEC), EXEC, '견본이 아는 칸을 모두 채웠다(빠진 칸이 있으면 아래가 뜻이 없다)');
+    const store = fakeStore({ [BASE]: {} });
+    const Y1 = `${BASE}/SSCB`, raw = (name) => JSON.parse(store.tree[Y1][name]);
+    // ① rerp 가 집행 현황 · 예상 비용을 올린다
+    const pc1 = rerpLocal({ exec: { P1: Object.assign({ n: 1 }, EXEC) }, plan: { plans: { P1: { '10|연구활동비': [item('a', 5)] } }, del: {} } });
+    const w1 = await rerpRun(store, pc1, 100000);
+    assert.deepStrictEqual([w1.state.ok, w1.state.written, raw('1차년도.json').exec], [true, 2, EXEC]);
+    const text1 = store.tree[Y1]['1차년도.json'];
+    assert.strictEqual(PRJDOC.serialize(PRJDOC.parse(text1).doc), text1, '읽어서 그대로 쓰면 글자까지 같다(rndpanel.js shareRekey 의 길)');
+    // ② WORKSPACE 가 제 몫(변경이력 · jobId · 2차년도 변경이력)을 보태 쓴다
+    const mem = memLocal({ aliases: { P1: 'SSCB' }, aliasesAt: { P1: 10 }, changes: { 'P1@1': [change('c10', '2026-10-01', '예산', '연구활동비', '1', '2')], 'P1@2': [change('c20', '2026-10-02', '기타', 'x', '', '')] }, projects: { P1: { prjNm: '과제1', rspr: '나', anl: 1, stDt: '20260401', endDt: '20261231', jobId: 'RND1', at: Date.now() } } });
+    const { ss } = mk({ store, settings: { enabled: true, shareWith: 'none' }, context: CTX, mem });
+    const r = await ss.send({ type: 'planSync', reason: 'manual' });
+    assert.deepStrictEqual([r.ok, r.errors, r.pages.P1.error, r.pages.P1.pushed, r.pages.P1.years], [true, 0, undefined, true, [1, 2]]);
+    const y1 = raw('1차년도.json');
+    assert.deepStrictEqual([y1.exec, y1.project.jobId, y1.changes.map((c) => c.id), y1.updatedBy], [EXEC, 'RND1', ['c10'], '나'], '파일은 WORKSPACE 가 다시 썼고 exec 은 그대로');
+    assert.deepStrictEqual(Object.keys(y1).slice(0, 6), ['v', 'kind', 'project', 'year', 'budget', 'exec'], '칸 차례도 rerp 와 같음');
+    assert.ok(!('exec' in raw('2차년도.json')), '여기서 만든 연차 파일에는 싣지 않는다');
+    assert.deepStrictEqual(mem.saved, ['plan:P1'], '받은 것은 예상 비용뿐 — exec 을 저장하라고 부르지 않는다');
+    const again = await ss.send({ type: 'planSync', reason: 'manual' });
+    assert.deepStrictEqual([again.ok, again.written, again.pulled], [true, 0, 0], '같은 것을 번갈아 고치지 않음');
+    // ③ 집행 현황이 없는 다른 rerp PC 가 받는다
+    const pc2 = rerpLocal();
+    const w2 = await rerpRun(store, pc2, Date.now());
+    assert.ok(w2.state.ok && w2.saved.includes('exec'));
+    assert.deepStrictEqual(pc2.exec.P1, Object.assign({ n: 1, prjNm: '과제1', rspr: '나' }, EXEC), 'WORKSPACE 를 거친 파일에서 받은 집행 현황이 처음 올린 것과 같다');
+    // ④ rerp 가 새 집행 현황을 올리면 WORKSPACE 는 그것을 둔다
+    const next = Object.assign({}, EXEC, { at: 6000, apprAmt: 50000000, balAmt: 70000000, rate: 41.67 });
+    pc1.exec = { P1: Object.assign({ n: 1 }, next) };
+    assert.ok((await rerpRun(store, pc1, Date.now())).state.ok);
+    const r3 = await ss.send({ type: 'planSync', reason: 'manual' });
+    assert.deepStrictEqual([r3.ok, r3.written, raw('1차년도.json').exec, mem.saved.filter((s) => s.startsWith('exec'))], [true, 0, next, []]);
+  });
+  await test('집행 현황을 받게 되면 deps.want 의 exec 로 켠다 — 받은 것은 saveLocal(exec) 에 { n, prjNm, rspr, at, by, … } 로 오고, 여기에 없는 것을 지어 올리지 않음', async () => {
+    const doc = Object.assign(PRJDOC.emptyYear({ prjNo: 'P1', prjNm: '과제1', rspr: '나', alias: 'SSCB', aliasAt: 10, yearStart: '2026-04', yearEnd: '2026-12' }, 1), { exec: EXEC, updatedAt: '2026-10-18T00:00:00.000Z', updatedBy: '동료' });
+    const store = fakeStore({ [BASE]: {}, [`${BASE}/SSCB`]: { '1차년도.json': PRJDOC.serialize(doc) } });
+    const mem = memLocal({ aliases: { P1: 'SSCB' }, aliasesAt: { P1: 10 } });
+    const got = [];
+    const { ss } = mk({ store, settings: { enabled: true, shareWith: 'none' }, context: CTX, want: Object.assign({}, WS_WANT, { exec: true }), mem: { loadLocal: mem.loadLocal, saveLocal: async (part, prj, data) => { got.push([part, prj, data]); } } });
+    const r = await ss.send({ type: 'planSync', reason: 'manual' });
+    assert.deepStrictEqual([r.ok, r.written, got], [true, 0, [['exec', 'P1', Object.assign({ n: 1, prjNm: '과제1', rspr: '나' }, EXEC)]]]);
+    assert.deepStrictEqual(JSON.parse(store.tree[`${BASE}/SSCB`]['1차년도.json']).exec, EXEC);
+  });
+  await test('장부가 비면(내 과제 없음) 찾은 과제 폴더를 받지 않는다 — 원본은 모두 받지만(R&D ERP 에 닿지 못한 PC) 여기서는 남의 과제가 장부에 생긴다 · 밑폴더의 색인은 남김(장부에 더할 내 과제를 고르는 자리) · 나와 공유는 훑지 않음 · 로컬 자료가 있거나 그 과제 하나만(prjNo) 맞추면 그것은 맞춤', async () => {
+    const YOURS = '/personal/you/Documents/업무/shared/수소', NONE = { names: {}, rsprs: {}, myPrjNos: [], leadPrjNos: [], aliases: {}, who: '나', myNames: ['나'] };
+    const yearOf = (prjNo, id) => PRJDOC.serialize(Object.assign(PRJDOC.emptyYear({ prjNo, prjNm: `과제 ${prjNo}` }, 1), { changes: [change(id, '2026-10-01', '기타', 'x', '', '')], updatedAt: '2026-10-18T00:00:00.000Z', updatedBy: '동료' }));
+    const newStore = () => fakeStore({ [BASE]: {}, [`${BASE}/SSCB`]: { '1차년도.json': yearOf('P1', 'c1') }, [YOURS]: { '1차년도.json': yearOf('P5', 'c5') } }, { shared: [{ path: YOURS, ownerName: '동료' }] });
+    const run = async (o) => { const store = newStore(), mem = memLocal(Object.assign({ projects: {} }, o.local)); const { ss, C } = mk({ store, settings: Object.assign({ enabled: true, shareWith: 'none' }, o.settings), context: NONE, mem }); return { r: await ss.send(Object.assign({ type: 'planSync', reason: 'manual' }, o.msg)), store, mem, C }; };
+    const a = await run({});
+    assert.deepStrictEqual([a.r.ok, a.r.pages, a.r.written, a.r.pulled, a.mem.saved], [true, {}, 0, 0, []], '아무 과제도 받지 않음');
+    assert.deepStrictEqual([Object.keys(a.C.store.shareIndex), a.C.store.shareIndex.P1.folder, a.C.store.shareIndex.P1.owner], [['P1'], 'SSCB', '']);
+    assert.ok(!a.store.calls.includes('shared') && !('P5' in a.C.store.shareIndex), '나와 공유의 폴더는 보지 않음');
+    assert.ok(!a.store.calls.some((c) => /^(open|modify|ensure)/.test(c)), '쓰지 않음');
+    const b = await run({ local: { changes: { 'P1@1': [change('c9', '2026-10-09', '기타', 'y', '', '')] } } });
+    assert.deepStrictEqual([b.r.ok, Object.keys(b.r.pages), b.mem.st.changes['P1@1'].map((c) => c.id), docOf(b.store, `${BASE}/SSCB`, '1차년도.json').changes.map((c) => c.id)], [true, ['P1'], ['c1', 'c9'], ['c1', 'c9']], '로컬 자료가 있는 과제는 전처럼 맞춤');
+    const c = await run({ msg: { prjNo: 'P1' } });
+    assert.deepStrictEqual([c.r.ok, Object.keys(c.r.pages), c.mem.st.changes['P1@1'].map((x) => x.id)], [true, ['P1'], ['c1']], '그 과제 하나만 맞추라고 하면 그것만');
+    const d = await run({ local: { changes: { 'P1@1': [change('c9', '2026-10-09', '기타', 'y', '', '')] } }, settings: { scope: 'pick', projects: ['P2'] } });
+    assert.deepStrictEqual([d.r.ok, d.r.pages, d.mem.saved], [true, {}, []], '고른 과제(scope pick) 밖이면 로컬 자료가 있어도 하지 않음');
+  });
+  await test('shareBrowse([폴더 선택] — 읽기만): 하위 폴더 목록(가나다) · 없는 폴더면 있는 데까지 위로(missing) · 문서함 뿌리에서 멈춤 · 두 단 넘게 없어 403 이면 올라가 보고 까닭을 note 에 · 위도 다 403 이면 auth · 주소를 못 풀면 내 OneDrive 부터 · 시작점(roots) · 저장하는 것 없음', async () => {
+    const LIB = `${ME}/Documents`, TEAM = '/sites/RnD/Shared Documents';
+    const dirs = [LIB, `${LIB}/개인`, `${LIB}/업무`, `${LIB}/업무/나`, `${LIB}/업무/가 #1`, `${LIB}/업무/가 #1/속`, TEAM, `${TEAM}/과제`];
+    /* 주소 풀기(resolveFolder · parseFolder · parentCfg · crumbs)는 진짜 KRX_SP 로, 닿는 곳(폴더 목록 · 나와 공유 · fetch)만 가짜 */
+    const mkB = (o) => {
+      o = o || {};
+      const listed = [], C = fakeChrome();
+      const store = {
+        listFolders: async (cfg, io) => { assert.strictEqual(typeof io.fetch, 'function'); listed.push(cfg.folderPath); if (o.offline) throw err('offline', '연결하지 못했습니다'); if ((o.deny || []).includes(cfg.folderPath)) throw err('auth', '로그인하세요 (폴더 목록 403)'); if (!dirs.includes(cfg.folderPath)) throw err('nofolder', '없음');
+          return dirs.filter((p) => p.startsWith(`${cfg.folderPath}/`) && !p.slice(cfg.folderPath.length + 1).includes('/')).reverse().map((p) => ({ name: p.split('/').pop(), path: p, itemCount: dirs.filter((q) => q.startsWith(`${p}/`)).length })); },
+        sharedWithMe: async () => [{ name: '표.xlsx', folder: false }, { name: '수소', folder: true, ownerName: '동료', cfg: SP.parseFolder(furl('/personal/you/Documents/업무/shared/수소')) }],
+      };
+      const fetch = async (u) => { assert.strictEqual(u, `${ORIGIN}/_api/v2.0/me/drive`); return { ok: true, status: 200, url: u, json: async () => ({ webUrl: `${ORIGIN}${LIB}` }) }; };
+      const ss = createShareSync({ settings: () => ({ enabled: false, folder: o.folder || '' }), context: () => CTX, loadLocal: async () => ({}), saveLocal: async () => { throw new Error('읽기만'); }, chrome: C, fetch, store });
+      return { browse: (msg) => ss.send(Object.assign({ type: 'shareBrowse' }, msg)), listed, C };
+    };
+    const a = mkB();
+    const r = await a.browse();   // 칸이 비면 내 OneDrive 의 문서/업무/shared — 아직 없다
+    assert.deepStrictEqual([r.ok, r.folder.path, r.folder.root, r.folder.name, r.missing, r.note], [true, `${LIB}/업무`, false, '업무', `${LIB}/업무/shared`, '']);
+    assert.deepStrictEqual([r.folders, r.crumbs.map((x) => x.name), r.up, 'roots' in r], [[{ name: '가 #1', url: `${ORIGIN}${ME}/Documents/%EC%97%85%EB%AC%B4/%EA%B0%80%20%231`, itemCount: 1 }, { name: '나', url: furl(`${LIB}/업무/나`), itemCount: 0 }], ['Documents', '업무'], furl(LIB), false]);
+    assert.deepStrictEqual((await a.browse({ url: r.folders[0].url })).folders.map((f) => f.name), ['속'], '받은 주소를 그대로 열면 그 폴더(이름의 # 도)');
+    const top = await a.browse({ url: r.up });
+    assert.deepStrictEqual([top.folder.path, top.folder.root, top.up, top.missing, top.folders.map((f) => f.name)], [LIB, true, '', '', ['개인', '업무']], '문서함 뿌리 — 더 위는 없음');
+    const deep = `${LIB}/업무/없음/더없음`;
+    const d = await mkB({ deny: [deep] }).browse({ folder: furl(deep) });
+    assert.deepStrictEqual([d.ok, d.folder.path, d.missing, d.note], [true, `${LIB}/업무`, deep, '현재 폴더가 없거나 볼 권한이 없습니다']);
+    const no = mkB({ deny: dirs.concat(deep) });
+    const n1 = await no.browse({ folder: furl(`${LIB}/업무`) });
+    assert.deepStrictEqual([n1.ok, n1.kind, no.listed], [false, 'auth', [`${LIB}/업무`, LIB]], '위도 다 403 — 로그인 문제');
+    const bad = await mkB({ folder: 'https://example.com/x' }).browse();
+    assert.ok(bad.ok && bad.folder.path === LIB && /— 내 OneDrive 에서 고르세요$/.test(bad.note), '못 푸는 주소(설정의 칸)');
+    const roots = async (msg) => (await mkB().browse(Object.assign({ roots: true }, msg))).roots;
+    const MINE = { name: '내 OneDrive', url: furl(LIB), owner: '' }, H2 = { name: '수소', url: furl('/personal/you/Documents/업무/shared/수소'), owner: '동료' };
+    assert.deepStrictEqual(await roots(), [MINE, H2]);
+    assert.deepStrictEqual(await roots({ url: `https://krclass.sharepoint.com${TEAM}/과제` }), [MINE, { name: '문서함 Shared Documents (RnD)', url: 'https://krclass.sharepoint.com/sites/RnD/Shared%20Documents', owner: '' }, H2], '다른 문서함을 열었으면 그 뿌리도');
+    const off = await mkB({ offline: true }).browse({ url: furl(LIB) });
+    assert.deepStrictEqual([off.ok, off.kind], [false, 'offline']);
+    assert.deepStrictEqual(a.C.store, {}, 'shareFolder 캐시도 남기지 않음');
   });
   })();
 }

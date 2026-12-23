@@ -11,7 +11,11 @@
  *   몫(2026-10-19 사용자 "참여인력 변경, 예산 변경등은 rerp 에서만 할게. 이 부분은 동기화할 필요 없어 결과만 동기화 하면됨. 행정지원은 서로 변경 가능하고"): budget · staff 는 **rerp 만** 고치고 WORKSPACE 는 결과를 받아 보이기만(그쪽은 쓰지 않음 — rerp 사용자끼리는 아래 at 규칙),
  *     행정지원(project.support)은 **양쪽**이 고치며 supportAt 큰 쪽(별칭과 같은 규칙), jobId · io · start · end · note 는 WORKSPACE 몫.
  *   year: { n(연차 1·2·3…), start, end('YYYY-MM' — 그 연차 계획 기간, 사업비 계획의 from/to) },
- *   budget: [ { name(비목), plan(계획 원 | null), at(ms), by } … ],   — 사업비 관리의 예산 줄(lib/staff.js normalizeBudget 모양 + at·by). 사업비 계획(staff.plans[].budget)에도 같은 줄이 비친다(아래 병합)
+ *   budget: [ { name(비목), plan(계획 원 | null), at(ms), by } … ],
+ *   exec: { at(ms — R&D ERP 자금현황을 조회한 때), by(조회한 사람), std, bgtAmt, apprAmt, balAmt, reqAmt, rate, unbilled, unbilledCount, pending, execAmt, balAfter, … ,
+ *           items:[ { res, resCd, expCd, exp, item, cary, inter, calcBgt, bgt, purch, req, appr, adj, bal, rate, dir, psnl, excluded } … ] } | 없음
+ *     — 현재 연차 파일에만. 과제집행비율 표(패널 p.budget — lib/rnd-api.js fetchBudget + 미청구)를 그대로 찍어 둔 것(2026-12-04 사용자 "이거 네트워크가 연결이 안되더라도 공유폴더에 내용저장하고 관리 할 수 있도록"):
+ *       R&D ERP 에 닿지 못하는 곳(사외망 등)에서도 공유 폴더의 최신 집행 현황으로 표를 본다. rerp 만 쓰고(ERP 사실) WORKSPACE 는 보이기만. 병합은 at 큰 쪽(내용이 같으면 파일 그대로 — 12시간 넘게 새로 확인했을 때만 시각을 올려 씀).   — 사업비 관리의 예산 줄(lib/staff.js normalizeBudget 모양 + at·by). 사업비 계획(staff.plans[].budget)에도 같은 줄이 비친다(아래 병합)
  *   staff: { plans: [ 그 연차의 계획 — lib/staff.js normalizePlanEntry 모양, 보통 1개. 현재 연차 계획에는 paid({ from, through('YYYY-MM' — rERP 에서 지급이 끝난 달), amt, appr(자금현황 인건비 승인액), left, at, src:'erp' })가 있을 수 있다 —
  *                   rerp 가 rERP 자금현황에서 셈한 사실(2026-10-19 사용자 "sharepoint 에도 제공해줘. workspace도 알아야지"): WORKSPACE 는 그 달까지를 지급 완료로 보이기만, 병합은 lib/staff-sync.js(paid.at 큰 쪽) ], del: { ["과제번호@연차"]: 지운 시각 } },
  *   research: [ 그 차년도의 연구내용 기록 — lib/research.js rec 에서 받는 쪽 연결 칸(prjNo·prjNm·linkBy·src)을 뺀 것 ],
@@ -42,7 +46,7 @@ const g = { KRX_PLAN_SYNC, KRX_RESEARCH_SYNC, KRX_STAFF_SYNC, KRX_STAFF };   // 
 const VERSION = 2;
 const KINDS = Object.freeze(['year', 'plan']);
 const PLAN_NAME = '예상비용.json';
-const YEAR_ORDER = ['v', 'kind', 'project', 'year', 'budget', 'staff', 'research', 'changes', 'updatedAt', 'updatedBy'];
+const YEAR_ORDER = ['v', 'kind', 'project', 'year', 'budget', 'exec', 'staff', 'research', 'changes', 'updatedAt', 'updatedBy'];
 const PLAN_ORDER = ['v', 'kind', 'project', 'plan', 'updatedAt', 'updatedBy'];
 const PROJECT_ORDER = ['prjNo', 'prjNm', 'rspr', 'alias', 'aliasAt', 'jobId', 'io', 'start', 'end', 'note', 'support', 'supportAt'];
 const ERP_FIELDS = ['prjNo', 'prjNm', 'rspr'];                    // R&D ERP 값(로컬)이 늘 이김
@@ -52,11 +56,17 @@ const CHANGE_KINDS = Object.freeze(['예산', '연구내용', '연구기간', '�
 const CHANGE_ORDER = ['id', 'date', 'kind', 'item', 'before', 'after', 'reason', 'by', 'at', 'auto'];
 const CHANGES_MAX = 500;
 const BUDGET_MAX = 30;
+const EXEC_ITEMS_MAX = 80;
+const EXEC_REFRESH_MS = 12 * 60 * 60 * 1000;   // 내용이 같은 집행 현황은 이만큼 더 새로 확인했을 때만 파일의 시각을 올려 쓴다(10분 자동 갱신마다 파일 판이 쌓이지 않게)
+const EXEC_NUM = ['bgtAmt', 'apprAmt', 'balAmt', 'reqAmt', 'rate', 'unbilled', 'unbilledCount', 'pending', 'execAmt', 'balAfter', 'pendingRate', 'unbilledRate', 'dirRate', 'dirBgt', 'dirAppr', 'exclCount', 'exclBgt', 'exclAppr', 'resCount'];
+const EXEC_ITEM_TEXT = ['res', 'resCd', 'expCd', 'exp', 'item'];
+const EXEC_ITEM_NUM = ['cary', 'inter', 'calcBgt', 'bgt', 'purch', 'req', 'appr', 'adj', 'bal', 'rate'];
+const EXEC_ITEM_BOOL = ['dir', 'psnl', 'excluded'];
 const FOLDER_NAME_MAX = 60;
 const LOCAL_REC = ['prjNo', 'prjNm', 'linkBy', 'src'];   // 연구내용 기록에서 받는 쪽에만 뜻이 있는 칸 — 문서에는 싣지 않는다
 const YEAR_KNOWN = new Set(YEAR_ORDER), PLAN_KNOWN = new Set(PLAN_ORDER), PROJECT_KNOWN = new Set(PROJECT_ORDER), CHANGE_KNOWN = new Set(CHANGE_ORDER);
 const LOCAL_PROJECT = new Set(['anl', 'at', 'stDt', 'endDt']);   // loadLocal 의 projects[prjNo] 에만 있는 칸 — 문서의 project 로 가지 않는다(stDt·endDt 는 ERP 현재 연차 기간 — yearSpan 에만)
-const api = { VERSION, KINDS, PLAN_NAME, YEAR_ORDER, PLAN_ORDER, PROJECT_ORDER, ERP_FIELDS, WS_FIELDS, BOTH_FIELDS, CHANGE_KINDS, CHANGES_MAX, FOLDER_NAME_MAX };
+const api = { VERSION, KINDS, PLAN_NAME, EXEC_REFRESH_MS, YEAR_ORDER, PLAN_ORDER, PROJECT_ORDER, ERP_FIELDS, WS_FIELDS, BOTH_FIELDS, CHANGE_KINDS, CHANGES_MAX, FOLDER_NAME_MAX };
 const PS = () => g.KRX_PLAN_SYNC, RS = () => g.KRX_RESEARCH_SYNC, SS = () => g.KRX_STAFF_SYNC, ST = () => g.KRX_STAFF;
 const str = (v) => (v == null ? '' : String(v));
 const text = (v, max) => str(v).replace(/\r\n?/g, '\n').trim().slice(0, max || 200);
@@ -121,6 +131,78 @@ function budgetRows(raw) {
   return out;
 }
 api.budgetRows = budgetRows;
+/* 집행 현황(과제집행비율 표 — 패널 p.budget 모양) → 문서의 exec 칸. 비목이 없고 시각도 없으면 null. 아는 칸만(숫자·글·참거짓), 비목은 80줄까지 */
+function normalizeExec(raw) {
+  const o = obj(raw);
+  if (!o) return null;
+  const items = [];
+  for (const r of Array.isArray(o.items) ? o.items : []) {
+    if (items.length >= EXEC_ITEMS_MAX) break;
+    if (!obj(r)) continue;
+    const it = {};
+    for (const k of EXEC_ITEM_TEXT) it[k] = text(r[k], 60);
+    for (const k of EXEC_ITEM_NUM) it[k] = num(r[k]);
+    for (const k of EXEC_ITEM_BOOL) it[k] = r[k] === true;
+    if (!(it.exp || it.item || it.res)) continue;
+    items.push(it);
+  }
+  const at = num(o.at);
+  if (!items.length && !at) return null;
+  const e = { at, by: text(o.by, 40), std: text(o.std, 4) };
+  for (const k of EXEC_NUM) if (o[k] != null && o[k] !== '') e[k] = num(o[k]);
+  e.exclNames = (Array.isArray(o.exclNames) ? o.exclNames : []).map((x) => text(x, 40)).filter(Boolean).slice(0, 20);
+  e.items = items;
+  return e;
+}
+api.normalizeExec = normalizeExec;
+const canonE = (e) => { if (!e) return ''; const c = Object.assign({}, e); delete c.at; delete c.by; return canonJ(c); };   // 집행 현황의 내용(시각·사람 빼고)
+/* 집행 현황 병합 — 시각(at) 큰 쪽. 내용이 같으면 파일 것을 두고(로컬이 12시간 넘게 새로 확인했을 때만 시각을 올려 씀), 한쪽만 있으면 그쪽 → { exec, localChanged(받을 것), remoteChanged(쓸 것) } */
+function mergeExec(le, re, hasR) {
+  le = normalizeExec(le); re = hasR ? normalizeExec(re) : null;
+  if (!le && !re) return { exec: null, localChanged: false, remoteChanged: false };
+  if (!re) return { exec: le, localChanged: false, remoteChanged: true };
+  if (!le) return { exec: re, localChanged: true, remoteChanged: false };
+  if (canonE(le) === canonE(re)) {
+    if (le.at - re.at >= EXEC_REFRESH_MS) return { exec: le, localChanged: false, remoteChanged: true };
+    return { exec: re, localChanged: re.at > le.at, remoteChanged: false };
+  }
+  return re.at > le.at ? { exec: re, localChanged: true, remoteChanged: false } : { exec: le, localChanged: false, remoteChanged: true };
+}
+api.mergeExec = mergeExec;
+/* 패널 결과(data — background.js 캐시 모양)의 과제마다, 받아 둔 집행 현황(execMap — storage.local.shareExec { [prjNo]: { n, at, by, …exec } })이 그 결과의 조회 시각
+ * (asOf — 기본 data.staleSince || data.ts, 이미 공유 값을 단 과제는 그 시각)보다 새로우면 p.budget 을 그것으로 바꾸고 p.budgetShared = { at, by } 를 단다(표 위에 "공유 폴더 기준" 한 줄).
+ * 바뀐 것이 없으면 data 그대로(같은 객체). R&D ERP 에 닿지 못해 마지막 결과를 보일 때(background.js refresh · 동기화로 받았을 때) 부른다 */
+/* 받아 둔 집행 현황(execMap)만으로 패널 과제 목록을 만든다 — R&D ERP 에 닿지 못했고(network · down · 로그인 필요) 이 PC 에 남길 이전 결과도 없을 때(처음 쓰는 PC 등).
+ * → { projects:[{ prjNo, prjNm, rspr, cards:[], count:0, amount:0, budget, budgetError:null, budgetShared:{ at, by } }], at(가장 늦은 조회 시각) } | null(비목 있는 기록 없음). 과제번호 차례 */
+api.execData = function (execMap) {
+  const m = obj(execMap);
+  if (!m) return null;
+  const projects = [];
+  let at = 0;
+  for (const prj of Object.keys(m).sort()) {
+    const raw = obj(m[prj]), e = normalizeExec(raw);
+    if (!e || !e.items.length) continue;
+    const b = Object.assign({}, e); delete b.at; delete b.by;
+    projects.push({ prjNo: prj, prjNm: text(raw.prjNm) || prj, rspr: text(raw.rspr, 40), cards: [], count: 0, amount: 0, budget: b, budgetError: null, budgetShared: { at: e.at, by: e.by } });
+    at = Math.max(at, e.at);
+  }
+  return projects.length ? { projects, at } : null;
+};
+api.overlayExec = function (data, execMap, asOf) {
+  const d = obj(data), m = obj(execMap);
+  if (!d || !m || !Array.isArray(d.projects)) return data;
+  let changed = false;
+  const projects = d.projects.map((p) => {
+    if (!obj(p) || !p.prjNo) return p;
+    const e = normalizeExec(m[p.prjNo]);
+    const base = num(p.budgetShared && p.budgetShared.at) || num(asOf != null ? asOf : (d.staleSince || d.ts));
+    if (!e || !e.items.length || e.at <= base) return p;
+    changed = true;
+    const b = Object.assign({}, e); delete b.at; delete b.by;
+    return Object.assign({}, p, { budget: b, budgetError: null, budgetShared: { at: e.at, by: e.by } });
+  });
+  return changed ? Object.assign({}, d, { projects }) : data;
+};
 /* 변경이력 한 줄 — id 가 없거나 내용(item·before·after·reason)이 모두 비면 null. kind 는 CHANGE_KINDS 밖이면 '기타'. 모르는 칸(WORKSPACE 의 key 등) 보존 */
 function normalizeChange(c) {
   if (!obj(c)) return null;
@@ -160,6 +242,8 @@ function normalizeYear(o, nHint) {
   const n = int(y.n) || int(nHint) || 0;
   d.year = { n, start: text(y.start, 20), end: text(y.end, 20) };
   d.budget = budgetRows(o.budget);
+  const ex = normalizeExec(o.exec);
+  if (ex) d.exec = ex;
   const st = obj(o.staff) || {};
   const rawPlans = Array.isArray(st.plans) ? st.plans : Object.values(obj(st.plans) || {});
   d.staff = { plans: rawPlans.map((p) => (obj(p) ? yearPlan(p, d.project.prjNo, n) : null)).filter(Boolean), del: staffDelSlice(st.del, d.project.prjNo, n) };
@@ -233,11 +317,14 @@ api.fromLocalYear = function (prjNo, n, local, meta) {
     budget: plan && Array.isArray(plan.budget) ? plan.budget.map((r) => ({ name: r.name, plan: r.plan, at: plan.at, by: plan.by })) : [],
     staff: { plans: plan ? [clone(plan)] : [], del: staffDelSlice(staff.del, prj, n) },
     changes: (obj(l.changes) || {})[key] || [],
+    exec: execOfYear(l, prj, n),
     updatedBy: m.who,
   });
   d.research = Object.values(obj(l.research) || {}).filter((r) => validRec(r) && r.prjNo === prj && Number(r.n) === n).sort((a, b) => a.n - b.n);
   return d;
 };
+/* loadLocal 의 exec[prjNo](= { n(현재 연차), at, by, …집행 현황 }) 가운데 그 연차 것 — 다른 연차 파일에는 싣지 않는다 */
+function execOfYear(l, prj, n) { const e = obj(obj(l.exec) && l.exec[prj]); return e && int(e.n) === int(n) ? e : null; }
 /* loadLocal 결과에서 과제 하나의 예상 비용 몫을 예상 비용 문서로. meta = { prjNm?, who? } */
 api.fromLocalPlan = function (prjNo, local, meta) {
   const l = local || {}, m = meta || {}, prj = str(prjNo).trim();
@@ -320,10 +407,10 @@ api.mergeYear = function (local, remote, now, who, opts) {
   now = now || Date.now(); opts = opts || {};
   const L = normalizeYear(local), R = remote ? normalizeYear(remote, L.year.n) : null;
   who = str(who || L.updatedBy);
-  const want = Object.assign({ budget: true, staff: true, research: true, changes: true, alias: true, support: true }, opts.want || {});
+  const want = Object.assign({ budget: true, exec: true, staff: true, research: true, changes: true, alias: true, support: true }, opts.want || {});
   const n = L.year.n || (R && R.year.n) || 0;
-  const localChanged = { budget: false, staff: false, research: false, changes: false, alias: false, support: false, project: false };
-  const parts = { budget: null, staff: null, research: null, changes: null, support: null, project: null };
+  const localChanged = { budget: false, exec: false, staff: false, research: false, changes: false, alias: false, support: false, project: false };
+  const parts = { budget: null, exec: null, staff: null, research: null, changes: null, support: null, project: null };
   const doc = { v: VERSION, kind: 'year' };
   let remoteChanged = !R;
   // project
@@ -350,6 +437,13 @@ api.mergeYear = function (local, remote, now, who, opts) {
     parts.budget = { year: n, rows: bm.rows, at, by: byRow ? byRow.by : '' };
     if (want.staff && bm.rows.length) for (const p of plans) if (canonB(p.budget || []) !== canonB(bm.rows)) { p.budget = planBudget(bm.rows); p.budgetPay = ST().budgetPayOf(p.budget); }   // 비친 줄에 맞춰 인건비 예산도(lib/staff-ui.js syncPay 와 같은 식) — 아니면 참여인력 카드의 예산·초과 검사가 옛 값으로 남는다
   } else doc.budget = R ? R.budget : [];
+  // 집행 현황(과제집행비율 표) — 시각 큰 쪽
+  if (want.exec) {
+    const em = mergeExec(L.exec, R ? R.exec : null, !!R);
+    if (em.exec) doc.exec = em.exec;
+    localChanged.exec = em.localChanged; if (em.remoteChanged) remoteChanged = true;
+    parts.exec = em.exec;
+  } else if (R && R.exec) doc.exec = R.exec;
   doc.staff = { plans, del };
   if (want.staff) {
     const canonS = (xs) => canonJ(SS().plansOf(xs));
@@ -423,7 +517,8 @@ api.mergePlan = function (local, remote, now, who, opts) {
 
 /**
  * 연차 병합 결과를 로컬 전체 구조에 되돌려 넣는다(다른 과제·다른 연차 몫은 그대로) — saveLocal(part, prj, data) 의 data. opts = { src?(받은 연구내용 기록의 src — 기본 연차 파일 이름) }
- * → { budget: { year, budget:[{ name, plan, at, by }], at, by } | null                                                  ⇒ staffPlans[과제@연차].budget(계획이 없으면 빈 계획을 만들어 담음)
+ * → { exec:   { n, at, by, …집行 현황 } | null — ⇒ shareExec[prj] (받은 과제집행비율 표)
+ *      budget: { year, budget:[{ name, plan, at, by }], at, by } | null                                                  ⇒ staffPlans[과제@연차].budget(계획이 없으면 빈 계획을 만들어 담음)
  *      staff:  { plans(전체 맵, 키 "과제번호@연차" — 이 연차 키만 바뀜, budget 은 병합이 비춰 둔 것), del(전체 숫자 묘비 맵) }   ⇒ staffPlans · staffPlansDeleted
  *      research: { map(전체 맵 — 이 과제·연차 기록만 바뀜), recs(이 과제 기록 **전부** — 연결 칸 포함, 차년도 차례), ids, year, yearRecs(이 연차 것),
  *                  others({ id: rec } — 로컬에서 **다른 과제**에 이어 둔 기록인데 이 파일에서 새 글을 받은 것: 연결은 그대로, 글만 새것) }   ⇒ KRX_RESEARCH.save(map) (recs 로 과제 몫을 갈아 넣을 때는 others 도 같이 — 아니면 그 기록은 매 동기화마다 다시 "받은 것" 이 된다)
@@ -455,6 +550,8 @@ api.toLocalYear = function (prjNo, n, local, merged, opts) {
   }
   // 예산 줄 — 그 연차의 줄만(배선이 staffPlans[과제@연차].budget 에 넣는다 — 계획이 없으면 빈 계획을 만들어 담음). 병합이 이미 staff.plans 의 budget 에 비춰 두었으므로 여기서는 줄만 준다
   out.budget = parts.budget ? { year: n, budget: clone(parts.budget.rows), at: parts.budget.at, by: parts.budget.by } : null;
+  // 집행 현황 — { n, at, by, …exec } ⇒ shareExec[prj] (패널이 R&D ERP 에 닿지 못할 때 보임)
+  out.exec = parts.exec ? Object.assign({ n, prjNm: str(doc.project && doc.project.prjNm), rspr: str(doc.project && doc.project.rspr) }, clone(parts.exec)) : null;   // 과제명·책임자도 — R&D ERP 에 닿지 못한 PC 가 공유 기록만으로 과제를 그린다(execData)
   // 연구내용
   {
     const map = Object.assign({}, obj(l.research) || {});

@@ -1,12 +1,17 @@
 // rerp/ 폴더(kr_ext_rerp 에서 옮긴 코드)가 원본과 같게 도는지 — kr_ext_rerp tests/plan-sync.test.js 를 ESM 으로 옮긴 검사(plansync 의 병합 규칙 — flatten/unflatten · merge(ts · 묘비 · 원격 없음 · 같음) · gcTomb · delSlice/putBack)에
 // R&D 탭이 쓰는 plan.js(월간 구독·금액)와 erp.js(흉내 fetch — _JSON_ 이중 인코딩·EUC-KR·GWM0001 로그인 판정·비목별 잔액·본예산 대체·미청구 합산·SSO)를 보탰다.
+// 2026-12-24 원본 3534659 를 옮기며 kr_ext_rerp tests/plan-auto(인건비·간접비 자동 줄·비목별 YAML·이월금) · rnd-api-cancel(취소쌍·마이너스·3개월) · rnd-api-down(404·5xx) 가운데 옮긴 코드에 닿는 것을 더했다
+// (collect · keepOnDown · 패널 전체 그리기는 옮기지 않아 fetchCards · call · budgetTable 로 본다. 과제번호·이름·카드번호는 지어낸 것으로 바꿨다).
 // 원노트·MCP(onenote.js · mcp.js · plussync.js) 검사는 2026-10-18 원본이 걷어 내어(사용자 "mcp 없이 … 브라우저 토큰으로") 같이 지웠다 — 그 자리의 SharePoint 폴더 저장소·문서·차례·배선 검사는 test/rerp-share.test.mjs.
 // 어디에도 보내지 않는다. 복사본이 원본과 어긋났는지는 `node tools/rerp.mjs check` 가 본다.
 import assert from 'node:assert/strict';
 
 import S from '../rerp/plansync.js';
 import KRX_PLAN from '../rerp/plan.js';
+import F from '../rerp/fmt.js';
+import { budgetTable } from '../rerp/planui.js';
 import ERP, { settingsOf, withPending, execRate, trunc } from '../rerp/erp.js';
+import * as YAML from '../vendor/yaml/index.js';
 
 let pass = 0;
 const t = (name, fn) => { fn(); pass++; console.log('  ok  ' + name); };
@@ -90,8 +95,143 @@ t('api.send 는 기본이 chrome.runtime.sendMessage 이고 WORKSPACE 가 끼울
   assert.deepEqual([KRX_PLAN.pageOf(st, 'P2').isFile, KRX_PLAN.linkOf(st, 'P2'), KRX_PLAN.pageOf(st, 'P9')], [false, 'https://x/f2', null]);
 });
 
+console.log('plan · planui — 인건비·간접비 "남은 잔액 모두 사용"(itemPlan · projectView) · 비목별 YAML(yamlOf) · 과제집행비율 표 — kr_ext_rerp tests/plan-auto.test.js');
+/** 오늘을 2026-12-02 로 두고 돌린다(기준일 · 월간 구독의 남은 횟수). */
+const onDec2 = (fn) => { const was = KRX_PLAN._now; KRX_PLAN._now = () => new Date(2026, 11, 2); try { return fn(); } finally { KRX_PLAN._now = was; } };
+const bgtItem = (exp, bgt, appr, bal, extra) => Object.assign({ res: '정부', resCd: '10', exp, item: exp, bgt, appr, req: 0, bal, rate: bgt ? appr / bgt * 100 : null, excluded: false }, extra || {});
+const bgtProject = () => ({
+  prjNo: 'P1', prjNm: '시험 과제', rspr: '홍길동', stDt: '20260401', endDt: '20261231',
+  budget: {
+    items: [
+      bgtItem('연구재료비', 1000000, 300000, 700000),
+      bgtItem('학생인건비', 5000000, 4000000, 1000000),                       // 합계에 넣음 → 자동분이 합계에도
+      bgtItem('간접비', 800000, 600000, 200000, { excluded: true }),           // 설정에서 제외 → 행에는 자동분, 합계에는 안 넣음
+      bgtItem('연구수당', 400000, 0, 400000, { excluded: true }),             // 자동 대상 아님
+      bgtItem('연구활동비', 600000, 100000, 450000, { req: 50000 }),
+    ],
+    resCount: 1, bgtAmt: 7600000, apprAmt: 4400000, balAmt: 2150000, reqAmt: 50000,
+    unbilled: 30000, pending: 80000, execAmt: 4480000, balAfter: 2120000, rateAll: 58.9,
+  },
+});
+const bgtPlans = () => ({ P1: {
+  '10|연구재료비': [{ id: 'a1', name: '시약 "A"', qty: 2, unit: 100000, amt: 200000, ts: 1, by: '김' }],
+  '10|학생인건비': [{ id: 'b1', name: '추가 채용', qty: 1, unit: 300000, amt: 300000, ts: 1 }],
+  '10|없어진비목': [{ id: 'c1', name: '옛 항목', qty: 1, unit: 5000, amt: 5000, ts: 1 }],
+} });
+t('인건비·간접비는 적어 둔 항목을 빼고 남은 잔액이 자동 — 예상 잔액 0, 그 밖의 비목·연구수당은 자동 없음 (설정 planAutoFull 이 없으면 켜진 것 — WORKSPACE 에는 그 설정이 없다)', () => {
+  const p = bgtProject(), pl = bgtPlans(), [mat, psn, ind, allow] = p.budget.items;
+  const a = KRX_PLAN.itemPlan(pl, 'P1', psn, {});
+  assert.deepStrictEqual([a.isAuto, a.user, a.auto, a.sum], [true, 300000, 700000, 1000000]);
+  assert.strictEqual(psn.bal - a.sum, 0);
+  const b = KRX_PLAN.itemPlan(pl, 'P1', ind);
+  assert.deepStrictEqual([b.isAuto, b.auto, b.sum], [true, 200000, 200000]);
+  assert.strictEqual(KRX_PLAN.itemPlan(pl, 'P1', mat, {}).auto, 0);
+  assert.strictEqual(KRX_PLAN.itemPlan(pl, 'P1', allow, {}).isAuto, false);
+});
+t('적어 둔 항목이 잔액보다 크면 자동 0 (예상 잔액은 음수 그대로) · 설정을 끄면(planAutoFull false) 자동 없음', () => {
+  const p = bgtProject(), pl = bgtPlans();
+  pl.P1['10|간접비'] = [{ id: 'd1', name: '큰 항목', qty: 1, unit: 250000, amt: 250000, ts: 1 }];
+  const r = KRX_PLAN.itemPlan(pl, 'P1', p.budget.items[2], {});
+  assert.deepStrictEqual([r.auto, r.sum], [0, 250000]);
+  const off = KRX_PLAN.itemPlan(bgtPlans(), 'P1', p.budget.items[1], { planAutoFull: false });
+  assert.deepStrictEqual([off.isAuto, off.auto, off.sum], [false, 0, 300000]);
+});
+t('과제 합계: 적어 둔 항목 전부 + 합계에 넣는 비목의 자동분만 (제외한 간접비 자동분은 뺌)', () => {
+  const p = bgtProject();
+  assert.deepStrictEqual(KRX_PLAN.projectView(bgtPlans(), p, {}), { sum: 200000 + 300000 + 5000 + 700000, count: 3, auto: 700000 });
+  assert.deepStrictEqual(KRX_PLAN.projectView(bgtPlans(), p, { planAutoFull: false }), { sum: 505000, count: 3, auto: 0 });
+  assert.deepStrictEqual(KRX_PLAN.projectView({}, p, {}), { sum: 1000000, count: 0, auto: 1000000 });   // 항목이 없어도 인건비 잔액
+});
+t('YAML: 비목마다 현재사용·추가집행예상·사용예상·예상잔액과 추가 집행 항목, 제외 비목·표에 없는 비목·합계 — vendor/yaml 로 풀림', () => {
+  const o = YAML.parse(onDec2(() => KRX_PLAN.yamlOf(bgtProject(), bgtPlans(), {})));
+  assert.strictEqual(o.과제.과제번호, 'P1');
+  assert.strictEqual(o.기준일, '2026-12-02');
+  assert.strictEqual(o.인건비간접비잔액모두사용, true);
+  assert.strictEqual(o.비목.length, 5);
+  const by = Object.fromEntries(o.비목.map((x) => [x.비목, x]));
+  assert.deepStrictEqual([by.연구재료비.현재사용, by.연구재료비.추가집행예상, by.연구재료비.사용예상, by.연구재료비.예상잔액], [300000, 200000, 500000, 500000]);
+  assert.deepStrictEqual(by.연구재료비.추가집행[0], { 세목: '시약 "A"', 수량: 2, 단가: 100000, 금액: 200000, 작성: '김' });
+  assert.strictEqual(by.학생인건비.예상잔액, 0);
+  assert.deepStrictEqual(by.학생인건비.추가집행.map((e) => e.금액), [300000, 700000]);
+  assert.ok(/자동/.test(by.학생인건비.추가집행[1].세목));
+  assert.strictEqual(by.간접비.합계제외, true);
+  assert.strictEqual(by.간접비.예상잔액, 0);
+  assert.deepStrictEqual(by.연구수당.추가집행, []);
+  assert.deepStrictEqual([by.연구활동비.현재사용, by.연구활동비.승인액, by.연구활동비.승인전], [150000, 100000, 50000]);
+  assert.strictEqual(o.표에없는비목[0].비목, '없어진비목');
+  assert.strictEqual(o.합계.현재사용, 4480000);
+  assert.strictEqual(o.합계.추가집행예상, 1205000);
+  assert.strictEqual(o.합계.예상잔액, 2120000 - 1205000);
+});
+/** 표만 그린다 — 원본 검사는 패널 전체(KRX_RENDER.render)를 그려 보지만 여기 옮긴 것은 표(budgetTable)뿐이다. */
+const tableOf = (p, s, state) => budgetTable(p, s || {}, Object.assign({ plans: {}, planShown: new Set() }, state));
+t('표: 인건비 밑에 "남은 잔액 모두 사용" 자동 줄과 예상 반영 · 끄면 없음 · 적어 둔 항목이 있는 과제는 눈 아이콘으로 펼쳤을 때만', () => {
+  const h = tableOf(bgtProject());
+  assert.ok(h.includes('krext-bgt-auto') && h.includes('남은 잔액 모두 사용'), '자동 줄');
+  assert.match(h, /예상 반영 <span class="krext-dim">\(예상 잔액 모두 사용 · 1,000,000원\)<\/span><\/td><td class="krext-num krext-dim">-<\/td><td class="krext-num">1,120,000<\/td>/, '합계의 예상 잔액 (2,120,000 − 학생인건비 자동 1,000,000)');
+  assert.ok(!tableOf(bgtProject(), { planAutoFull: false }).includes('krext-bgt-auto'), '끄면 자동 줄 없음');
+  assert.ok(!tableOf(bgtProject(), {}, { plans: bgtPlans() }).includes('krext-bgt-auto'), '감춘 동안은 자동 줄도 없음');
+  const open = tableOf(bgtProject(), {}, { plans: bgtPlans(), planShown: new Set(['P1']) });
+  assert.match(open, /예상 반영 <span class="krext-dim">1건 · 1,000,000원<\/span>/, '학생인건비: 적어 둔 300,000 + 자동 700,000');
+  assert.match(open, /\(예상 3건 \+ 잔액 모두 사용 · 1,205,000원\)/);
+});
+t('이월금: 표의 예산 칸은 올해 예산 + 밑에 +이월, 잔액·집행비율은 이월 포함 예산액 그대로, YAML 은 예산·이월·예산액', () => {
+  const p = bgtProject();
+  Object.assign(p.budget.items[4], { cary: 150000, inter: 0, calcBgt: 450000 });   // 연구활동비 예산액 600,000 = 올해 450,000 + 이월 150,000
+  const h = tableOf(p);
+  assert.ok(/<td class="krext-num">450,000<span class="krext-bgt-cary"[^>]*>\+이월 150,000<\/span><\/td><td class="krext-num">450,000<\/td>/.test(h), '연구활동비: 예산 칸 올해 450,000 + 이월, 잔액 칸은 ERP 잔액(이월 포함) 450,000');
+  assert.ok(/<tr class="krext-bgt-total"><td>합계[^]*?<td class="krext-num" title="올해 예산 7,450,000 \+ 이월 150,000 = 예산액 7,600,000">7,450,000<span class="krext-bgt-cary"/.test(h), '합계 예산 칸도 올해 + 이월');
+  assert.ok(!/학생인건비[^]*?5,000,000<span class="krext-bgt-cary"/.test(h.split('연구활동비')[0]), '이월 없는 비목에는 표시 없음');
+  const o = YAML.parse(onDec2(() => KRX_PLAN.yamlOf(p, bgtPlans(), {})));
+  const by = Object.fromEntries(o.비목.map((x) => [x.비목, x]));
+  assert.deepStrictEqual([by.연구활동비.예산, by.연구활동비.이월, by.연구활동비.예산액, by.연구활동비.예산잔액, by.연구활동비.집행비율], [450000, 150000, 600000, 450000, 25]);
+  assert.deepStrictEqual([by.연구재료비.예산, '이월' in by.연구재료비, '예산액' in by.연구재료비], [1000000, false, false], '이월 없는 비목은 예산 하나');
+  assert.deepStrictEqual([o.합계.예산, o.합계.이월, o.합계.예산액], [7450000, 150000, 7600000]);
+});
+t('표 위 한 줄(이전 기록): 공유 폴더에서 받은 집행 현황(budgetShared) · 마지막 조회(data.staleSince) · 둘 다 없으면 표만', () => {
+  const at = new Date(2026, 11, 4, 9, 5).getTime();
+  assert.match(tableOf(Object.assign(bgtProject(), { budgetShared: { at, by: '<동료>' } })), /^<div class="krext-sub krext-stale-line"[^>]*>⚠ 이전 기록 — 공유 폴더 · &lt;동료&gt; 12-04 09:05 조회<\/div><table/);
+  assert.match(tableOf(bgtProject(), {}, { data: { staleSince: at } }), /^<div class="krext-sub krext-stale-line"[^>]*>⚠ 이전 기록 — 12-04 09:05 조회 \(R&amp;D ERP 접속 안 됨\)<\/div><table/);
+  assert.match(tableOf(bgtProject()), /^<table class="krext-cards krext-bgt">/);
+});
+t('[workspace] 톱니(제외 비목까지 보기 bgt-all)와 YAML 복사(plan-yaml)는 그것을 받는 화면에서만 그린다 — 지금 R&D 탭의 상태(bgtAll · data.projects 없음)에는 없다: 눌러도 아무 일이 없는 단추를 두지 않는다', () => {
+  const p = bgtProject(), other = Object.assign(bgtProject(), { prjNo: 'P2' });
+  const now = tableOf(p, {}, { data: { settings: {}, myNames: ['나'] } });
+  assert.ok(!/data-act="(bgt-all|plan-yaml)"|krext-plan-ico|krext-bgt-excl|>연구수당/.test(now));
+  assert.ok(!tableOf(p, {}, { data: { projects: [other] } }).includes('plan-yaml'), '그 과제가 목록에 없으면 복사할 것도 없다');
+  const on = tableOf(p, {}, { bgtAll: new Set(), data: { projects: [other, p] } });
+  assert.match(on, /<th>비목<button type="button" class="krext-ico-btn" data-act="bgt-all" data-prj="P1" aria-pressed="false" title="모든 비목 보기 — 설정에서 제외한 비목\(인건비·연구수당·간접비 등\) 2개도/);
+  assert.match(on, /<span class="krext-plan-ico"><button type="button" class="krext-ico-btn" data-act="plan-yaml" data-prj="P1"/);
+  assert.ok(!/krext-bgt-excl|>연구수당/.test(on), '누르기 전에는 제외 비목을 감춘다');
+  const all = tableOf(p, {}, { bgtAll: new Set(['P1']), data: { projects: [p] } });
+  assert.deepEqual([(all.match(/<tr class="krext-bgt-excl"/g) || []).length, all.includes('aria-pressed="true"'), all.includes('>연구수당 <span class="krext-tag krext-tag-grey"')], [2, true, true]);
+  assert.equal(all.split('<tfoot>')[1], on.split('<tfoot>')[1], '합계·집행비율은 그대로');
+  // 제외 비목뿐인 과제 — 톱니를 받지 않는 화면은 전처럼 안내, 받는 화면은 톱니가 있는 빈 표
+  const only = bgtProject(); only.budget.items = only.budget.items.filter((x) => x.excluded); Object.assign(only.budget, { unbilled: 0, reqAmt: 0, pending: 0 });
+  assert.match(tableOf(only), /^<div class="krext-sub krext-dim">설정에서 제외한 비목을 빼면 남는 비목이 없습니다/);
+  assert.match(tableOf(only, {}, { bgtAll: new Set() }), /^<table[^]*data-act="bgt-all"/);
+});
+await ta('plan-yaml 을 누르면(plan.js bind) state.data.projects 의 그 과제를 YAML 로 클립보드에 · 모르는 과제면 까닭', async () => {
+  const wasSend = KRX_PLAN.send, wasNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), realTimeout = globalThis.setTimeout;
+  const copied = [], on = {};
+  KRX_PLAN.send = async () => ({ ok: true });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (x) => { copied.push(x); } } } });
+  globalThis.setTimeout = (fn, ms, ...a) => { const h = realTimeout(fn, ms, ...a); h.unref?.(); return h; };   // "복사됨" 글을 지우는 몇 초짜리 타이머가 검사를 붙들지 않게
+  try {
+    const p = bgtProject(), state = { data: { projects: [p], settings: {} } };
+    KRX_PLAN.bind({ addEventListener: (type, fn) => { on[type] = fn; }, querySelector: () => null }, state, () => {});
+    state.plans = bgtPlans();
+    const press = async (prj) => { on.click({ target: { closest: () => ({ dataset: { act: 'plan-yaml', prj } }) }, preventDefault() {} }); await new Promise((r) => setImmediate(r)); return state.planSaved; };
+    assert.deepEqual([(await press('P1')).text, state.planSaved.error, copied], ['비목 5개 YAML 복사됨 (현재 사용 · 사용 예상 · 추가 집행)', false, [KRX_PLAN.yamlOf(p, state.plans, {})]]);
+    assert.deepEqual([(await press('P9')).text, state.planSaved.error, copied.length], ['과제를 찾지 못했습니다', true, 1]);
+  } finally {
+    KRX_PLAN.send = wasSend; globalThis.setTimeout = realTimeout;
+    if (wasNav) Object.defineProperty(globalThis, 'navigator', wasNav); else delete globalThis.navigator;
+  }
+});
+
 console.log('erp — R&D ERP 호출(흉내 fetch)');
-/** rERP 서버 흉내 — 서비스 이름마다 답을 정한다. 답은 EUC-KR 이 아니라 UTF-8 로 주되 charset 은 실서버처럼 적는다. */
+/** rERP 서버 흉내 — 서비스 이름마다 답을 정한다. 답은 EUC-KR 이 아니라 UTF-8 로 주되 charset 은 실서버처럼 적는다. { status, ct?, body? } 면 그 상태의 오류 응답. */
 function fakeErp(routes) {
   const calls = [];
   const enc = new TextEncoder();
@@ -103,6 +243,7 @@ function fakeErp(routes) {
       calls.push({ service: m[1], input });
       const r = routes[m[1]];
       const out = typeof r === 'function' ? r(input) : r;
+      if (out && out.status) return { ok: false, status: out.status, headers: { get: (h) => (h === 'content-type' ? out.ct || null : null) }, arrayBuffer: async () => enc.encode(out.body || '').buffer };
       if (out && out.html) return { ok: true, status: 200, headers: { get: (h) => (h === 'content-type' ? 'text/html; charset=utf-8' : null) }, arrayBuffer: async () => enc.encode('<html>login</html>').buffer };
       return { ok: true, status: 200, headers: { get: (h) => (h === 'content-type' ? 'application/json; charset=utf-8' : null) }, arrayBuffer: async () => enc.encode(JSON.stringify(out || { COMMON_HEAD: { ERROR: true, CODE: 'X', MESSAGE: `no route ${m[1]}` } })).buffer };
     }
@@ -126,6 +267,12 @@ await ta('call: _JSON_ 이중 인코딩으로 보내고 COMMON_HEAD 오류는 ki
   await assert.rejects(() => ERP.call('bad_svc', {}), (e) => e.kind === 'login' && e.code === 'GWM0001');
   await assert.rejects(() => ERP.call('html_svc', {}), (e) => e.kind === 'login');
   await assert.rejects(() => ERP.call('svc_err', {}), (e) => e.kind === 'service' && /잘못된 요청/.test(e.message));
+});
+await ta('call: 빈 본문 404 · 5xx(HTML 오류 페이지여도)는 서버가 내려간 것(down) — 로그인 필요로 보아 SSO 를 돌리지 않는다 · 200 HTML 은 그대로 login (kr_ext_rerp tests/rnd-api-down.test.js)', async () => {
+  fakeErp({ gone: { status: 404 }, bad: { status: 502, ct: 'text/html', body: '<html><body>Bad Gateway</body></html>' }, page: { html: true } });
+  await assert.rejects(() => ERP.call('gone', {}), (e) => e.kind === 'down' && /서버가 응답하지 않습니다 \(HTTP 404\)/.test(e.message));
+  await assert.rejects(() => ERP.call('bad', {}), (e) => e.kind === 'down' && /HTTP 502/.test(e.message));
+  await assert.rejects(() => ERP.call('page', {}), (e) => e.kind === 'login');
 });
 await ta('fetchBudget: 비목별 잔액 — 제외 비목(인건비·연구수당·간접비)은 합계에서 빠지고, 집행비율은 둘 다 양수일 때 소수 2자리 절사 · withPending 으로 미청구·승인전 반영', async () => {
   fakeErp({ rcomm_0041_01_r004: (input) => (input.PRJ_NO === 'P1' && input.REQ_CNT === '-1' && input.INCLUDE_TAX === 'Y' ? { COMMON_HEAD: {}, REC: BUDGET_REC } : { COMMON_HEAD: {}, REC: [] }) });
@@ -170,6 +317,24 @@ await ta('fetchCards: 미청구 카드 사용내역 — 조회 기간은 설정�
   assert.deepEqual(cards.map((c) => [c.tail, c.amount, c.shop]), [['9012-3456', 5000, '커피']]);
   assert.equal(calls[0].input.SEARCH_GB, '1');
   assert.match(calls[0].input.START_DATE, /^\d{8}$/);
+});
+await ta('fetchCards: 취소쌍(같은 카드·일시·금액의 승인 + 승인취소)도 짝 없는 승인취소(마이너스)도 뺀다 — 원본은 collect 가 과제마다 거른다(kr_ext_rerp tests/rnd-api-cancel.test.js), 여기는 받은 것을 그대로 더해 미청구로 쓰므로 받는 자리에서', async () => {
+  const tx = (card, date, time, shop, cost) => ({ PRJ_NO: 'P1', CARD_NO: card, USED_DATE: date, USED_TIME: time, SHOP_NAME: shop, USED_COST: String(cost), APPRNO: '1', USER_NM: '홍길동' });
+  const A = '1111222233334444', B = '1111-2222-5555-6666', b = '1111222255556666';
+  const amounts = async (rec) => { fakeErp({ rtask_0008_t05_01_r001: { COMMON_HEAD: {}, REC: rec } }); return (await ERP.fetchCards('P1', settingsOf())).map((c) => c.amount); };
+  assert.deepEqual(await amounts([tx(A, '20261119', '145908', '가', 52870), tx(A, '20260916', '132039', '가', -89200), tx(A, '20260828', '000000', '나', 277666)]), [52870, 277666], '짝 없는 승인취소');
+  assert.deepEqual(await amounts([tx(B, '20260828', '143326', '가', 31920), tx(b, '20260828', '143326', '가', -31920), tx(B, '20260828', '000000', '다', 309446)]), [309446], '취소쌍은 둘 다(카드번호의 하이픈은 무시)');
+  assert.deepEqual(await amounts([tx(A, '20260828', '143326', '가', 100), tx(A, '20260828', '143326', '가', 100), tx(A, '20260828', '143326', '가', -100)]), [100], '같은 거래 둘에 취소 하나면 하나는 남는다');
+  assert.deepEqual(await amounts([tx(A, '20260828', '143326', '가', 100), tx(B, '20260828', '143326', '가', -100), tx(A, '20260828', '143327', '가', -100)]), [100], '카드나 시각이 다르면 짝이 아니다');
+  const budget = withPending({ reqAmt: 0, apprAmt: 0, bgtAmt: 1000000, balAmt: 1000000 }, 52870 + 277666, 2);
+  assert.deepEqual([budget.unbilled, budget.unbilledCount, budget.balAfter], [330536, 2, 669464]);
+});
+await ta('fetchCards: 사용일자 조회는 기본 3개월 전부터(원본 2026-11-26) · 설정한 달 수는 그대로 — src/rnderp.js fetchSnapshot 은 늘 제 값을 넘긴다', async () => {
+  const calls = fakeErp({ rtask_0008_t05_01_r001: { COMMON_HEAD: {}, REC: [] } });
+  const from = (n) => F.ymd(F.addMonths(new Date(), -n));
+  await ERP.fetchCards('P1', settingsOf());
+  await ERP.fetchCards('P1', settingsOf({ monthsBack: 6 }));
+  assert.deepEqual(calls.map((c) => c.input.START_DATE), [from(3), from(6)]);
 });
 await ta('ssoLogin: eClass loginCheck 의 UID·SID → sso_login_krs.jct → SYS_LOGIN POST. eClass 세션이 없으면 eclass-login', async () => {
   const calls = fakeErp({

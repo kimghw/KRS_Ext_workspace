@@ -1,12 +1,12 @@
 {
   "source": "kr_ext_rerp",
   "path": "E:/dev/kr_ext_rerp",
-  "commit": "036e430",
-  "commitDate": "2026-10-25",
+  "commit": "3534659",
+  "commitDate": "2026-12-22",
   "version": "0.8.9",
   "dirty": [],
-  "note": "2026-10-18 공유 (Plus) v2(SharePoint 폴더의 과제별 JSON) — 새로 옮김 sp-store · prjdoc · prjdoc-sync · staff-sync · background.js 공유 배선(sharesync.js), 다시 옮김 plan-sync · plan · panel.css · research · research-sync · staff 와 그 테스트. 지움 mcp-client · plus-onenote(원본이 걷어 냄). render.js · rnd-api.js · settings.js(erp.js 몫)는 옮기지 않아 옛 지문 그대로(드리프트가 check 에 보인다). 2026-10-19 sp-store(+테스트)에 permissions·findPeople·writer.unshare·이메일 공유를 정본에서 먼저 더하고 다시 옮김(참여인력 칸 읽기·편집 체크). 2026-10-19 background.js 의 onMessageExternal shareFolder 응답은 WORKSPACE 가 묻는 쪽이라 옮기지 않음 — rndpanel.js askPeer(지문만 갱신). 2026-10-19 지문 갱신(0afeedd): render.js 의 예상 비용 아이콘 부분(공유 (Plus) v2 — plan-import·isProjectLead 지움, plan-export 는 폴더 주소 복사, ↗ 는 pageOf)을 planui.js 에 다시 옮김. rnd-api.js(collect 캐시 칸 planSync·plusOn 만)·settings.js(plus 기본값은 sharesync.js SHARE_DEFAULTS 와 이미 같음, adv·budgetExcludeDefault 그대로)·panel.css(.krext-ws 사업비 관리 화면 규칙만 — plan.css 범위 밖)는 옮길 것이 없어 지문만. 2026-10-19 저녁 행정지원 공유(사용자 \"행정지원은 공유가 안되냐? 과제마다 동일해야지\"): lib/prjdoc.js·prjdoc-sync.js·staff.js 와 tests/prjdoc·prjdoc-sync.test.js 를 원본 작업 트리(0afeedd + 미커밋)에서 다시 옮기고 지문 갱신. tests/staff.test.js 의 날짜 조각·기간 구간 검사는 test/rerp-staff.test.mjs 에 아직 옮기지 않아(행정지원 검사만 더함) 그 지문은 옛것 그대로(드리프트가 check 에 보인다). background.js 의 같은 날 변경은 행정지원 공유 배선(SHARE_SUPPORT_KEY·shareWant support·loadLocal/saveLocal support — 여기서는 sharesync.js shareWant 와 rndpanel.js shareLoadLocal/shareSaveLocal 로)과 openExtTab(사업비 관리 참여인력 변경 탭 — WORKSPACE 와 무관)뿐이라 지문만 갱신. 2026-10-25 036e430(0.8.9)로 다시(WORKSPACE 에 rerp 와 같은 공유 (Plus) 설정 탭): sp-store·prjdoc·prjdoc-sync·staff-sync·staff·plan 전부(공유할 과제 allow · 나와 공유 훑기 shareSkip · 경로와 상관없는 과제 폴더 찾기 · 책임자 폴더 고르기 · fatal 이 지난 색인 지킴 · 지급 완료 paid 병합 · 목록 createList 등), tests/staff.test.js 를 원본 그대로 ESM 으로(끝에 행정지원 검사), sp-store·prjdoc-sync·staff-sync 검사 블록 갱신. background.js 는 공유 몫만(projectSync·scope·projects → sharePick · skipped 'project' · allow · shareSkip · shareAutoRename · shareRename(msg, index0) · shareProbe 의 경로 거름 없앰) — 가맹점(sites-sync·shareSites*·sitesSelfAt·runStore 의 나와 공유 나눠 쓰기)·collect*·git*·openExtTab·allowMembers·staffPersonRates 는 WORKSPACE 에 없어 옮기지 않음. settings.js 는 plus 의 projectSync·scope·projects 와 sharePick·sharesProject(sharesync.js 로), sitesSync·sitesScope·sitesProjects·teams·rndUrl·help.api 는 옮기지 않음. render.js 는 budgetTable 의 syncOn 이 sharePick 을 보는 한 줄만(planui.js). rnd-api.js(isLead·fetchMembers·personRates·패널 설정 칸)·panel.css(사업비 관리·청구 준비 규칙)는 erp.js·plan.css 범위 밖이라 지문만.",
-  "portedAt": "2026-10-25",
+  "note": "2026-10-18 공유 (Plus) v2(SharePoint 폴더의 과제별 JSON) — 새로 옮김 sp-store · prjdoc · prjdoc-sync · staff-sync · background.js 공유 배선(sharesync.js), 다시 옮김 plan-sync · plan · panel.css · research · research-sync · staff 와 그 테스트. 지움 mcp-client · plus-onenote(원본이 걷어 냄). render.js · rnd-api.js · settings.js(erp.js 몫)는 옮기지 않아 옛 지문 그대로(드리프트가 check 에 보인다). 2026-10-19 sp-store(+테스트)에 permissions·findPeople·writer.unshare·이메일 공유를 정본에서 먼저 더하고 다시 옮김(참여인력 칸 읽기·편집 체크). 2026-10-19 background.js 의 onMessageExternal shareFolder 응답은 WORKSPACE 가 묻는 쪽이라 옮기지 않음 — rndpanel.js askPeer(지문만 갱신). 2026-10-19 지문 갱신(0afeedd): render.js 의 예상 비용 아이콘 부분(공유 (Plus) v2 — plan-import·isProjectLead 지움, plan-export 는 폴더 주소 복사, ↗ 는 pageOf)을 planui.js 에 다시 옮김. rnd-api.js(collect 캐시 칸 planSync·plusOn 만)·settings.js(plus 기본값은 sharesync.js SHARE_DEFAULTS 와 이미 같음, adv·budgetExcludeDefault 그대로)·panel.css(.krext-ws 사업비 관리 화면 규칙만 — plan.css 범위 밖)는 옮길 것이 없어 지문만. 2026-10-19 저녁 행정지원 공유(사용자 \"행정지원은 공유가 안되냐? 과제마다 동일해야지\"): lib/prjdoc.js·prjdoc-sync.js·staff.js 와 tests/prjdoc·prjdoc-sync.test.js 를 원본 작업 트리(0afeedd + 미커밋)에서 다시 옮기고 지문 갱신. tests/staff.test.js 의 날짜 조각·기간 구간 검사는 test/rerp-staff.test.mjs 에 아직 옮기지 않아(행정지원 검사만 더함) 그 지문은 옛것 그대로(드리프트가 check 에 보인다). background.js 의 같은 날 변경은 행정지원 공유 배선(SHARE_SUPPORT_KEY·shareWant support·loadLocal/saveLocal support — 여기서는 sharesync.js shareWant 와 rndpanel.js shareLoadLocal/shareSaveLocal 로)과 openExtTab(사업비 관리 참여인력 변경 탭 — WORKSPACE 와 무관)뿐이라 지문만 갱신. 2026-10-25 036e430(0.8.9)로 다시(WORKSPACE 에 rerp 와 같은 공유 (Plus) 설정 탭): sp-store·prjdoc·prjdoc-sync·staff-sync·staff·plan 전부(공유할 과제 allow · 나와 공유 훑기 shareSkip · 경로와 상관없는 과제 폴더 찾기 · 책임자 폴더 고르기 · fatal 이 지난 색인 지킴 · 지급 완료 paid 병합 · 목록 createList 등), tests/staff.test.js 를 원본 그대로 ESM 으로(끝에 행정지원 검사), sp-store·prjdoc-sync·staff-sync 검사 블록 갱신. background.js 는 공유 몫만(projectSync·scope·projects → sharePick · skipped 'project' · allow · shareSkip · shareAutoRename · shareRename(msg, index0) · shareProbe 의 경로 거름 없앰) — 가맹점(sites-sync·shareSites*·sitesSelfAt·runStore 의 나와 공유 나눠 쓰기)·collect*·git*·openExtTab·allowMembers·staffPersonRates 는 WORKSPACE 에 없어 옮기지 않음. settings.js 는 plus 의 projectSync·scope·projects 와 sharePick·sharesProject(sharesync.js 로), sitesSync·sitesScope·sitesProjects·teams·rndUrl·help.api 는 옮기지 않음. render.js 는 budgetTable 의 syncOn 이 sharePick 을 보는 한 줄만(planui.js). rnd-api.js(isLead·fetchMembers·personRates·패널 설정 칸)·panel.css(사업비 관리·청구 준비 규칙)는 erp.js·plan.css 범위 밖이라 지문만. 2026-12-24 036e430 → 3534659(0.8.9, 2026-12-22 커밋)로 다시 — 바뀐 원본 12개를 덩이마다 봄. 그대로 옮김: sp-store(parentCfg · crumbs), prjdoc·prjdoc-sync(연차 파일의 새 칸 exec — 과제집행비율 표의 비목별 집행 현황: normalizeExec · mergeExec(조회 시각이 큰 쪽, 같은 내용은 12시간 넘게 새로울 때만 씀) · execData · overlayExec · execOfYear · want.exec · saveLocal 의 exec 차례 · 참여 과제 목록이 비면 찾은 과제 폴더를 모두 받음), plan(인건비·간접비 \"남은 잔액 모두 사용\" 자동분 itemPlan · projectView, 비목별 YAML yamlOf · plan-yaml). 일부만: render.js 는 budgetTable 몫(예산 칸은 올해 예산 + 이월은 밑에 작게 bgtNow · carryNote, 자동 줄 planAutoRow, 제외 비목까지 보는 톱니 bgt-all, YAML 복사 단추, 이전 기록 줄 staleLine)을 planui.js 에, panel.css 는 그 표의 새 규칙 5개(이전 기록 줄 · 톱니 둘 · 제외 비목 · 이월)를 plan.css 에, rnd-api.js 는 call 의 down(404·5xx) · 조회 기간 기본 3개월 · collect 가 거르던 취소쌍·마이너스(liveCards — fetchCards 끝에서 부름)를 erp.js 에, settings.js 는 monthsBack 6 → 3 만(erp.js DEFAULTS), background.js 는 shareBrowse(폴더 선택 — 읽기만)와 그 onMessage 갈래만 sharesync.js 에. 일부러 다르게 둔 것(README \"옮기며 바꾼 것\"): shareWant 의 exec 는 false(rerp 만 쓰는 칸이고 여기는 받아 둘 자리가 없음 — 파일의 exec 는 읽고 합치고 써도 그대로 지킴, test/rerp-share.test.mjs 「파일 호환」), 내 과제 목록이 비면 로컬 자료가 있는 과제만 맞춤(여기서 빈 목록은 장부가 비었다는 뜻이라 원본대로면 남의 과제가 장부에 생김), 톱니·YAML 복사 단추는 받는 화면에서만 그림(지금 rndpanel.js 는 받지 않아 안 보임). 옮기지 않음(WORKSPACE 에 그 기능이 없음): 집행 현황을 패널 캐시에 덮는 배선(shareExec · shareLocalExec · shareFromExec · shareOverlayCache · shareLoadLocal/shareSaveLocal 의 exec — 여기는 패널 캐시가 아니라 장부 스냅샷), rnd-api.js 의 keepOnDown · errorKind · negHidden(collect 와 그 캐시)·matchHits · scopeSupplements(참여율·보완), settings.js 의 planAutoFull(설정 칸이 없어 plan.js 가 켬으로 봄)·결재선·git·Help·청구 준비·스캔 등 나머지 칸, background.js 의 전표·청구 준비·가맹점(sitesGitMerge · subShared)·git 다시 불러오기·Help 서버·결재선·메일 끌어 놓기·스캔·구독 자동 청구, render.js 의 패널 틀(budgetSection · staleNotice)·카드미청구·참여율·청구 준비 화면과 panel.css 의 그 규칙. 테스트: sp-store · prjdoc · prjdoc-sync 의 바뀐 검사는 모두 rerp-share.test.mjs 로, MAP 에 없는 tests/plan-auto · rnd-api-cancel · rnd-api-down 은 옮긴 함수에 닿는 것만 rerp.test.mjs 로.",
+  "portedAt": "2026-12-24",
   "files": [
     {
       "from": "lib/format.js",
@@ -26,43 +26,43 @@
       "from": "lib/plan.js",
       "to": "rerp/plan.js",
       "how": "그대로 + chrome.runtime.sendMessage 세 곳 → api.send",
-      "sha1": "07a71df2a37276c1f1573252de343765852bf49b",
-      "bytes": 24464
+      "sha1": "58490a17067bf70619cc276adfac4880199acb72",
+      "bytes": 33838
     },
     {
       "from": "lib/render.js",
       "to": "rerp/planui.js",
       "how": "과제집행비율 표 부분만 (rateCell·pct·rateOf·아이콘·isProjectLead·planBtn·planRow·planForm·budgetTable·projectLink)",
-      "sha1": "8d495e39f7cbdc41d2f4405f45880f476bb95b57",
-      "bytes": 187662
+      "sha1": "09c8b58713d396eecfe0cae164f6c7f92a4755ea",
+      "bytes": 217763
     },
     {
       "from": "lib/rnd-api.js",
       "to": "rerp/erp.js",
       "how": "call·describe·pool·fetchProjectRecs·fetchProjects·dateRange·fetchCards·trunc·execRate·fetchBudget·ssoLogin + collect 의 미청구 합산(withPending) · settings.js 의 adv 기본값",
-      "sha1": "a1021b97962a179e203f31bba51a2ab105a5844d",
-      "bytes": 92458
+      "sha1": "1fa50be3f7248af2fa88dc1fadbe472445c66de5",
+      "bytes": 98418
     },
     {
       "from": "lib/settings.js",
       "to": "rerp/erp.js · rerp/sharesync.js",
       "how": "DEFAULTS 의 adv·budgetExclude(erp.js)·plus(sharesync.js SHARE_DEFAULTS — 가맹점 sitesSync·sitesScope·sitesProjects 빼고) · sharePick·sharesProject(sharesync.js) 와 parseJson 만",
-      "sha1": "565f47b3c3a56b3f6cd124077d7c7c22b0d1b226",
-      "bytes": 31628
+      "sha1": "0ede4e76bfd79e383983d6ef851f7e044d1c8df8",
+      "bytes": 46305
     },
     {
       "from": "background.js",
       "to": "rerp/sharesync.js",
       "how": "공유 (Plus) 배선(shareSync·queueShareSync·shareAutoRename·shareProbe·shareFolderCopy·shareFolderPeople·shareOrgLink·shareRename·onMessage 갈래) — 설정·과제 문맥·loadLocal/saveLocal·참여인력·클립보드·chrome·fetch 는 deps · 가맹점(sites*)·collect*·git* 은 옮기지 않음",
-      "sha1": "6560caf9b15f61f61d3ee371fc69c3d8a9546baf",
-      "bytes": 161324
+      "sha1": "a8411b976d3c437e5bd1589109164c30a884099c",
+      "bytes": 207260
     },
     {
       "from": "lib/panel.css",
       "to": "rerp/plan.css",
       "how": "과제집행비율 표·집행비율 막대·예상 비용 줄과 폼·공유 아이콘 규칙만",
-      "sha1": "3b0777dd6f101d9d7e8eaa01e478f4361c7e562c",
-      "bytes": 188755
+      "sha1": "e533d7aaa4762cc24230e200df6e804a2300bdaa",
+      "bytes": 196746
     },
     {
       "from": "tests/plan-sync.test.js",
@@ -117,22 +117,22 @@
       "from": "lib/sp-store.js",
       "to": "rerp/spstore.js",
       "how": "그대로 (g = globalThis, export)",
-      "sha1": "4a245c81dbdb8354326b86daaf0e88c3273125d2",
-      "bytes": 104565
+      "sha1": "8d17ea243bee89343cb37ef342124568efcf18d3",
+      "bytes": 106919
     },
     {
       "from": "lib/prjdoc.js",
       "to": "rerp/prjdoc.js",
       "how": "그대로 (IIFE → export, g.KRX_PLAN_SYNC·KRX_RESEARCH_SYNC·KRX_STAFF_SYNC·KRX_STAFF 는 shim)",
-      "sha1": "e4b0a99cf0125069daf80b1edaa3c234c3e59820",
-      "bytes": 46154
+      "sha1": "e629f0e3375bd4c21deba8349923ae9ee1fe4796",
+      "bytes": 54510
     },
     {
       "from": "lib/prjdoc-sync.js",
       "to": "rerp/prjdocsync.js",
       "how": "그대로 (IIFE → export, g.KRX_PRJDOC 는 shim)",
-      "sha1": "d109182ea940365b47a5c5b0bab12f4ab8fbf91f",
-      "bytes": 41855
+      "sha1": "1a0100a3e7e2a44a0ec1d63f4ada1d1f96f4324a",
+      "bytes": 42939
     },
     {
       "from": "tests/staff-sync.test.js",
@@ -145,22 +145,22 @@
       "from": "tests/sp-store.test.js",
       "to": "test/rerp-share.test.mjs",
       "how": "ESM 으로 (가짜 fetch·chrome — 실 SharePoint 에 쓰지 않음)",
-      "sha1": "f0113ff7a3eabd6fdd911031fb882861adcd71a5",
-      "bytes": 135026
+      "sha1": "745df4b459f84d442a74607fc213624442289409",
+      "bytes": 137718
     },
     {
       "from": "tests/prjdoc.test.js",
       "to": "test/rerp-share.test.mjs",
       "how": "ESM 으로",
-      "sha1": "3f4d5124107e7fa6259b0db4a8b165ec29fbe793",
-      "bytes": 46575
+      "sha1": "534538d06aa7957d6e2b068bc04f03b83f40ef48",
+      "bytes": 53990
     },
     {
       "from": "tests/prjdoc-sync.test.js",
       "to": "test/rerp-share.test.mjs",
       "how": "ESM 으로 (가짜 store)",
-      "sha1": "6f755e5a8fc649e9fd8960b0e936939866276e7d",
-      "bytes": 68489
+      "sha1": "7617f3e7fd9f0d34fb013da274e0c71af1f9d5ee",
+      "bytes": 72235
     }
   ]
 }

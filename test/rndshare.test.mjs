@@ -334,7 +334,7 @@ if (D && typeof D.mergeYear === 'function') {
       updatedAt: new Date(NOW + 10).toISOString(), updatedBy: '동료',
     });
     const m = D.mergeYear(L, remote, NOW + 20, WHO, { want: WANT, others: {}, localAt: D.localProjectAt(local, KEY) });
-    assert.deepEqual(m.localChanged, { budget: true, staff: false, research: false, changes: true, alias: true, support: false, project: true });
+    assert.deepEqual(m.localChanged, { budget: true, exec: false, staff: false, research: false, changes: true, alias: true, support: false, project: true });
     const back = D.toLocalYear(KEY, N, local, m);
     let r = applyYear(p, N, 'budget', back.budget);
     assert.deepEqual(r.project.years[1].budget.map((x) => [x.item, x.plan, x.used]), [['인건비', 3000000, 5000], ['연구활동비', null, null], ['연구시설·장비비', null, null]], '계획만 — 집행은 그대로');

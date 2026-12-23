@@ -1,4 +1,4 @@
-/* kr_ext_rerp `lib/panel.css`(0.8.6, dedbd24 + 2026-10-18 작업 트리) 가운데 과제집행비율 표(.krext-cards.krext-bgt)·집행비율 막대·예상 비용 줄과 폼·공유 아이콘이 쓰는 규칙을 그대로 옮긴 것.
+/* kr_ext_rerp `lib/panel.css`(0.8.9, 3534659 — 2026-12-24 에 이전 기록 줄·제외 비목·이월 규칙을 더함) 가운데 과제집행비율 표(.krext-cards.krext-bgt)·집행비율 막대·예상 비용 줄과 폼·공유 아이콘이 쓰는 규칙을 그대로 옮긴 것.
  * 패널 틀(.krext-panel)·카드미청구·참여율·급여·청구 준비·사업비 관리(.krext-ws-* · .krext-st-*) 쪽 규칙은 옮기지 않았다. 클래스 이름(krext-*)도 그대로라 WORKSPACE 쪽(rd-*)과 겹치지 않는다.
  * 어두운 화면용 덮어쓰기는 sidepanel.css 의 ".rnd .rd-erp" 절에 있다(여기는 rerp 와 같은 밝은 색 그대로). 출처·갱신 규칙은 rerp/README.md. */
 .krext-red { color: #d7263d; }
@@ -6,6 +6,7 @@
 .krext-sub { flex-basis: 100%; font-size: 11px; color: #4b5563; margin-top: 2px; }
 .krext-dim { color: #6b7480; }
 .krext-err { color: #b3261e; }
+.krext-stale-line { font-size: 11px; color: #8a5a00; background: #fff8e1; border: 1px solid #ffe3a3; border-radius: 6px; padding: 2px 8px; margin: 2px 0 4px; }
 .krext-cards { width: 100%; border-collapse: collapse; font-size: 13.2px; }   /* 0.8.5: 거래 표(거래 행·청구 준비 줄·참석자 카드)의 글자·칸 높이를 10% 키움 (12px → 13.2px, 준비 줄 11px → 12.1px) */
 .krext-cards th, .krext-cards td { padding: 4px 6px; border-bottom: 1px solid #eef1f5; text-align: left; vertical-align: top; }
 .krext-cards th { color: #6b7480; font-weight: 600; background: #f3f5f8; }
@@ -35,6 +36,10 @@
 .krext-bgt tbody tr.krext-bgt-plan td { color: #4b5563; border-bottom: 1px dotted #e3ddf5; }
 .krext-bgt tr.krext-bgt-plan .krext-bgt-nm, .krext-bgt tr.krext-bgt-orphan .krext-bgt-nm { white-space: normal; }
 .krext-bgt tbody tr.krext-bgt-orphan td { color: #6b7480; border-top: 1px dashed #d9d2f2; }
+/* 과제집행비율 표 머리글 "비목" 옆 톱니(bgt-all) — 켜면 설정에서 제외한 비목도 흐리게 (합계 제외). 2026-12-01 */
+.krext-bgt th > .krext-ico-btn[data-act="bgt-all"] { margin-left: 6px; vertical-align: middle; color: #8a919c; }
+.krext-bgt th > .krext-ico-btn[data-act="bgt-all"].krext-on { color: #6b5cc4; background: #e6e0fa; border-color: #d9d2f2; }
+.krext-bgt tbody tr.krext-bgt-excl td { color: #8a919c; }
 .krext-plan-ind { color: #a89ed6; margin-right: 2px; }
 .krext-plan-nm { font-weight: 600; color: #4a3d8f; }
 .krext-plan-rate { color: #6b5cc4; }
@@ -55,6 +60,8 @@
 .krext-plan-btn.krext-plan-save { background: #1f4e9c; border-color: #1f4e9c; color: #fff; }
 .krext-plan-btn.krext-plan-save:hover { background: #17407f; }
 .krext-plan-err { font-size: 11px; flex-basis: 100%; }
+/* 과제집행비율 표의 예산 칸 밑 "+이월 …" (예산 칸은 올해 예산, 잔액·집행비율은 이월 포함 — lib/render.js carryNote) */
+.krext-bgt-cary { display: block; font-size: 10.5px; font-weight: 500; color: #8a6d1f; line-height: 1.2; white-space: nowrap; }
 /* 표 머리글 "비목" 옆 아이콘 (눈: 과제 단위 감추기/보이기, 저장: CSV) 과 수량 −/＋ 버튼 */
 .krext-plan-ico { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; position: relative; }
 a.krext-ico-btn { text-decoration: none; }   /* 공유 파일 열기(↗) 링크도 아이콘 버튼처럼 (공유 (Plus) — 2026-10-18 부터 SharePoint 폴더의 과제별 JSON. 옛 원노트 가져오기 칸 .krext-plan-import 는 없앴다) */

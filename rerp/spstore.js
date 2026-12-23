@@ -134,6 +134,27 @@ api.childCfg = function (cfg, name) {
   return child;
 };
 
+/* 한 단 위 폴더의 cfg — 문서함 뿌리(libPath)면 null(그 위는 사이트라 폴더가 아님). 설정의 폴더 고르기(background.js shareBrowse)가 없는 폴더에서 있는 데까지 올라가고 [↑ 위로] 에 쓴다 */
+api.parentCfg = function (cfg) {
+  cfg = api.revive(cfg);
+  const segs = cfg.folderPath.split('/').filter(Boolean);
+  if (cfg.folderPath === cfg.libPath || segs.length <= cfg.libPath.split('/').filter(Boolean).length) return null;
+  const up = build(cfg.origin, `/${segs.slice(0, -1).join('/')}`, { mine: !!cfg.mine });
+  up.url = api.folderUrl(up);
+  return up;
+};
+/* 문서함 뿌리부터 이 폴더까지의 단 — [{ name, path, url }] (폴더 고르기의 경로 줄). 첫 단은 문서함(내 OneDrive 면 'Documents') */
+api.crumbs = function (cfg) {
+  cfg = api.revive(cfg);
+  const lib = cfg.libPath.split('/').filter(Boolean), segs = cfg.folderPath.split('/').filter(Boolean);
+  const out = [];
+  for (let i = Math.max(lib.length, 1); i <= segs.length; i++) {
+    const path = `/${segs.slice(0, i).join('/')}`;
+    out.push({ name: segs[i - 1], path, url: `${cfg.origin}${encPath(path)}` });
+  }
+  return out;
+};
+
 /* 폴더 주소 → cfg { url, origin, sitePath, siteUrl, apiRoot, api, folderPath, name, folderApi, fileApi(name), fileUrl(name), viewUrl, personal, mine }. 실패는 kind 'badurl' */
 api.parseFolder = function (input) {
   const s = typeof input === 'string' ? input.trim() : '';

@@ -1,6 +1,6 @@
-// kr_ext_rerp `lib/rnd-api.js`(0.8.3, 880a6bc) 가운데 R&D 탭이 쓰는 부분만 그대로 옮긴 것 — call · describe · pool · fetchProjectRecs · fetchProjects · dateRange · fetchCards ·
+// kr_ext_rerp `lib/rnd-api.js`(0.8.9, 3534659 — 처음 옮긴 것은 0.8.3 880a6bc) 가운데 R&D 탭이 쓰는 부분만 그대로 옮긴 것 — call · describe · pool · fetchProjectRecs · fetchProjects · dateRange · fetchCards ·
 // trunc · execRate · fetchBudget · ssoLogin. collect(카드미청구 보기 전체)·checkMembership·참여율·미승인·회의·검색은 옮기지 않았고, collect 가 과제마다 하던
-// 미청구·승인전 합산(원본 831~846행)만 withPending() 으로 떼어 뒀다. 설정(KRX_SETTINGS)은 rerp 의 기본값(adv 서비스 이름·입력)을 DEFAULTS 로 들고 와 settingsOf() 로 겹친다.
+// 미청구·승인전 합산(원본 876~892행)은 withPending() 으로, 취소쌍·마이너스 거르기(원본 871~873행)는 liveCards() 로 떼어 fetchCards 끝에서 부른다. 설정(KRX_SETTINGS)은 rerp 의 기본값(adv 서비스 이름·입력)을 DEFAULTS 로 들고 와 settingsOf() 로 겹친다.
 // 몸통은 원본과 같고 `g.KRX_FMT`·`g.KRX_SETTINGS.parseJson` 은 아래 shim `g` 로 그대로 읽는다. 출처·갱신 규칙은 rerp/README.md.
 /* R&D ERP(rnd.krs.co.kr) 서비스 호출 - 서비스워커 전용
  * 규약: POST /{service}.jct, body: _JSON_=encodeURIComponent(encodeURIComponent(JSON)), 응답 JSON(charset=euc-kr)
@@ -12,7 +12,7 @@ export const DEFAULTS = {
   budgetItemInclude: {},            // 과제집행비율 비목별 포함 여부 { [비목명]: true(포함) | false(제외) } - 설정 페이지 목록에서 선택
   budgetExcludeDefault: ['인건비', '연구수당', '간접비'],   // 명시적으로 고르지 않은 비목의 기본값: 이름에 이 단어가 들어가면 제외, 아니면 포함
   projectStatusKeyword: '진행',     // 과제 진행상태명(PROG_STS_NM)에 이 문자열이 포함된 과제만 (비우면 전체)
-  monthsBack: 6,                    // 사용일자 조회 시작: N개월 전
+  monthsBack: 3,                    // 사용일자 조회 시작: N개월 전 (원본 2026-11-26 6 → 3, 사용자 "3개월 지난 것은 안보이게"). WORKSPACE 의 집행내역은 src/rnderp.js fetchSnapshot 이 늘 제 값(차년도 시작부터, 기간을 모르면 6)을 넘겨 이 기본값이 닿지 않는다
   monthsForward: 1,                 // 사용일자 조회 종료: N개월 후
   adv: {
     usefacSeqNo: '10',
@@ -54,6 +54,8 @@ async function call(service, input) {
   let text;
   try { text = new TextDecoder(charset).decode(buf); } catch (e) { text = new TextDecoder('euc-kr').decode(buf); }
   if (!/json/i.test(ct)) {
+    // 404·5xx 는 로그인 문제가 아니라 서버가 앱을 내주지 못하는 것 — 2026-10-27 16:45 실측: 루트(/)만 200 이고 .act·.jsp·.jct 가 모두 빈 본문 404(쿠키 없이도 같음, Azure Front Door 뒤)
+    if (res.status === 404 || res.status >= 500) throw err('down', `R&D ERP 서버가 응답하지 않습니다 (HTTP ${res.status}) — 서버 점검이나 장애로 보입니다. 잠시 뒤 다시 조회하세요`, { status: res.status, service });
     if (/html/i.test(ct) || /<html/i.test(text)) throw err('login', '로그인 페이지가 반환되었습니다.', { status: res.status });
     throw err('badresponse', `예상치 못한 응답(${res.status} ${ct})`, { sample: text.slice(0, 200) });
   }
@@ -155,7 +157,7 @@ async function fetchProjects(settings) {
 function dateRange(settings) {
   const today = new Date();
   return {
-    START_DATE: F.ymd(F.addMonths(today, -Math.abs(F.num(settings.monthsBack) || 6))),
+    START_DATE: F.ymd(F.addMonths(today, -Math.abs(F.num(settings.monthsBack) || 3))),
     END_DATE: F.ymd(F.addMonths(today, Math.abs(F.num(settings.monthsForward) || 1)))
   };
 }
@@ -182,7 +184,25 @@ async function fetchCards(prjNo, settings) {
     prjNo: String(r.PRJ_NO || '').trim()
   }));
   cards.sort((a, b) => (b.usedDate + b.usedTime).localeCompare(a.usedDate + a.usedTime));
-  return cards;
+  return liveCards(cards);   // [workspace] 원본은 그대로 돌려주고 collect 가 거른다 — 여기는 collect 가 없어 받는 자리에서
+}
+/* [옮기며 바꾼 것] rnd-api.js collect() 가 과제마다 하던 거르기(원본 flagTxs 의 취소쌍 565~576행 · 거르기 871~873행) — WORKSPACE 는 fetchCards 가 돌려준 것을 그대로 더해 미청구로 쓰므로 합·건수가 rerp 패널과 같게 여기서 뺀다.
+ * 취소쌍(같은 카드·일시·금액의 승인과 승인취소)은 서로 상쇄돼 청구할 것이 없으므로 목록·건수에서 뺀다 (2026-11-26 사용자 "카드 취소된 경우는 더이상 표기되지 않아도")
+ * 짝이 없는 승인취소(마이너스)도 뺀다 — 목록·건수·금액·집행비율 모두 (2026-12-03 사용자 "사용액이 -(마이너스) 인건 아에 안보이게") */
+function liveCards(cards) {
+  const pairKey = new Map();
+  for (const t of cards) {
+    const k = [F.digits(t.cardNo), t.usedDate, t.usedTime, Math.abs(t.amount)].join('|');
+    if (!pairKey.has(k)) pairKey.set(k, []);
+    pairKey.get(k).push(t);
+  }
+  const cancelled = new Set();
+  for (const arr of pairKey.values()) {
+    const pos = arr.filter((t) => t.amount > 0), neg = arr.filter((t) => t.amount < 0);
+    const n = Math.min(pos.length, neg.length);
+    for (let i = 0; i < n; i++) cancelled.add(pos[i]);
+  }
+  return cards.filter((c) => !cancelled.has(c) && !(c.amount < 0));
 }
 
 /* 소수점 n자리 절사 (R&D ERP rderp.common.trunc 과 동일하게 반올림하지 않음) */
@@ -259,7 +279,7 @@ async function fetchBudget(prjNo, settings) {
   };
 }
 
-/* [옮기며 뺀 것] rnd-api.js collect() 가 과제마다 하던 미청구·승인전 합산(원본 831~846행) — 과제집행비율 보기: 이 과제 카드의 미청구액(공용 거래 제외)과 자금현황의 승인 전 신청금액(reqAmt)을
+/* [옮기며 뺀 것] rnd-api.js collect() 가 과제마다 하던 미청구·승인전 합산(원본 876~892행) — 과제집행비율 보기: 이 과제 카드의 미청구액(공용 거래 제외)과 자금현황의 승인 전 신청금액(reqAmt)을
  * 아직 승인되지 않은 집행으로 보고 비율에 반영. 신청금액은 ERP 예산잔액(BAL_AMT)에 이미 빠져 있으므로 잔액에서는 미청구액만 더 뺀다. b 는 fetchBudget 결과(그 자리에서 채운다) */
 function withPending(b, unbilled, unbilledCount) {
   b.unbilled = unbilled;
@@ -305,5 +325,5 @@ async function ssoLogin() {
   return { ok: true, url };
 }
 
-export { BASE, call, describe, pool, fetchProjectRecs, fetchProjects, dateRange, fetchCards, trunc, execRate, fetchBudget, withPending, ssoLogin };
-export default { BASE, DEFAULTS, settingsOf, call, describe, pool, fetchProjectRecs, fetchProjects, dateRange, fetchCards, trunc, execRate, fetchBudget, withPending, ssoLogin };
+export { BASE, call, describe, pool, fetchProjectRecs, fetchProjects, dateRange, fetchCards, liveCards, trunc, execRate, fetchBudget, withPending, ssoLogin };
+export default { BASE, DEFAULTS, settingsOf, call, describe, pool, fetchProjectRecs, fetchProjects, dateRange, fetchCards, liveCards, trunc, execRate, fetchBudget, withPending, ssoLogin };

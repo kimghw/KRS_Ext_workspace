@@ -15,7 +15,7 @@
  *   pullOnly?: { plan, year }(그 파일은 **읽어 받기만** — 병합해 saveLocal 은 하지만 writer 를 열지 않아 쓰지도 만들지도 않고, 로컬에만 있는 것은 올라가지 않는다. KRS WORKSPACE 가 예상비용.json 을 받기만 할 때 —
  *     2026-10-18 사용자 "예상지출도 … workspace 에도 경로주면 알아서 동기화" 의 몫 나눔: 예상 비용은 rerp 가 쓰고 WORKSPACE 는 본다. 기본 둘 다 false),
  *   loadLocal() → { plan:{ plans, del }, research(맵), staff:{ plans, del }, aliases, aliasesAt, support(맵 prjNo → { people, at }), changes(맵 '과제번호@연차' → []), projects:{ [prjNo]: { prjNm, rspr, anl, stDt, endDt(ERP 현재 연차 기간 — yearSpan 용), start?, end?, jobId?, io?, note?, at? } } },
- *   saveLocal(part, prj, data) — part 'plan'|'research'|'staff'|'budget'|'changes'|'alias'|'support'|'project', data 는 KRX_PRJDOC.toLocalYear · toLocalPlan 의 그 칸(머리 주석 참고), now? }
+ *   saveLocal(part, prj, data) — part 'plan'|'research'|'staff'|'budget'|'exec'(받은 과제집행비율 표 — { n, at, by, …집행 현황 })|'changes'|'alias'|'support'|'project', data 는 KRX_PRJDOC.toLocalYear · toLocalPlan 의 그 칸(머리 주석 참고), now? }
  * 차례:
  *   ① base 의 폴더 목록(listFolders — 없으면 kind 'nofolder' → 처음 쓸 때 만든다). 폴더마다 색인(index)의 경로가 맞으면 그 과제 폴더로 믿고(그 폴더의 첫 연차 파일을 읽을 때 project.prjNo 로 검증 — 다르면 색인이 틀린 것으로 보고 다시 고른다),
  *      색인에 없는 폴더는 **훑는다**(probe — 파일 목록 + 첫 연차 파일 한 장 → project.prjNo. 연차 파일이 없는 폴더는 '아직 못 알아본 폴더' — 그 이름으로 폴더를 만들 차례가 오면 그것을 쓴다). state.scanned = 훑은 폴더 수.
@@ -64,7 +64,7 @@ api.run = async function (deps) {
   const store = deps.store, io = deps.io || {};
   const base = deps.base || deps.cfg || {};
   const names = deps.names || {}, rsprs = deps.rsprs || {}, aliases0 = obj(deps.aliases) || {};
-  const want = Object.assign({ plan: true, research: true, staff: true, budget: true, changes: true, alias: true, support: true }, deps.want || {});
+  const want = Object.assign({ plan: true, research: true, staff: true, budget: true, exec: true, changes: true, alias: true, support: true }, deps.want || {});
   const pullOnly = Object.assign({ plan: false, year: false }, obj(deps.pullOnly) || {});   // 받기만 하는 파일 — 읽어 병합해 saveLocal 은 하되 writer 는 열지 않는다(없으면 만들지도 않음)
   const only = deps.only ? str(deps.only) : '';
   const mine = Array.from(new Set((deps.myPrjNos || []).map(String).filter(Boolean)));
@@ -178,8 +178,8 @@ api.run = async function (deps) {
         if (sk && !(sk.prj && mine.includes(sk.prj))) continue;   // 이레 안에 훑어 내 과제 폴더가 아니었던 것 — 그사이 그 과제의 참여인력이 됐으면 다시 훑는다
         let p;
         try { p = await probe(rec); } catch (e) { if (kindOf(e) === 'offline') return fatal(e); state.discoverError = msgOf(e); continue; }
-        if (p.prjNo && mine.includes(p.prjNo)) { pick(p.prjNo, rec); delete state.skip[key]; }
-        else state.skip[key] = { at: now, prj: p.prjNo };
+        if (p.prjNo && (mine.includes(p.prjNo) || !mine.length)) { pick(p.prjNo, rec); delete state.skip[key]; }   // 참여 과제 목록이 없으면(R&D ERP 에 닿지 못한 PC) 공유받은 과제 폴더는 모두
+        else if (mine.length) state.skip[key] = { at: now, prj: p.prjNo };   // 목록을 모르는데 건너뜀으로 적으면 이레 동안 다시 안 훑는다
       }
     }
   }
@@ -229,7 +229,7 @@ api.run = async function (deps) {
   else {
     for (const p of mine) targets.add(p);
     for (const p of D().localPrjNos(local)) targets.add(p);
-    for (const p of Object.keys(folderOf)) if (mine.includes(p)) targets.add(p);
+    for (const p of Object.keys(folderOf)) if (mine.includes(p) || !mine.length) targets.add(p);   // 참여 과제 목록이 없으면(R&D ERP 에 한 번도 닿지 못한 PC — 2026-12-04 사용자 "rerp 서버 연결이 갑자기 안되었을 때를 고려해서") 찾은 과제 폴더(내 밑폴더 · 나와 공유)는 모두 받는다 — 로컬 자료가 없으니 받기만
   }
   if (allow) for (const p of Array.from(targets)) if (!allow.has(p)) targets.delete(p);   // 고르지 않은 과제는 폴더를 만들지도 읽지도 쓰지도 않는다
   const projectOf = (l, prj) => obj(obj(l.projects) && l.projects[prj]) || {};
@@ -266,7 +266,7 @@ api.run = async function (deps) {
     const m2 = D().mergeYear(D().fromLocalYear(prj, n, local, meta), m.doc, now, who, { want, others: D().otherRecs(prj, local), localAt: D().localProjectAt(local, prj) });
     const back = D().toLocalYear(prj, n, local, m2, { src: `${rec.name}/${D().yearName(n)}` });
     let any = false;
-    for (const part of ['budget', 'staff', 'research', 'changes', 'alias', 'support', 'project']) if (m2.localChanged[part]) { await deps.saveLocal(part, prj, back[part]); any = true; }
+    for (const part of ['budget', 'exec', 'staff', 'research', 'changes', 'alias', 'support', 'project']) if (m2.localChanged[part]) { await deps.saveLocal(part, prj, back[part]); any = true; }
     if (any) { r.pulled = true; local = await deps.loadLocal(); }
     return any;
   };

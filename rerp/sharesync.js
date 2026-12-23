@@ -1,10 +1,11 @@
-// kr_ext_rerp `background.js` 의 공유 (Plus) 배선(2026-10-25 036e430 판 — shareSync · queueShareSync · shareAutoRename · shareProbe · shareFolderCopy · shareFolderPeople · shareOrgLink · shareRename 과
+// kr_ext_rerp `background.js` 의 공유 (Plus) 배선(2026-12-24 3534659 판 — shareSync · queueShareSync · shareAutoRename · shareProbe · shareBrowse · shareFolderCopy · shareFolderPeople · shareOrgLink · shareRename 과
 // onMessage 의 planSync · planSyncQueue · share* 갈래)을 그대로 옮긴 것. 2026-10-18 사용자 지정("원노트 공유는 mcp 없어도 되긴하지? … 아니 mcp 없이 grph api 하지 않고 브라우저 토큰으로 하라고" ·
 // "onedrive 에 업무/shared 안에 과제별로 .. 약칭으로 없으면 jobid 없으면 임시번호 … 년차별로 1개 파일" · "참여연구원들에게 공유할 수 있게 설정까지 … workspace 에도 경로주면 알아서 동기화")으로
 // 원노트·MCP 배선(rerp/plussync.js)을 걷어 내고 그 자리에 들어왔다 — 저장소는 SharePoint(OneDrive) 폴더의 과제별 JSON(rerp/spstore.js · prjdoc.js · prjdocsync.js), 전제는 브라우저의 SharePoint 로그인 쿠키 하나.
 // 서비스워커가 아니라 사이드패널 안에서 돌므로 바깥과 닿는 곳만 deps 로 받는다(rerp/README.md "옮기며 바꾼 것"):
 //   · KRX_SETTINGS.load().plus → deps.settings()  (WORKSPACE 는 설정 › 공유 (Plus) — enabled · folder · driveHost · discover · shareWith · projectSync · scope · projects …; deps.want · deps.pullOnly 가 동기화 항목을 덧씀)
-//   · 옮기지 않은 것: 전체 공유(가맹점 common/가맹점.json — sitesSync · shareSitesSync · shareSitesPeople · shareSitesFolder · sitesShare)와 그것이 쓰던 나와 공유 목록 나눠 쓰기(runStore), collect* · gitsync — WORKSPACE 에 없음
+//   · 옮기지 않은 것: 전체 공유(가맹점 common/가맹점.json — sitesSync · shareSitesSync · shareSitesPeople · shareSitesFolder · sitesShare)와 그것이 쓰던 나와 공유 목록 나눠 쓰기(runStore), collect* · gitsync — WORKSPACE 에 없음.
+//     집행 현황(연차 파일의 exec — shareExec · shareLocalExec · shareFromExec · shareOverlayCache · shareSaveLocal 의 exec)도 — 원본은 패널 캐시(cache.projects[].budget)에 덮는데 여기는 캐시가 없고 장부 스냅샷이라 자리가 다르다. want.exec 를 끄고 파일의 칸은 그대로 둔다
 //   · 과제명·책임자·내 참여 과제·책임 과제·별칭·내 이름(패널 캐시 · projectList · rndUser · 참여인력 · 설정 myName) → deps.context()  (WORKSPACE 는 장부 — rERP 에 이어진 차년도의 prjNo, 과제책임자 == 내 이름)
 //   · shareLoadLocal / shareSaveLocal(storage.local 의 plannedExpenses · researchPlans · staffPlans · shareChanges · shareProjects · projectAliases) → deps.loadLocal() / deps.saveLocal(part, prj, data, names)  (WORKSPACE 는 src/rndshare.js 로 장부와 변환)
 //   · 참여인력 조회 KRX_API.call(rtask_0008_t03_01_r001) → deps.participants(prjNo) → 이름 목록(내 이름은 여기서 뺀다)
@@ -81,7 +82,7 @@ export function createShareSync(deps) {
   let shareInflight = null, shareNext = null, shareNextOpts = null, shareTimer = 0;
   const loadPlus = async () => Object.assign({}, SHARE_DEFAULTS, (await deps.settings()) || {});
   /* 무엇을 맞출지 — 설정의 체크. budget(예산 줄)은 사업비 체크와 함께, alias 는 늘 (prjdoc-sync 의 want). [workspace] deps.want(객체 또는 함수)가 있으면 그것으로 덧씀 — WORKSPACE 는 plan 받기만 · staff 안 함 · budget 은 계획만 */
-  const shareWant = (p) => ({ plan: p.planSync !== false, research: p.researchSync !== false, staff: p.staffSync !== false, budget: p.staffSync !== false, changes: p.changesSync !== false, alias: true, support: true });   // 행정지원도 별칭처럼 늘
+  const shareWant = (p) => ({ plan: p.planSync !== false, exec: false, research: p.researchSync !== false, staff: p.staffSync !== false, budget: p.staffSync !== false, changes: p.changesSync !== false, alias: true, support: true });   // 행정지원도 별칭처럼 늘 · [workspace] exec(과제집행비율 표 — 원본은 planSync 와 같이)는 rerp 만 쓰는 칸이고 받아 둘 자리(rndpanel.js shareSaveLocal 의 'exec')가 없어 끈다. 파일의 exec 는 prjdoc mergeYear 가 그대로 두고, 화면이 받게 되면 deps.want 로 켠다
   const wantOf = (p) => (deps.want ? Object.assign(shareWant(p), (typeof deps.want === 'function' ? deps.want(p) : deps.want) || {}) : shareWant(p));
   const pullOnlyOf = () => ((typeof deps.pullOnly === 'function' ? deps.pullOnly() : deps.pullOnly) || {});   // [workspace] 받기만 하는 파일(prjdoc-sync 의 pullOnly — WORKSPACE 는 { plan: true })
   const shareDriveHost = (p) => String((p && p.driveHost) || '').trim() || SHARE_DEFAULTS.driveHost;
@@ -265,9 +266,13 @@ export function createShareSync(deps) {
         const l = await chrome.storage.local.get([SHARE_INDEX_KEY, 'shareSkip']);
         const index = shareObj(l[SHARE_INDEX_KEY]);
         const cfg = await shareCfg(p, false);   // 못 풀면(auth · badurl · offline) 아래 catch 가 kind 그대로 상태에 남겨 화면이 안내한다
+        // [workspace] 원본 prjdoc-sync 는 참여 과제 목록이 비면 "R&D ERP 에 한 번도 닿지 못한 PC" 로 보고 찾은 과제 폴더(밑폴더 · 나와 공유)를 모두 받는다(2026-12-04). 여기서 빈 목록은 **장부가 비었다**는 뜻이라 그대로 두면 남의 과제까지 장부에 생긴다
+        //   (장부에 더할 과제는 rndpanel.js shareAdoptable 이 내 rERP 진행 과제로만 고른다). 그래서 그때는 전처럼 로컬 자료가 있는 과제만 맞추고, 밑폴더는 훑어 색인만 남긴다
+        const bare = !ctx.myPrjNos.length;
+        const allow = !bare ? pick : opts.prjNo ? [String(opts.prjNo)] : KRX_PRJDOC.localPrjNos((await deps.loadLocal()) || {}).filter((n) => !pick || pick.includes(n));
         const r = await KRX_PRJDOC_SYNC.run({
-          store: shareStore, io: spIo(), base: cfg, cfg, driveHost: shareDriveHost(p), names: ctx.names, rsprs: ctx.rsprs, myPrjNos: ctx.myPrjNos, leadPrjNos: ctx.leadPrjNos, aliases: ctx.aliases, index, skip: shareObj(l.shareSkip), discover: p.discover !== false,
-          only: opts.prjNo || '', allow: pick, want, pullOnly: pullOnlyOf(), who: ctx.who, loadLocal: deps.loadLocal, saveLocal: (part, prj, data) => deps.saveLocal(part, prj, data, ctx.names), now: t0
+          store: shareStore, io: spIo(), base: cfg, cfg, driveHost: shareDriveHost(p), names: ctx.names, rsprs: ctx.rsprs, myPrjNos: ctx.myPrjNos, leadPrjNos: ctx.leadPrjNos, aliases: ctx.aliases, index, skip: shareObj(l.shareSkip), discover: p.discover !== false && !bare,
+          only: opts.prjNo || '', allow, want, pullOnly: pullOnlyOf(), who: ctx.who, loadLocal: deps.loadLocal, saveLocal: (part, prj, data) => deps.saveLocal(part, prj, data, ctx.names), now: t0
         });
         const rs = (r && r.state) || {};
         state = Object.assign({ at: t0, ok: true, base: { path: cfg.folderPath, viewUrl: cfg.viewUrl || '' }, count: 0, files: 0, written: 0, pulled: 0, errors: 0, pages: {} }, rs, { reason, ms: Date.now() - t0 });
@@ -316,6 +321,55 @@ export function createShareSync(deps) {
       const list = (folders || []).map((f) => ({ name: String(f.name || ''), path: String(f.path || ''), itemCount: Number(f.itemCount) || 0, modified: String(f.modified || '') }));
       return { ok: true, folder: { path: cfg.folderPath, viewUrl: cfg.viewUrl || '', url: shareFolderUrl(cfg) }, folders: list, count: list.length, exists: folders !== null, mine, shared: shared ? shared.length : 0, sharedFolders: shared || [], sharedKnown,
         message: folders === null ? '밑폴더가 아직 없습니다 — 지금 맞추면 만듭니다' : `연결됨 · 과제 폴더 ${list.length}개${shared !== null ? ` · 나와 공유 ${shared.length}개` : ''}${sharedKnown ? ` (그중 동기화 대상 ${sharedKnown}개)` : ''}` };
+    } catch (e) { const d = describeShare(e); return shareFail(d.kind, d.message); }
+  }
+  /* 설정 › 공유 폴더 [폴더 선택] (2026-12-04 사용자 "이 링크 가지고.. 현재폴더가 없으면 선택할 수 있도록 해줘"): 폴더 하나를 열어 하위 폴더 목록을 준다 — 쓰지 않고 읽기만(확장 출처 GET, 브라우저 SharePoint 로그인).
+   *   msg.url 이 있으면 그 폴더(parseFolder), 없으면 칸의 주소(msg.folder — 비면 설정 plus.folder; 공유 링크면 redirect 를 따라 풂)를 풀고, 그 폴더가 **없으면 있는 데까지 위로** 올라가 missing 에 없던 경로를 적는다.
+   *   주소를 못 풀면(badurl — 지워진 링크 등) 내 OneDrive 문서함에서 시작하고 note 에 까닭. msg.roots 면 시작점 목록(내 OneDrive · 나와 공유의 폴더)도.
+   *   → { ok, folder:{ path, url, viewUrl, name, root(문서함 뿌리) }, up(위 폴더 주소 | ''), crumbs:[{ name, path, url }], folders:[{ name, url, itemCount }], missing, note, roots?:[{ name, url, owner }] } | { ok:false, kind, message } */
+  async function shareBrowse(msg) {
+    msg = msg || {};
+    const p = await loadPlus();
+    const driveHost = shareDriveHost(p), io = { fetch: spFetch };
+    const myRoot = async () => { const my = await SPX.resolveMyFolder({ fetch: spFetch, driveHost, name: SHARE_BASE_NAME }); const c = SPX.parseFolder(my.origin + my.libPath.split('/').map(encodeURIComponent).join('/')); c.mine = true; return c; };
+    try {
+      let cfg = null, note = '', missing = '';
+      if (msg.url) cfg = SPX.parseFolder(String(msg.url));
+      else {
+        const input = String(msg.folder != null ? msg.folder : (p.folder || '')).trim();
+        try { cfg = await SPX.resolveFolder(input, { fetch: spFetch, driveHost, name: SHARE_BASE_NAME }); }
+        catch (e) { if (e && (e.kind === 'auth' || e.kind === 'offline')) throw e; note = `${(e && e.message) || e} — 내 OneDrive 에서 고르세요`; }
+        if (!cfg) cfg = await myRoot();
+      }
+      let folders = null, denied = null;
+      for (let i = 0; i < 20 && folders === null; i++) {
+        try { folders = await shareStore.listFolders(cfg, io); }
+        catch (e) {
+          // 없는 폴더는 보통 nofolder(Exists:false)지만 두 단 넘게 없는 경로는 SharePoint 가 403 을 준다(2026-12-04 실측) — 위로 올라가 보고, 위도 다 403 이면 그때 로그인 문제로
+          if (!(e && (e.kind === 'nofolder' || e.kind === 'auth'))) throw e;
+          if (e.kind === 'auth' && !denied) denied = e;
+          if (!missing) missing = cfg.folderPath;
+          const up = SPX.parentCfg(cfg);
+          if (!up) { if (denied) throw denied; folders = []; break; }
+          cfg = up;
+        }
+      }
+      if (missing && denied) note = [note, '현재 폴더가 없거나 볼 권한이 없습니다'].filter(Boolean).join(' · ');
+      const up = SPX.parentCfg(cfg);
+      const out = { ok: true, folder: { path: cfg.folderPath, url: shareFolderUrl(cfg), viewUrl: cfg.viewUrl || '', name: cfg.name || '', root: cfg.folderPath === cfg.libPath }, up: up ? up.url : '',
+        crumbs: SPX.crumbs(cfg), folders: (folders || []).map((f) => ({ name: String(f.name || ''), url: cfg.origin + String(f.path || '').split('/').map(encodeURIComponent).join('/'), itemCount: Number(f.itemCount) || 0 })).sort((a, b) => a.name.localeCompare(b.name, 'ko')),
+        missing, note };
+      if (msg.roots) {
+        const roots = [];
+        try { const r = await myRoot(); roots.push({ name: '내 OneDrive', url: shareFolderUrl(r), owner: '' }); } catch (e) {}
+        const lib = SPX.crumbs(cfg)[0];   // 내 OneDrive 를 못 찾았거나(me/drive 403 — 테넌트 정책) 다른 문서함이면 지금 연 폴더의 문서함 뿌리도
+        if (lib && !roots.some((x) => x.url === lib.url)) roots.push({ name: cfg.personal ? `OneDrive 문서 (${cfg.sitePath.split('/').pop()})` : `문서함 ${lib.name} (${cfg.sitePath.split('/').pop()})`, url: lib.url, owner: '' });
+        try {
+          for (const f of (await shareStore.sharedWithMe({}, { driveHost })) || []) if (f && f.folder && f.cfg && roots.length < 60) roots.push({ name: String(f.name || ''), url: shareFolderUrl(f.cfg), owner: String(f.ownerName || '') });
+        } catch (e) {}
+        out.roots = roots;
+      }
+      return out;
     } catch (e) { const d = describeShare(e); return shareFail(d.kind, d.message); }
   }
   /* 클립보드 쓰기: rerp 는 서비스워커라 오프스크린 문서(offscreen/offscreen.html)를 띄웠고, 사이드패널은 deps.copyText(navigator.clipboard) — 폴더를 푸는 몇 초 뒤라 못 쓰면 화면이 주소를 보여 준다 */
@@ -410,6 +464,7 @@ export function createShareSync(deps) {
       case 'planSync': return await shareSync(String(msg.reason || 'manual'), { prjNo: msg.prjNo ? String(msg.prjNo) : '' });   // 공유 (Plus): 과제별 공유 파일과 맞춤 (구름/저장 아이콘 manual+prjNo · 패널 열 때 load · 지금 맞추기 manual). 이름은 옛 planSync 그대로 — rerp/plan.js 가 보냄
       case 'planSyncQueue': queueShareSync(String(msg.reason || 'edit')); return { ok: true };   // 항목 편집 뒤 4초 모아서
       case 'shareProbe': return await shareProbe(msg);                                      // [연결 확인] — base 풀기(msg.folder 가 있으면 저장 전 칸 값) + 과제 폴더 목록 + 나와 공유 → { ok, folder, folders, count, shared, mine } / 로그인 필요(auth)
+      case 'shareBrowse': return await shareBrowse(msg);                                    // [폴더 선택]: 폴더의 하위 폴더 목록(없는 폴더면 있는 데까지 위로) — 읽기만
       case 'shareFolderCopy': case 'planExport': return await shareFolderCopy(msg);        // 패널 ⬆ · [주소 복사]: base(또는 prjNo 의 과제 폴더 · file 이면 예상비용.json) 주소를 클립보드에 (planExport 는 옛 이름)
       case 'shareFolderPeople': return await shareFolderPeople(msg);                       // [참여연구원에게 공유]: 과제 폴더를 사람들(names 또는 참여인력 전부)에게 편집 공유 → { ok, share:{ shared, ambiguous, notFound } }
       case 'shareOrgLink': return await shareOrgLink(msg);                                 // [링크 복사]: 조직 내 편집 링크를 만들어 클립보드에 → { ok, url, copied }
@@ -418,5 +473,5 @@ export function createShareSync(deps) {
     }
   }
 
-  return { shareSync, queueShareSync, shareProbe, shareFolderCopy, shareFolderPeople, shareOrgLink, shareRename, shareCfg, shareProjectCfg, send, SHARE_SYNC_MIN_MS, SHARE_BASE_NAME, SHARE_INDEX_KEY };
+  return { shareSync, queueShareSync, shareProbe, shareBrowse, shareFolderCopy, shareFolderPeople, shareOrgLink, shareRename, shareCfg, shareProjectCfg, send, SHARE_SYNC_MIN_MS, SHARE_BASE_NAME, SHARE_INDEX_KEY };
 }
