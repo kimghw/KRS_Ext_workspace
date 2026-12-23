@@ -294,6 +294,30 @@ test('두 PC가 같은 메일을 따로 받고 확인해도 묻지 않고 합치
   assert.equal(projectSources(b.state).items.length, 0);
 });
 
+test('같은 PC의 두 프로필이 같은 메일에서 다른 회신을 받아도 합치고 본문·첨부를 모두 지킨다', async () => {
+  const d = drive(), a = pc(d), b = pc(d);
+  const run = x => { const c = createCloudStore({ sp: d.sp, api: {}, now: () => d.site.now });
+    return syncPersonal({ files: x.files, storage: x.storage, send: c.send, full: true, merge: mergeMail }); };
+  a.state.mailtrackBook.items = [mail()];
+  await run(a);
+  await run(b);
+  // 합치기 전에 만든 기준점에는 마지막 기록이 없다
+  for (const x of [a, b]) for (const v of Object.values(x.state.personalSyncState.base)) delete v.value;
+  for (const [x, id, key] of [[a, 'r1', 'a'], [b, 'r2', 'b']]) {
+    x.state.mailtrackBook.items = [mail([reply(id, key, accepted(2, true))])];
+    await x.files.replace('mail', 'm', { bodies: [{ itemId: 'm', messageId: id, content: id }], files: [{ itemId: 'm', messageId: id, attachmentId: 'f' + id, bytes: new Uint8Array([1]) }] });
+  }
+  await run(a);
+  assert.deepEqual((await run(b)).conflicts, []);
+  await run(a);
+  for (const x of [a, b]) {
+    assert.deepEqual(x.state.mailtrackBook.items[0].replies.map(r => r.id).sort(), ['r1', 'r2']);
+    const v = await x.files.read('mail', 'm');
+    assert.deepEqual([v.bodies.length, v.files.length], [2, 2]);
+  }
+  assert.equal((await run(b)).pushed, 0);
+});
+
 test('합치기 — 사람의 결정이 Claude보다 앞서고, 확인을 푼 것과 제외도 지킨다', () => {
   const base = mail([reply('r1', 'a')], { confirms: [{ address: 'a@x.org', stamp: 's', at: at(1) }] });
   const no = mail([reply('r1', 'a', { review: 'rejected', counted: false, reviewedAt: at(2) })], { confirms: [{ address: 'a@x.org', stamp: 's', at: at(1) }] });

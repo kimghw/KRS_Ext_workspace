@@ -189,11 +189,12 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
       let upload = !other || old?.tag === there;
       if (!upload && old?.tag !== here && merge && kind === 'mail') {
         const both = merge(old?.value,value,await chunks.metadata(other));
-        const theirs = await chunks.unpack(other), row = r => r.messageId + '\x01' + r.attachmentId;
-        const mine = new Set(bundle.files.map(row));
-        if (!both.cleanedAt) bundle.files.push(...theirs.files.filter(r=>!mine.has(row(r))));
-        else bundle.files = [];
-        bundle.files.sort((a,b)=>row(a)<row(b)?-1:1);
+        const theirs = await chunks.unpack(other), row = r => r.messageId + '\x01' + (r.attachmentId || '');
+        for (const store of ['bodies','files']) {
+          const mine = new Set(bundle[store].map(row));
+          const all = [...bundle[store],...theirs[store].filter(r=>!mine.has(row(r)))];
+          bundle[store] = both.cleanedAt ? [] : all.sort((a,b)=>row(a)<row(b)?-1:1);
+        }
         rows[key] = await chunks.pack(both,bundle);
         const tag = await fingerprint(rows[key]);
         next[key] = agreed(kind,tag,await fingerprint(both),both);

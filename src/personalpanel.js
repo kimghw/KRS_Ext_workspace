@@ -46,7 +46,7 @@ export function openPersonalPort(runtime) {
 async function runNative({api,...opts}) {
   const pipe = openPersonalPort(api.runtime);
   try {
-    return await syncPersonal({...opts, storage:api.storage.local, files:createPersonalFiles(), send:pipe.send});
+    return await syncPersonal({...opts, storage:api.storage.local, files:createPersonalFiles(), send:pipe.send, merge:mergeMail});
   } finally { pipe.close(); }
 }
 
