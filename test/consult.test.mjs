@@ -862,7 +862,7 @@ test('자문위원 탭 — 명단을 붙여 넣으면 Claude 가 읽어 줄로 �
   all[1].click();
   assert.deepEqual(m0.draft.cases.map((r) => [r.name, r.report]), [['백준식', '화재 위험성 평가 보고서'], ['백준식', '소화 설비 검토 보고서'], ['전현진', '소화 설비 검토 보고서']]);
   assert.ok(env.$$('#gmExperts [data-act="all"]')[1].classList.contains('active'));
-  assert.equal(env.$('#gmExperts [data-sum="experts"]').textContent, '자문 건 2건 · 표 3줄 · 전체 예산 — 비용을 모르는 건이 있습니다');
+  assert.equal(env.$('#gmExperts [data-sum="experts"]').textContent, '자문 건 2건 · 표 3줄 · 전체 예산 600,000원');
   assert.equal(env.$('#gmViewExperts').title, '자문위원 2명');
   // 칸을 고치면 표가 따라가고(쓰는 칸은 그대로), 메일 칸에 "이름 <주소>" 를 붙여 넣으면 주소만
   const mail = env.$$('#gmExperts .gmc-experts [data-f="email"]')[1];

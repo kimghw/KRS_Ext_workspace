@@ -180,9 +180,9 @@ test('생성 요청은 카드 공통 지시와 해당 건의 지시만 각각 �
   const result = await prepareOpinion(first, sources, { ask, guidance });
   await prepareOpinion(second, sources, { ask });
   await prepareOpinion(second, sources, { ask, guidance, workGuidance: '' });
-  const shared = guidance.slice(0, OPINION_GUIDANCE_LIMIT);
+  const shared = guidance.slice(0, OPINION_GUIDANCE_LIMIT).trim();
   assert.deepEqual(inputs.map(text => JSON.parse(text.split('\n')[0]).guidance), [
-    '[공통 지시]\n' + shared + '\n\n[이 자문 건에만 적용할 지시]\n' + local.slice(0, OPINION_GUIDANCE_LIMIT),
+    '[공통 지시]\n' + shared + '\n\n[이 자문 건에만 적용할 지시]\n' + local.slice(0, OPINION_GUIDANCE_LIMIT).trim(),
     '[이 자문 건에만 적용할 지시]\n둘째 건 메모',
     shared,
   ]);
