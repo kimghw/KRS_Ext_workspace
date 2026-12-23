@@ -111,6 +111,12 @@ const SAY_KEEP = 600;
 const PICK_FIRST = KIND_ORDER.filter((k) => KINDS[k].project);
 /** 구독 칸이 서는 갈래 — 레시피 purpose.yaml 에 요금표(subscription)가 있는 것(구매, 2026-12-23). */
 const SUB_KINDS = new Set(KIND_ORDER.filter((k) => RECIPE.purposes[k].subscription));
+/**
+ * 구매 갈래의 하위 메뉴 — 갈래 줄 바로 아래의 `구독`(2026-12-23 사용자 지정: "근데 구매 누르면 구독이라는 메뉴가 안나오냐"). 초안이 있든 없든, 어느 탭을 보고 있든 선다 —
+ * 전에는 초안이 없을 때의 `구독 품의 쓰기` 와 작성 내용 탭 안에 접힌 구독 칸뿐이라 초안이 이미 있으면 보이지 않았다. 누르면 startSubscribe.
+ */
+const SUB_MENU = '<div class="gm-subkind-row"><button type="button" class="gm-subkind" data-gm-sub="subscribe" aria-pressed="false"'
+  + ' title="구독 품의 — 서비스사·플랜·기간·사용자·직급을 넣으면 금액을 셈해 구매 품의를 씁니다">구독</button></div>';
 /** 갈래 단추에 결재 중인 품의 수를 붙이는 갈래(2026-12-14 사용자 지정: "자문탭에는 진행 중인 자문건 수를 넣어줘") — paintKindCounts. */
 const COUNT_KINDS = ['consult'].filter((k) => KINDS[k]);
 
@@ -965,9 +971,20 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.kinds.innerHTML = `<div class="gm-kind-row">${KIND_ORDER.map((k) => {
       const on = k === st.kind && !agentOn();
       return `<button type="button" class="gm-kind${on ? ' active' : ''}" data-kind="${k}" aria-pressed="${on}" title="${escapeHtml(KINDS[k].title)}">${escapeHtml(KINDS[k].label)}</button>`;
-    }).join('')}${agent}</div>`;
+    }).join('')}${agent}</div>${SUB_KINDS.has(st.kind) && !agentOn() ? SUB_MENU : ''}`;
     paintOrderBtn();
     paintKindCounts();
+    paintSubMenu();
+  }
+
+  /** 구매의 `구독` 메뉴 — 구독 줄이 있는 초안이면 켜진 색, 읽는 중에는 잠근다. 갈래 줄을 다시 그리지 않고 단추만 고친다(초안·구독 줄·바쁨이 바뀔 때). */
+  function paintSubMenu() {
+    const btn = el.kinds.querySelector('[data-gm-sub]');
+    if (!btn) return;
+    const on = !!cur()?.draft.subs?.length;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.disabled = st.busy;
   }
 
   /**
@@ -1001,6 +1018,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   /** 갈래 줄 — 에이전트는 검색 카드를 켜고, 갈래는 에이전트를 끄고 그 갈래로 간다(같은 갈래라도 에이전트만 끈다). */
   function onKindClick(e) {
+    if (e.target instanceof Element && e.target.closest('[data-gm-sub]')) {
+      startSubscribe();
+      return;
+    }
     const b = e.target instanceof Element ? e.target.closest('[data-kind]') : null;
     if (!b) return;
     if (b.dataset.kind === AGENT_KIND) {
@@ -1051,6 +1072,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 구독 품의 쓰기 — 구독 줄을 읽는 갈래(구매)에서 초안이 없을 때만.
     el.subStart.hidden = !!w || !SUB_KINDS.has(st.kind);
     el.subStart.disabled = st.busy;
+    paintSubMenu();
     el.startOpinions.hidden = !!w || !!st.compareTab || !CONSULT_KINDS.includes(st.kind);
     el.startOpinions.disabled = st.busy || st.capturing;
   }
@@ -1600,14 +1622,22 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     for (const key of got.changed) syncField(key);
     paintItems(w);
     paintLive();
+    paintSubMenu();
   }
 
-  /** 구독 품의로 쓴다 — 빈 초안을 세우고(문서 없이 쓰기) 구독 칸을 펴 첫 줄을 세운다. */
+  /**
+   * 구독 품의로 쓴다(갈래 줄 아래의 `구독` 메뉴 · 넣는 곳의 `구독 품의 쓰기`) — 빈 초안을 세우고(문서 없이 쓰기) 작성 내용 탭의 구독 칸을 펴 첫 줄을 세운다.
+   * 견적서로 읽은 품목이 있는 초안이면 칸만 편다 — 첫 줄을 세우면 품목 표가 구독 줄을 따라가며 읽은 품목이 지워진다(subscribeAuto). 줄은 사용자가 `＋ 구독 줄` 로 더한다.
+   */
   function startSubscribe() {
-    if (!SUB_KINDS.has(st.kind)) return;
+    if (!SUB_KINDS.has(st.kind) || st.busy) return;
     if (!cur()) startManual();
+    const w = cur();
+    if (!w) return;
     selectView('draft');
-    subBox.start();
+    if (!w.draft.subs?.length && w.draft.items?.length) subBox.open();
+    else subBox.start();
+    el.subs.scrollIntoView?.({ block: 'center' });
   }
 
   /** 문서 없이 쓴다 — Claude 가 없거나 문서가 없을 때. */

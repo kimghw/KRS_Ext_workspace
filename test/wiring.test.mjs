@@ -2324,6 +2324,15 @@ console.log('공문 탭 — 구매: 구독 품의(2026-12-23 사용자 지정: "
     doc.querySelector('#gmKinds [data-kind="purchase"]').click();
     assert.ok(!doc.getElementById('gmSubStart').hidden);
   });
+  t('구매를 고르면 갈래 줄 바로 아래에 구독 메뉴가 선다 — 다른 갈래·검색에는 없다(2026-12-23 사용자 지정: "구매 누르면 구독이라는 메뉴가 안나오냐")', () => {
+    const menu = () => doc.querySelector('#gmKinds .gm-subkind-row [data-gm-sub]');
+    assert.equal(menu()?.textContent, '구독');
+    assert.equal(menu().getAttribute('aria-pressed'), 'false');
+    doc.querySelector('#gmKinds [data-kind="edu"]').click();
+    assert.equal(menu(), null, '교육 갈래에는 없다');
+    doc.querySelector('#gmKinds [data-kind="purchase"]').click();
+    assert.ok(menu());
+  });
   doc.getElementById('gmSubStart').click();
   await settle();
   t('누르면 빈 초안이 서고 작성 내용 탭의 구독 칸이 펴져 첫 줄이 내 이름으로 선다', () => {
@@ -2374,6 +2383,51 @@ console.log('공문 탭 — 구매: 구독 품의(2026-12-23 사용자 지정: "
     assert.equal(kept.items.length, 2);
     assert.equal(store.gongmunSubPlans.rate, 1450);
     assert.deepEqual(store.gongmunSubPlans.people, { 김거화: '책임연구원' });
+    assert.equal(doc.querySelector('#gmKinds [data-gm-sub]').getAttribute('aria-pressed'), 'true', '구독 줄이 있는 초안이면 구독 메뉴가 켜진다');
+  });
+}
+
+console.log('공문 탭 — 구매: 초안이 이미 있어도 구독 메뉴로 구독 칸에 간다(2026-12-23 사용자 지정: "근데 구매 누르면 구독이라는 메뉴가 안나오냐")');
+{
+  const { blankDraft } = await import('../src/gongmun.js');
+  const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+  // 견적서로 읽은 초안(품목이 있다)을 공문 탭에 접어 둔 채 — 구독 품의 쓰기 단추는 숨고 구독 칸은 작성 내용 탭 안에 접혀 있다.
+  const read = await boot({
+    mode: 'gongmun', gongmunKind: 'purchase', myName: '김거화',
+    gongmunView: { tab: 'read', evidenceOpen: false, workspaceOpen: false },
+    gongmunDraft: { purchase: {
+      draft: { ...blankDraft('purchase', { me: '김거화' }), gist: '노트북', vendor: '가나상사', total: 1200000, items: [{ name: '노트북', qty: 1, unit: '대', amount: 1200000 }] },
+      source: { label: '견적서 · 가나상사' }, title: '노트북 구매 품의', body: '본문',
+    } },
+  });
+  const doc = read.window.document;
+  await settle();
+  t('초안이 있으면 구독 품의 쓰기는 숨지만 구독 메뉴는 그대로 선다', () => {
+    assert.ok(doc.getElementById('gmSubStart').hidden);
+    assert.ok(doc.querySelector('#gmKinds [data-gm-sub]'));
+    assert.ok(!doc.querySelector('#gmSubs details')?.open, '줄이 없는 구독 칸은 접혀 있다');
+  });
+  doc.querySelector('#gmKinds [data-gm-sub]').click();
+  await settle();
+  t('누르면 작성 내용 탭의 구독 칸이 펴진다 — 읽은 품목은 지우지 않고 줄은 사용자가 더한다', () => {
+    assert.equal(doc.getElementById('gmViewDraft').getAttribute('aria-selected'), 'true');
+    assert.ok(doc.querySelector('#gmSubs details').open);
+    assert.equal(doc.querySelectorAll('#gmSubs [data-i]').length, 0);
+    assert.ok(doc.querySelector('#gmSubs [data-act="sub-add"]'));
+    assert.match(doc.getElementById('gmItems').textContent, /노트북/);
+    assert.equal(doc.querySelector('#gongmun [data-key="total"]').value, '1,200,000');
+  });
+  // 문서 없이 쓴 빈 초안(품목이 없다) — 누르면 첫 줄까지 선다.
+  const blank = await boot({
+    mode: 'gongmun', gongmunKind: 'purchase', myName: '김거화',
+    gongmunDraft: { purchase: { draft: blankDraft('purchase', { me: '김거화' }), source: { label: '직접 입력' }, title: null, body: null } },
+  });
+  await settle();
+  blank.window.document.querySelector('#gmKinds [data-gm-sub]').click();
+  await settle();
+  t('품목이 없는 초안이면 첫 줄이 내 이름으로 선다', () => {
+    assert.ok(blank.window.document.querySelector('#gmSubs details').open);
+    assert.equal(blank.window.document.querySelector('#gmSubs [data-i="0"] [data-k="user"]').value, '김거화');
   });
 }
 

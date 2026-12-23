@@ -302,6 +302,13 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       paint();
       box.querySelector('[data-i="0"] select')?.focus();
     },
+    /** 칸만 편다 — 줄은 세우지 않는다(견적서로 읽은 품목이 있는 초안: 첫 줄을 세우면 품목 표가 구독 줄을 따라가 읽은 품목이 지워진다). */
+    open() {
+      if (!work()) return;
+      open = true;
+      paint();
+      box.querySelector('[data-act="sub-add"]')?.focus();
+    },
     /** 에이전트(채팅)에 보일 요금표 한 줄 — 말로 시킨 구독 줄을 이 요금으로 적게 한다. 구독 줄만 고치면 품목 표·합계는 패널이 다시 셈한다. */
     hint() {
       const plans = catalog().map((p) => `${[p.provider, planName(p)].filter(Boolean).join(' ')} ${priceText(p)}${p.vat ? `(${VAT_SHORT[p.vat] === '포함' ? '부가세 포함' : '부가세 별도'})` : ''}`).join(' · ');

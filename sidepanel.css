@@ -1520,6 +1520,12 @@ button.danger:hover { filter: brightness(1.08); }
 .gongmun .gm-kind.active small { color: rgb(255 255 255 / 75%); }
 /* 결재 중인 품의 수 — 지금은 자문(2026-12-14 사용자 지정: "자문탭에는 진행 중인 자문건 수를 넣어줘" · 세는 것은 "결재 중인 자문 품의"). 공문 이력을 읽을 때마다 바뀐다. */
 .gongmun .gm-kind .gm-kind-count { color: var(--pick); font-weight: 700; }
+/* 구매의 하위 메뉴 — 갈래 줄 바로 아래의 `구독`(2026-12-23 사용자 지정: "근데 구매 누르면 구독이라는 메뉴가 안나오냐"). 구매 단추(첫 칸) 아래에 서고, 구독 줄이 있는 초안이면 켜진 색. */
+.gongmun .gm-subkind-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-left: 4px; }
+.gongmun .gm-subkind-row::before { content: "└"; color: var(--faint); font-size: 12px; line-height: 1; }
+.gongmun .gm-subkind { min-height: 28px; padding: 3px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.gongmun .gm-subkind:hover { background: var(--pick-soft); border-color: var(--pick); }
+.gongmun .gm-subkind.active { background: var(--pick-soft); border-color: var(--pick); color: var(--pick); }
 /* 에이전트 갈래(2026-10-12 사용자 지정: "구매/교육/출장/외부활동 옆에 '에이전트' 하나 추가해서 공문검색") — 켜면 갈래 줄과 검색 카드(gmSearch)만 남고
    작성 쪽(과제 줄·참고 문서·작업 카드·공문 이력·양식·공문 설정)은 숨는다. 다른 갈래를 누르면 돌아온다. 단추에는 에이전트 칸과 같은 반짝임이 붙는다. */
 .gongmun .gm-kind-agent { gap: 2px; }   /* 여덟 단추가 같은 폭일 때(400px 패널에서 45px, 안쪽 39px) 아이콘 10px + 2px + 두 글자 26px 가 넘치지 않게 — 2026-10-21 */
