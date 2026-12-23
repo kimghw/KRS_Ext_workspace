@@ -177,6 +177,8 @@ export function createConsultBox({
     if (!w.consult && make) {
       w.consult = blankConsult();
       st.normed.add(w.consult);
+      // 빈 표에서 지은 것으로 적어 둔다 — 적지 않으면 다음 그리기가 '표가 바뀌었다' 로 보고 지워, 넣던 파일이 말없이 버려진다.
+      st.seed.set(w.consult, { sig: JSON.stringify(named(w)), links: [] });
     }
     return w.consult || null;
   }
