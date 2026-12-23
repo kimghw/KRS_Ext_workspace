@@ -15,6 +15,7 @@ import { matchAll, matchSent, applyReplies, applySent, rescore, setExpect, addEx
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { canAccept, planAutoAccept } from './autoaccept.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
+import { consultPeople } from './consult.js';
 import { LINK_RULES, LINK_PER_REPLY, LINK_PER_RUN, LINK_MAX_BYTES, bodyLinks, hasWants, linkWants, pickLinks, linkId, linkUrl, safeFileName, zipNames } from './links.js';
 
 const str =(x) => (typeof x === 'string' ? x : x == null ? '' : String(x));
@@ -759,6 +760,39 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       const handoffs = [...(it.consult.handoffs || []).filter((h) => h.address !== key), { ...rec, address: key, at: isoTime(now()) }];
       return { ...it, consult: { ...it.consult, handoffs } };
     }),
+
+    /** ZIP 한 통의 발송 기록을 같은 시각에 한 번에 쓴다. 도중에 위원이 제외되거나 서류가 바뀌면 일부만 기록하지 않는다. */
+    async saveConsultHandoffs(entries) {
+      if (!arr(entries).length) throw new Error('발송한 위원 목록이 비어 있습니다.');
+      const byItem = new Map();
+      const at = isoTime(now());
+      if (!at) throw new Error('발송 시각을 기록할 수 없습니다.');
+      for (const entry of entries) {
+        const { itemId, stamp, to, channel, file, auto } = entry || {};
+        const address = str(entry?.address).trim().toLowerCase();
+        if (!itemId || !address || !stamp || !str(to?.id).trim() || !['teams', 'memo'].includes(channel) || !str(file).trim()) {
+          throw new Error('발송 기록에 필요한 정보가 없습니다.');
+        }
+        if (!byItem.has(itemId)) byItem.set(itemId, new Map());
+        const rows = byItem.get(itemId);
+        if (rows.has(address)) throw new Error('발송한 위원 목록에 중복이 있습니다.');
+        rows.set(address, { address, stamp, at, to: { id: to.id, name: to.name || '' }, channel, file, ...(auto === true && { auto }) });
+      }
+      await commit((cur) => {
+        const items = new Map(cur.items.map(it => [it.id, it]));
+        for (const [itemId, rows] of byItem) {
+          const it = items.get(itemId);
+          const signs = new Map(consultPeople(it).map(p => [p.address, p.sign]));
+          for (const { address, stamp } of rows.values()) {
+            if (signs.get(address) !== stamp) throw new Error('발송한 위원이나 서류가 변경되어 발송 기록을 저장하지 못했습니다.');
+          }
+          const other = (it.consult.handoffs || []).filter(h => !rows.has(h.address));
+          items.set(itemId, { ...it, consult: { ...it.consult, handoffs: [...other, ...rows.values()] } });
+        }
+        return { ...cur, items: [...items.values()] };
+      });
+      return true;
+    },
 
     /**
      * 받을 것(일반 메일 — 회신으로 받을 파일·확인할 내용)을 정한다. 빈 목록이면 받을 것을 지운다. 자문 메일은 받지 않는다(받을 서류는 자문 카드가 정본 — 그대로 돌려준다).

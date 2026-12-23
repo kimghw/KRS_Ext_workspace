@@ -463,7 +463,7 @@ export function registerFlight(d)
   'flight.search' (rec, { onStage }) → flightSearch({ airline, from, to, date, hour, adults } = rec.input, { today: rec.preset.today, onStage })   // 항공편 조회(confirm false). 예약 페이지 연결은 flightOpen 탐색, 예약·결제 없음. docs/flights.md 참고.
 // mail.js
 export function registerMail(d)
-  'mail.handoff' (rec, { file: { name, bytes }, onStage }) → teamsSendFile({ email: id@도메인, html: memoHtml([consultSendTitle, ...consultSendLines]), file }) 또는 memoSend({ to: [id], title, lines, file(application/zip) })   // confirm — 2026-12-19 메일 탭 자문 서류 송부: 사람이 확인한 위원마다 ZIP 하나를 행정 담당에게. 메일 탭에는 sidepanel 이 주입한 src/consultsend.js 로 잇는다(mailtrack/ 은 이 행위를 모른다). { ok, channel, to, file, size }
+  'mail.handoff' (rec, { file: { name, bytes }, onStage }) → teamsSendFile({ email: id@도메인, html: memoHtml([consultSendTitle, ...consultSendLines]), file }) 또는 memoSend({ to: [id], title, lines, file(application/zip) })   // confirm — 2026-12-23 메일 탭 자문 서류 송부. 승인된 위원별 PDF를 ZIP 하나에 담아 행정 담당에게 한 번 보낸다. 메일 탭에는 sidepanel 이 주입한 src/consultsend.js 로 잇는다(mailtrack/ 은 이 행위를 모른다). { ok, channel, to, file, size }
 // ktx.js
 export function registerKtx(d)
   'ktx.search' (rec, { onStage }) → ktxSearch(rec.input, { onStage })   // 조회(confirm false) — 확장에 넣은 공식 시간표를 검색. { ok, rows, basis, source, url } 반환.

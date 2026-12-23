@@ -1388,6 +1388,46 @@ await ta('위원별로 따로 보낸 자문 메일(같은 consult.batch)은 카�
   p.hide();   // 보이는 동안 도는 시계를 멈춘다
 });
 
+await ta('자문 서류 발송됨은 목록·상세에 함께 표시하고 서류가 바뀌거나 제외된 위원은 집계에서 뺀다', async () => {
+  const { window } = new JSDOM('<section id="mail" class="mail hidden"></section>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const { consultPeople } = await import('../consult.js');
+  const g = id => window.document.getElementById(id);
+  const b = makeBook();
+  b.settings.autoRefreshMin = 0;
+  b.items = ['sent', 'auto', 'stale', 'excluded'].map(id => {
+    const address = id + '@example.org', key = 'addr:' + address;
+    const it = baseItem(id, '자문', at('2026-10-12'), {
+      to: [{ name: '', address }], expect: [exp(key, 'done', [address])],
+      consult: { requestedAt: 1, assignments: [{ address, topics: ['보고서'] }], batch: 'b1' },
+      replies: [reply('r-' + id, { address }, { key, counted: true, review: 'accepted', attachments: [att('a', '서류.pdf', { stored: true })] })],
+    });
+    const [p] = consultPeople(it);
+    const record = { address, stamp: p.sign, at: at('2026-10-14') };
+    if (id !== 'auto') it.consult.confirms = [record];
+    it.consult.review = { people: [{ address, stamp: p.stamp, checks: p.rows.map(() => ({ state: 'received' })) }] };
+    it.consult.handoffs = [{ ...record, auto: id === 'auto', to: { id: 'admin', name: '담당자' }, channel: 'memo', file: '서류.zip' }];
+    if (id === 'stale') it.replies[0].attachments.push(att('more', '추가.pdf'));
+    if (id === 'excluded') it.expect[0].state = 'excluded';
+    return restat(it);
+  });
+  const panel = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fakeSync(b), now: () => clock });
+  panel.wire();
+  await panel.show();
+  const row = id => g('mtList').querySelector(`.mt-person[data-open="${id}"]`);
+  assert.match(g('mtList').querySelector('.mt-consult-count').textContent, / · 확인 1 · 발송됨 2$/);
+  for (const id of ['sent', 'auto']) assert.equal(row(id).querySelector('.mt-person-state').textContent, '발송됨');
+  for (const id of ['stale', 'excluded']) assert.doesNotMatch(row(id).textContent, /발송됨/);
+  row('sent').click();
+  assert.equal(g('mtConsultList').querySelector('.mt-state-cell').textContent, '발송됨');
+  assert.match(g('mtConsultList').querySelector('.mt-handoff-note').textContent, /^발송됨 .*담당자 · 쪽지/);
+  g('mtBack').click();
+  row('stale').click();
+  assert.match(g('mtConsultList').querySelector('.mt-handoff-note.stale').textContent, /발송 후 서류가 바뀜/);
+  panel.hide();
+  window.close();
+});
+
 await ta('자문 — 붙잡힌 메일이 같은 위원의 다른 자문 메일에 이어졌어도 인증으로 보이고, 배달 실패 통지면 그렇다고 알린다(2026-12-16)', async () => {
   const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
   const { createMailPanel } = await import('../panel.js');

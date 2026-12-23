@@ -813,6 +813,53 @@ await ta('refresh — 보낸 편지함 목록이 한도에 닿으면 찾은 것�
   assert.deepEqual([book.state.items[0].sentReplies.map((s) => s.id), book.state.items[0].sentScan], [['m1'], true]);
 });
 
+await ta('위원별 PDF를 한 ZIP으로 발송하면 여러 메일과 같은 메일의 위원을 한 번에 기록한다', async () => {
+  const item = (id, addresses) => ({
+    id, to: addresses.map(address => A(address)),
+    consult: { batch: 'b1', assignments: addresses.map(address => ({ address, topics: ['보고서'] })) },
+    expect: addresses.map(address => ({ key: 'addr:' + address, addresses: [address], state: 'done' })),
+    replies: addresses.map((address, i) => ({
+      id: id + i, key: 'addr:' + address, from: A(address), kind: 'reply', review: 'accepted',
+      attachments: [{ id: 'a' + i, name: '서류.pdf', size: 20, stored: true }],
+    })),
+  });
+  const book = fakeBook({ v: 2, items: [item('s1', ['kim@a.org', 'lee@b.org']), item('s2', ['park@c.org'])] });
+  const sync = createSync({ book, now: () => NOW0 });
+  const entries = (await sync.load()).items.flatMap(it => consultPeople(it).map(p => ({
+    itemId: it.id, address: p.address, stamp: p.sign, to: { id: 'admin', name: '담당자' }, channel: 'memo', file: '위원별_서류.zip',
+  })));
+  assert.equal(entries.length, 3);
+  const update = book.update;
+  let writes = 0;
+  book.update = fn => { writes++; return update(fn); };
+  entries[0].address = ' KIM@A.ORG ';
+  assert.ok(await sync.saveConsultHandoffs(entries));
+  assert.equal(writes, 1);
+  const people = sync.book().items.flatMap(consultPeople);
+  assert.equal(people.length, 3);
+  assert.ok(people.every(p => !p.handoffStale && p.handoff.file === entries[0].file && Date.parse(p.handoff.at) === NOW0));
+  const redo = { ...entries[0], file: '재발송.zip', channel: 'teams', auto: true };
+  await sync.saveConsultHandoffs([redo]);
+  const first = book.state.items[0];
+  assert.equal(first.consult.handoffs.length, 2);
+  const [kim, lee] = consultPeople(first);
+  assert.deepEqual([kim.handoff.file, kim.handoff.auto, kim.handoff.channel], ['재발송.zip', true, 'teams']);
+  assert.deepEqual(lee.handoff, people[1].handoff);
+
+  const before = clone(book.state);
+  await assert.rejects(sync.saveConsultHandoffs([]), /비어/);
+  await assert.rejects(sync.saveConsultHandoffs([redo, { ...redo, address: 'kim@a.org' }]), /중복/);
+  await assert.rejects(sync.saveConsultHandoffs([entries[0], { ...entries[2], itemId: '없는 메일' }]), /변경/);
+  assert.deepEqual(book.state, before);
+  await book.update(b => { b.items[1].replies[0].attachments.push({ id: 'extra', name: '추가.pdf', size: 1 }); });
+  assert.ok(consultPeople(book.state.items[1])[0].handoffStale);
+  await assert.rejects(sync.saveConsultHandoffs(entries), /변경/);
+  assert.deepEqual(book.state.items[0], first, '뒷사람의 서류가 바뀌면 앞사람의 발송 기록도 덮어쓰지 않는다');
+  await book.update(b => { b.items[0].expect[1].state = 'excluded'; });
+  await assert.rejects(sync.saveConsultHandoffs(entries.slice(0, 2)), /변경/);
+  assert.deepEqual(book.state.items[0].consult.handoffs, first.consult.handoffs);
+});
+
 console.log('완료한 메일 다시 불러오기');
 await ta('restore — 보낸 메일·회신·더한 메일과 내가 뒤에 보낸 본문, 첨부·양식을 되살리고 추적 종료·위원 확인·송부 기록을 유지한다', async () => {
   const { sync, book, vault, outlook } = await registered({ outlook: {

@@ -73,7 +73,7 @@ const HELD_TEXT = '인증';
 const BOUNCE_TEXT = '배달 실패';
 /** 사람이 서류를 보고 확인한 위원 · 그 서류를 행정지원에게 보낸 위원의 상태 글자(2026-12-19 — 완료의 한 갈래, 색은 완료와 같다). */
 const CONFIRM_TEXT = '확인함';
-const HANDOFF_TEXT = '송부함';
+const HANDOFF_TEXT = '발송됨';
 const shownText = (state, consult = true) => (state === 'held' ? HELD_TEXT : !consult && state === 'missing' ? ASK_MISSING_TEXT : STATE_TEXT[state] || DOC_TEXT[state] || STATE_TEXT.open);
 /** 받을 곳의 상태 글자 — 목록 칩과 상세의 상태 칸이 같은 말을 하도록 둘 다 이것을 쓴다(2026-12-17). notice 는 그 곳을 붙잡은 알림. */
 const stateWord = (state, notice = null, consult = true) => (state === 'held' && notice?.kind === 'ndr' ? BOUNCE_TEXT : shownText(state, consult));
@@ -273,9 +273,9 @@ export function createMailPanel({
     setRowConfirm: (id, address, label, on) => consult.setRowConfirm(id, address, label, on),
     openTab: (url) => openTab(url),
   });
-  // 자문 서류 송부 팝업(2026-12-19 — 사람이 확인한 위원마다 ZIP 하나를 행정지원에게). 송부(받는 사람 찾기·보내기)를 꽂지 않았으면 없다.
+  // 자문 서류 송부 팝업 — 위원별 PDF를 ZIP 하나에 담아 행정지원에게 보낸다.
   const handoffView = consultHandoff ? createHandoffView({
-    host, esc, icon, sync, items, handoff: consultHandoff, expert: consultBundle?.expert || null, nameOf: (it, e) => nameOf(it, e),
+    host, esc, icon, sync, items, handoff: consultHandoff, bundle: consultBundle, expert: consultBundle?.expert || null, nameOf: (it, e) => nameOf(it, e),
     agent: handoffAgent, book: () => st.book,
     changed: () => { absorb(null); paint(); }, now, fmtTime,
   }) : null;
@@ -776,9 +776,9 @@ export function createMailPanel({
       ? `<button type="button" class="small ghost mt-item-add" ${at} aria-label="메일 더하기: ${subject}" title="${batch ? '같은 자문으로 뒤에 보낸 메일(정정·독촉·추가 안내)을 받는 사람에 든 위원의 메일에 더합니다' : '같은 일로 뒤에 보낸 메일(정정·독촉·추가 안내)을 이 항목에 더합니다'} — 그 메일에 온 회신도 셉니다">메일 더하기</button>` : '')
       + (!finished && typeof sync.editExpect === 'function'
         ? `<button type="button" class="small ghost mt-item-edit" ${at} aria-label="고치기: ${subject}" title="받을 곳의 이름·주소${unit.some((it) => it.consult) ? '를 고칩니다(받을 서류는 자문에서 고칩니다)' : '와 받을 것을 고칩니다'}">고치기</button>` : '')
-      // 송부(2026-12-19) — 확인한 위원의 서류를 위원마다 ZIP 하나로 행정지원에게. 누르면 보낼 내용(받는 사람·위원·ZIP·글)을 먼저 보인다.
+      // 누르면 받는 사람과 보낼 위원, ZIP, 발송 문구를 먼저 보여 준다.
       + (handoffView && unit.some((it) => it.consult)
-        ? `<button type="button" class="small ghost mt-item-handoff" ${at} aria-label="송부: ${subject}" title="확인한 위원의 서류를 위원마다 ZIP 하나로 행정지원에게 보냅니다 — 보낼 내용을 먼저 보입니다">송부</button>` : '');
+        ? `<button type="button" class="small ghost mt-item-handoff" ${at} aria-label="송부: ${subject}" title="확인한 서류를 위원별로 PDF 한 개씩 합쳐 ZIP 하나로 행정지원에게 보냅니다. 보내기 전에 내용을 확인할 수 있습니다.">송부</button>` : '');
   }
 
   /** 받을 곳 키 → 아직 풀리지 않은 메일 보안 알림 · 보이는 상태(status.js — 자문·메일 내역 공유와 같은 판정). */
@@ -811,8 +811,8 @@ export function createMailPanel({
       const notice = state === 'held' ? held.get(e.key) || null : null;
       const under = state === 'held' ? docStates?.get(e.key) || stateOf(e) : '';
       const p = isConsult ? byAddr.get(lowerAddr(e.addresses?.[0])) : byKey.get(e.key);
-      // 자문 위원의 완료 가운데 사람이 지금 서류를 보고 확인한 것은 '확인함', 그 서류를 행정지원에게 보냈으면 '송부함'(2026-12-19 — 새 회신으로 서류가 바뀌면 풀린다).
-      const mark = isConsult && state === 'done' && p ? (p.handoff && !p.handoffStale && (p.confirm || p.handoff.auto) ? HANDOFF_TEXT : p.confirm ? CONFIRM_TEXT : '') : '';
+      // 자문 위원의 완료 가운데 사람이 지금 서류를 보고 확인한 것은 '확인함', 그 서류를 행정지원에게 보냈으면 '발송됨'(새 회신으로 서류가 바뀌면 풀린다).
+      const mark = isConsult && state === 'done' && p ? (p.handoff && !p.handoffStale ? HANDOFF_TEXT : p.confirm ? CONFIRM_TEXT : '') : '';
       const word = mark || stateWord(state, notice, isConsult);
       const underWord = under ? shownText(under, isConsult) : '';
       // 회신을 정하지 못해 선 확인 필요의 까닭(위원 줄·칩·상세 상태 칸의 title).
@@ -897,10 +897,10 @@ export function createMailPanel({
   function handoffText(units) {
     const people = units.flatMap((it) => (it.consult ? consultPeople(it) : []));
     const confirmed = people.filter((p) => p.confirm).length;
-    const sent = people.filter((p) => p.handoff && !p.handoffStale && (p.confirm || p.handoff.auto)).length;
+    const sent = people.filter((p) => p.handoff && !p.handoffStale).length;
     const job = handoffAgent?.status(units.map(it => it.id));
     const label = job ? (job.state === 'waiting' ? ' · 자동 송부 대기' : ' · 자동 송부 중지') : '';
-    return (confirmed ? ` · 확인 ${confirmed}` : '') + (sent ? ` · 송부 ${sent}` : '') + label;
+    return (confirmed ? ` · 확인 ${confirmed}` : '') + (sent ? ` · ${HANDOFF_TEXT} ${sent}` : '') + label;
   }
 
   /**

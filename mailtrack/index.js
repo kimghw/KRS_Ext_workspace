@@ -96,7 +96,7 @@ export function createMailPanel(deps = {}) {
   });
   const handoff = deps.consultHandoff;
   const handoffAgent = handoff?.approve && handoff?.sendApproved ? createHandoffAgent({
-    handoff, sync, loadBook: book.load, storage, now: deps.now,
+    handoff, sync, bundle: deps.consultBundle, loadBook: book.load, storage, now: deps.now,
     lock: deps.handoffLock || (fn => navigator.locks.request('mailtrack-handoff', fn)),
   }) : null;
   return createPanel({ ...view, sync, handoffAgent, grantLink: access.ask });

@@ -90,13 +90,14 @@ async function unpack(person, files) {
  * 파일들을 풀어 둔 목록으로 — ZIP 은 두 겹까지 풀고(맥 찌꺼기는 뺀다, 깨진 ZIP 은 파일 하나로 남긴다), 바이트가 없는 것은 건너뛴다.
  * 합본·미리보기(preview.js — 회신 첨부의 ZIP)가 같은 셈을 쓴다. path 는 'ZIP 이름(확장자 뺌)/안의 경로', src 는 받은 곳(위원의 첨부면 회신 id — ZIP 안의 파일도 그 ZIP 의 것).
  * @param {{ name: string, bytes: Uint8Array|ArrayBuffer, src?: string }[]} list
+ * @param {{ keepEmpty?: boolean }} [options] 송부용이면 ZIP 안의 빈 서류도 누락을 알릴 수 있게 남긴다.
  * @returns {Promise<{ path: string, name: string, bytes: Uint8Array, ext: string, src?: string }[]>}
  */
-export async function unpackFiles(list) {
+export async function unpackFiles(list, { keepEmpty = false } = {}) {
   const out = [];
   let budget = 64 * MiB, archives = 8;
   async function visit(path, bytes, depth, src) {
-    if (!bytes?.length) return;
+    if (!bytes?.length && !keepEmpty) return;
     if (extOf(path) === 'zip' && depth < 2 && archives-- > 0) {
       let parts = null;
       try {

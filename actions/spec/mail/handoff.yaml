@@ -1,13 +1,7 @@
-# 자문 서류 송부 — 메일 탭(회신 추적)의 자문 메일에서 위원이 보내온 서류를 위원마다 ZIP 하나(`자문서류_성명_소속.zip` — 받은 첨부 원본 + 서류목록.txt,
-# mailtrack/handoff.js)로 묶어 그 자문 카드 과제의 행정 담당(R&D 탭 '참여인력' 의 행정지원 — src/send.js adminOf)에게 Teams(MCP) 또는 eclass 쪽지로 한 통씩 보낸다
-# (2026-12-19 사용자 지정: "다운받아 송부하기로 하고 행정 담당자에게 보낸 공문과 함께 보낼 수 있도록 해줘, 여기에서도 각 위원별 확인된 자문위원의 내용을 각 zip 파일로 담당 행정지원에게
-# 보내도록 해줘, 각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘"). 보내는 글에 그 자문 카드의 공문 기록(자문 전/후 공문 · 문서번호 · 날짜 — "공문과 함께")을 적는다.
-# 메일 탭(mailtrack/)은 이 행위를 모른다 — sidepanel.js 가 주입한 src/consultsend.js 가 기록을 짓고 디스패처로 돈다(actions/CLAUDE.md "mailtrack 은 주입으로 잇는다").
-# 수동 송부는 서류를 직접 확인한 위원만 고른다. 팝업에서 받는 사람·과제·위원·ZIP 크기·나갈 글을 보고 `보내기` 를 누르면 위원별 기록을 확인하고 바로 보낸다.
-# 자동 송부는 사람이 켤 때 받는 사람·채널·과제·공문·위원·ZIP 이름·나갈 글을 확인해 위원별 기록과 그 지문을 저장한다(2026-12-23).
-# 제외한 위원을 뺀 전원의 필수 서류를 받으면 저장한 기록과 확인 지문 그대로 실행한다. 서류를 직접 확인한 것으로 표시하지 않는다.
-# 사람이 확인한 제목과 본문은 한 쌍으로 저장한다. 두 칸이 없던 이전 승인 기록은 기존 방식으로 제목과 본문을 만든다.
-# 기록은 위원마다 하나. 바이트(ZIP)는 ctx.file, 위원의 메일 주소는 넣지 않는다(활동 로그에 주소를 남기지 않는다 — mailtrack/CLAUDE.md).
+# 자문 서류 송부 — 위원별 PDF 한 부씩을 한 ZIP에 담아 행정 담당자에게 한 번만 보낸다(2026-12-23).
+# 수동은 사람이 서류를 확인하고 선택한 위원, 자동은 전원 필수 서류 수신 시 승인한 미발송 위원이 대상이다.
+# 두 경우 모두 받는 사람·경로·위원·제목·본문을 확인해 기록 하나에 승인한다. 자동은 승인한 명단이 달라지면 중단한다.
+# ZIP 바이트는 ctx.file에만 두고 위원 이메일은 기록에 담지 않는다. 메일 탭에는 src/consultsend.js를 주입한다.
 id: mail.handoff
 title: 자문 서류 송부
 status: live
@@ -20,8 +14,8 @@ fields:
     required: true
     max: 100
     label: 위원
-    desc: 서류를 보내온 자문위원 — 성명(소속). 자문 카드에서 찾은 이름(메일 탭 nameOf), 못 찾으면 받는 사람 이름
-    read: 보낼 위원의 성명(소속) 그대로. 지어내지 않습니다
+    desc: 송부 대상 위원의 성명(소속). 여럿이면 첫 위원 외 N명
+    read: 보낼 위원 표시 그대로. 지어내지 않습니다
     example: 최정환(한국해양대학교)
   subject:
     type: string
@@ -49,7 +43,7 @@ fields:
     type: string
     max: 200
     label: 서류 상태
-    desc: 수동 송부는 서류 검사와 사람의 확인 한 줄, 자동 송부는 '전원 필수 서류 수신 · 자동 송부'
+    desc: 수동 송부는 위원 수와 확인 상태, 자동 송부는 '전원 필수 서류 수신 · 자동 송부'
     read: '서류 상태 한 줄. 모르면 null'
   to:
     type: object
@@ -72,22 +66,22 @@ fields:
     required: true
     max: 120
     label: ZIP 이름
-    desc: 보낼 ZIP 의 이름 — mailtrack/handoff.js handoffName('자문서류_성명_소속.zip'). 바이트는 ctx.file
-    read: '보낼 ZIP 이름. 정해 말하지 않았으면 "자문서류_<성명>_<소속>.zip"'
+    desc: 선택한 위원의 PDF를 담은 ZIP 이름. 바이트는 ctx.file
+    read: '보낼 ZIP 이름. 여러 명이면 "자문서류_<인원>명.zip"'
     example: 자문서류_최정환_한국해양대.zip
   count:
     type: integer
     min: 1
     max: 200
     label: 파일 수
-    desc: ZIP 에 담은 받은 파일의 수(서류목록.txt 는 빼고) — 미리 승인하는 자동 송부에서는 생략한다
+    desc: ZIP 안의 위원별 PDF 수 — 미리 승인하는 자동 송부에서는 생략한다
     read: '담은 파일 수. 모르면 null'
   messageTitle:
     type: string
     max: 160
     log: false
     label: 송부 제목
-    desc: 사용자가 확인한 위원별 송부 제목 한 줄. 본문과 함께 지정한다
+    desc: 사용자가 확인한 공통 송부 제목 한 줄. 본문과 함께 지정한다
     read: 송부 화면에서 사용자가 확인한 제목 그대로
     llm: false
   messageBody:
@@ -95,7 +89,7 @@ fields:
     max: 2000
     log: false
     label: 송부 본문
-    desc: 사용자가 확인한 위원별 송부 본문. 줄바꿈을 유지하고 제목과 함께 지정한다
+    desc: 사용자가 확인한 공통 송부 본문. 줄바꿈을 유지하고 제목과 함께 지정한다
     read: 송부 화면에서 사용자가 확인한 본문 그대로
     llm: false
 llm: false
@@ -105,4 +99,4 @@ uses:
   - { module: src/consultsend.js, export: consultSendLines }
   - { module: src/teams.js, export: teamsSendFile }
   - { module: src/memo.js, export: memoSend }
-next: 수동·자동 송부 모두 위원별로 송부 기록을 남긴다(sync.saveConsultHandoff). 실패한 위원은 까닭을 보여 주고 자동으로 다시 보내지 않는다
+next: 발송 성공 후 대상 위원 모두에게 같은 ZIP과 발송 기록을 남긴다(sync.saveConsultHandoffs). 실패하면 자동으로 다시 보내지 않는다

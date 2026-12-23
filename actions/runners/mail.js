@@ -2,11 +2,11 @@
 //
 //   registerMail(d, deps)   디스패처에 mail.handoff 를 등록한다. deps 의 키는 실제 함수 이름과 같고 기본값은 src 모듈의 진짜 함수다(테스트는 가짜를 넣는다)
 //
-//   mail.handoff   (rec, { file: { name, bytes }, onStage })  → 자문 위원 한 사람의 서류 ZIP 을 행정 담당에게 —
+//   mail.handoff   (rec, { file: { name, bytes }, onStage })  → 자문 위원들의 PDF를 담은 ZIP 을 행정 담당에게 —
 //                  Teams: teamsSendFile({ email: `${to.id}@${MAIL_DOMAIN}`, html: memoHtml([title, ...lines]), file }) · 쪽지: memoSend({ to: [to.id], title, lines, file(application/zip) }).
 //                  글은 src/consultsend.js 의 consultSendTitle·consultSendLines 두 함수에만 있다(기록의 칸으로 짓는다). 돌려주는 것은 { ok: true, channel, to, file, size }.
 //
-// 보내기만 한다 — ZIP 을 짓는 일(mailtrack/handoff.js)·받는 사람 찾기·팝업은 앞에서 끝났다. ctx.file 의 이름이 기록의 file 과 다르면 보내지 않는다(지은 뒤에 바뀐 파일).
+// 보내기만 한다 — ZIP 을 짓는 일(mailtrack/handoffpdf.js)·받는 사람 찾기·팝업은 앞에서 끝났다. ctx.file 의 이름이 기록의 file 과 다르면 보내지 않는다(지은 뒤에 바뀐 파일).
 // Teams MCP 는 요청 한 번이 4MiB 를 넘지 못한다(KR_MS365_mcp — SDK 기본 상한, base64 로 부푼다) — 넘을 ZIP 은 여기서 막는다(TEAMS_FILE_MAX). 쪽지의 상한은 모른다.
 
 import { consultSendTitle, consultSendLines } from '../../src/consultsend.js';

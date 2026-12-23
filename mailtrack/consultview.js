@@ -148,9 +148,9 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
       ? `<button type="button" class="small ghost" data-save-all="${i}" title="이 위원 회신의 본문(글자)과 첨부를 ZIP 하나로 내려받습니다">${icon('download')}<span>본문·첨부 모두 받기</span></button>` : '';
     const sent = p.handoff && !p.handoffStale;
     const send = typeof handoff === 'function'
-      ? `<button type="button" class="small ghost mt-handoff-one" data-handoff="${i}"${p.confirm ? '' : ' disabled'} title="${esc(p.confirm ? (sent ? '이 위원의 서류를 행정지원에게 다시 보냅니다(보낼 내용을 먼저 보입니다)' : '이 위원의 서류를 ZIP 하나로 행정지원에게 보냅니다(보낼 내용을 먼저 보입니다)') : '확인한 위원만 보낼 수 있습니다 — 서류를 보고 확인을 누르세요')}">${sent ? '다시 송부' : '송부'}</button>` : '';
+      ? `<button type="button" class="small ghost mt-handoff-one" data-handoff="${i}"${p.confirm ? '' : ' disabled'} title="${esc(p.confirm ? (sent ? '이 위원의 서류를 행정지원에게 다시 보냅니다(보낼 내용을 먼저 보입니다)' : '이 위원의 서류를 PDF 한 개로 합쳐 ZIP으로 행정지원에게 보냅니다. 보내기 전에 내용을 확인할 수 있습니다.') : '확인한 위원만 보낼 수 있습니다 — 서류를 보고 확인을 누르세요')}">${sent ? '다시 송부' : '송부'}</button>` : '';
     const log = p.handoff
-      ? `<small class="mt-handoff-note${p.handoffStale ? ' stale' : ''}">${esc((p.handoffStale ? '송부한 뒤 서류가 바뀜 · ' : p.handoff.auto ? '자동 송부함 ' : '송부함 ') + md(p.handoff.at) + ' · ' + (p.handoff.to?.name || p.handoff.to?.id || '') + ' · ' + (WAY[p.handoff.channel] || ''))}</small>` : '';
+      ? `<small class="mt-handoff-note${p.handoffStale ? ' stale' : ''}">${esc((p.handoffStale ? '발송 후 서류가 바뀜 · ' : p.handoff.auto ? '자동 발송됨 ' : '발송됨 ') + md(p.handoff.at) + ' · ' + (p.handoff.to?.name || p.handoff.to?.id || '') + ' · ' + (WAY[p.handoff.channel] || ''))}</small>` : '';
     return `<div class="mt-doc-acts">${view}${confirm}${save}${send}${log}</div>`;
   }
 

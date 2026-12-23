@@ -1,4 +1,4 @@
-// mail.handoff 실행기(actions/runners/mail.js) — 자문 위원 한 사람의 서류 ZIP 을 행정 담당에게 Teams·쪽지로(2026-12-19). 보내는 함수는 가짜로 갈아 끼운다.
+// mail.handoff 실행기(actions/runners/mail.js) — 위원별 서류를 담은 ZIP 을 행정 담당에게 Teams·쪽지로(2026-12-19). 보내는 함수는 가짜로 갈아 끼운다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDispatcher } from '../dispatch.js';
@@ -100,7 +100,7 @@ test('mail.handoff — Teams 는 id@회사 도메인에 글(제목·과제·자�
   assert.equal(m.email, `hgd@${MAIL_DOMAIN}`);
   assert.deepEqual([m.file.name, m.file.bytes], [INPUT.file, bytes]);
   assert.equal(m.html, ['자문 서류 송부 — 이가상(가상대학교)', '과제: [SOC] 과제', '자문: 선적 전 점검 외 1건', '위원: 이가상(가상대학교)', '관련 공문: 자문 후 공문 D-9(2026-12-19)',
-    '서류: 서류 5/5 · 12/19 21:50 확인함', '첨부: 자문서류_이가상_가상대.zip (받은 파일 4개와 서류목록)', '신분증·통장 사본 등 개인정보가 들어 있습니다 — 업무에만 쓰고 보관에 유의해 주세요.'].map((l) => `<p>${l}</p>`).join(''));
+    '서류: 서류 5/5 · 12/19 21:50 확인함', '첨부: 자문서류_이가상_가상대.zip (위원별 PDF 4개)', '신분증·통장 사본 등 개인정보가 들어 있습니다 — 업무에만 쓰고 보관에 유의해 주세요.'].map((l) => `<p>${l}</p>`).join(''));
   // 쪽지 — 공문 기록·과제가 없으면 그 줄을 뺀다(막지 않는다).
   const memo = d.build('mail.handoff', { input: { ...INPUT, channel: 'memo', docs: '', project: '' }, preset: { today: '2026-12-19' } }).record;
   await d.run(memo, { confirmed: memo.hash, file: { name: INPUT.file, bytes } });

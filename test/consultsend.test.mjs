@@ -2,6 +2,15 @@
 // 저장소·받는 사람 찾기·Teams 는 가짜. 실제로 보내지 않는다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { PDFDocument } from '../vendor/pdf-lib.esm.min.js';
+import { createMailPanel } from '../mailtrack/index.js';
+import { consultPeople } from '../mailtrack/consult.js';
+import { normalizeBook } from '../mailtrack/model.js';
+import { createVault, memoryBackend } from '../mailtrack/store/vault.js';
+import { createMcpFake } from '../mailtrack/test/fixtures/mcpfake.mjs';
+import { buildPdf } from '../src/pdf.js';
+import { readZip } from '../src/zip.js';
 import { createDispatcher } from '../actions/dispatch.js';
 import { registerMail } from '../actions/runners/mail.js';
 import { createConsultSend, consultSendLines, docsLine, projectLabel } from '../src/consultsend.js';
@@ -154,4 +163,93 @@ test('수동 송부는 직접 확인한 서류 상태와 파일 수를 넣어 �
   assert.equal((await sender.send({ input: manual, file })).ok, true);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].lines, consultSendLines(manual));
+});
+
+test('자문 일괄 발송 통합 — 실제 PDF 네 부를 위원별로 합쳐 ZIP 한 통으로 전송하고 발송됨을 유지한다', async t => {
+  const { window } = new JSDOM('<section id="mail"></section>', { pretendToBeVisual: true });
+  const root = window.document.querySelector('#mail');
+  const now = () => Date.parse('2026-12-23T01:00:00Z');
+  const vaultBackend = memoryBackend(), vault = createVault(vaultBackend);
+  const names = ['이가상', '김가상'], items = [];
+  for (const [i, name] of names.entries()) {
+    const id = 's' + i, address = i + '@example.org', key = 'addr:' + address;
+    const attachments = [];
+    for (const [j, label] of ['의견서.pdf', '이력서.pdf'].entries()) {
+      const doc = await PDFDocument.create();
+      // 각 쪽의 폭으로 위원별 페이지를 판별한다.
+      doc.addPage([300 + 100 * i + j, 600]);
+      const bytes = await doc.save();
+      const attachmentId = 'file' + j;
+      await vault.putFile({ itemId: id, messageId: 'r' + i, attachmentId, name: label, bytes });
+      attachments.push({ id: attachmentId, name: label, stored: true, size: bytes.length });
+    }
+    items.push({
+      id, subject: '서면 자문 요청', to: [address], sentAt: '2026-12-19T04:00:00Z',
+      consult: { batch: 'batch1', requestedAt: now(), assignments: [{ address, topics: ['점검'] }] },
+      expect: [{ key, addresses: [address], state: 'done', label: name }],
+      replies: [{ id: 'r' + i, key, from: { name, address }, kind: 'reply', counted: true, review: 'accepted',
+        receivedAt: '2026-12-21T04:00:00Z', hasAttachments: true, attachments }],
+    });
+  }
+  const book = normalizeBook({ settings: { autoRefreshMin: 0 }, items });
+  for (const it of book.items) {
+    const [p] = consultPeople(it);
+    it.consult.confirms = [{ address: p.address, stamp: p.sign, at: '2026-12-22T10:00:00Z' }];
+  }
+  const store = { mailtrackBook: book }, calls = [];
+  const storage = { get: async () => structuredClone(store), set: async o => Object.assign(store, structuredClone(o)) };
+  const actions = registerMail(createDispatcher({ log: () => {} }), {
+    memoSend: async m => { calls.push(m); return { dId: 'fake' }; }, teamsSendFile: assert.fail,
+  });
+  const consultHandoff = createConsultSend({
+    actions, cardOf: async () => CARD, storage: async () => BOOK, suggest: async () => [{ id: 'hgd', name: '홍길동' }],
+    teams: async () => ({ up: false }), today: () => '2026-12-23',
+  });
+  const panel = createMailPanel({
+    root, now, storage, vaultBackend, fetch: createMcpFake().fetch, handoffLock: fn => fn(), consultHandoff,
+    consultBundle: { buildPdf, expert: async address => ({ name: names[Number(address[0])] }) },
+  });
+  panel.wire();
+  t.after(() => { panel.hide(); window.close(); });
+  await panel.show();
+  await panel.state().bg;
+  const popup = selector => root.querySelector('.mt-pop ' + selector);
+  const until = async fn => {
+    for (let i = 0; i < 200 && !fn(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(fn(), popup('.mt-pop-body')?.textContent);
+  };
+  const open = async () => {
+    root.querySelector('.mt-item-handoff').click();
+    await until(() => popup('[data-pop="send"]'));
+  };
+  await open();
+  assert.match(popup('.mt-pop-archive')?.textContent || '', /자문서류_2명\.zip.*PDF 2개/);
+  assert.match(popup('textarea').value, /자문위원 2명/);
+  popup('.mt-pop-member input').click();
+  assert.match(popup('textarea').value, /가상 위원의/);
+  popup('.mt-pop-member input').click();
+  const send = popup('[data-pop="send"]');
+  assert.ok(!send.disabled, popup('.mt-pop-body').textContent);
+  send.click();
+  send.click();
+  await until(() => popup('.status')?.textContent.includes('발송됨 · 2명'));
+  assert.equal(calls.length, 1);
+  const [{ to, file, title, lines }] = calls;
+  assert.deepEqual(to, ['hgd']);
+  assert.equal(title, '[SOC] 자문비 지출 요청');
+  assert.match(lines.join(' '), /공문 D-1에 따라 자문위원 2명/);
+  assert.equal(file.name, '자문서류_2명.zip');
+  const pdfs = readZip(file.bytes);
+  assert.equal(pdfs.length, 2);
+  for (const [i, name] of names.entries()) {
+    const pdf = await PDFDocument.load(pdfs.find(e => e.name === `자문서류_${name}.pdf`).data);
+    assert.deepEqual(pdf.getPages().map(p => p.getWidth()).sort(), [300 + 100 * i, 301 + 100 * i]);
+    assert.equal(store.mailtrackBook.items.find(it => it.id === 's' + i).consult.handoffs[0].file, file.name);
+  }
+  popup('[data-pop="close"]').click();
+  assert.match(root.querySelector('.mt-consult-count').textContent, /발송됨 2/);
+  await open();
+  assert.equal(root.querySelectorAll('.mt-pop-member .mt-chip.received').length, 2);
+  assert.ok(popup('[data-pop="send"]').disabled);
+  assert.equal(calls.length, 1);
 });

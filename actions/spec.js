@@ -8155,8 +8155,8 @@ export const ACTIONS = {
           "type": "string",
           "required": true,
           "label": "위원",
-          "desc": "서류를 보내온 자문위원 — 성명(소속). 자문 카드에서 찾은 이름(메일 탭 nameOf), 못 찾으면 받는 사람 이름",
-          "read": "보낼 위원의 성명(소속) 그대로. 지어내지 않습니다",
+          "desc": "송부 대상 위원의 성명(소속). 여럿이면 첫 위원 외 N명",
+          "read": "보낼 위원 표시 그대로. 지어내지 않습니다",
           "llm": true,
           "ui": true,
           "example": "최정환(한국해양대학교)",
@@ -8196,7 +8196,7 @@ export const ACTIONS = {
         "state": {
           "type": "string",
           "label": "서류 상태",
-          "desc": "수동 송부는 서류 검사와 사람의 확인 한 줄, 자동 송부는 '전원 필수 서류 수신 · 자동 송부'",
+          "desc": "수동 송부는 위원 수와 확인 상태, 자동 송부는 '전원 필수 서류 수신 · 자동 송부'",
           "read": "서류 상태 한 줄. 모르면 null",
           "llm": true,
           "ui": true,
@@ -8245,8 +8245,8 @@ export const ACTIONS = {
           "type": "string",
           "required": true,
           "label": "ZIP 이름",
-          "desc": "보낼 ZIP 의 이름 — mailtrack/handoff.js handoffName('자문서류_성명_소속.zip'). 바이트는 ctx.file",
-          "read": "보낼 ZIP 이름. 정해 말하지 않았으면 \"자문서류_<성명>_<소속>.zip\"",
+          "desc": "선택한 위원의 PDF를 담은 ZIP 이름. 바이트는 ctx.file",
+          "read": "보낼 ZIP 이름. 여러 명이면 \"자문서류_<인원>명.zip\"",
           "llm": true,
           "ui": true,
           "example": "자문서류_최정환_한국해양대.zip",
@@ -8255,7 +8255,7 @@ export const ACTIONS = {
         "count": {
           "type": "integer",
           "label": "파일 수",
-          "desc": "ZIP 에 담은 받은 파일의 수(서류목록.txt 는 빼고) — 미리 승인하는 자동 송부에서는 생략한다",
+          "desc": "ZIP 안의 위원별 PDF 수 — 미리 승인하는 자동 송부에서는 생략한다",
           "read": "담은 파일 수. 모르면 null",
           "llm": true,
           "ui": true,
@@ -8265,7 +8265,7 @@ export const ACTIONS = {
         "messageTitle": {
           "type": "string",
           "label": "송부 제목",
-          "desc": "사용자가 확인한 위원별 송부 제목 한 줄. 본문과 함께 지정한다",
+          "desc": "사용자가 확인한 공통 송부 제목 한 줄. 본문과 함께 지정한다",
           "read": "송부 화면에서 사용자가 확인한 제목 그대로",
           "llm": false,
           "ui": true,
@@ -8275,7 +8275,7 @@ export const ACTIONS = {
         "messageBody": {
           "type": "string",
           "label": "송부 본문",
-          "desc": "사용자가 확인한 위원별 송부 본문. 줄바꿈을 유지하고 제목과 함께 지정한다",
+          "desc": "사용자가 확인한 공통 송부 본문. 줄바꿈을 유지하고 제목과 함께 지정한다",
           "read": "송부 화면에서 사용자가 확인한 본문 그대로",
           "llm": false,
           "ui": true,
@@ -8306,7 +8306,7 @@ export const ACTIONS = {
         }
       ],
       "then": [],
-      "next": "수동·자동 송부 모두 위원별로 송부 기록을 남긴다(sync.saveConsultHandoff). 실패한 위원은 까닭을 보여 주고 자동으로 다시 보내지 않는다"
+      "next": "발송 성공 후 대상 위원 모두에게 같은 ZIP과 발송 기록을 남긴다(sync.saveConsultHandoffs). 실패하면 자동으로 다시 보내지 않는다"
     },
     "rnd.project": {
       "id": "rnd.project",

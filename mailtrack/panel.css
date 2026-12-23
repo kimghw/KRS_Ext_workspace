@@ -681,16 +681,18 @@
 .mail .mt-pop-members { list-style: none; margin: 0 0 10px; padding: 0; border-top: 1px solid var(--line); }
 .mail .mt-pop-member { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .mail .mt-pop-member label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
-.mail .mt-pop-member small { flex-basis: 100%; padding-left: 22px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.mail .mt-pop-member small:not(.mt-pop-why) { color: var(--muted); }
+.mail .mt-pop-member small { flex-basis: 100%; padding-left: 22px; font-size: 11px; overflow-wrap: anywhere; }
 .mail .mt-pop-member.off .mt-pop-who { color: var(--muted); }
 .mail .mt-pop-why { color: color-mix(in srgb, var(--unknown) 70%, var(--fg)); }
 .mail .mt-pop-why.error { color: var(--danger); }
 .mail .mt-pop-warn { margin: 6px 0; color: color-mix(in srgb, var(--unknown) 70%, var(--fg)); font-size: 12px; }
 .mail .mt-pop-editor { display: grid; gap: 6px; margin: 0 0 10px; }
 .mail .mt-pop-editor > div { display: flex; gap: 8px; align-items: center; }
-.mail .mt-pop-editor-person { flex: 1; min-width: 0; text-overflow: ellipsis; }
+.mail .mt-pop-editor > div button { margin-left: auto; }
+.mail .mt-pop-archive { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; line-height: 1.6; overflow-wrap: anywhere; background: var(--pick-soft); color: var(--pick); }
 .mail .mt-pop-editor label { display: grid; grid-template-columns: 3em minmax(0, 1fr); align-items: baseline; color: var(--muted); }
-.mail .mt-pop-editor :is(input, textarea, select) { width: 100%; min-width: 0; font: inherit; color: var(--fg); padding: 7px 9px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 8px; }
+.mail .mt-pop-editor :is(input, textarea) { width: 100%; min-width: 0; font: inherit; color: var(--fg); padding: 7px 9px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 8px; }
 .mail .mt-pop-editor textarea { resize: vertical; line-height: 1.55; min-height: 5.9em; }
 .mail .mt-pop-editor small:empty { display: none; }
 .mail .mt-pop-text { margin: 0 0 8px; }

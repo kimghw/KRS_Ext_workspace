@@ -52,7 +52,7 @@ ooxml/hwp.js        한글 옛 형식(.hwp) 읽기 — 본문·표 칸·삽입 �
 | `pdfs.js` | 받은 첨부의 PDF 저장(2026-12-20, 아래 **받은 첨부의 PDF 저장**) — `createPdfs({ store, ready, office, image })` → `auto(items, filesOf)`(받은 첨부를 저절로)·`pdfOf(bytes)`(미리보기)·`zipFiles(itemId, files)`(ZIP 저장)·`ensure`·`isReady`·`readyNow`, `pdfKind`·`digestOf`(SHA-256)·`PDF_RULES` |
 | `preview.js` | 미리보기 덮개 — `createPreview({ host, icon, openTab, renderPdf, page, pageLimit, pdfOf })`(pdfOf — 저장한 PDF 가 있으면 문서를 그 PDF 로) → `open({ owner, title, sub, trigger, load, action })`·`close`·`forget(owner)`·`say(글, 붉게)`(머리 알림 줄)·`act(단추)`(연 뒤에 머리 단추), 갈래 `kindOf`·`canPreview`, Word·hwpx 의 글·표·그림 `docBlocks`(한글 옛 형식 hwp 는 `ooxml/hwp.js hwpBlocks`). `page` 면 덮개가 아니라 탭 한 장(닫기·Esc·초점 가두기 없음). 아래 **자문 서류 미리보기** |
 | `docstab.js` | 받은 서류 전체(와 서류 줄의 파일 하나 — label)를 보는 브라우저 탭(2026-12-20) — 패널 쪽 `createDocsTabs({ setConfirm, setRowConfirm })` → `can`·`open({ id, address, title, label })`·`listen`·`forget(id)`, 탭 쪽 `mountDocsTab({ doc, token, session, connect, book, vault, renderPdf })`. 아래 **자문 서류 미리보기** 의 받은 서류 전체 |
-| `handoff.js` · `handoffview.js` | 자문 서류 송부(2026-12-19, 아래 **자문 서류 확인 · 송부**) — 위원 ZIP(`handoffFiles`·`handoffEntries`·`handoffListText`·`handoffName`, 순수)과 송부 팝업(`createHandoffView` → `open({ ids, only, trigger })`·`close`·`busy`). 받는 사람 찾기·보내기는 주입받은 `consultHandoff`(`../src/consultsend.js`) |
+| `handoff.js` · `handoffpdf.js` · `handoffview.js` | 자문 서류 송부(2026-12-19, 아래 **자문 서류 확인 · 송부**) — 위원별 PDF 병합과 ZIP 한 개 생성(`handoffPdf`·`handoffZip`)과 송부 팝업(`createHandoffView` → `open({ ids, only, trigger })`·`close`·`busy`). 받는 사람 찾기·보내기는 주입받은 `consultHandoff`(`../src/consultsend.js`) |
 | `panel.js` · `panel.css` | 화면(모든 id·class 는 `mt` 접두). 메일 본문 HTML 은 태그를 떼어 **글자로만**(`htmlToText` → textContent), 메일에서 온 글은 전부 escape. 내려받기는 `chrome.downloads`(없으면 `<a download>`) |
 | `sync.js` | `probe`·`listSent`·`register`(메일마다 실패는 `failed:[{id,message}]`)·`refresh`·`remove`·`expect`·`link`·`unlink`·`review`(수락/거부)·`counted`(= review 의 옛 이름)·`close`·`bodies`·`files`·`fetchServerCopy`·`mergeFiles`·`settings`·`book`·`load`, 받을 것 `saveAsks`(사람의 목록 — `askAuto.human`)·`autoAsks`(Claude 가 저절로 만든 목록 — 더하기만)·`saveAskReview`·`markAsk`, 메일 더하기·고치기 `addMail`·`detachMail`·`editExpect`·`addExpect`, 본문 링크 `fetchLinks`(수락 직후·다시 받기·받기)·`putLinkFile`(파일 넣기) — 새로고침이 수락한 회신의 링크를 훑는다(`scanLinks`, 주입받은 `linkFetch`) |
 | `model.js` | `normalizeBook`·`expectOf`·`newItem`·`statusOf`·`sinceOf`·`sourceOf`·`templateKind`·`normalizeSubject`·`domainOf`, `REVIEW_STATES`(pending·accepted·rejected), 받을 것 `normalizeAsks`·`hasAsks`·`ASK_KINDS`, 저절로 만들기 `normalizeAskAuto`·`askAutoDue`·`armAskAuto`·`mergeAsks`, 더한 메일 `normalizeFollowup`·`mailIdsOf`, 내가 뒤에 보낸 회신 `normalizeSentReply`(항목의 `sentReplies`·`sentScan`) |
@@ -381,7 +381,7 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
   엑셀·파워포인트·옛 워드에도 선다.
 - **ZIP 저장**(`메일 전체` · 위원의 `본문·첨부 모두 받기`) — 실행 환경이 있으면 첨부를 PDF 로(아직 바꾸지 않은 것은 그때 바꾼다 — 알림 줄 `첨부를 PDF 로 바꾸고 있습니다…`).
   ZIP 첨부는 안의 파일마다 `<ZIP 이름>_<안의 경로>.pdf`. 바꾸지 못한 파일은 원본으로 넣고 `PDF로 바꾸지 못한 파일.txt` 에 까닭과 함께 적는다. 알림 줄 끝에 ` · PDF`(원본으로 넣은 수).
-  자문 서류 송부(행정지원 ZIP — `handoff.js`)는 그대로 원본이다.
+  자문 서류 송부는 `handoffpdf.js`에서 위원별 PDF를 만들어 한 ZIP에 담는다.
 - **설치하지 않은 PC** — 다리가 없거나 `officeCheck` 가 준비 안 됨(LibreOffice·다리 전용 Java·H2Orestart 중 하나라도 없음)이면 아무것도 바꾸지 않고 예전처럼 원본으로 미리 보고 ZIP 에 원본을 담는다.
   없다고 들으면 5분 뒤에 다시 묻는다(설치를 마치면 패널을 다시 열지 않아도 곧 쓴다). 설치는 브릿지 설치(`native/install.ps1` → `setup-office.ps1`, `-SkipOffice` 로 건너뜀).
 - **실물**(2026-12-20, 이 PC): LibreOffice 26.8.3.1 + H2Orestart 0.9.0 으로 이 PC 의 hwp·docx·xlsx·hwpx 견본을 PDF 로(첫 Java 기동 포함 19.5초, 다리의 topdf 로 hwp·docx 4.3초) —
@@ -437,44 +437,37 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 
 2026-12-23 사용자 지정 “제외한 위원 외 전원의 필수 서류가 모두 수신되면 바로 송부”
 
-- 메일 목록의 자문 묶음에서 **송부**를 열고 담당자와 경로를 정한다. **전원 수신 시 자동 송부**에서 위원별 글과 ZIP 이름을 검토하고 **자동 송부 켜기**를 누른다. 수동 송부 체크 상자와 관계없이 이미 보낸 위원을 제외한 전원이 대상이다. 등록한 건은 같은 창에서 해제할 수 있다.
-- `handoffready.js`가 전원의 최신 검사를 확인한다. 수락한 회신에서 각 필수 서류에 대응하는 첨부를 찾아야 한다. `handoffagent.js`는 그 원본과 서류목록으로 위원별 ZIP을 모두 준비한 뒤 전송한다. 이미 보낸 위원은 생략하고, 직접 확인 여부를 바꾸지 않는다.
+- 메일 목록의 자문 묶음에서 **송부**를 열고 담당자와 경로를 정한다. **전원 수신 시 자동 송부**에서 대상 명단과 공통 제목·본문, ZIP 이름을 검토하고 **자동 송부 켜기**를 누른다. 수동 송부 체크 상자와 관계없이 이미 보낸 위원을 제외한 전원이 대상이다. 등록한 건은 같은 창에서 해제할 수 있다.
+- `handoffready.js`가 전원의 최신 검사를 확인한다. 수락한 회신에서 각 필수 서류에 대응하는 첨부를 찾아야 한다. `handoffagent.js`는 그 근거 파일만 위원별 PDF로 합쳐 ZIP 한 개로 발송한다. 기존에 위원별로 승인한 여러 통의 자동 송부는 중지하고 재승인을 안내한다. 이미 보낸 위원은 생략하고, 직접 확인 여부를 바꾸지 않는다.
 - 승인한 `mail.handoff` 기록과 확인 지문은 이 프로필의 `chrome.storage.local`에만 `mailtrackHandoffJobs`로 저장한다. 다른 창과 송부 잠금을 공유하고, 보내기 전에 승인 기록을 소비한다. 담당자·과제·위원 등 승인 범위가 달라지거나 전송 결과가 불확실하면 멈춘다. 성공 기록은 `consult.handoffs`에 `auto: true`로 남긴다.
 - 사이드 패널이 열려 있는 동안 갱신과 서류 검사 결과를 확인한다. 자동 갱신을 끄면 새 메일은 직접 갱신해야 한다. 패널을 닫으면 멈추고 다시 열 때 이어진다.
 
 ### 수동 송부
 
 2026-12-19 사용자 지정: "다운로드는 수신처별 회신/자문 서류에서 다운 받으면 될거 같고, 여기에 서 본문/첨부 모두 받기를 넣으면 될거 같아" · "다운받아 송부하기로 하고 행정 담당자에게 보낸 공문과 함께 보낼 수 있도록 해줘,
-여기에서도 각 위원별 확인된 자문위원의 내용을 각 zip 파일로 담당 행정지원에게 보내도록 해줘, 각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘". 계획은 fable·astra 와 정했다(갈린 것은 아래 **정한 것**).
+여기에서도 각 위원별 확인된 자문위원의 내용을 각 zip 파일로 담당 행정지원에게 보내도록 해줘, 각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘". 2026-12-23부터는 위원별 PDF를 한 ZIP으로 묶어 보낸다.
 
 - **위원 블록의 동작 줄**(접힌 서류 목록 밖, `consultview.js actRow`) — 받아 둔 첨부가 있는 위원마다 `서류 보기`(받은 서류 전체를 합본 차례로 새 탭에서 — 전에 요약 줄의 눈 아이콘이던 것, 2026-12-20 까지는 덮개) · `확인` · `본문·첨부 모두 받기` · `송부`, 그 밑에 송부한 기록 한 줄
-  (`송부함 12/19 21:50 · 홍길동 · 쪽지`, 송부 뒤 서류가 바뀌었으면 `송부한 뒤 서류가 바뀜`). 서류 줄의 파일 이름 옆 받기 아이콘은 그 파일 하나(미리보기와 같은 파일 — 같은 이름이면 늦게 받은 판, hwp 처럼 미리보기가 안 되는 것도).
+  (`발송됨 12/19 21:50 · 홍길동 · 쪽지`, 송부 뒤 서류가 바뀌었으면 `발송 후 서류가 바뀜`). 서류 줄의 파일 이름 옆 받기 아이콘은 그 파일 하나(미리보기와 같은 파일 — 같은 이름이면 늦게 받은 판, hwp 처럼 미리보기가 안 되는 것도).
 - **본문·첨부 모두 받기(위원)** — 그 위원(받을 곳)에 이어진 회신만(메일 보안 알림은 빼고) 맨 아래 ZIP 과 같은 꼴(회신마다 폴더 · 본문.txt · 첨부 · `메일ID.json`)로. 보낸 메일·더한 메일·요약.txt 는 넣지 않는다(`panel.js memberZip` → `zipEntries(…, { only })`).
 - **확인** — 사람이 보내온 서류를 보고 확인했다는 표시(`sync.confirmConsult` → 장부 `consult.confirms[{ address, stamp, at }]`). `stamp` 는 그때 받은 서류의 지문(`consult.js confirmStamp` — 맡은 건 · 회신 id · 첨부 id · 크기,
   판정 규칙의 판은 넣지 않음)이라 새 회신·거부·링크로 받은 파일로 서류가 바뀌면 그 확인은 낡고(`confirmStale`) 단추가 `다시 확인` 이 된다. 확인한 위원은 서류 검사가 확인 필요·서류 부족이어도 **완료**로 보이고(`stageOf`) 상태 글자는 `확인함`,
-  송부까지 했으면 `송부함`(목록 위원 줄·상세 상태 칸 같은 글자, `panel.js keyViews`). 다시 누르면 풀린다. 서류 줄의 상태(수신·확인 필요 …)와 `자문 서류 n/m` 은 그대로다(사람의 확인이 검사 결과를 덮어쓰지 않는다).
+  송부까지 했으면 `발송됨`(목록 위원 줄·상세 상태 칸 같은 글자, `panel.js keyViews`). 다시 누르면 풀린다. 서류 줄의 상태(수신·확인 필요 …)와 `자문 서류 n/m` 은 그대로다(사람의 확인이 검사 결과를 덮어쓰지 않는다).
 - **서류 줄의 확인**(2026-12-20 사용자 지정: "여기서 확인할 수 있는 기능도 버튼도 추가해줘") — 위원의 확인과 따로, 서류 줄 하나를 사람이 보고 **수신으로 정한다**. 확인 필요·판독 불가·미수신 줄(받아 둔 첨부가 있는 위원, 완료해 파일을 지운 메일은 아님)의
   상태 칩 앞에 `확인`(`consultview.js rowButton`), 서류 줄 탭·덮개 머리에 `이 서류 확인`. `sync.confirmConsultRow` → 장부 `consult.rowConfirms[{ address, label, name, file: { messageId, attachmentId } | null, stamp, at }]`(`model.js consultRowConfirmsOf`).
   `consultPeople` 은 `file`(그 줄의 근거 파일이 온 첨부 — 검사 결과의 `origins`)이 아직 그 위원의 (거부하지 않은) 회신에 있으면, 파일을 모르고 정한 줄(미수신 줄)은 그때 받은 서류의 지문이 같으면 그 줄을 `수신`(`manual: { at }`, 검사의 상태는 `auto`)으로 —
-  다시 검사해도 · 새 회신이 와도(나눠 받기) 그대로. 그 파일이 빠지면(회신 거부) 표시는 낡아(`manualStale`) 검사의 상태로 돌아가고 단추가 `다시 확인`. 줄의 꼬리는 `직접 확인 12/20 02:15`, 단추는 `확인함 ✓`(누르면 풀림). 수신으로 세므로 `자문 서류 n/m`·위원의 완료(`stageOf`)에 들고,
-  송부의 서류 목록에는 `수신 — 파일 (직접 확인)`. 덮어쓰는 것은 줄 하나뿐이고 위원의 `확인`(송부 조건)은 따로 눌러야 한다.
-- **목록 위원 줄의 서류 아이콘**(넷째 칸, `panel.js lookButton` — 겹친 서류+새 탭 화살표, 2026-12-20 까지는 눈) — 줄(상세 열기)과 따로 눌러 그 위원의 받은 서류 전체를 새 탭으로 연다. 탭 머리의 `확인`(패널이 남긴다 — `docstab.js`)으로 보면서 확인한다. 목록 카드의 자문 서류 줄 뒤에 `· 확인 n · 송부 m`.
-- **송부** — 묶음 카드(한 통짜리 자문 카드도)의 `송부` 는 그 메일들의 위원 모두, 위원 블록의 `송부` 는 그 위원 하나로 팝업(`handoffview.js`)을 연다. 팝업은 받는 사람 · 과제 · 공문 · 보내는 길(Teams·쪽지 칩) ·
-  위원마다(고르기 · 성명(소속) · ZIP 이름·크기·파일 수 · 확인한 때 · 이미 보냈으면 그때) · 나갈 글(위원별 편집) · 개인정보 경고를 보인다. 수동 송부는 **팝업의 `보내기` 를 눌러야** 나간다. 확인하지 않은 위원·담을 파일이 없는 위원은 고를 수 없고,
-  이미 보낸 위원은 처음엔 고르지 않는다. 보내기는 고른 위원마다 차례로 한 통(파일 하나 + 글) — 된 위원은 장부에 `consult.handoffs[{ address, stamp, at, to: { id, name }, channel, file }]`, 실패한 위원은 그 줄에 까닭을 남기고 다음 위원으로 간다(저절로 다시 보내지 않는다).
-  보내는 중에는 팝업을 닫을 수 없고 `완료`(파일 지우기)를 받지 않는다.
-- **위원 ZIP**(`handoff.js`) — `자문서류_성명_소속.zip`(합본 이름과 같은 셈). 그 위원의 거부하지 않은 회신의 첨부 원본 그대로(위원이 보낸 ZIP 도 풀지 않음, 링크로 받은 파일 포함, 바이트가 같으면 하나, 같은 이름이면 늦게 받은 것이 이름을 갖고 앞의 것은 ` (2)`)와
-  맨 앞의 `서류목록.txt`(서류 줄마다 상태·근거 파일, 사람이 확인한 때, 담은 파일, 담지 못한 파일). 본문·메일ID·MCP 주소는 담지 않는다(행정 담당에게 쓸모가 없고 덜 내보내는 쪽).
+  다시 검사해도 · 새 회신이 와도(나눠 받기) 그대로. 그 파일이 빠지면(회신 거부) 표시는 낡아(`manualStale`) 검사의 상태로 돌아가고 단추가 `다시 확인`. 줄의 꼬리는 `직접 확인 12/20 02:15`, 단추는 `확인함 ✓`(누르면 풀림). 수신으로 세므로 `자문 서류 n/m`·위원의 완료(`stageOf`)에 든다. 덮어쓰는 것은 줄 하나뿐이고 위원의 `확인`(송부 조건)은 따로 눌러야 한다.
+- **목록 위원 줄의 서류 아이콘**(넷째 칸, `panel.js lookButton` — 겹친 서류+새 탭 화살표, 2026-12-20 까지는 눈) — 줄(상세 열기)과 따로 눌러 그 위원의 받은 서류 전체를 새 탭으로 연다. 탭 머리의 `확인`(패널이 남긴다 — `docstab.js`)으로 보면서 확인한다. 목록 카드의 자문 서류 줄 뒤에 `· 확인 n · 발송됨 m`.
+- **송부**는 묶음 카드에서 여러 위원, 위원 블록에서 그 위원 한 명을 대상으로 연다. 확인한 위원만 선택할 수 있고 이미 발송한 위원은 기본 선택에서 빠진다. 받는 사람과 과제, 공문, 경로, 위원별 PDF와 전체 ZIP 크기, 나갈 글을 확인한 뒤 **보내기**를 누른다.
+- **위원별 PDF와 ZIP**(`handoffpdf.js`)은 거부하지 않은 회신 첨부를 위원별로 모아 ZIP 안의 파일까지 풀고, 같은 내용과 원본·PDF 쌍은 한 번만 넣는다. 의견서와 개인 서류를 `자문서류_성명_소속.pdf` 한 부로 합친다. 동명 파일은 번호로 구분한다. ZIP에는 PDF만 담는다. 빠진 첨부나 병합에 실패한 위원이 있으면 선택에서 직접 빼기 전까지 발송을 막는다.
+- **발송됨**은 실제 발송 성공 후에 표시한다. `sync.saveConsultHandoffs`가 대상 위원별로 `consult.handoffs`에 같은 발송 시각·수신자·경로·ZIP 이름과 각 서류의 지문을 한 번에 기록한다. 전송 실패 시 자동 재시도하지 않는다. 전송 중에는 창 닫기와 파일 지우기를 막는다.
 - **받는 사람** — 바깥(`../src/consultsend.js`, `sidepanel.js` 가 `consultHandoff` 로 꽂는다): 메일의 배정(`consult.js liveAssignments`)과 위원 주소·맡은 문건이 꼭 같은 자문 카드가 하나일 때(공문 탭 `consultCardOf` — `sameAssignments`)
   그 카드의 과제 → R&D 장부의 과제 → 행정지원 가운데 행정 담당(`src/consultadmin.js`, 명단이 비면 메일 발송 당시 rERP 참여인력의 명시된 행정 역할) → 쪽지의 받는 사람 찾기(`memoSuggest`)에서 이름과 ID가 꼭 하나(`adminHit`)면 그 사람. 어느 단계든 하나로 정하지 못하면
   팝업에 까닭(카드 없음·여럿, 과제 없음, 행정지원 없음, 동명이인, 찾기 실패)과 이름·ID 로 찾는 칸을 열고 사람이 고르기 전에는 `보내기` 가 잠긴다. 행정지원의 행정 담당이 아닌 사람을 고르면 한 줄 경고.
 - **공문** — 카드의 공문 기록을 확인하고, 번호나 행정담당자가 빠진 경우 기안함 완료함에서 메일 발송일 기준 최근 31일간의 자문 품의를 조회한다. 과제·안건·위원과 시점이 일치하는 품의가 하나면 원문 문서번호를 초안에 넣는다. 행정담당자를 찾지 못하면 연구지원팀 참조자 한 명을 후보로 보여 주고 사용자가 선택해야 보낼 수 있다. 공문 원본을 첨부하거나 카드·과제 명단을 수정하지 않는다.
 - **보내는 길** — 행위 `mail.handoff`(`actions/spec/mail/handoff.yaml` — live · confirm · write, 실행기 `actions/runners/mail.js`). Teams MCP 가 닿고 파일 도구가 있으면 Teams(받는 사람 `ID@회사 도메인`), 아니면 쪽지.
-  **Teams 는 ZIP 약 2.9MB 까지**(KR_MS365_mcp 의 요청 한 번 4MiB — SDK 기본 상한, base64 로 부푼다) — 넘는 위원은 Teams 칩일 때 고를 수 없고 실행기도 막는다. 쪽지의 크기 상한과 ZIP 을 받는지는 아직 실측하지 않았다.
-  **나갈 글**은 `paymentDraft`에서 `[과제 약칭] 자문비 지출 요청`과 공문번호·위원별 요청 문구를 만든다. 위원을 골라 제목·본문을 편집하고 `기본 문구`로 해당 위원의 초안을 복원한다. 수동 송부와 자동 송부 승인은 화면의 위원별 글을 쓴다. 이미 승인한 기록은 그때의 문구를 유지한다. 제목·본문은 활동 로그에서 제외한다.
-- **정한 것**(fable·astra 협의 — 2026-12-19): ① 보낼 수 있는 위원은 **사람이 확인한 위원만**(astra 안 — 서류 검사로 완료여도 사람이 확인해야. 신분증·통장 사본이 밖으로 나가는 되돌릴 수 없는 일이고 사용자가 확인 단추를 따로 말했다. Fable 은 검사 완료 위원도 보내자고 했다 — 바꾸려면 `handoffview.js blocked` 한 줄)
-  ② 받은 회신 접기는 일반 메일까지(Fable 안 — 규칙을 하나로) ③ 확인 단추는 상세 위원 블록과 목록 위원 줄(눈 아이콘 → 덮개 머리의 확인) 둘 다(astra 안) ④ 위원마다 한 통(바깥 ZIP 에 묶지 않음 — 둘 다 같은 답)
-  ⑤ 공문 원문(PDF)을 함께 넣는 것과 공문 탭에서 송부로 잇는 것은 뒤로 미룸(둘 다 같은 답) ⑥ 받는 사람은 꼭 하나일 때만 저절로(둘 다 같은 답).
+  **Teams 는 ZIP 약 2.9MB 까지**(KR_MS365_mcp 의 요청 한 번 4MiB — SDK 기본 상한, base64 로 부푼다) — 위원 전체의 ZIP이 한도를 넘으면 쪽지를 선택하도록 안내하고 Teams 전송을 막는다. 쪽지의 크기 상한과 ZIP 을 받는지는 아직 실측하지 않았다.
+  **나갈 글**은 `paymentDraft`에서 `[과제 약칭] 자문비 지출 요청`과 공문번호·위원 수에 맞춘 본문을 만든다. 사람이 수정한 칸은 위원 선택이나 채널을 바꿔도 유지한다. `기본 문구`로 초안을 복원한다. 제목·본문은 활동 로그에서 제외한다.
 
 ## 받을 곳·회신·완료 규칙
 
@@ -600,7 +593,7 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 | `src/mailasks.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` · `sidepanel.js` · `test/mailasks.test.mjs` · `test/host.test.mjs` | 일반 메일의 받을 것(2026-12-17) — `sidepanel.js` 가 `askMailAsks`·`askMailReceipt`(작업 `mailAsk`·`mailReceipt`, 로컬 Claude CLI 만)를 주입한다. 다리는 두 작업을 `consultReceipt` 처럼 도구 없는 단일 호출로 부르고 입력·결과를 기록하지 않는다(`PRIVATE_TASKS`) |
 | `src/mailasks.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` · `sidepanel.js` · `test/mailasks.test.mjs` · `test/host.test.mjs` | 회신의 수락·거부 판정(2026-12-18) — `askMailReply`(작업 `mailReply`, CLI 만 — `PRIVATE_TASKS` 에 더해 도구 없는 단일 호출·기록에 원문 없음)를 `sidepanel.js` 가 `createMailPanel` 에 꽂는다 |
 | `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음). 회신 본문의 링크 받기(2026-12-18)는 이미 있는 `optional_host_permissions: <all_urls>`(캡처·메일 가져오기와 같은 선택 권한) 안에서 그 링크의 사이트만 `index.js siteAccess` 가 묻는다 — manifest 는 고치지 않았다 |
-| `src/consultsend.js` · `actions/spec/mail/handoff.yaml` · `actions/spec/mail/_domain.yaml` · `actions/spec.js` · `actions/runners/mail.js` · `tools/gen-actions.mjs` · `docs/actions-design.md` · `sidepanel.js` · `gongmunpanel.js` · `gmconsultcards.js` · `test/consultsend.test.mjs` · `actions/test/runners-mail.test.mjs` · `test/gmconsultcards.test.mjs` | 자문 서류 송부(2026-12-19) — `sidepanel.js` 가 `registerMail(actions)` 와 `consultHandoff: createConsultSend({ actions, cardOf: gongmun.consultCardOf, today })` 를 꽂는다. 공문 탭은 `consultCardOf(assignments)`(카드의 이름·과제·공문 기록 — 읽기만)를 내고 `gmconsultcards.js` 는 `cardTitle` 을 낸다. 메일 탭은 이 행위를 모른다 |
+| `src/consultsend.js` · `actions/spec/mail/handoff.yaml` · `actions/spec/mail/_domain.yaml` · `actions/spec.js` · `actions/runners/mail.js` · `tools/gen-actions.mjs` · `docs/actions-design.md` · `sidepanel.js` · `gongmunpanel.js` · `gmconsultcards.js` · `test/consultsend.test.mjs` · `actions/test/runners-mail.test.mjs` · `test/gmconsultcards.test.mjs` | 자문 서류 송부(2026-12-19) — `sidepanel.js` 가 `registerMail(actions)` 와 `consultHandoff: createConsultSend({ actions, cardOf: gongmun.consultCardOf, today })` 를 꽂는다. 공문 탭은 `consultCardOf(assignments)`(카드의 이름·과제·공문 기록 — 읽기만)를 내고 `gmconsultcards.js` 는 `cardTitle` 을 낸다. 메일 탭은 이 행위를 모른다. `test/consultsend.test.mjs`에서 실제 PDF 병합부터 단일 쪽지 요청과 위원별 기록까지 검증한다 |
 | `src/consultadmin.js` · `src/consultprior.js` · `actions/record.js` · `test/consultadmin.test.mjs` · `test/consultprior.test.mjs` | 2026-12-23 자문비 지출 요청문 편집. `sidepanel.js`에서 `consultCardOf(assignments, { roster: true })`로 카드 전체 명단·안건을 대조하고 `consultHandoff.draft`를 주입한다. 행위 입력 칸의 `log: false`를 활동 로그에 반영한다. |
 | `src/consultreceipt.js` · `src/wordpdf.js` · `src/pdf.js` · `mailview.js` · `native/topdf.mjs` · `native/host.mjs` · `native/setup-office.ps1` · `native/install.ps1` · `test/consultbundle.test.mjs` | 받은 첨부의 PDF 저장(2026-12-20) — `consultBundleDeps` 에 `officeReady`(다리 `officeCheck`)·`officePdf`(`officeToPdf` — 파일마다 결과)·`imagePdf`(`buildPdf`), 서류 탭은 `mailview.js` 가 같은 셋을 `mountMailDocs({ pdf })` 로. 다리의 `topdf` 는 LibreOffice 실행 환경(`setup-office.ps1` — 브릿지 설치가 같이)이 있으면 LibreOffice 로 문서 전부, 없으면 예전처럼 Word 로 워드만 |
 | `package.json` | `npm test` 에 `"mailtrack/test/*.test.mjs"` |
@@ -630,7 +623,7 @@ node mailtrack/test/<파일>.test.mjs        # 하나만
 | `xlsx.test.mjs` · `docx.test.mjs` | 병합 — 검사용 Office 바이트(`fixtures/office.mjs`)와 패키지 검사(`checkPackage`) |
 | `panel.test.mjs` | 화면 — 흉내 sync 로 칩·자문 위원 줄(이름·상태·서류 n/m, 상세와 같은 글자)·등록 대화(한 건이면 상세+받을 것 정하기, 여러 건이면 목록 강조, 실패한 줄은 까닭)·받을 것(정하기·제안·저장·n/m·저절로 확인·받음 표시·자문은 보기 · Claude 가 저절로 만들기 — 여러 건 등록도 메일마다 한 번에 하나씩·카드의 만드는 중 → 받을 것 0/n·한 건이면 상세에서 만드는 중 → 목록·사람이 고친 뒤에는 묻지 않음·이미 온 회신 이어서 확인·더한 메일은 없는 것만·실패와 다시 받기·받을 것 없음)·목록·상세·병합(지원하지 않는 형식 줄)·zip(요약·메일ID.json 의 메일 ID·첨부 ID·경로·본문.txt 머리)·설정·오류 · 메일 더하기·고치기(카드 띠와 제목 옆 아이콘, 더하기 칸·관련 차례·옮김, 묶음, 고치기 칸·막는 주소, 떼기) · 목록의 인증 글자(칩·위원 줄 — 알림 메일을 열고 카드는 열지 않음, 제목·이름 단추와 카드·줄 어디를 눌러도 상세) · 받을 곳 머리의 메일 아이콘(최근 회신 → 보낸 메일 → 더한 메일, 없으면 없음) · 받은 회신 접고 펴기(처음 모양·접혀도 수락·거부·Outlook에서 열기·머리 줄로 펴기·기억) · 보낸 회신(시간 차례·칸 이름·받을 곳 줄의 내 회신 n통·세지 않음) · 인증 허용+수신(목록 위원 줄·상세 배지·알림 줄 단추 → 금고의 알림 본문에서 찾은 링크를 새 탭, 잠시 뒤 새로고침 한 번, 링크 없음·만료는 까닭과 Outlook 알림, 배달 실패·본문 없는 알림은 그대로 Outlook) |
 | `preview.test.mjs` | 미리보기 — 갈래·Word/hwpx 의 글·표·그림·한글 옛 형식 hwp(글·표의 합친 칸 colSpan·그림 blob·한글이 아니면 까닭 — 2026-12-20)(탭 멈춤·지운 글 뺌, 체크 상자, EMF 뺌)·덮개(쪽 그림·그림·글·볼 수 없는 형식, 이름·글은 글자로만, Esc·초점, 닫으면 blob URL 풀기, 새 탭으로 넘긴 것은 forget 이, 엔진 없음·실패, 늦게 온 것 버림) · 메일 탭에서: 서류 줄의 파일(그 바이트 · 한 파일에 걸친 두 서류 · ZIP 안 Word 는 PDF 짝 · Word 뿐이면 글 · 저장 안 함) · 합본 미리보기(펼치지 않음 · 합본 차례 · 합본·Word 안 부름) · 회신 첨부(PDF · ZIP 안) · 완료하면 모두 풀기 · 같은 이름을 여러 회신에서(다른 내용은 판마다 늦게 받은 것부터, 같은 바이트는 ZIP 안과 밖이어도 한 번) · 확장 밖이면 서류 줄의 파일도 덮개 — 머리의 `이 서류 확인` 으로 그 줄이 수신 |
-| `handoff.test.mjs` | 자문 서류 확인·송부(2026-12-19) — 위원 ZIP(거부한 회신 뺌·같은 이름·같은 바이트·서류목록·본문 없음)·확인의 지문과 낡음·정규화, 묶음 위원 상세(얇은 머리·받을 것 숨김·ZIP 숨김·서류 목록 펴 둠·회신 모두 접힘), 확인 단추와 목록 눈 아이콘의 덮개 확인, 위원 ZIP 받기·파일 하나 받기, 송부(확인한 위원만·받는 사람·공문·보내기·송부 기록·실패 줄)·받는 사람을 못 정했을 때(흉내 송부 — 실제로 보내지 않는다) |
+| `handoff.test.mjs` · `handoffpdf.test.mjs` · `handoffready.test.mjs` | 위원별 확인과 발송 이력, 수동·자동 일괄 발송, ZIP 안의 근거 문서, 중복·누락·변환 실패, 용량 한도, 중복 발송 방지와 재승인을 검사한다. 실제로 보내지 않는다. |
 | `docstab.test.mjs` | 받은 서류 전체 탭(2026-12-20) — 진짜 패널 + 흉내 chrome: 열쇠(storage.session)·지금 탭 옆에 열기·같은 위원은 그 탭으로·목록 위원 줄도, 탭: 합본 차례(거부한 회신·다른 위원 뺌)·닫기/Esc 없음·PDF 200쪽, 탭의 확인 → 포트 → 패널이 장부에 · 패널에서 풀면 탭이 따라감, 서류가 바뀌면 다시 읽기, 완료하면 비움, 패널이 없을 때 알림, 틀린·없는 열쇠, 모르는 포트 떼기·실패 답·forget · 서류 줄 하나(2026-12-20): 확인 필요 줄의 `확인`·파일 이름 → 줄 열쇠(label)의 탭·덮개 안 엶, 한글 hwp 를 글·표·그림으로·제목은 파일 이름·머리의 상태 한 줄·`이 서류 확인` → 포트 → 장부 `rowConfirms`(그 파일에 묶임) · 패널 줄도 수신·확인함 ✓ · 위원 확인과 따로 · 패널에서 풀고 다시 확인하면 탭이 따라감 · 새 회신이 와도 수신 그대로(탭은 다시 읽기) · 회신 거부로 파일이 빠지면 낡음, createDocsTabs 의 줄 탭(다른 탭 · 같은 줄은 그 탭 · 포트의 확인은 연 줄만) |
 | `index.test.mjs` | 조립 — import·만들기·`wire()` 만으로는 chrome·indexedDB·fetch 를 건드리지 않음, 진짜 모듈 + 가짜 MCP 서버로 등록 → 갱신 → 병합(진짜 xlsx) → 서버에 저장, 한 일마다 기록 한 줄 |
 

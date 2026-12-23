@@ -3,7 +3,7 @@
 // 담당 행정지원에게 보내도록 해줘, 각 위원별로 보내온 내용을 확인하는 버튼도 넣어줘". 계획은 fable·astra 와 정함(spec/mail.md 2026-12-19).
 //
 // 메일 탭(mailtrack/)은 이 파일을 import 하지 않는다 — sidepanel.js 가 createConsultSend(...) 를 createMailPanel 의 consultHandoff 로 꽂는다(mailtrack/CLAUDE.md 의 경계).
-// 메일 탭은 위원 ZIP(mailtrack/handoff.js)과 팝업·기록을 맡고, 여기는 받는 사람을 찾고 행위를 돌린다.
+// 메일 탭은 위원별 PDF와 ZIP(mailtrack/handoffpdf.js)과 팝업·기록을 맡고, 여기는 받는 사람을 찾고 행위를 돌린다.
 //
 // 카드와 과제가 하나로 확인되면 그 과제의 행정담당자를 사내 주소록에서 찾는다.
 // 기안함의 같은 자문 품의에서 찾은 연구지원팀 참조자는 후보로만 보여 준다.
@@ -21,15 +21,16 @@ const squash = (s) => String(s || '').replace(/\s/g, '').toLowerCase();
 /** 오늘(이 PC 의 날짜, YYYY-MM-DD) — 행위의 사전설정 today. sidepanel 은 todayStr 을 준다. */
 const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-/** 새 송부의 편집 초안. 위원마다 새로 만들고 원문 번호를 확인하지 못했으면 공문 표현을 뺀다. */
-export function paymentDraft({ who, plan = {} }) {
+/** 새 송부의 편집 초안. 선택한 위원에 맞춰 만들고 원문 번호를 확인하지 못했으면 공문 표현을 뺀다. */
+export function paymentDraft({ who, plan = {}, count = 1 }) {
   const label = (plan.alias || plan.project || '').trim().replace(/^\[(.+)\]$/, '$1');
   const name = String(who || '').split(/[(（]/)[0].trim();
-  const person = name && !name.includes('@') ? name + ' 위원의 ' : '';
+  const person = count > 1 ? `자문위원 ${count}명의 ` : name && !name.includes('@') ? name + ' 위원의 ' : '';
+  const attachment = count > 1 ? '위원별 증빙 서류를 PDF로 병합해 ZIP 한 파일로 첨부합니다.' : '증빙 서류를 첨부합니다.';
   const ref = plan.documentNumber ? `공문 ${plan.documentNumber}에 따라 ` : '';
   return {
     messageTitle: (label ? `[${label}] ` : '') + '자문비 지출 요청',
-    messageBody: `${ref}${person}자문비 지출을 요청드립니다.\n증빙 서류를 첨부합니다.`,
+    messageBody: `${ref}${person}자문비 지출을 요청드립니다.\n${attachment}`,
   };
 }
 
@@ -47,7 +48,7 @@ export function consultSendLines(i) {
     `위원: ${i.who}`,
     i.docs ? `관련 공문: ${i.docs}` : '',
     i.state ? `서류: ${i.state}` : '',
-    `첨부: ${i.file}${i.count ? ` (받은 파일 ${i.count}개와 서류목록)` : ''}`,
+    `첨부: ${i.file}${i.count ? ` (위원별 PDF ${i.count}개)` : ''}`,
     '신분증·통장 사본 등 개인정보가 들어 있습니다 — 업무에만 쓰고 보관에 유의해 주세요.',
   ].filter(Boolean);
 }
@@ -157,7 +158,7 @@ export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.
     return { channel: c.channel, teams: !teamsWhy(t), why: teamsWhy(t) };
   }
 
-  /** 사람이 보내기를 누르거나 자동 송부를 켠 순간에만 위원별 기록과 그 확인 지문을 짝짓는다. */
+  /** 사람이 보내기를 누르거나 자동 송부를 켠 순간에만 묶음 기록과 그 확인 지문을 짝짓는다. */
   function confirmInput(input) {
     if (input.messageTitle != null || input.messageBody != null) {
       if (!input.messageTitle?.trim() || !input.messageBody?.trim() || /[\r\n\u2028\u2029]/.test(input.messageTitle)) {
