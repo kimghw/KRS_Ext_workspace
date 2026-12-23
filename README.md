@@ -73,6 +73,7 @@ eclass 회의실 현황을 사이드 패널에서 **시간 단위**로 보고, �
 
 ## 사용
 
+- 무엇부터 할지 모르겠으면 머리의 **가이드**(마우스 모양)를 누르세요 — 지금 화면에서 누르고 적을 곳을 마우스가 보여 줍니다(아래 [가이드와 질문하기](#가이드와-질문하기-패널-머리의-두-아이콘)).
 - 위쪽에서 날짜를 고르거나 `◀ ▶` 로 하루씩 이동합니다.
 - `시간 08 ~ 20` 으로 화면에 보여줄 업무 시간대를 조절합니다(설정은 저장됩니다).
 - 격자에서 **연한 초록 = 예약 가능**, **회색 = 사용 중**입니다. 칸에 마우스를 올리면 누가 쓰는지 보입니다.
@@ -97,6 +98,20 @@ eclass 회의실 현황을 사이드 패널에서 **시간 단위**로 보고, �
   열 때 훑고, 그 뒤로는 닫았다 열어도 다시 훑지 않습니다.
   상태줄 아래 가는 막대가 진행 상황이고, 다 되면 `한 달 준비됨 · 9/16~10/15 · 동기화 09:12` 로 바뀝니다.
   막대를 누르면 처음부터 다시 훑습니다.
+
+### 가이드와 질문하기 (패널 머리의 두 아이콘)
+
+2026-12-24 사용자 지정: "일단 클릭하면 어떤 걸 입력해야 하는지 뭘 내가 선택해야 할지 마우스 같은 걸로 애니메이션으로 보여주고 … 사이드 패널 전체 … 버튼을 상단에도 두고, 질문을 할 수 있는
+팝업 같은 것도"(원문은 `spec/guide.md`). 코드는 패널과 떨어진 폴더 `guide/` 에 있습니다(자세히 `guide/README.md`).
+
+- **가이드**(마우스 모양)를 누르면 화면 위에 마우스가 나타나 **지금 할 것 하나**로 갑니다. 누를 단추면 누르는 시늉을, 적을 칸이면 예시를 쳐 보이고, 옆의 말풍선이 무엇을 넣는지 알려 줍니다.
+  공문을 누르면 공문에서 할 수 있는 일과 첫 단계가, 종류를 고르면 그 다음 단계가 나오는 식으로 **누르고 적는 대로 따라갑니다**. 근태·공문(자문 포함)·R&D·메일·회의실·차량(KTX·항공)·현황·설정과 맨 아래 Help Chat 줄 모두에서 됩니다.
+- 화면에 막 왔을 때 말풍선 아래에 **할 수 있는 일**이 단추로 섭니다. 누르면 그 자리나 그 화면까지 가는 길을 가리킵니다.
+- **가리키기만 합니다** — 단추를 대신 누르거나 칸을 채우지 않습니다. 실제로 신청·예약·발송되는 단추에는 붉은 글로 무슨 일이 일어나는지 적습니다.
+- 말풍선은 머리를 잡아 옮기고 `−` 로 작게 접습니다. 다시 가이드를 누르거나 `×` 를 누르면 꺼집니다. 켠 채로 닫으면 다음에 열 때도 켜져 있습니다(`guideOn`).
+- **질문하기**(물음표 말풍선)를 누르면 패널 위에 질문 창이 뜹니다. "자문료는 어디서 정하나요?" 처럼 물으면 답하고, **화면에서 보여주기**를 누르면 그 화면까지 마우스가 데려갑니다.
+  답은 연결된 Claude(다리 → API 키)가 하고, 연결이 없으면 적어 둔 안내에서 찾아 보입니다. 보내는 것은 질문과 바로 앞의 문답, 지금 화면의 이름, 적어 둔 안내뿐이고
+  **패널의 칸에 적은 내용은 보내지 않습니다.** 질문은 활동 로그에 한 줄 남습니다.
 
 ### 차량 이용
 
@@ -2609,6 +2624,7 @@ node native\gitclient-setup.mjs remove E:\dev\ubob   # 해제 — 남은 확장�
 | `rerp/` | **kr_ext_rerp 에서 옮겨 온 코드**(2026-10-11, 공유 쪽은 2026-10-18 다시 — 정본은 그쪽 — `rerp/README.md`·`rerp/CLAUDE.md`·`rerp/origin.json`): `erp.js`(rERP 호출·과제 목록·비목별 잔액·미청구 카드·SSO), `planui.js`(과제집행비율 표·예상 비용 줄과 폼), `plan.js`(예상 비용 저장소·입력 처리), `plansync.js`(예상 비용 병합 규칙), `spstore.js`(SharePoint 저장소 — 브라우저 쿠키로 읽기·최소화 작업 창에서 쓰기·사람 공유·조직 내 링크·나와 공유), `prjdoc.js`(연차 파일·예상비용.json 문서 v2 의 모양과 병합), `prjdocsync.js`(과제별 차례 `run` — want·pullOnly), `staffsync.js`·`researchsync.js`(사업비·연구내용 병합 규칙), `staff.js`(참여연구원 계산 — 여기서는 보이기만), `research.js`(연구개발계획서 기록), `sharesync.js`(공유 배선 `createShareSync(deps)` — background.js 를 옮김), `mcp.js`(MCP Streamable HTTP — 원본이 지워져 이 저장소 몫, 메일 탭이 씀), `plan.css`(표 모양), `fmt.js` |
 | `mailtrack/` | **메일 탭**(2026-10-15, 패널과 떨어진 폴더 — `mailtrack/README.md`·`mailtrack/CLAUDE.md`): `index.js`(조립 — 패널이 import 하는 유일한 입구), `panel.js`·`panel.css`(화면 — 머리 칩·등록 대화·N/M 목록·상세·양식 병합·설정), `sync.js`(등록·갱신·수동 조작·병합 호출), `model.js`·`match.js`(받을 곳·N/M·회신 분류·점수·잇기 — 순수), `mcp/outlook.js`(Outlook MCP :5001 어댑터 — `rerp/mcp.js` 로 부름), `store/book.js`(`mailtrackBook`)·`store/vault.js`(IndexedDB `krsMailtrack`), `ooxml/`(ZIP 읽기·xlsx·docx 병합 — 쓰기는 `src/zip.js`) |
 | `rndgen/` | **R&D 탭의 과제 더하기·변경 및 이력 관리의 YAML 고치기**(2026-10-16, 패널과 떨어진 폴더 — `rndgen/README.md`·`rndgen/CLAUDE.md`): `index.js`(조립 — 패널이 import 하는 유일한 입구, 원문 저장 훅), `panel.js`·`panel.css`(두 카드), `source.js`(문서 → 재료: PDF 쪽 고르기·작은 PDF, HWPX·DOCX·XLSX·TXT 글자 구역), `llm.js`(입력 글 — 머리말·스킬 문서 둘·재료 — 과 `askRndTask`), `yaml.js`(답 검사·판과 머리 주석 마무리·구조 차이·장부 사본에 미리 넣기·장부로 기준 짓기·파일 이름 — 순수), `store.js`(`rndYamlText` — 과제·차년도마다 원문 지금 판 + 지난 판 다섯) |
+| `guide/` | **가이드와 질문 창**(2026-12-24, 패널과 떨어진 폴더 — `guide/README.md`·`guide/CLAUDE.md`): `index.js`(켜고 끄기·따라가기 — 패널이 import 하는 유일한 입구), `engine.js`(지금 장면과 다음 단계 고르기), `look.js`(화면 읽기), `overlay.js`(마우스·고리·말풍선), `ask.js`·`catalog.js`(질문 창·답 찾기 — 작업 `guideAsk`), `flows/`(화면마다의 안내 자료 — 갈래마다 파일 하나). **패널의 칸·단추를 옮기거나 이름을 바꾸면 그 갈래의 흐름도 고친다** |
 | `tools/rerp.mjs` | `rerp/` 가 옮긴 뒤로 kr_ext_rerp 원본이 바뀌었는지 보고(`check` — `npm run rerp`, `test/rerp-origin.test.mjs` 가 같은 것을 돌림), 반영한 뒤 지문·커밋을 다시 적는다(`stamp` — 다 옮겼을 때만: 옮기지 않은 `render.js`·`rnd-api.js`·`settings.js` 의 드리프트를 가리므로 일부만 옮겼으면 `rerp/origin.json` 의 그 파일 지문만 손으로). `list` 는 무엇이 어디서 왔는지 |
 | `vendor/yaml/` | npm `yaml` 2.9.1 의 브라우저 빌드(ISC — `vendor/yaml.LICENSE`) 그대로 — 고치지 않는다. R&D 탭이 YAML 을 넣을 때만 읽어 들인다 |
 | `rnd/` | 차년도 YAML 을 뽑는 RND 프로젝트의 Claude Code 스킬 다섯 개의 **복사본**(`skills/`)과 목록(`skills.json`). R&D 탭이 zip 으로 내려받게 한다 — 여기서 고치지 않고 `node tools/rndskills.mjs sync` 로 다시 복사한다(`rnd/README.md`) |
@@ -2771,6 +2787,7 @@ node test/rerp-origin.test.mjs  # rerp/origin.json 이 옮긴 파일마다 출�
 node test/rerp-staff.test.mjs   # rerp/staff.js (kr_ext_rerp lib/staff.js 그대로 — 참여연구원 참여율·지급액, 2026-10-18): 달·돈 읽기, rERP 식(월급여 절삭·계상률 올림 — reference §3 의 표·참여율의 금액·균등 분할 = rERP 저장 행), rERP 참여인력 행 → 사람(rowsOfErp·byName·peopleOfErp — 지급기간을 달마다 펼침·다른 과제 참여율 othersOfErp·초기화 재료 sharesOfErp), 계획서 사람들로 월별 지급·다시 만들기·저장 모양(normalizeStaff·normalizePlans), 월급여 기준(직접 > rERP > 계획서)·직접 적기, 적용월부터(앞 달 그대로·제외·구간·더하기·틀린 값)·총액·참여율 통째로, 이전 사람들 비율로 초기화(합 = 예산·잔차·rERP 행에서·기간 없음), 100% 알림(밖의 값·rERP 합치기 — 같은 달은 rERP 만, 정확히 100 은 아님)·예산 상한·월급여 없음, 요약 줄·탭 표(rERP 에서 받은 사람들도)
 node --test "mailtrack/test/*.test.mjs"  # 메일 탭(mailtrack/): Outlook MCP 어댑터(가짜 Streamable HTTP 서버)·받을 곳·회신 분류·잇기·N/M, 등록·갱신(큰 첨부는 주의로)·장부·금고, xlsx·docx 병합, 화면, 조립(import 만으로는 아무것도 안 부름 · 끝에서 끝까지)
 node --test "rndgen/test/*.test.mjs"     # R&D 과제 더하기·YAML 고치기(rndgen/): 문서 → 재료(가짜 엔진 · pdf-lib 로 지은 PDF 자르기 · 쪽 고르기 · 한도 · hwp 거절), 입력 글 배치·자르기·울타리, 답 검사·판과 머리 주석·구조 차이·미리 넣기·장부로 기준 짓기, 원문 저장소, 두 카드(jsdom — 뽑기·넣기·고치기·반영·재료가 비면 묻지 않음·차년도 여러 개 고르기·과제 배지로 대상 바꾸기), 조립(import 만으로는 아무것도 안 부름 · onIntake 로 원문 저장 · 지우면 지움)
+node --test "guide/test/*.test.mjs"      # 가이드(guide/): 장면·단계 고르기와 사람을 따라가기, 켜고 끄기·질문 창(보내는 글에 패널의 값이 없는가), 안내 자료가 가리키는 칸·단추 이름이 패널 소스에 정말 있는가, 누르거나 값을 넣는 줄이 없는가
 node test/zip.test.mjs          # 작은 ZIP 쓰기·읽기: CRC-32 알려진 값, 세 조각·UTF-8 이름·DOS 시각, 왕복(글·바이트·빈 것·큰 것), 깨진 것 거르기
 node test/rndskills.test.mjs    # 차년도 YAML 뽑는 스킬 묶음: rnd/skills 복사본과 rnd/skills.json 목록이 맞는지(파일·크기·요약·인자, 캐시·실값 없음), 복사 도구의 머리글 읽기(여러 줄 값)·빼는 것, 쓰는 법 글(차례·명령·산출물), zip 묶음(README 맨 앞·파일 전부 그대로)
 node test/rndyaml.test.mjs      # 연구개발계획서 YAML → 장부: 머리 주석·연구기간(달까지만)·파일 종류·비목 이름, 스냅샷(뒤 차년도 계획서는 시작일을 두고 종료일만 늘림·기간 없는 차년도·새 과제 — 2026-10-19) 읽기(1월 1일 기준 가리기·천원 → 원·계획 글·참여연구자·공문 참조자 블록 — 있을 때만 통째로·비우기·없으면 그대로), 처음은 기준선·같은 파일 다시 넣어도 그대로·r2 재생성본의 달라진 것(새 비목·감액·참여연구자)·r0 되돌림·목표 바뀜, 손으로 적은 계획이 있던 줄·과제번호로 찾기·연구기간 변경, history 세 파일(레지스트리·예산 이력은 스냅샷 줄에 사유만·참여연구원), 한 번에 넣기(검사 자료는 test/fixtures/rnd — 값은 지어낸 것)

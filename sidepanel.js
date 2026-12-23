@@ -43,6 +43,7 @@ import { createConsultSend } from './src/consultsend.js';
 import { createConsultDocs } from './src/consultdoc.js';
 import { createRndGen } from './rndgen/index.js';
 import { createGitSync } from './gitsync.js';
+import { createGuide, GUIDE_KEY } from './guide/index.js';
 import { createDwrBox } from './dwrbox.js';
 import { createStdBox } from './stdbox.js';
 import { createKtxBox } from './ktxbox.js';
@@ -2126,6 +2127,21 @@ const mail = createMailPanel({
   consultDocs,
 });
 
+/**
+ * 가이드(guide/ — 2026-12-24 사용자 지정: "뭐던 일단 클릭하면 어떠널 입력해야 하는지 … 마우스로 같은걸로 애니메이션으로 보여주고") — 머리의 가이드 단추를 켜면 보고 있는 화면에서
+ * 다음에 누를 것과 적을 것을 화면 위의 마우스가 가리키고, 질문하기 단추는 물어볼 수 있는 창을 띄운다. 가리키기만 하고 누르거나 적지 않는다.
+ * 패널과는 DOM 으로만 닿고(guide/flows — 화면마다의 안내), 여기서는 지금 갈래와 Claude 로 가는 길만 알려 준다.
+ */
+const guide = createGuide({
+  where: () => ({ mode: state.mode, settings: state.settingsOpen }),
+  ai: () => ({ apiKey: state.apiKey, cli: state.cli }),
+  log: logEvent,
+  save: (on) => {
+    chrome.storage.local.set({ [GUIDE_KEY]: on });
+    logEvent('setting', true, `가이드 ${on ? '켬' : '끔'}`);
+  },
+});
+
 /** 내가 넣은 예약을 며칠간 기억한다. 지난 날짜는 버린다. */
 const BOOKED_KEEP_DAYS = 30;
 
@@ -3264,7 +3280,7 @@ async function init() {
   const saved = await chrome.storage.local.get(
     ['hourStart', 'hourEnd', 'region', 'apiKey', 'mode', 'justBooked', 'myName', 'spanDays',
       'foldOpen', 'roomOrder', 'roomFold', HOME_ENABLE_KEY, TEAMS_ENABLE_KEY, QYEAR_ENABLE_KEY, UNCFM_ENABLE_KEY, CIRC_ENABLE_KEY, CIRC_STATE_KEY, TABS_KEY, SETTINGS_PANE_KEY,
-      SPEC_HEIGHT_KEY, CAP_ENABLE_KEY, TEAMS_NOTES_KEY]);
+      SPEC_HEIGHT_KEY, CAP_ENABLE_KEY, TEAMS_NOTES_KEY, GUIDE_KEY]);
   if (saved.hourStart != null) el.hourStart.value = saved.hourStart;
   if (saved.hourEnd != null) el.hourEnd.value = saved.hourEnd;
   if (saved.spanDays != null) el.spanDays.value = saved.spanDays;
@@ -3583,6 +3599,8 @@ async function init() {
     });
   }
   const first = jump ? applyHomeJump(jump) : start !== 'room' ? applyMode(start) : load();
+  // 가이드·질문하기(머리의 두 단추) — 열 탭이 정해진 뒤에 잇는다. 켜 둔 채 닫았으면 그 화면부터 안내한다.
+  guide.wire(saved[GUIDE_KEY] === true);
   // 패널이 이미 열려 있을 때 홈에서 누르면 저장소 변화로 온다.
   chrome.storage.onChanged?.addListener((changes, area) => {
     if (area !== 'local') return;

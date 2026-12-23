@@ -41,6 +41,7 @@ export const KIND_LABEL = {
   'gongmun-setup': '공문설정',
   mail: '메일',
   git: 'GitHub',
+  guide: '가이드',
 };
 
 const pad = (n) => String(n).padStart(2, '0');

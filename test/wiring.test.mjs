@@ -258,6 +258,49 @@ console.log('패널 머리의 홈 카드 단추(누를 때마다 켜고 끔)');
     assert.equal(window.document.getElementById('homeCard').getAttribute('aria-pressed'), 'false'));
 }
 
+console.log('패널 머리의 가이드와 질문하기 — 켜면 지금 탭의 안내가 패널 위에 뜬다');
+{
+  const { window, store } = await boot({ mode: 'room' });
+  const doc = window.document;
+  Object.defineProperty(doc, 'hidden', { configurable: true, get: () => false });   // jsdom 은 늘 숨은 창이다 — 숨은 창에는 그리지 않는다
+  const box = doc.getElementById('guideToggle');
+  const ask = doc.getElementById('guideAsk');
+  const said = () => doc.querySelector('#guideLayer:not([hidden]) .gd-where')?.textContent || '';
+  t('머리에 있는 단추 둘이고, 꺼진 채로 뜬다', () => {
+    assert.ok(box.closest('header.app-header') && ask.closest('header.app-header'));
+    assert.equal(box.getAttribute('aria-pressed'), 'false');
+    assert.equal(doc.getElementById('guideLayer'), null);
+  });
+  box.click();
+  await new Promise((r) => setTimeout(r, 40));
+  t('누르면 켜지고 저장되며 이 탭의 안내가 뜬다', () => {
+    assert.equal(box.getAttribute('aria-pressed'), 'true');
+    assert.equal(store.guideOn, true);
+    assert.ok(said());
+  });
+  const room = said();
+  doc.getElementById('tabGongmun').click();
+  await new Promise((r) => setTimeout(r, 700));
+  t('탭을 옮기면 그 탭의 안내로 바뀐다', () => assert.ok(said() && said() !== room, said()));
+  box.click();
+  await new Promise((r) => setTimeout(r, 40));
+  t('다시 누르면 꺼지고 저장된다', () => {
+    assert.equal(box.getAttribute('aria-pressed'), 'false');
+    assert.equal(store.guideOn, false);
+    assert.equal(doc.getElementById('guideLayer'), null);
+  });
+  ask.click();
+  t('질문하기는 가이드를 켜지 않고 질문 창만 띄운다', () => {
+    assert.equal(doc.getElementById('guideAskBox').hidden, false);
+    assert.equal(box.getAttribute('aria-pressed'), 'false');
+  });
+}
+{
+  const { window } = await boot({ mode: 'room', guideOn: true });
+  t('켜 둔 채 닫았으면 켜진 채로 뜬다', () =>
+    assert.equal(window.document.getElementById('guideToggle').getAttribute('aria-pressed'), 'true'));
+}
+
 console.log('설정 화면 — 톱니로 열면 설정만 보이고, 갈래(일반·LLM·연결·Plus)를 고르면 기억한다');
 {
   const { window, store, calls } = await boot({ mode: 'car' });

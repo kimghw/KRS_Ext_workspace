@@ -42,6 +42,16 @@ button.icon { width: 32px; min-height: 32px; padding: 7px; }
 .app-header .settings-shortcut[aria-expanded="true"] { color: var(--pick); border-color: color-mix(in srgb, var(--pick) 30%, var(--line)); background: var(--pick-soft); }
 .app-header button:focus-visible { outline-width: 2px; outline-offset: 2px; }
 .head-tools { display: flex; flex: none; align-items: center; gap: 7px; margin-left: auto; }
+/* 좁은 패널 — 단추 일곱이 제목과 한 줄에 서게 조금씩 줄인다(2026-12-24 가이드·질문하기 단추를 더하며. 폭 400 에서 한 줄, 360 은 전부터 두 줄이다). */
+@media (max-width: 470px) {
+  .app-header { gap: 8px; }
+  .app-identity { gap: 7px; }
+  .brand-mark { width: 28px; height: 28px; }
+  .brand-mark svg { width: 18px; height: 18px; }
+  .head-tools { gap: 4px; }
+  .app-header button.icon { width: 29px; height: 29px; min-height: 29px; padding: 5px; border-radius: 9px; }
+  .app-header button.icon svg { width: 17px; height: 17px; }
+}
 /* 홈 카드 켜고 끄기(2026-10-26 사용자 지정: "그냥 버튼 누르는 걸로") — 다른 머리 단추와 같은 네모, 켜져 있으면 눌린 모양. */
 .app-header .home-toggle[aria-pressed="true"] { color: var(--pick); border-color: color-mix(in srgb, var(--pick) 30%, var(--line)); background: var(--pick-soft); }
 /* Teams (나) — 제 색 그대로의 Teams 로고. 설정이 끄면 숨는다. */

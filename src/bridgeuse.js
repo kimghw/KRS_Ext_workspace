@@ -37,7 +37,7 @@ export function bridgeUses({ cli = false, apiKey = '', docText = { ok: false, re
 
 /** 줄마다 하는 일의 이름. 패널 곳곳의 문구(말로 찾기 · 말로 채우기 · 증빙 · 공문 읽기 …)와 같은 말을 쓴다. */
 const LABEL = {
-  claude: 'Claude 호출(말로 찾기·근태 말로 채우기·증빙·공문 읽기·사유 쓰기·실패 진단)',
+  claude: 'Claude 호출(말로 찾기·근태 말로 채우기·증빙·공문 읽기·사유 쓰기·실패 진단·가이드 질문)',
   doctext: '첨부 글자 먼저 뽑기(PDF 글자 층·OCR)',
   git: 'GitHub 새 커밋 확인·받기(패널 머리 아이콘)',
   logs: '활동 로그에 다리 기록(native\\logs) 담기',
