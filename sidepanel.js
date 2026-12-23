@@ -2116,6 +2116,7 @@ const mail = createMailPanel({
   clearConsultFiles: (done, open) => gongmun.clearConsultFiles(done, open),
   consultRound: it => gongmun.consultRound(it),
   readConsultGroups: () => gongmun.readConsultGroups(),
+  readConsultSends: () => gongmun.readConsultSends(),
   consultHandoff: createConsultSend({ actions, cardOf: (assignments) => gongmun.consultCardOf(assignments, { roster: true }), today: todayStr }),
 });
 

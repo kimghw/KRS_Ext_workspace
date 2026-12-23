@@ -58,6 +58,7 @@ export function siteAccess(api = () => globalThis.chrome?.permissions) {
  * @param {() => number} [deps.now] 시각 — sync 와 화면이 같이 쓴다
  * @param {Function} [deps.askConsultReceipt] 자문 회신 단서 → Claude CLI의 검증된 서류 판정
  * @param {Function} [deps.readConsultGroups] 공문 카드의 발송 기록을 읽고 메일별 추적 묶음을 찾는 함수를 돌려준다.
+ * @param {Function} [deps.readConsultSends] 공문 카드의 발송 기록 [{ at, to, subject, assignments, batch? }]. 등록이 빠진 자문 메일을 새로고침 때 채운다.
  * @param {Function} [deps.consultRound] 자문 카드의 차수. 확인할 수 없으면 0.
  * @param {Function} [deps.readConsultText] 이 PC에서 PDF·이미지 글자 읽기
  * @param {{ buildPdf?: Function, toPdf?: Function, expert?: Function }} [deps.consultBundle] 자문 서류 합본(consultbundle.js) — PDF 묶기·워드 → PDF(이 PC 의 Word)·위원의 성명·소속
@@ -71,7 +72,7 @@ export function siteAccess(api = () => globalThis.chrome?.permissions) {
  * @returns {{ wire: () => void, show: () => Promise<void>, hide: () => void, reload: () => Promise<any>, loadSettings: () => Promise<void>, registerConsult: (payload: object) => Promise<object>, consultOpinions: (order: Function, opts?: object) => Promise<object>, state: () => object }}
  */
 export function createMailPanel(deps = {}) {
-  const { storage, vaultBackend, fetch, merge, linkFetch, linkAccess, readConsultGroups, ...view } = deps;
+  const { storage, vaultBackend, fetch, merge, linkFetch, linkAccess, readConsultGroups, readConsultSends, ...view } = deps;
   const access = linkAccess || siteAccess();
   const getLink = typeof linkFetch === 'function' ? linkFetch : (...a) => globalThis.fetch(...a);
   const logEvent = typeof deps.logEvent === 'function' ? deps.logEvent : null;
@@ -84,7 +85,7 @@ export function createMailPanel(deps = {}) {
   const settings = () => sync?.book()?.settings || DEFAULTS;
   const outlook = createOutlook({ url: () => settings().mcpUrl, userEmail: () => settings().userEmail, ...(fetch ? { fetch } : {}) });
   sync = createSync({
-    outlook, book, vault, readConsultGroups,
+    outlook, book, vault, readConsultGroups, readConsultSends,
     // 메일 보안의 결과 탭을 열되 지금 보는 탭은 그대로 둔다. 창이 여럿이면 같은 확인 구간을 한 창만 처리한다.
     requestAccept: (url) => view.openTab ? view.openTab(url, { active: false }) : chrome.tabs.create({ url, active: false }),
     acceptLock: (fn) => globalThis.navigator?.locks?.request

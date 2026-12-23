@@ -1,6 +1,6 @@
 // mail_send 의 성공 응답에는 Graph ID 가 없다. 보낸 편지함에 반영된 실제 메일 한 건을 확인한 뒤
 // 기존 등록 경로를 쓴다. 보낸 시점과 수신자·제목을 고정해 두어 나중에 보낸 동명 메일이 섞이지 않게 한다.
-import { expectOf, isoTime, timeOf, toAddr } from './model.js';
+import { expectOf, isoTime, normalizeConsultRequest, timeOf, toAddr } from './model.js';
 import { applyReplies, keyOf } from './match.js';
 
 const subjectOf = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -9,6 +9,31 @@ export const hasRequest = (book, req) => book.pendingConsults?.some((r) => reque
 export const dropRequest = (book, req) => ({
   ...book, pendingConsults: (book.pendingConsults || []).filter((r) => requestKey(r) !== requestKey(req)),
 });
+
+// 이 기능 이전의 발송은 채우지 않는다. 그때 일부러 지운 등록에는 표시가 없어 되살아날 수 있다.
+const RECOVER_FROM = Date.parse('2026-12-23T00:00:00+09:00');
+const NEAR = 5 * 60_000; // 카드의 시각은 발송이 끝난 때라 큰 첨부를 올린 만큼 메일보다 늦다.
+const SETTLE = 2 * 60_000; // 방금 보낸 메일은 발송한 화면이 등록한다.
+
+/** 카드에는 보낸 기록이 있는데 추적·대기·취소 어디에도 없는 자문 메일의 등록 요청. */
+export function missedConsults(book, sends, t) {
+  const addresses = (list) => (list || []).map((a) => toAddr(a).address).sort().join();
+  const same = (r, m, at) => subjectOf(m.subject) === subjectOf(r.subject) && Math.abs(at - r.at) <= NEAR
+    && (!m.to || addresses(m.to) === addresses(r.to));
+  const out = [];
+  for (const r of sends || []) {
+    if (!(r.at >= RECOVER_FROM && r.at <= t - SETTLE)) continue;
+    if (book.items.some((it) => (it.consult && same(r, it, timeOf(it.sentAt))) || (it.followups || []).some((f) => same(r, f, timeOf(f.sentAt))))) continue;
+    if ([...(book.pendingConsults || []), ...(book.droppedConsults || [])].some((p) => same(r, p, p.sentAt))) continue;
+    const req = normalizeConsultRequest({ ...r, sentAt: r.at - NEAR, until: r.at + 60_000, userEmail: book.settings.userEmail });
+    if (req) out.push(req);
+  }
+  return out;
+}
+
+/** 사람이 지우거나 취소한 자문은 카드의 발송 기록으로 되살리지 않는다. */
+export const rememberDropped = (book, { subject, to, sentAt }) => ({ ...book,
+  droppedConsults: [...(book.droppedConsults || []), { subject, to: to.map((a) => toAddr(a).address), sentAt }] });
 
 export function matchesConsult(mail, req) {
   if (!mail?.id || mail.isDraft || (req.messageId && req.messageId !== mail.id)) return false;

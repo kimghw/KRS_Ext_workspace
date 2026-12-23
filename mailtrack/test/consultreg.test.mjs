@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSync } from '../sync.js';
+import { missedConsults, rememberDropped } from '../consultreg.js';
 import { createOutlook } from '../mcp/outlook.js';
 import { normalizeBook, normalizeConsultRequest } from '../model.js';
 import { createBook } from '../store/book.js';
@@ -37,7 +38,7 @@ function setup() {
   const book = createBook({ storage, normalize: normalizeBook });
   const vault = createVault(memoryBackend());
   const open = () => createSync({ book, vault, outlook: createOutlook({ fetch: fake.fetch }), now: () => data.now });
-  return { data, fake, open, sync: open() };
+  return { data, fake, vault, book, open, sync: open() };
 }
 
 test('발송 직후 실제 보낸 편지함에서만 찾고 첨부까지 등록한다. 같은 도메인도 To 주소마다 한 명', async () => {
@@ -266,4 +267,39 @@ test('위원별로 따로 보낸 메일(같은 제목, 받는 사람만 다름)�
   assert.equal(req('b1').batch, 'b1');
   assert.equal('batch' in req('<b>'), false);
   assert.equal('batch' in req(undefined), false);
+});
+
+test('카드에는 보냈다고 남았는데 추적에 없는 자문은 새로고침이 등록하고, 지우면 되살리지 않는다', async () => {
+  const { data, fake, vault, book } = setup();
+  const mail = { ...sent, sentDateTime: '2026-12-23T02:33:59Z', receivedDateTime: '2026-12-23T02:34:01Z' };
+  data.sent = [mail];
+  const at = Date.parse(mail.sentDateTime) + 90_000;
+  data.now = at + 180_000;
+  const record = { at, to: [a, b], subject: sent.subject, assignments: input.assignments, batch: 'round2' };
+  const sync = createSync({ book, vault, outlook: createOutlook({ fetch: fake.fetch }), now: () => data.now, readConsultSends: async () => [record] });
+  assert.equal((await sync.refresh({ force: true })).ok, true);
+  assert.deepEqual(sync.book().items.map((it) => [it.id, it.consult.batch]), [[sent.id, 'round2']]);
+  assert.deepEqual(sync.book().items[0].consult.assignments[0].topics, input.assignments[0].topics);
+  assert.equal(sync.book().pendingConsults, undefined);
+  await sync.refresh({ force: true });
+  assert.equal(sync.book().items.length, 1);
+  await sync.remove(sent.id);
+  await sync.refresh({ force: true });
+  assert.equal(sync.book().items.length, 0);
+  assert.equal(sync.book().pendingConsults, undefined);
+});
+
+test('방금 보낸 것, 이 기능 이전의 발송, 이미 추적·대기·취소한 것은 채우지 않는다', () => {
+  const at = Date.parse('2026-12-23T11:33:00+09:00');
+  const r = { at, to: [a], subject: '자문', assignments: [] };
+  const base = normalizeBook({});
+  const missed = (book, s = r, t = at + 3600_000) => missedConsults({ ...base, ...book }, [s], t).length;
+  assert.equal(missed({}), 1);
+  assert.equal(missed({}, r, at + 30_000), 0);
+  assert.equal(missed({}, { ...r, at: at - 86400_000 }), 0);
+  const mail = { subject: '자문', to: [{ address: a }], sentAt: new Date(at - 60_000).toISOString() };
+  assert.equal(missed({ items: [{ ...mail, consult: {} }] }), 0);
+  assert.equal(missed({ items: [{ ...mail, to: [{ address: b }], consult: {} }] }), 1);
+  assert.equal(missed({ pendingConsults: [{ ...r, sentAt: at - 20_000 }] }), 0);
+  assert.equal(missed(rememberDropped(base, { ...r, sentAt: at - 20_000 })), 0);
 });

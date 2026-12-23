@@ -555,6 +555,9 @@ export function normalizeBook(raw) {
   const o = obj(raw);
   const ls = obj(o.lastSync);
   const pendingConsults = arr(o.pendingConsults).map(normalizeConsultRequest).filter(Boolean);
+  // 사람이 지운 자문 메일. 공문 카드의 발송 기록에서 빠진 등록을 채울 때 되살리지 않는다.
+  const droppedConsults = arr(o.droppedConsults).filter((d) => str(d?.subject) && arr(d.to).length && num(d.sentAt) > 0)
+    .map((d) => ({ subject: str(d.subject), to: d.to.map(lower), sentAt: num(d.sentAt) })).slice(-200);
   const upgrade = num(o.v, 1) < 2 ? toOnlyExpect : (it) => it;
   return {
     v: BOOK_VERSION,
@@ -562,6 +565,7 @@ export function normalizeBook(raw) {
     settings: normalizeSettings(o.settings),
     items: uniqBy(arr(o.items).map(normalizeItem).filter(Boolean).map(upgrade), 'id'),
     ...(pendingConsults.length ? { pendingConsults } : {}),
+    ...(droppedConsults.length ? { droppedConsults } : {}),
     // 자동 인증을 켠 시각 또는 마지막으로 확인한 시각(ms). 강제 새로고침·등록으로 회신 조회 창을 넓혀도 거슬러 올라가지 않는다.
     ...(Number.isSafeInteger(o.autoAcceptAfter) && o.autoAcceptAfter > 0 ? { autoAcceptAfter: o.autoAcceptAfter } : {}),
     syncedUntil: str(o.syncedUntil),

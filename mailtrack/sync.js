@@ -14,7 +14,7 @@ import { normalizeBook, normalizeSettings, normalizeConsultRequest, normalizeAsk
 import { matchAll, matchSent, applyReplies, applySent, rescore, setExpect, addExpect, attachMail, detachMail, editExpect, keyOf, linkReply, unlinkReply, setCounted, setReview, judgeReply } from './match.js';
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { canAccept, planAutoAccept } from './autoaccept.js';
-import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
+import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, missedConsults, rememberDropped, requestKey } from './consultreg.js';
 import { joinConsults } from './consultjoin.js';
 import { consultPeople } from './consult.js';
 import { LINK_RULES, LINK_PER_REPLY, LINK_PER_RUN, LINK_MAX_BYTES, bodyLinks, hasWants, linkWants, pickLinks, linkId, linkUrl, safeFileName, zipNames } from './links.js';
@@ -87,7 +87,7 @@ function pairFiles(atts, files) {
  * @param {Function} [deps.acceptLock] 여러 창이 같은 알림을 함께 처리하지 않도록 확인 시각의 갱신을 직렬화한다.
  */
 export function createSync({ outlook, book, vault, merge = null, now = () => Date.now(), log = () => {}, linkFetch = null,
-  requestAccept = null, acceptLock = (fn) => fn(), readConsultGroups = null } = {}) {
+  requestAccept = null, acceptLock = (fn) => fn(), readConsultGroups = null, readConsultSends = null } = {}) {
   let last = normalizeBook(null);   // 마지막으로 읽거나 쓴 장부 — 패널이 동기로 그린다
   let probed = null;                // 마지막 probe 결과(도구 목록) — 갱신이 test_handler/mail_fetch_filter 를 고른다
   let running = null;               // 도는 갱신(겹쳐 부르면 같은 것을 돌려준다)
@@ -511,10 +511,25 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     }
   }
 
+  /** 보낸 직후의 등록을 놓쳤거나 다른 PC에서 보낸 자문을 카드의 발송 기록으로 등록 대기에 넣는다. */
+  async function queueMissed() {
+    if (!readConsultSends) return;
+    try {
+      const sends = await readConsultSends();
+      if (!missedConsults(last, sends, now()).length) return;
+      await commit((cur) => {
+        const missed = missedConsults(cur, sends, now());
+        return missed.length ? { ...cur, pendingConsults: [...arr(cur.pendingConsults), ...missed] } : false;
+      });
+    } catch { /* 카드 기록을 읽지 못해도 이미 추적하는 메일은 갱신한다. */ }
+  }
+
   async function doRefresh({ force = false } = {}) {
     const t0 = now();
     try {
-      const { pendingConsults = [] } = await load({ startAutoAccept: true });
+      await load({ startAutoAccept: true });
+      await queueMissed();
+      const { pendingConsults = [] } = last;
       const errors = [];
       let registrationError;
       for (const request of pendingConsults) {
@@ -736,7 +751,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     },
 
     /** 등록 대기만 취소한다. 보낸 편지함과 등록을 마친 항목은 그대로 둔다. */
-    cancelPendingConsult: (request) => commit((cur) => dropRequest(cur, request)),
+    cancelPendingConsult: (request) => commit((cur) => rememberDropped(dropRequest(cur, request), request)),
 
     /** 서류 확인 결과만 남긴다. 회신의 수락·거부나 수동 조작은 건드리지 않는다. */
     saveConsultReview: (itemId, review) => updateItem(itemId, (it) => it.consult ? { ...it, consult: { ...it.consult, review } } : it),
@@ -943,7 +958,11 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     /** 항목을 지운다 — 장부에서, 금고의 본문·첨부도. 금고 지우기가 실패해도 장부에서는 지운다(기록만 남긴다). → 장부 */
     async remove(itemId) {
       await restoring.get(itemId)?.catch(() => {});
-      await commit((b) => ({ ...b, items: b.items.filter((it) => it.id !== itemId) }));
+      await commit((b) => {
+        const gone = b.items.find((it) => it.id === itemId);
+        const next = { ...b, items: b.items.filter((it) => it.id !== itemId) };
+        return gone?.consult ? rememberDropped(next, { ...gone, sentAt: timeOf(gone.sentAt) }) : next;
+      });
       try { await vault.removeItem(itemId); } catch (e) { say(false, `메일 금고 지우기 실패 — ${explain(e).message}`, { itemId }); }
       return last;
     },

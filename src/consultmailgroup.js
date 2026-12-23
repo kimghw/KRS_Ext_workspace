@@ -7,6 +7,13 @@ export function firstConsultBatch(slot) {
   return valid(slot?.batch?.id) ? slot.batch : null;
 }
 
+/** 카드에 남은 발송 기록. 메일 탭이 장부와 대조해 등록이 빠진 것을 찾는다. assignmentsOf(work, to)는 그 카드의 담당 문건이다. */
+export function consultSends(works, slots, assignmentsOf) {
+  return works.flatMap(work => sentOf(slots?.[work.card.id])
+    .filter(r => r.subject && Array.isArray(r.to) && r.to.length)
+    .map(r => ({ at: r.at, to: r.to, subject: r.subject, assignments: assignmentsOf(work, r.to), ...(valid(r.batch) ? { batch: r.batch } : {}) })));
+}
+
 // 실제 카드의 발송 이력으로만 묶는다. 같은 과제·제목·첨부를 쓰는 다른 라운드와 섞이지 않게 한다.
 export function consultMailGroups(works, slots) {
   const roots = new Set(works.map(w => w.card.rootId).filter(Boolean));

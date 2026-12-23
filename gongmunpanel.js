@@ -54,7 +54,7 @@ import { dropReady, parseDrop, grabDropped } from './src/mailgrab.js';
 import { cutBoxes, cutDrop, cutName, cutQuote, CUT_PAD, PAD_STEP, MAX_PAD } from './src/quotecut.js';
 import { createWebPick, pickButton } from './webpick.js';
 import { createMailBox, MAIL_KEY, MAIL_TEMPLATES_KEY } from './gmmailbox.js';
-import { consultMailGroups } from './src/consultmailgroup.js';
+import { consultMailGroups, consultSends } from './src/consultmailgroup.js';
 import { CLOUD_CHECKPOINT, DELETED_CARDS, consultFilesMatch } from './src/personalsync.js';
 import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
 import { refreshConsultFees } from './src/consultbody.js';
@@ -1625,14 +1625,23 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   // 메일 탭부터 열어도 먼저 저장된 발송 이력과 라운드를 쓴다. 초안 전체를 메일 탭에 넘기지 않는다.
   let roundOf = () => 0;
-  async function readConsultGroups() {
+  async function savedConsultMail() {
     const saved = await chrome.storage.local.get([DRAFT_KEY, MAIL_KEY, DELETED_CARDS, CLOUD_CHECKPOINT]);
     const deleted = new Set([...(saved[DELETED_CARDS] || []), ...(saved[CLOUD_CHECKPOINT]?.deletedCards || [])]);
     const works = savedConsults(saved[DRAFT_KEY] || {}).filter(w => !deleted.has(w.card.id));
     restoreCardRounds(works);
-    const groups = consultMailGroups(works, saved[MAIL_KEY]);
+    return { works, slots: saved[MAIL_KEY] };
+  }
+  async function readConsultGroups() {
+    const { works, slots } = await savedConsultMail();
+    const groups = consultMailGroups(works, slots);
     roundOf = groups.roundOf;
     return groups.groupOf;
+  }
+  /** 카드마다 보낸 자문 메일 — 메일 탭이 추적 등록이 빠진 것을 찾아 채운다. */
+  async function readConsultSends() {
+    const { works, slots } = await savedConsultMail();
+    return consultSends(works, slots, (w, to) => consultMailAssignments(to, w.draft.cases, w.consult));
   }
 
   async function clearConsultFiles(done, open = []) {
@@ -4334,5 +4343,5 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintIntake();
   }
 
-  return { wire, show, hide, reload, paintReady, clearConsultFiles, consultCardOf, readConsultGroups, consultRound: it => roundOf(it), personalSyncReady, state: st, compareTab: st.compareTab };
+  return { wire, show, hide, reload, paintReady, clearConsultFiles, consultCardOf, readConsultGroups, readConsultSends, consultRound: it => roundOf(it), personalSyncReady, state: st, compareTab: st.compareTab };
 }
