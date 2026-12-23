@@ -25,6 +25,15 @@ export function registerMail(d, deps = {}) {
   const f = { ...defaults, ...deps };
   d.register('mail.handoff', async (rec, ctx = {}) => {
     const i = rec.input;
+    // 편집 기능이 생기기 전에 승인한 기록에는 제목과 본문이 모두 없다. 한쪽만 기본 문구로 바꿔 보내지 않는다.
+    if (i.messageTitle != null || i.messageBody != null) {
+      if (!i.messageTitle?.trim() || !i.messageBody?.trim()) {
+        throw new ActionError(rec.action, ['송부 제목과 본문을 모두 입력해 주세요.']);
+      }
+      if (/[\r\n\u2028\u2029]/.test(i.messageTitle)) {
+        throw new ActionError(rec.action, ['송부 제목은 한 줄로 입력해 주세요.']);
+      }
+    }
     const file = ctx.file;
     const bytes = file?.bytes instanceof Uint8Array ? file.bytes : null;
     if (!bytes?.length || file.name !== i.file) {

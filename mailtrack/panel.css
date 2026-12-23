@@ -686,6 +686,13 @@
 .mail .mt-pop-why { color: color-mix(in srgb, var(--unknown) 70%, var(--fg)); }
 .mail .mt-pop-why.error { color: var(--danger); }
 .mail .mt-pop-warn { margin: 6px 0; color: color-mix(in srgb, var(--unknown) 70%, var(--fg)); font-size: 12px; }
+.mail .mt-pop-editor { display: grid; gap: 6px; margin: 0 0 10px; }
+.mail .mt-pop-editor > div { display: flex; gap: 8px; align-items: center; }
+.mail .mt-pop-editor-person { flex: 1; min-width: 0; text-overflow: ellipsis; }
+.mail .mt-pop-editor label { display: grid; grid-template-columns: 3em minmax(0, 1fr); align-items: baseline; color: var(--muted); }
+.mail .mt-pop-editor :is(input, textarea, select) { width: 100%; min-width: 0; font: inherit; color: var(--fg); padding: 7px 9px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 8px; }
+.mail .mt-pop-editor textarea { resize: vertical; line-height: 1.55; min-height: 5.9em; }
+.mail .mt-pop-editor small:empty { display: none; }
 .mail .mt-pop-text { margin: 0 0 8px; }
 .mail .mt-pop-text summary { color: var(--muted); cursor: pointer; }
 .mail .mt-pop-text pre { margin: 6px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

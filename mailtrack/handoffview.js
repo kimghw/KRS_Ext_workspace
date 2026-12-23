@@ -11,7 +11,7 @@
 // ZIP 은 ../src/zip.js buildZip(바깥에서 import 해도 되는 둘 중 하나). 메일에서 온 글(파일 이름·위원 이름)은 escape 해서 넣는다.
 import { buildZip } from '../src/zip.js';
 import { consultPeople, liveAssignments } from './consult.js';
-import { handoffEntries, handoffName } from './handoff.js';
+import { handoffEntries, handoffName, handoffMessage } from './handoff.js';
 import { TEAMS_ZIP_MAX, AUTO_STATE } from './handoffagent.js';
 
 /** Teams MCP 로 보낼 수 있는 ZIP 의 크기 — actions/runners/mail.js TEAMS_FILE_MAX 와 같은 값(요청 한 번 4MiB, base64 로 부푼다). 넘으면 쪽지로. */
@@ -41,6 +41,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
       + `<button type="button" class="mt-pv-close" data-pop="close" aria-label="송부 닫기" title="닫기 (Esc)">${icon('close')}</button></div>`
       + '<div class="mt-pop-body" aria-live="polite"></div></div>';
     box.addEventListener('click', onClick);
+    box.addEventListener('input', onInput);
     box.addEventListener('change', onChange);
     box.addEventListener('keydown', onKey);
     host.append(box);
@@ -81,10 +82,11 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     c.channel = way?.channel === 'teams' ? 'teams' : 'memo';
     c.teams = !!way?.teams;
     c.teamsWhy = way?.why || '';
+    const lookups = new Map();
     for (const it of list) {
       const people = consultPeople(it).filter((p) => (!c.only || p.address === c.only) && (readable(p) || (c.scope && !c.scope.why)));
       if (!people.length) continue;
-      const plan = await Promise.resolve(handoff.plan({ assignments: liveAssignments(it) })).catch((e) => ({ why: String(e?.message || e), to: null }));
+      const plan = await Promise.resolve(handoff.plan({ assignments: liveAssignments(it), sentAt: it.sentAt, lookups })).catch((e) => ({ why: String(e?.message || e), to: null }));
       c.plans.set(it.id, plan);
       const files = people.some(readable) ? await sync.files(it.id) : [];
       for (const p of people) {
@@ -98,7 +100,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
         const sent = p.handoff && !p.handoffStale;
         c.members.push({
           itemId: it.id, address: p.address, person: p, who, subject, plan, name, bytes, size: bytes?.length || 0, count: made.files.length, missing: made.missing,
-          pick: !!p.confirm && !sent && made.files.length > 0, state: '', why: '',
+          message: handoff.draft({ who, plan }), pick: !!p.confirm && !sent && made.files.length > 0, state: '', why: '',
         });
       }
     }
@@ -108,12 +110,17 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     c.to = ids.size === 1 && plans[0]?.to ? { id: plans[0].to.id, name: plans[0].to.name || '', title: plans[0].to.title || '', dept: plans[0].to.dept || '' } : null;
     c.admin = plans.find((p) => p?.admin)?.admin || null;
     c.why = c.to ? '' : ids.size > 1 ? '위원들의 자문 카드가 가리키는 행정 담당이 서로 다릅니다 — 받는 사람을 골라 주세요' : plans.find((p) => p?.why)?.why || '받는 사람을 찾지 못했습니다';
-    c.hits = plans.find((p) => p?.hits?.length)?.hits || [];
+    c.editorIndex = Math.max(0, c.members.findIndex(m => m.pick && !blocked(m, c.channel)));
+    const candidates = plans.map(p => p.candidate || p.admin);
+    const same = candidates[0] && candidates.every(a => a?.name === candidates[0].name && a.dept === candidates[0].dept);
+    c.q = same ? candidates[0].name : '';
+    c.hits = ids.size === 1 && (same || !candidates.some(Boolean)) ? plans.find(p => p.hits?.length)?.hits || [] : [];
+    if (!c.to && same && plans[0].candidate) c.why = [candidates[0].name, candidates[0].dept].filter(Boolean).join(' · ') + ' — ' + c.why;
   }
 
-  const blocked = (m) => (!m.person.confirm ? '확인 전 — 서류를 보고 확인을 누르면 보낼 수 있습니다'
+  const blocked = (m, channel = cur.channel) => (!m.person.confirm ? '확인 전 — 서류를 보고 확인을 누르면 보낼 수 있습니다'
     : !m.count ? '담을 파일이 없습니다(받아 두지 못했거나 완료할 때 지움)'
-      : cur.channel === 'teams' && m.size > TEAMS_ZIP_MAX ? `${sizeText(m.size)} — Teams 로는 약 2.9MB 까지라 쪽지로 보내세요` : '');
+      : channel === 'teams' && m.size > TEAMS_ZIP_MAX ? `${sizeText(m.size)} — Teams 로는 약 2.9MB 까지라 쪽지로 보내세요` : '');
   const chosen = () => cur.members.filter((m) => m.pick && !blocked(m) && m.state !== 'sent');
 
   /** 기록의 칸(actions/spec/mail/handoff.yaml) — 위원 하나. */
@@ -122,6 +129,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     const off = p.rows.filter((r) => r.state !== 'received').map((r) => r.label);
     const state = `서류 ${p.received}/${p.rows.length}${p.confirm ? ` · ${fmtTime(p.confirm.at)} 확인함` : ''}${off.length ? `(${off.join(', ')} — 수신 아님)` : ''}`;
     return {
+      ...handoffMessage(m),
       who: m.who, subject: m.subject || '(제목 없음)', project: m.plan?.project || '', docs: m.plan?.docs || '', state: state.slice(0, 200),
       to: { id: cur.to.id, name: cur.to.name || '' }, channel: cur.channel, file: m.name, ...(m.count ? { count: m.count } : {}),
     };
@@ -132,7 +140,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
   const autoWhy = c => c.scope.why || (c.members.some(m => m.person.handoffStale) ? '이전에 송부한 서류가 변경되었습니다.' :
     !pending(c).length ? '모든 위원의 서류를 보냈습니다.' :
     c.members.some(m => !m.plan?.project) || new Set(c.members.map(m => m.plan.project)).size !== 1 ? '같은 과제의 자문 메일인지 확인해 주세요.' :
-    !c.to?.id || !c.to.name || c.searching ? '받는 사람을 먼저 지정해 주세요.' : '');
+    !c.to?.id || !c.to.name || c.searching ? '받는 사람을 먼저 지정해 주세요.' : messageError(pending(c)));
 
   function paintAuto(c) {
     const job = c.job;
@@ -142,7 +150,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     const why = job?.why || c.scope?.wait;
     const targets = pending(c);
     const preview = targets.map(m => {
-      const i = { who: m.who, subject: m.subject, project: m.plan.project, docs: m.plan.docs, state: AUTO_STATE, file: m.name };
+      const i = { ...handoffMessage(m), who: m.who, subject: m.subject, project: m.plan.project, docs: m.plan.docs, state: AUTO_STATE, file: m.name };
       return `<details class="mt-pop-text"><summary>${esc(m.who)} · 보낼 내용</summary><pre>${esc([handoff.title(i), ...handoff.lines(i)].join('\n'))}</pre></details>`;
     }).join('');
     const note = job ? why || '전원의 필수 서류와 파일을 확인하고 있습니다.' :
@@ -178,6 +186,49 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     }
   }
 
+  function messageError(members) {
+    for (const m of members) {
+      const { messageTitle, messageBody } = handoffMessage(m);
+      if (!messageTitle || !messageBody) return `${m.who} 위원의 제목과 본문을 입력해 주세요.`;
+      if (messageTitle.length > 160 || /[\r\n\u2028\u2029]/.test(messageTitle)) return `${m.who} 위원의 제목은 한 줄로 160자까지 쓸 수 있습니다.`;
+      if (messageBody.length > 2000) return `${m.who} 위원의 본문은 2,000자까지 쓸 수 있습니다.`;
+    }
+    return '';
+  }
+
+  function editor(c) {
+    const current = c.members[c.editorIndex];
+    if (!current || c.done) return '';
+    const disabled = c.sending || current.state === 'sent' ? ' disabled' : '';
+    const options = c.members.map((m, i) => {
+      const label = m.state === 'sent' ? '보냄' : m.pick && !blocked(m) ? '선택됨' : '미선택';
+      return `<option value="${i}"${i === c.editorIndex ? ' selected' : ''}>${esc(m.who)} · ${label}</option>`;
+    }).join('');
+    return '<section class="mt-pop-editor" aria-label="위원별 나갈 글">'
+      + '<div><strong>나갈 글</strong>'
+      + `<select class="mt-pop-editor-person" aria-label="글을 수정할 위원"${c.sending ? ' disabled' : ''}>${options}</select>`
+      + `<button type="button" class="small ghost" data-pop="reset"${disabled}>기본 문구</button></div>`
+      + `<label>제목<input type="text" data-field="messageTitle" maxlength="160" required value="${esc(current.message.messageTitle)}"${disabled}></label>`
+      + `<label>본문<textarea data-field="messageBody" rows="3" maxlength="2000" required${disabled}>\n${esc(current.message.messageBody)}</textarea></label>`
+      + '<small class="mt-pop-why error" data-message-error></small></section>';
+  }
+
+  // 한글을 입력하는 동안에는 칸을 다시 그리지 않고 전송 가능 여부만 바꾼다.
+  function refreshValidity(c) {
+    const go = chosen();
+    const why = messageError(go);
+    const send = body().querySelector('[data-pop="send"]');
+    if (send) send.disabled = !!(c.sending || !c.to?.id || c.searching || !go.length || why);
+    const hint = body().querySelector('[data-message-error]');
+    if (hint) hint.textContent = why;
+    const auto = body().querySelector('[data-pop="auto"]');
+    if (auto) {
+      const reason = autoWhy(c);
+      auto.disabled = !!reason;
+      body().querySelector('[data-auto-error]').textContent = reason;
+    }
+  }
+
   function paint() {
     const c = cur;
     if (!c) return;
@@ -208,36 +259,41 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     }).join('');
     const go = chosen();
     const auto = c.scope && !c.sending && !c.done && !c.members.some(m => m.state);
-    const reason = auto && autoWhy(c);
-    const sample = go[0] && c.to ? [handoff.title(inputOf(go[0])), ...handoff.lines(inputOf(go[0]))].join('\n') : '';
+    const noDocs = c.members.some(m => m.plan?.lookupFailed) ? '기안함을 조회하지 못했습니다.' : '연결된 공문을 찾지 못했습니다.';
     const ways = WAYS.map((w) => `<button type="button" class="small${c.channel === w.channel ? ' on' : ''}" data-pop="way" data-way="${w.channel}" aria-pressed="${c.channel === w.channel}"`
       + `${w.channel === 'teams' && !c.teams ? ` disabled title="${esc(c.teamsWhy || 'Teams MCP 가 연결돼 있지 않습니다')}"` : ''}${c.sending ? ' disabled' : ''}>${w.label}</button>`).join('');
     body().innerHTML = '<dl class="mt-pop-meta">'
       + `<dt>받는 사람</dt><dd>${c.to ? `<span>${esc(toText)}</span>${c.sending || c.done ? '' : ' <button type="button" class="small ghost" data-pop="change">바꾸기</button>'}` : `<span class="mt-pop-why">${esc(c.why)}</span>`}${off}${search}</dd>`
       + (project ? `<dt>과제</dt><dd>${esc(project)}</dd>` : '')
-      + `<dt>공문</dt><dd>${docs ? esc(docs) : '<span class="mt-pop-why">자문 카드에 공문 기록이 없습니다 — 공문 탭 자문 카드의 ⋯ 공문 칸에서 고를 수 있습니다(글에서 공문 줄을 뺍니다)</span>'}</dd>`
+      + `<dt>공문</dt><dd>${docs ? esc(docs) : '<span class="mt-pop-why">' + noDocs + ' 아래 본문에 직접 입력할 수 있습니다.</span>'}</dd>`
       + `<dt>보내는 길</dt><dd class="mt-pop-ways">${ways}</dd>`
-      + (auto ? `<dt>에이전트</dt><dd><button type="button" class="small" data-pop="auto"${reason ? ' disabled' : ''}>전원 수신 시 자동 송부</button>${reason ? ` <small>${esc(reason)}</small>` : ''}</dd>` : '')
+      + (auto ? '<dt>에이전트</dt><dd><button type="button" class="small" data-pop="auto" disabled>전원 수신 시 자동 송부</button> <small data-auto-error></small></dd>' : '')
       + '</dl>'
       + `<ul class="mt-pop-members" aria-label="보낼 위원">${rows || '<li class="hint">보낼 서류가 있는 위원이 없습니다.</li>'}</ul>`
-      + (sample ? `<details class="mt-pop-text"><summary>나갈 글(첫 위원)</summary><pre>${esc(sample)}</pre></details>` : '')
+      + editor(c)
       + '<p class="mt-pop-warn">신분증·통장 사본 등 개인정보가 들어 있습니다 — 받는 사람을 확인하고 보내세요. 보내면 되돌릴 수 없습니다.</p>'
       + (c.note ? `<p class="status${c.noteBad ? ' error' : ''}" role="status">${esc(c.note)}</p>` : '')
       + '<div class="mt-actions">'
       + `<button type="button" class="ghost small" data-pop="close"${c.sending ? ' disabled' : ''}>${c.done ? '닫기' : '취소'}</button>`
-      + (c.done ? '' : `<button type="button" class="primary small" data-pop="send"${!c.to || c.searching || !go.length || c.sending ? ' disabled' : ''}>${c.sending ? '보내는 중…' : `보내기 (${go.length}명)`}</button>`)
+      + (c.done ? '' : `<button type="button" class="primary small" data-pop="send" disabled>${c.sending ? '보내는 중…' : `보내기 (${go.length}명)`}</button>`)
       + '</div>';
+    refreshValidity(c);
   }
 
   async function find() {
     const q = box.querySelector('.mt-pop-q')?.value.trim() || '';
-    cur.q = q;
+    const c = cur;
+    c.q = q;
+    const search = c.search = {};
     if (!q) return;
     try {
-      cur.hits = (await handoff.find(q)) || [];
+      const hits = await handoff.find(q);
+      if (cur !== c || c.search !== search) return;
+      cur.hits = hits || [];
       cur.note = cur.hits.length ? '' : `'${q}' 로 찾은 사람이 없습니다`;
       cur.noteBad = !cur.hits.length;
     } catch (e) {
+      if (cur !== c || c.search !== search) return;
       cur.hits = [];
       cur.note = `받는 사람을 찾지 못했습니다 — ${String(e?.message || e).slice(0, 160)}`;
       cur.noteBad = true;
@@ -249,7 +305,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
   async function send() {
     const c = cur;
     const go = chosen();
-    if (!c || c.sending || c.searching || !c.to || !go.length) return;
+    if (!c || c.sending || c.searching || !c.to?.id || !go.length || messageError(go)) return;
     c.sending = true;
     c.note = '';
     paint();
@@ -294,17 +350,47 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     else if (act === 'cancel-auto') setAuto(cur, false);
     else if (act === 'send') send();
     else if (act === 'find') find();
-    else if (act === 'change') { cur.searching = true; paint(); box.querySelector('.mt-pop-q')?.focus(); }
+    else if (act === 'reset') {
+      const m = cur.members[cur.editorIndex];
+      m.message = handoff.draft(m);
+      paint();
+    }
+    else if (act === 'change') {
+      Object.assign(cur, { searching: true, q: '', hits: [], search: null, note: '' });
+      paint();
+      box.querySelector('.mt-pop-q')?.focus();
+    }
     else if (act === 'pick') {
       const h = cur.hits[Number(b.dataset.i)];
-      if (h) Object.assign(cur, { to: { id: h.id, name: h.name || '', title: h.title || '', dept: h.dept || '' }, picked: true, searching: false, note: '' });
+      if (h?.id) Object.assign(cur, { to: { id: h.id, name: h.name || '', title: h.title || '', dept: h.dept || '' }, picked: true, searching: false, search: null, note: '' });
       paint();
     } else if (act === 'way') { cur.channel = b.dataset.way === 'teams' ? 'teams' : 'memo'; paint(); }
   }
 
+  function onInput(e) {
+    if (!cur || cur.sending) return;
+    const t = e.target;
+    if (t.classList.contains('mt-pop-q')) {
+      Object.assign(cur, { q: t.value, hits: [], search: null });
+      body().querySelector('.mt-pop-hits')?.remove();
+      return;
+    }
+    const field = t.dataset.field;
+    if (field !== 'messageTitle' && field !== 'messageBody') return;
+    cur.members[cur.editorIndex].message[field] = t.value;
+    refreshValidity(cur);
+  }
+
   function onChange(e) {
     const t = e.target;
-    if (!cur || t?.type !== 'checkbox' || t.dataset.i == null) return;
+    if (!cur || cur.sending) return;
+    if (t.classList.contains('mt-pop-editor-person')) {
+      cur.editorIndex = Number(t.value);
+      paint();
+      box.querySelector('.mt-pop-editor-person')?.focus();
+      return;
+    }
+    if (t?.type !== 'checkbox' || t.dataset.i == null) return;
     const m = cur.members[Number(t.dataset.i)];
     if (m) m.pick = t.checked;
     paint();
@@ -314,7 +400,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     if (e.key === 'Escape' && !cur?.sending) { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (e.key === 'Enter' && e.target?.classList?.contains('mt-pop-q')) { e.preventDefault(); find(); return; }
     if (e.key !== 'Tab') return;
-    const list = [...box.querySelectorAll('button:not([disabled]), input:not([disabled]), summary')];
+    const list = [...box.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary')];
     if (!list.length) return;
     const first = list[0], last = list[list.length - 1];
     const at = doc().activeElement;

@@ -44,6 +44,52 @@ test('plan — 하나로 정하지 못하면 받는 사람 없이 까닭: 카드
   assert.match(await why({ suggestFail: '로그인이 필요합니다' }), /사내 ID 를 찾지 못했습니다 — 로그인이 필요합니다/);
 });
 
+test('지출 요청 초안에는 과제와 해당 위원, 원문 공문번호만 쓴다. 조회 ID는 넣지 않는다', async () => {
+  const sender = make();
+  const plan = await sender.plan({ assignments: [] });
+  assert.deepEqual(sender.draft({ who: '이가상(가상대)', plan }), {
+    messageTitle: '[SOC] 자문비 지출 요청',
+    messageBody: '공문 D-1에 따라 이가상 위원의 자문비 지출을 요청드립니다.\n증빙 서류를 첨부합니다.',
+  });
+  const other = await make({ card: { ...CARD, project: '빈 과제', docs: { before: { docNo: 'TEST-2031-000001' } } } }).plan({ assignments: [] });
+  assert.deepEqual(sender.draft({ who: '김가상', plan: other }), {
+    messageTitle: '[빈 과제] 자문비 지출 요청',
+    messageBody: '김가상 위원의 자문비 지출을 요청드립니다.\n증빙 서류를 첨부합니다.',
+  });
+});
+
+test('같은 묶음의 카드를 한 번 대조하고 공문 참조자와 부서까지 맞는 사내 ID를 후보로만 둔다', async () => {
+  const names = ['이가상', '김가상'];
+  const assignments = names.map((name, i) => ({ address: i + '@example.org', topics: [name + ' 안건'] }));
+  const reference = { name: '가상인', dept: '연구지원팀' };
+  const lookups = new Map();
+  let checks = 0, searches = 0;
+  const sender = createConsultSend({
+    cardOf: async () => ({ ...CARD, project: '빈 과제', docs: null, names, assignments }),
+    storage: async () => structuredClone(BOOK),
+    prior: async (request) => {
+      checks++;
+      assert.deepEqual(request.assignments, assignments);
+      assert.deepEqual(request.names, names);
+      return { docNo: 'TEST100-4-2031', at: '2031-01-01', reference };
+    },
+    suggest: async name => {
+      searches++;
+      return [{ id: 'one', name, dept: '다른팀' }, { id: 'two', name, dept: '연구지원팀' }];
+    },
+  });
+  for (const a of assignments) {
+    const plan = await sender.plan({ assignments: [a], sentAt: '2031-01-03T01:00:00Z', lookups });
+    assert.equal(plan.to, null);
+    assert.deepEqual(plan.candidate, reference);
+    assert.deepEqual(plan.hits.map(h => h.id), ['two']);
+    assert.match(plan.why, /참조자/);
+    assert.equal(plan.docs, '자문 전 공문 TEST100-4-2031(2031-01-01)');
+    assert.match(sender.draft({ who: names[0], plan }).messageBody, /^공문 TEST100-4-2031에 따라/);
+  }
+  assert.deepEqual([checks, searches], [1, 1]);
+});
+
 test('way — Teams MCP 가 닿지 않으면 쪽지와 그 까닭', async () => {
   assert.deepEqual(await make().way(), { channel: 'memo', teams: false, why: 'Teams MCP 가 연결돼 있지 않습니다' });
 });

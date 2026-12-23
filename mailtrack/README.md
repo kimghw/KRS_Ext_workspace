@@ -460,18 +460,18 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
   송부의 서류 목록에는 `수신 — 파일 (직접 확인)`. 덮어쓰는 것은 줄 하나뿐이고 위원의 `확인`(송부 조건)은 따로 눌러야 한다.
 - **목록 위원 줄의 서류 아이콘**(넷째 칸, `panel.js lookButton` — 겹친 서류+새 탭 화살표, 2026-12-20 까지는 눈) — 줄(상세 열기)과 따로 눌러 그 위원의 받은 서류 전체를 새 탭으로 연다. 탭 머리의 `확인`(패널이 남긴다 — `docstab.js`)으로 보면서 확인한다. 목록 카드의 자문 서류 줄 뒤에 `· 확인 n · 송부 m`.
 - **송부** — 묶음 카드(한 통짜리 자문 카드도)의 `송부` 는 그 메일들의 위원 모두, 위원 블록의 `송부` 는 그 위원 하나로 팝업(`handoffview.js`)을 연다. 팝업은 받는 사람 · 과제 · 공문 · 보내는 길(Teams·쪽지 칩) ·
-  위원마다(고르기 · 성명(소속) · ZIP 이름·크기·파일 수 · 확인한 때 · 이미 보냈으면 그때) · 나갈 글(접힘) · 개인정보 경고를 보이고 **팝업의 `보내기` 를 눌러야** 나간다. 확인하지 않은 위원·담을 파일이 없는 위원은 고를 수 없고,
+  위원마다(고르기 · 성명(소속) · ZIP 이름·크기·파일 수 · 확인한 때 · 이미 보냈으면 그때) · 나갈 글(위원별 편집) · 개인정보 경고를 보인다. 수동 송부는 **팝업의 `보내기` 를 눌러야** 나간다. 확인하지 않은 위원·담을 파일이 없는 위원은 고를 수 없고,
   이미 보낸 위원은 처음엔 고르지 않는다. 보내기는 고른 위원마다 차례로 한 통(파일 하나 + 글) — 된 위원은 장부에 `consult.handoffs[{ address, stamp, at, to: { id, name }, channel, file }]`, 실패한 위원은 그 줄에 까닭을 남기고 다음 위원으로 간다(저절로 다시 보내지 않는다).
   보내는 중에는 팝업을 닫을 수 없고 `완료`(파일 지우기)를 받지 않는다.
 - **위원 ZIP**(`handoff.js`) — `자문서류_성명_소속.zip`(합본 이름과 같은 셈). 그 위원의 거부하지 않은 회신의 첨부 원본 그대로(위원이 보낸 ZIP 도 풀지 않음, 링크로 받은 파일 포함, 바이트가 같으면 하나, 같은 이름이면 늦게 받은 것이 이름을 갖고 앞의 것은 ` (2)`)와
   맨 앞의 `서류목록.txt`(서류 줄마다 상태·근거 파일, 사람이 확인한 때, 담은 파일, 담지 못한 파일). 본문·메일ID·MCP 주소는 담지 않는다(행정 담당에게 쓸모가 없고 덜 내보내는 쪽).
 - **받는 사람** — 바깥(`../src/consultsend.js`, `sidepanel.js` 가 `consultHandoff` 로 꽂는다): 메일의 배정(`consult.js liveAssignments`)과 위원 주소·맡은 문건이 꼭 같은 자문 카드가 하나일 때(공문 탭 `consultCardOf` — `sameAssignments`)
-  그 카드의 과제 → R&D 장부의 과제 → 행정지원 가운데 행정 담당(`src/send.js adminOf`) → 쪽지의 받는 사람 찾기(`memoSuggest`)에서 이름이 꼭 하나(`adminHit`)면 그 사람. 어느 단계든 하나로 정하지 못하면
+  그 카드의 과제 → R&D 장부의 과제 → 행정지원 가운데 행정 담당(`src/consultadmin.js`, 명단이 비면 메일 발송 당시 rERP 참여인력의 명시된 행정 역할) → 쪽지의 받는 사람 찾기(`memoSuggest`)에서 이름과 ID가 꼭 하나(`adminHit`)면 그 사람. 어느 단계든 하나로 정하지 못하면
   팝업에 까닭(카드 없음·여럿, 과제 없음, 행정지원 없음, 동명이인, 찾기 실패)과 이름·ID 로 찾는 칸을 열고 사람이 고르기 전에는 `보내기` 가 잠긴다. 행정지원의 행정 담당이 아닌 사람을 고르면 한 줄 경고.
-- **"공문과 함께"** — 그 자문 카드의 공문 기록(자문 전/후 공문 · 문서번호 · 날짜 — 공문 탭이 남기거나 카드의 ⋯ 공문 칸에서 고른 것)을 보내는 글의 `관련 공문:` 줄에 적는다. 기록이 없으면 막지 않고 팝업에 알리고 줄을 뺀다.
+- **공문** — 카드의 공문 기록을 확인하고, 번호나 행정담당자가 빠진 경우 기안함 완료함에서 메일 발송일 기준 최근 31일간의 자문 품의를 조회한다. 과제·안건·위원과 시점이 일치하는 품의가 하나면 원문 문서번호를 초안에 넣는다. 행정담당자를 찾지 못하면 연구지원팀 참조자 한 명을 후보로 보여 주고 사용자가 선택해야 보낼 수 있다. 공문 원본을 첨부하거나 카드·과제 명단을 수정하지 않는다.
 - **보내는 길** — 행위 `mail.handoff`(`actions/spec/mail/handoff.yaml` — live · confirm · write, 실행기 `actions/runners/mail.js`). Teams MCP 가 닿고 파일 도구가 있으면 Teams(받는 사람 `ID@회사 도메인`), 아니면 쪽지.
   **Teams 는 ZIP 약 2.9MB 까지**(KR_MS365_mcp 의 요청 한 번 4MiB — SDK 기본 상한, base64 로 부푼다) — 넘는 위원은 Teams 칩일 때 고를 수 없고 실행기도 막는다. 쪽지의 크기 상한과 ZIP 을 받는지는 아직 실측하지 않았다.
-  글은 `consultSendTitle`·`consultSendLines`(제목 `자문 서류 송부 — 성명(소속)`, 과제 · 자문 · 위원 · 관련 공문 · 서류 상태 · 첨부 · 개인정보 한 줄). 활동 로그는 디스패처의 한 줄(위원 이름 → 받는 사람 이름, 주소 없음).
+  **나갈 글**은 `paymentDraft`에서 `[과제 약칭] 자문비 지출 요청`과 공문번호·위원별 요청 문구를 만든다. 위원을 골라 제목·본문을 편집하고 `기본 문구`로 해당 위원의 초안을 복원한다. 수동 송부와 자동 송부 승인은 화면의 위원별 글을 쓴다. 이미 승인한 기록은 그때의 문구를 유지한다. 제목·본문은 활동 로그에서 제외한다.
 - **정한 것**(fable·astra 협의 — 2026-12-19): ① 보낼 수 있는 위원은 **사람이 확인한 위원만**(astra 안 — 서류 검사로 완료여도 사람이 확인해야. 신분증·통장 사본이 밖으로 나가는 되돌릴 수 없는 일이고 사용자가 확인 단추를 따로 말했다. Fable 은 검사 완료 위원도 보내자고 했다 — 바꾸려면 `handoffview.js blocked` 한 줄)
   ② 받은 회신 접기는 일반 메일까지(Fable 안 — 규칙을 하나로) ③ 확인 단추는 상세 위원 블록과 목록 위원 줄(눈 아이콘 → 덮개 머리의 확인) 둘 다(astra 안) ④ 위원마다 한 통(바깥 ZIP 에 묶지 않음 — 둘 다 같은 답)
   ⑤ 공문 원문(PDF)을 함께 넣는 것과 공문 탭에서 송부로 잇는 것은 뒤로 미룸(둘 다 같은 답) ⑥ 받는 사람은 꼭 하나일 때만 저절로(둘 다 같은 답).
@@ -601,6 +601,7 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 | `src/mailasks.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` · `sidepanel.js` · `test/mailasks.test.mjs` · `test/host.test.mjs` | 회신의 수락·거부 판정(2026-12-18) — `askMailReply`(작업 `mailReply`, CLI 만 — `PRIVATE_TASKS` 에 더해 도구 없는 단일 호출·기록에 원문 없음)를 `sidepanel.js` 가 `createMailPanel` 에 꽂는다 |
 | `manifest.json` | `host_permissions` 의 `http://localhost:5001/*` (`downloads` 권한은 이미 있음). 회신 본문의 링크 받기(2026-12-18)는 이미 있는 `optional_host_permissions: <all_urls>`(캡처·메일 가져오기와 같은 선택 권한) 안에서 그 링크의 사이트만 `index.js siteAccess` 가 묻는다 — manifest 는 고치지 않았다 |
 | `src/consultsend.js` · `actions/spec/mail/handoff.yaml` · `actions/spec/mail/_domain.yaml` · `actions/spec.js` · `actions/runners/mail.js` · `tools/gen-actions.mjs` · `docs/actions-design.md` · `sidepanel.js` · `gongmunpanel.js` · `gmconsultcards.js` · `test/consultsend.test.mjs` · `actions/test/runners-mail.test.mjs` · `test/gmconsultcards.test.mjs` | 자문 서류 송부(2026-12-19) — `sidepanel.js` 가 `registerMail(actions)` 와 `consultHandoff: createConsultSend({ actions, cardOf: gongmun.consultCardOf, today })` 를 꽂는다. 공문 탭은 `consultCardOf(assignments)`(카드의 이름·과제·공문 기록 — 읽기만)를 내고 `gmconsultcards.js` 는 `cardTitle` 을 낸다. 메일 탭은 이 행위를 모른다 |
+| `src/consultadmin.js` · `src/consultprior.js` · `actions/record.js` · `test/consultadmin.test.mjs` · `test/consultprior.test.mjs` | 2026-12-23 자문비 지출 요청문 편집. `sidepanel.js`에서 `consultCardOf(assignments, { roster: true })`로 카드 전체 명단·안건을 대조하고 `consultHandoff.draft`를 주입한다. 행위 입력 칸의 `log: false`를 활동 로그에 반영한다. |
 | `src/consultreceipt.js` · `src/wordpdf.js` · `src/pdf.js` · `mailview.js` · `native/topdf.mjs` · `native/host.mjs` · `native/setup-office.ps1` · `native/install.ps1` · `test/consultbundle.test.mjs` | 받은 첨부의 PDF 저장(2026-12-20) — `consultBundleDeps` 에 `officeReady`(다리 `officeCheck`)·`officePdf`(`officeToPdf` — 파일마다 결과)·`imagePdf`(`buildPdf`), 서류 탭은 `mailview.js` 가 같은 셋을 `mountMailDocs({ pdf })` 로. 다리의 `topdf` 는 LibreOffice 실행 환경(`setup-office.ps1` — 브릿지 설치가 같이)이 있으면 LibreOffice 로 문서 전부, 없으면 예전처럼 Word 로 워드만 |
 | `package.json` | `npm test` 에 `"mailtrack/test/*.test.mjs"` |
 | `README.md` | `## 메일 탭` · `## 구조` 의 한 줄 · `## 테스트` 의 한 줄 |

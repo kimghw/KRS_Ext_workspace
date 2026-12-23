@@ -5,13 +5,13 @@
 // 메일 탭(mailtrack/)은 이 파일을 import 하지 않는다 — sidepanel.js 가 createConsultSend(...) 를 createMailPanel 의 consultHandoff 로 꽂는다(mailtrack/CLAUDE.md 의 경계).
 // 메일 탭은 위원 ZIP(mailtrack/handoff.js)과 팝업·기록을 맡고, 여기는 받는 사람을 찾고 행위를 돌린다.
 //
-// 받는 사람: 보낸 메일의 배정(위원 주소 · 맡은 문건)과 같은 자문 카드가 꼭 하나일 때(공문 탭 consultCardOf — sameAssignments) 그 카드의 과제 → R&D 장부의 과제 → 행정지원의
-// 행정 담당(src/send.js adminOf — 맡은 일에 '행정' 이 든 첫 사람, 없으면 첫 사람) → 쪽지의 받는 사람 찾기(memoSuggest)에서 이름이 꼭 하나(adminHit)면 그 사람.
-// 어느 단계에서든 하나로 정하지 못하면 까닭을 돌려주고, 팝업이 이름·ID 로 찾는 칸을 연다 — 추측한 사람에게 보내지 않는다. 수동 송부와 자동 송부 모두 사람이 받는 사람을 확인한다.
-// "공문과 함께": 그 자문 카드의 공문 기록(자문 전/후 공문 · 문서번호 · 날짜 — 공문 탭이 남기거나 사람이 카드에서 고른 것)을 보내는 글에 적는다. 기록이 없으면 줄을 뺀다(막지 않는다).
+// 카드와 과제가 하나로 확인되면 그 과제의 행정담당자를 사내 주소록에서 찾는다.
+// 기안함의 같은 자문 품의에서 찾은 연구지원팀 참조자는 후보로만 보여 준다.
 
 import { BOOK_KEY as RND_KEY, normalizeBook } from './rnd.js';
-import { adminOf, adminHit, channelOf, teamsWhy } from './send.js';
+import { adminHit, channelOf, teamsWhy } from './send.js';
+import { consultAdmins, consultProject } from './consultadmin.js';
+import { findConsultPrior } from './consultprior.js';
 import { memoSuggest } from './memo.js';
 import { teamsState } from './teams.js';
 
@@ -21,13 +21,26 @@ const squash = (s) => String(s || '').replace(/\s/g, '').toLowerCase();
 /** 오늘(이 PC 의 날짜, YYYY-MM-DD) — 행위의 사전설정 today. sidepanel 은 todayStr 을 준다. */
 const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-/** 보내는 글의 제목 — '자문 서류 송부 — 최정환(한국해양대학교)'. 기록의 칸(actions/spec/mail/handoff.yaml)으로만 짓는다. */
-export function consultSendTitle(i) {
-  return `자문 서류 송부 — ${i.who}`;
+/** 새 송부의 편집 초안. 위원마다 새로 만들고 원문 번호를 확인하지 못했으면 공문 표현을 뺀다. */
+export function paymentDraft({ who, plan = {} }) {
+  const label = (plan.alias || plan.project || '').trim().replace(/^\[(.+)\]$/, '$1');
+  const name = String(who || '').split(/[(（]/)[0].trim();
+  const person = name && !name.includes('@') ? name + ' 위원의 ' : '';
+  const ref = plan.documentNumber ? `공문 ${plan.documentNumber}에 따라 ` : '';
+  return {
+    messageTitle: (label ? `[${label}] ` : '') + '자문비 지출 요청',
+    messageBody: `${ref}${person}자문비 지출을 요청드립니다.\n증빙 서류를 첨부합니다.`,
+  };
 }
 
-/** 보내는 글의 줄 — 과제 · 자문 · 위원 · 관련 공문 · 서류 상태 · 첨부, 그리고 개인정보 한 줄. 빈 칸의 줄은 뺀다. */
+/** 새 기록은 편집한 두 칸을 쓴다. 기존에 승인한 자동 송부는 승인할 때의 문구를 그대로 유지한다. */
+export function consultSendTitle(i) {
+  return i.messageTitle || `자문 서류 송부 — ${i.who}`;
+}
+
+/** 새 본문은 빈 줄도 유지한다. 이전 승인에만 당시 서식을 적용한다. */
 export function consultSendLines(i) {
+  if (i.messageBody) return i.messageBody.split(/\r\n?|\n/);
   return [
     i.project ? `과제: ${i.project}` : '',
     `자문: ${i.subject}`,
@@ -60,23 +73,11 @@ export const projectLabel = (p) => (p ? (p.alias && squash(p.alias) !== squash(p
  *   storage?: (keys: string|string[]) => Promise<object>, suggest?: typeof memoSuggest, teams?: typeof teamsState, today?: () => string }} deps
  *   actions 는 디스패처(mail.handoff 가 등록된 것 — actions/runners/mail.js registerMail), cardOf 는 공문 탭의 consultCardOf.
  */
-export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.storage.local.get(keys), suggest = memoSuggest, teams = teamsState, today = localToday, now = () => Date.now() } = {}) {
-  // 묶음의 위원마다 plan 을 부르면 같은 행정 담당을 eclass 에 되풀이해 묻게 된다 — 이름으로 찾은 결과를 5분 기억한다(실패는 기억하지 않는다).
-  const hitsKept = new Map();
-  async function hitsOf(name) {
-    const kept = hitsKept.get(name);
-    if (kept && now() - kept.at < 5 * 60_000) return kept.hits;
-    const hits = await suggest(name);
-    hitsKept.set(name, { at: now(), hits });
-    return hits;
-  }
-
-  /** R&D 장부의 과제 — 이름(없으면 별칭)이 같은 것. 장부를 못 읽으면 null. */
-  async function projectOf(name) {
-    if (!name) return null;
-    const raw = (await storage(RND_KEY).catch(() => ({})))?.[RND_KEY];
-    const projects = normalizeBook(raw || {}).projects;
-    return projects.find((p) => p.name === name) || projects.find((p) => squash(p.alias) === squash(name)) || null;
+export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.storage.local.get(keys), suggest = memoSuggest, teams = teamsState, today = localToday, prior = findConsultPrior } = {}) {
+  // 한 번 연 송부 창 또는 한 번의 발송 직전 검사 안에서만 같은 조회를 공유한다.
+  function once(cache, key, read) {
+    if (!cache.has(key)) cache.set(key, Promise.resolve().then(read));
+    return cache.get(key);
   }
 
   /**
@@ -84,7 +85,7 @@ export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.
    * @param {{ assignments: object[] }} o 보낸 메일의 배정(mailtrack consult.js liveAssignments)
    * @returns {Promise<{ card: object|null, cards: number, project: string, docs: string, admin: { name: string, role: string }|null, to: object|null, hits: object[], why: string }>}
    */
-  async function plan({ assignments }) {
+  async function plan({ assignments, sentAt, lookups = new Map() }) {
     const out = { card: null, cards: 0, project: '', docs: '', admin: null, to: null, hits: [], why: '' };
     let card = null;
     try { card = typeof cardOf === 'function' ? await cardOf(assignments) : null; } catch { card = null; }
@@ -95,18 +96,56 @@ export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.
     }
     out.card = { name: card.name || '', project: card.project || '' };
     out.docs = docsLine(card.docs);
-    const project = await projectOf(card.project);
+    const docNo = String(card.docs?.before?.docNo || card.docs?.after?.docNo || '').trim();
+    // 기안함의 DOCID와 품의서 머리의 EA Id./Doc No.는 다른 번호다.
+    out.documentNumber = /^[A-Z]+-\d{4}-\d{6}$/i.test(docNo) ? '' : docNo;
+    const projects = await once(lookups, 'projects', async () => {
+      const raw = await storage(RND_KEY);
+      return normalizeBook(raw?.[RND_KEY] || {}).projects;
+    }).catch(() => []);
+    const project = consultProject(projects, card);
     out.project = projectLabel(project) || card.project || '';
-    if (!project) { out.why = card.project ? `R&D 탭에서 과제 '${card.project}' 를 찾지 못했습니다` : '자문 카드에 과제가 없습니다'; return out; }
-    out.admin = adminOf(project);
-    if (!out.admin) { out.why = `과제 '${projectLabel(project)}' 에 행정지원이 없습니다 — R&D 탭의 참여인력에서 더할 수 있습니다`; return out; }
+    if (!project) { out.why = card.project ? `R&D 탭에서 과제 '${card.project}' 를 찾지 못했습니다. 일치하는 과제가 하나인지 확인해 주세요.` : '자문 카드에 과제가 없습니다'; return out; }
+    out.alias = project.alias || '';
+    const admins = consultAdmins(project, sentAt);
+    const names = card.names || [];
+    let match = null;
+    if (sentAt && names.length && (!out.documentNumber || !admins.length || !card.docs?.before)) {
+      const topics = card.assignments?.length ? card.assignments : assignments;
+      const time = Date.parse(sentAt);
+      const day = Number.isFinite(time) ? Math.floor((time + 9 * 3600000) / 86400000) : null;
+      const key = JSON.stringify(['prior', card.id, project.id, day, names, topics, card.docs]);
+      match = await once(lookups, key, () => prior({ project, assignments: topics, names, sentAt, docs: card.docs }))
+        .catch(() => { out.lookupFailed = true; return null; });
+      if (match?.docNo) {
+        out.documentNumber = match.docNo;
+        out.docs = docsLine({ ...card.docs, before: { docNo: match.docNo, at: match.at } });
+      }
+    }
+    if (admins.length > 1) {
+      out.why = '행정담당자 후보가 여러 명입니다. 받는 사람을 선택해 주세요.';
+      const groups = await Promise.all(admins.map(a => once(lookups, 'name:' + a.name, () => suggest(a.name)).catch(() => [])));
+      out.hits = [...new Map(groups.flatMap((group, k) => group.filter(h => h.id && squash(h.name) === squash(admins[k].name))).map(h => [h.id, h])).values()];
+      return out;
+    }
+    out.admin = admins[0] || null;
+    if (!out.admin && match?.reference?.name) {
+      const ref = match.reference;
+      out.candidate = ref;
+      out.why = '이 공문의 참조자입니다. 자문비 담당자가 맞으면 선택해 주세요.';
+      const hits = await once(lookups, 'name:' + ref.name, () => suggest(ref.name)).catch(() => []);
+      out.hits = hits.filter(h => h.id && squash(h.name) === squash(ref.name) && squash(h.dept) === squash(ref.dept));
+      return out;
+    }
+    if (!out.admin) { out.why = `과제 '${projectLabel(project)}' 에 행정지원이 없습니다. 이름 또는 ID로 찾아 주세요.`; return out; }
     try {
-      out.hits = await hitsOf(out.admin.name);
+      out.hits = await once(lookups, 'name:' + out.admin.name, () => suggest(out.admin.name));
     } catch (e) {
       out.why = `행정 담당 ${out.admin.name} 의 사내 ID 를 찾지 못했습니다 — ${String(e?.message || e).slice(0, 120)}`;
       return out;
     }
-    out.to = adminHit(out.hits, out.admin);
+    const hit = adminHit(out.hits, out.admin);
+    out.to = hit?.id ? hit : null;
     if (!out.to) out.why = out.hits.length ? `행정 담당 ${out.admin.name} 와 이름이 같은 사람이 ${out.hits.filter((h) => squash(h.name) === squash(out.admin.name)).length || out.hits.length}명입니다 — 골라 주세요` : `행정 담당 ${out.admin.name} 을 사내에서 찾지 못했습니다`;
     return out;
   }
@@ -120,6 +159,11 @@ export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.
 
   /** 사람이 보내기를 누르거나 자동 송부를 켠 순간에만 위원별 기록과 그 확인 지문을 짝짓는다. */
   function confirmInput(input) {
+    if (input.messageTitle != null || input.messageBody != null) {
+      if (!input.messageTitle?.trim() || !input.messageBody?.trim() || /[\r\n\u2028\u2029]/.test(input.messageTitle)) {
+        throw new Error('한 줄 제목과 본문을 모두 입력해 주세요.');
+      }
+    }
     const { record } = actions.build('mail.handoff', { input, preset: { today: today() } });
     return { record, confirmed: record.hash };
   }
@@ -154,5 +198,5 @@ export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.
     return run(approval, file, onStage);
   }
 
-  return { plan, way, send, approve, sendApproved, find: (q) => suggest(q), title: consultSendTitle, lines: consultSendLines };
+  return { plan, way, send, approve, sendApproved, find: (q) => suggest(q), draft: paymentDraft, title: consultSendTitle, lines: consultSendLines };
 }

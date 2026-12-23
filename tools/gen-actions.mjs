@@ -62,7 +62,7 @@ const OPS = new Set(['<', '<=']);
 const DOMAIN_KEYS = ['domain', 'title', 'log', 'kinds', 'preset', 'fields', 'llm'];
 const LLM_KEYS = ['task', 'mode', 'partial', 'input', 'title', 'consumer', 'next', 'role', 'rules', 'fields'];
 const KIND_KEYS = ['id', 'title', 'hint', 'status', 'confirm', 'effect', 'log', 'summary', 'preset', 'fields', 'ignore', 'checks', 'rules', 'llm', 'runner', 'uses', 'then', 'next'];
-const FIELD_KEYS = ['type', 'required', 'label', 'desc', 'read', 'llm', 'ui', 'when', 'default', 'drop', 'example', 'min', 'max', 'values', 'item', 'fields', 'from', 'omit', 'hint'];
+const FIELD_KEYS = ['type', 'required', 'label', 'desc', 'read', 'llm', 'ui', 'log', 'when', 'default', 'drop', 'example', 'min', 'max', 'values', 'item', 'fields', 'from', 'omit', 'hint'];
 const PRESET_KEYS = ['from', 'value', 'type', 'desc', 'log', 'required', 'fields'];
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
 /** 행위 ID — <갈래>.<종류>. 종류 이름에 점이 들어갈 수 있다(2단계의 rnd.erp.link 처럼 — 파일 이름이 erp.link.yaml). */
@@ -180,7 +180,7 @@ function checkField(at, where, key, f, { nested = '', siblings = null, inTask = 
   if (!isStr(f.desc)) at(w, 'desc(짧은 설명)가 비어 있습니다');
   if (!isStr(f.read)) at(w, 'read(LLM 에게 가는 인라인 프롬프트)가 비어 있습니다 — llm: false 인 칸에도 둡니다');
   for (const k of ['label', 'hint']) if (k in f && !isStr(f[k])) at(w, `${k} 는 글이어야 합니다`);
-  for (const k of ['required', 'llm', 'ui']) if (k in f && typeof f[k] !== 'boolean') at(w, `${k} 는 true·false 여야 합니다`);
+  for (const k of ['required', 'llm', 'ui', 'log']) if (k in f && typeof f[k] !== 'boolean') at(w, `${k} 는 true·false 여야 합니다`);
   if ('drop' in f) {
     if (nested) at(w, 'drop 은 맨 위의 칸에만 씁니다');
     else if (!isStr(f.drop)) at(w, 'drop 은 그 칸을 뺐다고 알리는 글이어야 합니다');
@@ -483,6 +483,7 @@ function normField(f, { top = false } = {}) {
   out.desc = oneLine(f.desc);
   out.read = oneLine(f.read);
   if (top) { out.llm = f.llm !== false; out.ui = f.ui !== false; } else { if ('llm' in f) out.llm = f.llm; if ('ui' in f) out.ui = f.ui; }
+  if (f.log === false) out.log = false;
   for (const k of ['when', 'default', 'drop', 'example', 'min', 'max', 'values', 'hint', 'from', 'omit']) if (k in f) out[k] = clone(f[k]);
   if (f.type === 'list') {
     // 줄의 칸 — item 의 from(task:<이름>)이 가리키는 input.yaml 작업의 칸이 앞, YAML 에 더 적은 칸이 뒤.

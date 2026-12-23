@@ -408,6 +408,9 @@ test('consultCardOf — 보낸 메일의 배정과 같은 카드가 하나면 �
   store.gongmunDraft.consult.card = { id: 'consult', no: 1, docs: { after: { at: '2026-12-19', docNo: 'D-9', by: 'user' } } };
   const before = await open('', false);
   assert.deepEqual(await before.cardOf(mail), { count: 1, id: 'consult', name: '기존 주제', project: '전기차 과제', docs: { after: { at: '2026-12-19', docNo: 'D-9', by: 'user' } } });
+  const roster = await before.cardOf(mail, { roster: true });
+  assert.deepEqual(roster.names, ['김위원']);
+  assert.deepEqual(roster.assignments, mail);
   assert.deepEqual(await before.cardOf([{ ...mail[0], topics: ['다른 문건'] }]), { count: 0 });
   const view = await open();
   assert.equal((await view.cardOf(mail)).name, '기존 주제', '열어 둔 카드(메모리)로도 같다');

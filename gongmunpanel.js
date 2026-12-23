@@ -58,7 +58,7 @@ import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
 import { addedName, cardTitle, createConsultCards, docStateLabel, newCard, restoreCardRounds, savedConsults, STAGE_LABEL } from './gmconsultcards.js';
 import { addExpertsWork, mailFilesOf } from './src/consult.js';
 import { consultAttachments, packConsultAttachments, toBase64 } from './src/consultattach.js';
-import { expertOf, mailOf, sameAssignments } from './src/gmmail.js';
+import { addrsOf, consultMailAssignments, expertOf, mailOf, sameAssignments } from './src/gmmail.js';
 import { memoSuggest } from './src/memo.js';
 import { idbBackend } from './src/evidence.js';
 import { fetchAcct, fiscalYearOf } from './src/eacct.js';
@@ -1467,13 +1467,21 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    * 자문 카드가 꼭 하나면 그 카드의 이름·과제(이름)·공문 기록(자문 전/후 — at·docNo). 아니면 { count } 만(없거나 여럿 — 받는 사람은 사람이 고른다). 읽기만 한다.
    * 카드 찾기는 clearConsultFiles 와 같은 길(열려 있으면 메모리, 아니면 저장소의 카드).
    */
-  async function consultCardOf(assignments) {
+  async function consultCardOf(assignments, { roster = false } = {}) {
     const kept = st.loaded ? null : (await chrome.storage.local.get(DRAFT_KEY))?.[DRAFT_KEY] || {};
     const works = kept ? savedConsults(kept) : consultWorks();
     const hit = works.filter((w) => sameAssignments(assignments, w.draft.cases, w.consult));
     if (hit.length !== 1) return { count: hit.length };
     const w = hit[0];
-    return { count: 1, id: String(w.card?.id ?? ''), name: cardTitle(w), project: String(w.project || ''), docs: w.card?.docs || null };
+    const card = { count: 1, id: String(w.card?.id ?? ''), name: cardTitle(w), project: String(w.project || ''), docs: w.card?.docs || null };
+    if (roster) {
+      // 개별 위원 메일을 열어도 과거 품의와 대조할 때는 카드 전체의 안건과 위원을 쓴다.
+      const people = expertsOf(w);
+      const addresses = [...new Set(people.flatMap(p => addrsOf(p.email).list))];
+      card.names = [...new Set(people.map(p => String(p.name || '').trim()).filter(Boolean))];
+      card.assignments = consultMailAssignments(addresses, w.draft.cases, w.consult);
+    }
+    return card;
   }
 
   async function clearConsultFiles(done, open = []) {

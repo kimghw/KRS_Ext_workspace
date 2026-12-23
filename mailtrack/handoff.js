@@ -8,6 +8,11 @@
 //   - 담지 않는 것: 위원이 내게 쓴 본문, 메일 ID·첨부 ID·MCP 주소(메일ID.json) — 행정 담당에게 쓸모가 없고 덜 내보내는 쪽이 맞다. 내려받는 ZIP(본문·첨부 모두 받기)은 그것들을 담는다.
 import { shortOrg } from './consultbundle.js';
 
+/** 미리보기·수동 송부·자동 송부 승인에 같은 문구를 넣는다. */
+export function handoffMessage({ message }) {
+  return message ? { messageTitle: message.messageTitle.trim(), messageBody: message.messageBody.trim() } : {};
+}
+
 /** 위원 ZIP 안 서류 줄의 상태 글자(consultview.js 와 같은 말). */
 const LABELS = { received: '수신', review: '확인 필요', unreadable: '판독 불가', missing: '미수신', ready: '검사 전', waiting: '회신 대기' };
 const safe = (s) => String(s || '').normalize('NFC').replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');

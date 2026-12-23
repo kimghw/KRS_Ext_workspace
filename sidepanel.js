@@ -2114,7 +2114,7 @@ const mail = createMailPanel({
   askConsultReceipt, readConsultText, consultBundle: consultBundleDeps, askMailAsks, askMailReceipt, askMailReply,
   renderPdf: (bytes, opts) => import('./doctext/browser.js').then((m) => m.pdfPreviewPages(bytes, opts)),
   clearConsultFiles: (done, open) => gongmun.clearConsultFiles(done, open),
-  consultHandoff: createConsultSend({ actions, cardOf: (assignments) => gongmun.consultCardOf(assignments), today: todayStr }),
+  consultHandoff: createConsultSend({ actions, cardOf: (assignments) => gongmun.consultCardOf(assignments, { roster: true }), today: todayStr }),
 });
 
 /** 내가 넣은 예약을 며칠간 기억한다. 지난 날짜는 버린다. */

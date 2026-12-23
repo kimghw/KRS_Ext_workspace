@@ -2,7 +2,7 @@
 //
 //   hashOf(value)                         FNV-1a 32비트(키를 정렬한 JSON 위) — 8자리 소문자 16진. Node 와 브라우저에서 같다(Buffer·crypto 없음)
 //   makeRecord(id, { input, preset, by, via, at })   { v, action, at, by, via, preset, input, hash } — 관문은 지나지 않는다(디스패처 build 가 지난 뒤 부른다)
-//   clipRecord(record, entry, { max })    활동 로그용 복사본 — log:false 사전설정은 빼고, 긴 글은 자르고, 파일은 이름·형식만, data: 글은 안 남긴다
+//   clipRecord(record, entry, { max })    활동 로그용 복사본 — log:false 사전설정과 입력 칸은 빼고, 긴 글은 자르고, 파일은 이름·형식만, data: 글은 안 남긴다
 //   clipResult(result, { max })           실행 결과의 스칼라만
 //   describe(record, entry)               summary 틀을 채운 한 줄(틀이 없으면 title)
 //   toYaml(value, { indent })             사람이 보고 복사하는 YAML 글(작은 emitter — 문자열은 필요할 때만 따옴표)
@@ -114,7 +114,7 @@ function clipValue(v, f, max) {
     const fields = f?.type === 'object' ? f.fields : null;
     const out = {};
     for (const [k, x] of Object.entries(v)) {
-      if (x === undefined || typeof x === 'function') continue;
+      if (x === undefined || typeof x === 'function' || fields?.[k]?.log === false) continue;
       out[k] = clipValue(x, fields?.[k], max);
     }
     return out;
@@ -124,7 +124,7 @@ function clipValue(v, f, max) {
 
 /**
  * 활동 로그에 남길 복사본. 입력은 고치지 않는다.
- * - log: false 인 사전설정은 뺀다(과제 내용 3000자 같은 것)
+ * - log: false 인 사전설정과 입력 칸은 뺀다(과제 내용·송부 문구 등)
  * - 글은 max 자에서 자른다 — `…(N자)`
  * - file 형 칸(안의 목록·객체 속도)은 { name, type } 만
  * - data: 로 시작하는 글은 어디에 있든 `[data N바이트]`
@@ -139,8 +139,7 @@ export function clipRecord(record, entry, { max = 200 } = {}) {
         out.preset[pk] = clipValue(pv, entry?.preset?.[pk], max);
       }
     } else if (k === 'input' && isPlain(v)) {
-      out.input = {};
-      for (const [ik, iv] of Object.entries(v)) out.input[ik] = clipValue(iv, entry?.fields?.[ik], max);
+      out.input = clipValue(v, { type: 'object', fields: entry?.fields }, max);
     } else {
       out[k] = clipValue(v, null, max);
     }

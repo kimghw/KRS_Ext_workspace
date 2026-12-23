@@ -2,7 +2,7 @@
 // 승인은 이 프로필에만 보관한다. 동기화하는 메일 장부에는 성공한 송부 이력만 남긴다.
 import { buildZip } from '../src/zip.js';
 import { liveAssignments } from './consult.js';
-import { handoffEntries } from './handoff.js';
+import { handoffEntries, handoffMessage } from './handoff.js';
 import { handoffScope } from './handoffready.js';
 
 const KEY = 'mailtrackHandoffJobs';
@@ -54,7 +54,7 @@ export function createHandoffAgent({ handoff, sync, loadBook, storage, lock, now
       const m = members.find(x => target(x, item, person));
       if (!m || !m.plan?.project || m.person.handoffStale) throw new Error('과제와 이전 송부 이력을 확인해 주세요.');
       const input = { who: m.who, subject: m.subject, project: m.plan.project, docs: m.plan.docs || '',
-        to: { id: to.id, name: to.name }, channel, file: m.name, state: AUTO_STATE };
+        to: { id: to.id, name: to.name }, channel, file: m.name, state: AUTO_STATE, ...handoffMessage(m) };
       return { itemId: item.id, address: person.address, approval: handoff.approve(input) };
     });
     if (!entries.length || scope.members.some(({ person }) => person.handoffStale)) throw new Error('이전 송부 내역을 확인해 주세요.');
@@ -93,13 +93,16 @@ export function createHandoffAgent({ handoff, sync, loadBook, storage, lock, now
 
   async function prepare(job, scope) {
     const out = [];
-    const plans = new Map(), files = new Map();
+    const plans = new Map(), files = new Map(), lookups = new Map();
     for (const { item, person } of scope.members) {
       if (sent(person)) continue;
       const entry = job.entries.find(x => target(x, item, person));
       const i = entry?.approval?.record?.input;
       if (!i || i.to?.id !== job.to.id || i.to.name !== job.to.name || i.channel !== job.channel) throw new Error(changed);
-      if (!plans.has(item.id)) plans.set(item.id, await handoff.plan({ assignments: liveAssignments(item) }));
+      // 예전 승인에는 기안함에서 보완한 공문이나 편집 문구가 없다. 원래 비교 범위를 유지한다.
+      if (!plans.has(item.id)) plans.set(item.id, await handoff.plan({
+        assignments: liveAssignments(item), sentAt: i.messageTitle ? item.sentAt : undefined, lookups,
+      }));
       const plan = plans.get(item.id);
       if (plan.project !== i.project || (plan.card?.name || item.subject) !== i.subject || (plan.docs || '') !== (i.docs || '')) throw new Error(changed);
       if (!job.picked && plan.to?.id !== i.to.id) throw new Error('과제 행정담당자가 바뀌었거나 확인되지 않습니다.');

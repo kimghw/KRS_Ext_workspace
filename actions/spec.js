@@ -8261,6 +8261,26 @@ export const ACTIONS = {
           "ui": true,
           "min": 1,
           "max": 200
+        },
+        "messageTitle": {
+          "type": "string",
+          "label": "송부 제목",
+          "desc": "사용자가 확인한 위원별 송부 제목 한 줄. 본문과 함께 지정한다",
+          "read": "송부 화면에서 사용자가 확인한 제목 그대로",
+          "llm": false,
+          "ui": true,
+          "log": false,
+          "max": 160
+        },
+        "messageBody": {
+          "type": "string",
+          "label": "송부 본문",
+          "desc": "사용자가 확인한 위원별 송부 본문. 줄바꿈을 유지하고 제목과 함께 지정한다",
+          "read": "송부 화면에서 사용자가 확인한 본문 그대로",
+          "llm": false,
+          "ui": true,
+          "log": false,
+          "max": 2000
         }
       },
       "checks": [],

@@ -83,15 +83,19 @@ async function mailWith(t, { handoff = null, book = sample(), files = FILES } = 
 }
 
 /** 흉내 송부 — plan 은 행정 담당 홍길동, send 는 받은 기록·ZIP 을 적어 둔다. failFor 의 위원 이름이면 던진다. */
-function fakeHandoff({ failFor = '', to = { id: 'hgd', name: '홍길동', title: '선임', dept: '총무팀' }, why = '' } = {}) {
+function fakeHandoff({ failFor = '', to = { id: 'hgd', name: '홍길동', title: '선임', dept: '총무팀' }, why = '', teams = false } = {}) {
   const sent = [], plans = [];
   return {
     sent, plans,
     plan: async ({ assignments }) => { plans.push(assignments); return { card: { name: '선적 전 점검 외 1건', project: 'P' }, project: '[SOC] 과제', docs: '자문 후 공문 D-9(2026-12-19)', admin: { name: '홍길동' }, to: why ? null : to, hits: why ? [to] : [to], why }; },
-    way: async () => ({ channel: 'memo', teams: false, why: 'Teams MCP 가 연결돼 있지 않습니다' }),
+    way: async () => ({ channel: 'memo', teams, why: teams ? '' : 'Teams MCP 가 연결돼 있지 않습니다' }),
     find: async () => [to],
-    title: (i) => `자문 서류 송부 — ${i.who}`,
-    lines: (i) => [`자문: ${i.subject}`, ...(i.docs ? [`관련 공문: ${i.docs}`] : [])],
+    draft: ({ who, plan }) => ({
+      messageTitle: `${plan.project} 자문비 지출 요청`,
+      messageBody: `${plan.docs} 관련 ${who} 위원의 자문비 지출을 부탁드립니다.`,
+    }),
+    title: (i) => i.messageTitle ?? `자문 서류 송부 — ${i.who}`,
+    lines: (i) => i.messageBody?.split('\n') ?? [`자문: ${i.subject}`, ...(i.docs ? [`관련 공문: ${i.docs}`] : [])],
     approve: (input) => ({ record: { action: 'mail.handoff', input, hash: 'x', v: 1, by: 'ui' }, confirmed: 'x' }),
     sendApproved: async ({ approval, file }) => {
       const { input } = approval.record;
@@ -103,6 +107,23 @@ function fakeHandoff({ failFor = '', to = { id: 'hgd', name: '홍길동', title:
       sent.push({ input, file });
       return { ok: true, channel: input.channel, to: input.to.id, file: input.file, size: file.bytes.length };
     },
+  };
+}
+
+/** 송부 창은 채널이나 위원을 바꾸면 다시 그려져서 입력 칸은 매번 새로 찾는다. */
+function messageEditor($, window) {
+  const find = selector => $('mail').querySelector('.mt-pop ' + selector);
+  const title = () => find('input[data-field="messageTitle"]');
+  const body = () => find('textarea[data-field="messageBody"]');
+  function change(node, value, event = 'input') {
+    node.value = value;
+    node.dispatchEvent(new window.Event(event, { bubbles: true }));
+  }
+  return {
+    find,
+    select: i => change(find('select.mt-pop-editor-person'), String(i), 'change'),
+    read: () => [title().value, body().value],
+    write: (name, text) => { change(title(), name); change(body(), text); },
   };
 }
 
@@ -290,6 +311,74 @@ test('송부 — 받는 사람을 저절로 정하지 못하면 까닭과 찾기
   assert.equal(handoff.sent.length, 0);
 });
 
+test('송부 — 담당자를 고르기 전부터 위원마다 편집하고 채널·검색·선택을 바꿔도 각자의 제목과 본문으로 보낸다', async (t) => {
+  const handoff = fakeHandoff({ teams: true, why: '담당자를 선택하세요.' });
+  handoff.find = async q => q === '가상담당' ? [{ id: 'admin', name: q, dept: '행정팀' }] : [];
+  const book = sample();
+  for (const it of book.items) {
+    const [p] = consultPeople(it);
+    it.consult.confirms = [{ address: p.address, stamp: p.sign, at: '2026-12-19T11:00:00Z' }];
+  }
+  const { $, window } = await mailWith(t, { handoff, book });
+  const { find, select, read, write } = messageEditor($, window);
+  const send = () => find('[data-pop="send"]');
+  $('mtList').querySelector('.mt-item-handoff').click();
+  await until(() => find('select.mt-pop-editor-person'), '위원별 문구 선택');
+  assert.ok(find('.mt-pop-find') && send().disabled, '담당자 지정 전에는 편집만 가능');
+  select(0);
+  assert.match(read()[0], /\[SOC\] 과제 자문비 지출 요청/);
+  assert.match(read()[1], /D-9.*이가상/);
+  const lee = ['점검 자문비 <지출 요청>', '점검 의견서입니다.\n\n이 위원 서류를 확인해 주세요.'];
+  const kim = ['예방 자문비 지출 요청', '김 위원 서류입니다.\n첨부 & 지급 내역 확인 부탁드립니다.'];
+  write(...lee);
+  find('[data-way="teams"]').click();
+  assert.deepEqual(read(), lee);
+  select(1);
+  assert.match(read()[1], /D-9.*김가상/);
+  write(...kim);
+  find('.mt-pop-q').value = '가상담당';
+  find('[data-pop="find"]').click();
+  await until(() => find('[data-pop="pick"]')?.textContent.includes('가상담당'), '담당자 검색');
+  find('[data-pop="pick"]').click();
+  find('[data-pop="change"]').click();
+  assert.ok(send().disabled, '바꾸는 도중에는 예전 담당자로 보낼 수 없다');
+  let finish;
+  handoff.find = q => q === '느린조회' ? new Promise(resolve => { finish = resolve; })
+    : Promise.resolve([{ id: 'next', name: '바꾼담당', dept: '행정팀' }]);
+  find('.mt-pop-q').value = '느린조회';
+  find('[data-pop="find"]').click();
+  find('.mt-pop-q').value = 'next';
+  find('[data-pop="find"]').click();
+  await until(() => find('[data-pop="pick"]')?.textContent.includes('바꾼담당'), '바꾼 담당자 검색');
+  find('[data-pop="pick"]').click();
+  finish([{ id: 'old', name: '느린조회' }]);
+  await Promise.resolve();
+  assert.match(find('.mt-pop-meta').textContent, /바꾼담당/);
+  const box = () => find('.mt-pop-member input[type="checkbox"][data-i="0"]');
+  box().click();
+  assert.equal(box().checked, false);
+  box().click();
+  assert.ok(box().checked && !send().disabled);
+  select(0);
+  assert.deepEqual(read(), lee);
+  select(1);
+  assert.deepEqual(read(), kim);
+  for (const invalid of [['   ', kim[1]], [kim[0], ' \n ']]) {
+    write(...invalid);
+    assert.ok(send().disabled, '선택한 위원 중 한 명이라도 문구가 비면 보내지 않는다');
+    send().click();
+    assert.equal(handoff.sent.length, 0);
+  }
+  write(...kim);
+  assert.ok(!send().disabled);
+  send().click();
+  await until(() => handoff.sent.length === 2, '위원별로 보내기');
+  assert.deepEqual(handoff.sent.map(({ input: i }) => [i.who, i.to.id, i.channel, i.messageTitle, i.messageBody]), [
+    ['이가상(가상대학교)', 'next', 'teams', ...lee],
+    ['김가상', 'next', 'teams', ...kim],
+  ]);
+});
+
 test('자동 송부 — 묶음의 한 위원이라도 필수 서류가 부족하면 기다렸다가 전원 수신 뒤 승인한 담당자에게 위원별 ZIP을 한 번씩 보낸다', async (t) => {
   const book = sample(), files = [], handoff = fakeHandoff();
   book.lastSync = { ok: true, at: now() };
@@ -315,14 +404,24 @@ test('자동 송부 — 묶음의 한 위원이라도 필수 서류가 부족하
   last.checks[0] = { state: 'missing' };
   last.origins[0] = null;
 
-  const { $, store, mail } = await mailWith(t, { handoff, book, files });
+  const { $, store, mail, window } = await mailWith(t, { handoff, book, files });
+  const { select, write } = messageEditor($, window);
+  const edits = {
+    s1: ['점검 자문비 지출 요청', '점검 의견서를 보내드립니다.\n이 위원의 자문비를 지급해 주세요.'],
+    s2: ['예방 자문비 지출 요청', '예방 의견서를 보내드립니다.\n김 위원의 자문비를 지급해 주세요.'],
+  };
   const button = (key) => $('mail').querySelector(`.mt-pop [data-pop="${key}"]:not(:disabled)`);
   $('mtList').querySelector('.mt-item-handoff').click();
   await until(() => button('auto'), '자동 송부 설정');
+  select(0);
+  write(...edits.s1);
+  select(1);
+  write(...edits.s2);
   button('auto').click();
   await until(() => button('approve'), '승인 전에 받을 사람과 보낼 길 표시');
   assert.match($('mail').querySelector('.mt-pop').textContent, /홍길동/);
   assert.match($('mail').querySelector('.mt-pop').textContent, /쪽지/);
+  for (const text of Object.values(edits).flat()) assert.ok($('mail').querySelector('.mt-pop').textContent.includes(text), '승인 전에 편집한 문구 표시');
   assert.equal(handoff.sent.length, 0);
   button('approve').click();
   await until(() => store.mailtrackHandoffJobs?.[0]?.state === 'waiting', '전원 수신 대기');
@@ -330,6 +429,10 @@ test('자동 송부 — 묶음의 한 위원이라도 필수 서류가 부족하
   assert.equal(handoff.sent.length, 0, '이미 수신한 위원도 아직 보내지 않는다');
   const { entries } = store.mailtrackHandoffJobs[0];
   assert.equal(entries.length, 2);
+  for (const { itemId, approval } of entries) {
+    const { messageTitle, messageBody } = approval.record.input;
+    assert.deepEqual([messageTitle, messageBody], edits[itemId], '미리 확인한 위원별 문구를 승인 기록에 저장');
+  }
 
   store.mailtrackBook.items.find((it) => it.id === 's2').consult.review.people[0] = received;
   await mail.applyPersonalSync();
@@ -339,6 +442,7 @@ test('자동 송부 — 묶음의 한 위원이라도 필수 서류가 부족하
     const [p] = consultPeople(it);
     assert.ok(!p.confirm && p.handoff?.auto === true && !p.handoffStale, '직접 확인 표시 없이 자동 송부 기록만 남긴다');
     const { input, approval, file } = handoff.sent.find((s) => s.file.name === p.handoff.file);
+    assert.deepEqual([input.messageTitle, input.messageBody], edits[it.id]);
     assert.deepEqual(approval, entries.find((e) => e.itemId === it.id).approval, '미리 확인해 둔 위원별 기록을 그대로 실행한다');
     assert.deepEqual([input.to.id, input.channel, input.state, input.count], ['hgd', 'memo', '전원 필수 서류 수신 · 자동 송부', undefined]);
     const docs = readZip(file.bytes).filter((e) => e.name !== '서류목록.txt');
