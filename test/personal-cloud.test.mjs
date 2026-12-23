@@ -42,7 +42,7 @@ function drive() {
           await site.beforeWrite?.(name);
           const old = site.files.get(path(cfg, name));
           const r = await transform(old ? old.text : null);
-          if (r.changed) { site.files.set(path(cfg, name), { text: r.text, at: site.now }); site.writes++; }
+          if (r.changed) { site.files.set(path(cfg, name), { text: r.text, at: site.now }); site.writes++; await site.afterWrite?.(name); }
           return { changed: r.changed, created: r.changed && !old, meta: { modified: new Date(site.now).toISOString() } };
         },
         remove: async name => ({ removed: site.files.delete(path(cfg, name)) }),
@@ -59,7 +59,7 @@ function pc({ site, sp }, ids = []) {
   const state = { myName: '사용자', mailtrackBook: { v: 2, items: ids.map(item), settings: {} }, gongmunDraft: {} };
   const files = createPersonalFiles({ idb: new IDBFactory() });
   const storage = { get: async () => structuredClone(state), set: async p => Object.assign(state, structuredClone(p)) };
-  const cloud = createCloudStore({ sp, api: {}, now: () => site.now });
+  const cloud = createCloudStore({ sp, api: {}, now: () => site.now, wait: async () => {} });
   const run = async options => {
     try { return await syncPersonal({ files, storage, send: cloud.send, full: true, stateKey: CLOUD_CHECKPOINT, ...options }); }
     finally { await cloud.close(); }
@@ -103,6 +103,20 @@ test('두 PC가 같은 판을 동시에 올리면 하나만 되고, 진 쪽은 �
   await a.run();
   await b.run();
   for (const x of [a, b]) assert.deepEqual(x.state.mailtrackBook.items.map(i => i.id).sort(), ['one', 'two']);
+});
+
+test('SharePoint의 일시적인 오류는 다시 시도하고, 저장된 뒤에 난 오류도 한 판으로 끝난다', async () => {
+  const d = drive(), a = pc(d, ['one']);
+  const seen = new Set();
+  d.site.beforeWrite = name => { if (!seen.has(name)) { seen.add(name); throw Object.assign(err('http'), { status: 500 }); } };
+  let lost = true;
+  d.site.afterWrite = name => { if (lost && name.startsWith('head-')) { lost = false; throw Object.assign(err('http'), { status: 503 }); } };
+  assert.equal((await a.run()).rev, 1);
+  assert.equal(lost, false);
+  assert.deepEqual(names(d.site, 'heads'), ['head-0000000001.json']);
+  d.site.beforeWrite = () => { throw Object.assign(err('http'), { status: 500 }); };
+  a.state.mailtrackBook.items[0].note = '1';
+  await assert.rejects(a.run(), { status: 500 }, '계속 안 되면 멈추고 알린다');
 });
 
 test('올리다 끊기면 올린 조각부터 이어 가고, 조각이 빠진 판은 내지 않는다', async () => {

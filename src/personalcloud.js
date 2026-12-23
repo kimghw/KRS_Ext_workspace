@@ -22,7 +22,8 @@ const missing = () => fail('MISSING', 'OneDrive의 개인 동기화 자료가 �
 const headName = rev => 'head-' + String(rev).padStart(10, '0') + '.json';
 const chunkName = hash => hash + '.txt';
 
-export function createCloudStore({ sp = SPX, api = globalThis.chrome, fetch = (...a) => globalThis.fetch(...a), now = Date.now } = {}) {
+export function createCloudStore({ sp = SPX, api = globalThis.chrome, fetch = (...a) => globalThis.fetch(...a), now = Date.now,
+  wait = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   const io = { fetch, chrome: api };
   const small = new Map(); // 목록 조각은 확인할 때마다 읽으므로 패널이 열린 동안 둔다.
   let dirs, head, writer, stored;
@@ -119,12 +120,24 @@ export function createCloudStore({ sp = SPX, api = globalThis.chrome, fetch = (.
     return writer;
   }
 
+  // 두 PC가 같은 폴더에 동시에 만들면 SharePoint가 한쪽에 500을 낸다(2026-12-23 실측). 요청이 많으면 429·503이다.
+  // 만들어진 뒤에 난 오류여도 다시 부르면 있는 파일을 보게 되므로 겹쳐 쓰지 않는다.
+  async function modify(folder, name, transform) {
+    for (let n = 0; ; n++) {
+      try { return await folder.modify(name, transform, { comment: '개인 동기화' }); }
+      catch (e) {
+        if (n === 3 || !(e.status === 429 || e.status >= 500)) throw e;
+        await wait(1000 * 2 ** n + Math.random() * 500);
+      }
+    }
+  }
+
   async function put(hash, data) {
     const w = await open();
     const name = chunkName(hash), old = stored.get(name);
     const kept = head.hashes.includes(hash) || now() - Date.parse(old?.modified) < FRESH;
     if (old?.length === data.length && kept) return {};
-    const { meta } = await w.chunks.modify(name, () => ({ changed: true, text: data }), { comment: '개인 동기화' });
+    const { meta } = await modify(w.chunks, name, () => ({ changed: true, text: data }));
     stored.set(name, { name, length: data.length, modified: meta?.modified || new Date(now()).toISOString() });
     return {};
   }
@@ -140,10 +153,10 @@ export function createCloudStore({ sp = SPX, api = globalThis.chrome, fetch = (.
     const text = JSON.stringify(mine);
     let found = null, made;
     try {
-      made = await w.heads.modify(headName(rev + 1), cur => {
+      made = await modify(w.heads, headName(rev + 1), cur => {
         found = cur;
         return cur === null ? { changed: true, text } : { changed: false };
-      }, { comment: '개인 동기화' });
+      });
     } catch (e) {
       throw e.kind === 'locked' ? stale() : e;
     }
