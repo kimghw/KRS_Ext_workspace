@@ -17,7 +17,7 @@
 
 import { consultReportTitle, moneyOf, taggedConsultCases } from './gongmun.js';
 import { gradeOf, gradeFee } from './consultfee.js';
-import { docTag, OPINION_GUIDANCE_LIMIT } from './opiniondraft.js';
+import { docTag, limitOpinionGuidance } from './opiniondraft.js';
 
 const str = (v) => (v == null ? '' : String(v));
 const trim = (v) => str(v).trim();
@@ -63,6 +63,12 @@ export const looksLikeForm = (name) => FORM_NAME.test(stem(name)) || /의견서|
 /** 빈 모형 — edited 는 사람이 두 탭에서 고쳤는가(고치기 전에는 화면이 초안의 자문 건 표를 그대로 비춘다 — gmconsultbox.js modelOf). */
 export const blankConsult = () => ({ seq: 0, edited: false, hours: null, experts: [], works: [], files: [] });
 
+// 카드 공통과 건별 지시는 각각 저장한다. 위원에게 전달되는 자문 건 표에는 싣지 않는다.
+function savedGuidance(text) {
+  const opinionGuidance = limitOpinionGuidance(text);
+  return opinionGuidance.trim() ? { opinionGuidance } : {};
+}
+
 /** 저장소에서 읽은 것을 모형으로 — 모르는 꼴은 버리고, 없는 건을 가리키는 것은 뗀다. */
 export function normalizeConsult(x) {
   const m = x && typeof x === 'object' ? x : {};
@@ -70,6 +76,7 @@ export function normalizeConsult(x) {
     id: trim(w.id), report: str(w.report), topic: str(w.topic), fee: moneyOf(w.fee), named: w.named === true, manual: w.manual === true,
     // 의견서 문항은 이 건의 부속 자료다. 자문위원별 cases나 공문·메일에는 넣지 않는다.
     ...(w.opinion?.form ? { opinion: w.opinion } : {}),
+    ...savedGuidance(w.opinionGuidance),
   })).filter((w) => w.id);
   const ids = new Set(works.map((w) => w.id));
   const experts = list(m.experts).map((e) => ({
@@ -87,8 +94,8 @@ export function normalizeConsult(x) {
     const n = Number(id.slice(1));
     if (Number.isInteger(n) && n > seq) seq = n;
   }
-  const model = { seq, edited: m.edited === true, hours: Number.isFinite(m.hours) && m.hours > 0 ? m.hours : null, experts, works, files };
-  if (typeof m.opinionGuidance === 'string' && m.opinionGuidance.trim()) model.opinionGuidance = m.opinionGuidance.slice(0, OPINION_GUIDANCE_LIMIT);
+  const model = { seq, edited: m.edited === true, hours: Number.isFinite(m.hours) && m.hours > 0 ? m.hours : null,
+    experts, works, files, ...savedGuidance(m.opinionGuidance) };
   if (m.opinionDirty) model.opinionDirty = true;
   // 이전 카드에서 양식에 건 번호를 지정했더라도 보고서나 자문료로 중복 집계하지 않는다.
   const misplaced = files.filter((f) => f.tab === 'works' && f.work && opinionFileKind(f.name));
@@ -571,10 +578,10 @@ function mailDocumentRows(cases, model, include) {
       // 직접 붙인 통합 제목은 한 줄로 유지하고, 자동 제목은 검토 탭의 문서 순서로 펼친다.
       const titles = w.named || files.length < 2 ? [w.report] : files.map(f => reportName(f.name));
       return titles.map((title, j) => ({
-        ...w, report: label(docTag(i + 1, j + 1, titles.length), consultReportTitle(title) || trim(w.topic)),
+        id: w.id, report: label(docTag(i + 1, j + 1, titles.length), consultReportTitle(title) || trim(w.topic)),
       }));
     });
-    return casesFrom({ ...model, works, experts: (model.experts || []).filter(include) });
+    return casesFrom({ works, experts: (model.experts || []).filter(include) });
   }
   return taggedConsultCases(cases).filter(include).map(row => ({ ...row, report: label(row.tag, row.report) }));
 }

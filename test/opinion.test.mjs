@@ -56,6 +56,78 @@ test('참고 지식·작성 지시는 카드별로 입력하고 다시 열어 �
   assert.equal(doc.activeElement, field());
 });
 
+test('작업 대상 전환 — 원본 전체 이름과 전용 지시가 미작성·생성 중·재작성 시 같은 건을 가리킨다', async t => {
+  const a = '선급규정_국제표준 간 규정 공백 분석 및 평가 기준 도출_rev03.txt';
+  const b = '규정과_표준의_도메인_분류와_검토_방법_개정본.txt';
+  const { model, sources } = upload([{ name: a, data: '제1장 선급 요건' }, { name: b, data: '제1장 분류' }, { name: '별첨.txt', data: '제1장 별첨' }]);
+  assert.ok(setFileWork(model, model.files.find(f => f.name === '별첨.txt').key, model.works[1].id));
+  model.opinionGuidance = '요약문을 참고할 것';
+  const work = { draft: {}, consult: model, files: sources };
+  const { window } = new JSDOM('<div id="gmExperts"></div><div id="gmWorks"></div>');
+  t.after(() => window.close());
+  t.mock.method(globalThis, 'fetch', async url => new Response(await readFile(url)));
+  const doc = window.document, calls = [];
+  const q = selector => doc.querySelector(selector);
+  const op = key => q(`[data-op="${key}"]`);
+  const files = () => [...doc.querySelectorAll('.gmo-source button')].map(n => n.textContent);
+  const change = (key, value) => {
+    const el = op(key);
+    el.value = value;
+    el.dispatchEvent(new window.Event(key === 'case' ? 'change' : 'input', { bubbles: true }));
+  };
+  const box = createConsultBox({
+    doc, current: () => ({ kind: 'consult', work }),
+    askOpinion: async input => {
+      calls.push({ files: files(), selected: op('case').value, guidance: JSON.parse(input.split('\n')[0]).guidance });
+      return { data: { kind: 'analysis', scope: '제1장', questions: Array.from({ length: 25 }, (_, i) =>
+        ({ location: '제1장', question: `${i + 1}번째 기준이 명확한가?` })) } };
+    },
+    askLocation: async input => ({ data: { checks: JSON.parse(input.split('\n')[0]).rows.map(({ n }) =>
+      ({ n, state: 'matched', suggestion: null, reason: '원문에 근거가 있습니다.' })) } }),
+  });
+  box.update();
+  const [one, two] = work.consult.works;
+  assert.deepEqual(files(), [a]);
+  assert.equal(op('guidance').value, model.opinionGuidance);
+  assert.ok(q('.gmo-target').compareDocumentPosition(q('.gmo-notes')) & window.Node.DOCUMENT_POSITION_FOLLOWING);
+  change('workGuidance', '공백을 평가하는 기준을 물어볼 것');
+  change('case', '1');
+  assert.deepEqual(files(), [b, '별첨.txt']);
+  assert.match(q('#gmo-sources').textContent, /자문2-1[\s\S]*자문2-2/);
+  assert.equal(op('workGuidance').value, '');
+  change('workGuidance', '분류 기준을 중점 확인');
+  assert.equal(two.opinionGuidance, '분류 기준을 중점 확인');
+  work.consult.works.reverse();
+  box.update();
+  assert.equal(op('case').value, '0');
+  assert.deepEqual(files(), [b, '별첨.txt']);
+  assert.equal(op('workGuidance').value, two.opinionGuidance);
+  work.consult.works.reverse();
+  box.update();
+  assert.equal(op('case').value, '1');
+  op('auto').click();
+  await t.waitFor(() => assert.ok(!box.isBusy()), { timeout: 10000 });
+  assert.deepEqual(calls.map(c => [c.selected, c.files]), [['0', [a]], ['1', [b, '별첨.txt']]]);
+  for (const [i, target, other] of [[0, one, two], [1, two, one]]) {
+    assert.ok(calls[i].guidance.includes(model.opinionGuidance));
+    assert.ok(calls[i].guidance.includes(target.opinionGuidance));
+    assert.ok(!calls[i].guidance.includes(other.opinionGuidance));
+  }
+  change('case', '0');
+  assert.deepEqual(files(), [a]);
+  let prompt = '';
+  window.confirm = text => { prompt = text; return false; };
+  op('redo').click();
+  assert.ok(prompt.includes(a) && !prompt.includes(b));
+  assert.match(prompt, /카드 공통.*자문1 전용/);
+  assert.equal(calls.length, 2);
+  op('clearWorkGuidance').click();
+  assert.equal(one.opinionGuidance, undefined);
+  assert.equal(two.opinionGuidance, '분류 기준을 중점 확인');
+  assert.equal(op('guidance').value, '요약문을 참고할 것');
+  assert.doesNotMatch(JSON.stringify(work.draft), /분류 기준을 중점 확인|요약문을 참고할 것/);
+});
+
 test('유형은 건별로 적용하고 교체 취소·검증 실패 시 원래 의견서와 자동 첨부를 지킨다', async t => {
   const { model, sources } = upload([{ name: '첫째.txt', data: '제1장 배경' }, { name: '둘째.txt', data: '제1장 조사' }]);
   const work = { draft: {}, consult: model, files: sources };

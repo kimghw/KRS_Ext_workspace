@@ -5,6 +5,7 @@ import { structure, systemPrompt } from '../src/input.js';
 import { tuneOf } from '../src/tasktune.js';
 import { OPINION_GUIDANCE_LIMIT, OPINION_LIMITS, locationLimit, blankOpinion, draftOpinion, opinionBytes, sourcesOf, spreadNote, docTag, questionLabel } from '../src/opiniondraft.js';
 import { areasOf } from '../src/opinioncriteria.js';
+import { opinionJobs, prepareOpinion } from '../src/opinion.js';
 
 const work = { id: 'w1', report: '[자문4] 본문 - 2차 실증시험 결과보고서', topic: '실측값 검토' };
 const file = (src, path = '') => ({ src, path, name: path.split('/').pop() || src, tab: 'works', work: work.id });
@@ -165,6 +166,31 @@ test('긴 문서는 앞·중간·끝을 남기고 병합된 짧은 문서도 읽
   assert.doesNotMatch(body.slice(body.indexOf('\n')), /용어 "선급"/);
   for (const text of ['머리', '중간', '결론', '별도 부록']) assert.ok(body.includes(text));
   assert.match(warning, /발췌/);
+});
+
+test('생성 요청은 카드 공통 지시와 해당 건의 지시만 각각 한도까지 담고, 원문과 결과물에 섞지 않는다', async () => {
+  const guidance = '공통 메모'.repeat(500), local = '첫 건 메모'.repeat(500);
+  const [first, second] = opinionJobs({
+    works: [{ ...work, opinionGuidance: local }, { id: 'w2', report: '둘째 보고서', opinionGuidance: '둘째 건 메모' }],
+    files: [file('a.txt'), { ...file('b.txt'), work: 'w2' }],
+  });
+  const sources = [source('a.txt', '가'.repeat(80_000)), source('b.txt', '둘째 보고서 내용')];
+  const inputs = [];
+  const ask = async input => { inputs.push(input); return { data: answer() }; };
+  const result = await prepareOpinion(first, sources, { ask, guidance });
+  await prepareOpinion(second, sources, { ask });
+  await prepareOpinion(second, sources, { ask, guidance, workGuidance: '' });
+  const shared = guidance.slice(0, OPINION_GUIDANCE_LIMIT);
+  assert.deepEqual(inputs.map(text => JSON.parse(text.split('\n')[0]).guidance), [
+    '[공통 지시]\n' + shared + '\n\n[이 자문 건에만 적용할 지시]\n' + local.slice(0, OPINION_GUIDANCE_LIMIT),
+    '[이 자문 건에만 적용할 지시]\n둘째 건 메모',
+    shared,
+  ]);
+  for (const input of inputs) {
+    assert.ok(input.length <= tuneOf('consultOpinion').inputMax);
+    assert.doesNotMatch(input.slice(input.indexOf('\n')), /메모/);
+  }
+  assert.doesNotMatch(JSON.stringify(result), /메모|opinionGuidance/);
 });
 
 test('문서 누락·문항 수 오류는 경고하고 고칠 수 있는 기본 문항을 돌려준다', async () => {

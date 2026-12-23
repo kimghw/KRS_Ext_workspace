@@ -304,6 +304,31 @@ test('저장소에서 읽은 모형 — 없는 건을 가리키는 것은 떼고
   assert.deepEqual(normalizeConsult(null), blankConsult());
 });
 
+test('작성 지시는 카드와 건별로 따로 저장하고 새 건·공문 표·메일 배정에 옮기지 않는다', () => {
+  const m = withZip();
+  m.edited = true;
+  const person = addExpert(m, { name: '홍길동' });
+  for (const w of m.works) toggleExpertWork(m, person.id, w.id);
+  const shared = '공통 메모'.repeat(500), local = '첫 건 메모'.repeat(500);
+  m.opinionGuidance = shared;
+  m.works[0].opinionGuidance = local;
+  m.works[1].opinionGuidance = '둘째 건 메모\n확인 항목';
+  const restored = normalizeConsult(JSON.parse(JSON.stringify(m)));
+  assert.equal(restored.opinionGuidance, shared.slice(0, 2000));
+  assert.deepEqual(restored.works.map(w => w.opinionGuidance), [local.slice(0, 2000), '둘째 건 메모\n확인 항목']);
+  const cases = casesFrom(restored), mail = mailAssignments(cases, restored);
+  assert.equal(cases.length, 2);
+  assert.equal(mail[0].documents.length, 2);
+  assert.doesNotMatch(JSON.stringify([cases, mail]), /메모|opinionGuidance/);
+  mergeAll(restored);
+  splitAll(restored);
+  assert.deepEqual(restored.works.map(w => w.opinionGuidance), [local.slice(0, 2000), undefined]);
+  m.opinionGuidance = {};
+  m.works[0].opinionGuidance = 1;
+  m.works[1].opinionGuidance = ' \n ';
+  assert.doesNotMatch(JSON.stringify(normalizeConsult(m)), /opinionGuidance/);
+});
+
 /* ------------------------------------------------------------ ZIP 안 파일 목록 */
 
 /** store 방식 ZIP 을 손으로 — 이름 바이트와 일반 목적 비트를 그대로 넣는다(한글 Windows 의 CP949 이름을 흉내 낸다). */

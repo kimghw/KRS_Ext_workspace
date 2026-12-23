@@ -11,6 +11,7 @@ import { questionRow, standardLayout } from './opinionstructure.js';
 
 export const OPINION_LIMITS = Object.freeze({ title: 72, scope: 34, area: 22, location: 16, question: 61 });
 export const OPINION_GUIDANCE_LIMIT = 2000;
+export const limitOpinionGuidance = text => typeof text === 'string' ? text.slice(0, OPINION_GUIDANCE_LIMIT) : '';
 export const locationLimit = count => count >= 2 ? 36 : OPINION_LIMITS.location;
 const INPUT_MAX = tuneOf('consultOpinion').inputMax;
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -301,6 +302,14 @@ export function spreadNote(rows, docs) {
     + '입니다 — 지침(공통 ' + shared + ' · ' + per + ')과 다릅니다. 검토 위치와 문항을 확인해 주세요.';
 }
 
+// 두 입력칸의 한도를 따로 적용한다. 건별 지시가 없는 카드의 생성 요청은 이전과 같다.
+function scopedGuidance(common, specific) {
+  const shared = limitOpinionGuidance(common).trim();
+  const local = limitOpinionGuidance(specific).trim();
+  if (!local) return shared;
+  return (shared ? '[공통 지시]\n' + shared + '\n\n' : '') + '[이 자문 건에만 적용할 지시]\n' + local;
+}
+
 // 공통 기준도 원문에서 위치를 찾아야 하므로 번호순으로 25개를 모두 넘긴다.
 function questionInput(work, docs, reportType, areas, guidance) {
   const criteria = areas.flatMap(([title, rows]) => rows.map(([cue, q], i) =>
@@ -410,8 +419,9 @@ export async function opinionSources({ work = {}, no = 0, files = [], sources = 
 }
 
 /** 생성 직후의 위치 대조까지 같은 원문을 재사용한다. 원문과 첨부 바이트는 문항에 저장하지 않는다. */
-export async function draftOpinion({ work = {}, ask, reportType = 'auto', responsePart = false, guidance = '', progress = () => {}, onSources, ...args }) {
-  guidance = guidance.slice(0, OPINION_GUIDANCE_LIMIT).trim();
+export async function draftOpinion({ work = {}, ask, reportType = 'auto', responsePart = false,
+  guidance: commonGuidance, workGuidance = work.opinionGuidance, progress = () => {}, onSources, ...args }) {
+  const guidance = scopedGuidance(commonGuidance, workGuidance);
   const material = await opinionSources({ ...args, work, progress });
   onSources?.(material);
   const { views, notes } = material;

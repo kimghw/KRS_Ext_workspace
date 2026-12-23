@@ -3,8 +3,9 @@
 // 고친 칸 하나씩을 보낸다. 건마다 제목·검토 범위·IMO 와 모든 평가 그룹과 문항을 한 화면에, 그 건의 문서(자문4-1·자문4-2 … — Claude 가 읽은 차례, 검토 위치의
 // 이름표와 같다 — 2026-12-15 "첫번째 문서는 자문4-1, 두번째는 자문4-2")를 눌러 연다.
 
+import { consultReportTitle } from './gongmun.js';
 import { REPORT_TYPES, questionMix } from './opinioncriteria.js';
-import { locationLimit } from './opiniondraft.js';
+import { docTag, locationLimit } from './opiniondraft.js';
 import { reviewCitation } from './opinionanswer.js';
 import { createReviewAgent } from './opinionagent.js';
 import { opinionClock } from './opiniontime.js';
@@ -138,7 +139,14 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
       catch (err) { replacement = null; reject(err); }
     }),
   });
-  const label = (x) => `[자문${x.no}] ${x.form?.title || x.report || '자문 건'}`;
+  // 의견서 제목을 고쳐도 자문 건명과 원본 파일을 확인할 수 있게 한다. 배포본에 붙었던 번호는 현재 건 번호와 다를 수 있다.
+  const caseName = x => consultReportTitle(x.report) || x.form?.title || '자문 건';
+  const label = x => `[자문${x.no}] ${x.form?.title || caseName(x)}`;
+  const fileTag = (x, i) => x.files.length > 1 ? docTag(x.no, i + 1, x.files.length) : '';
+  const guidanceScopes = x => {
+    if (!x.files.length) return '';
+    return [state.hasGuidance && '카드 공통', x.hasGuidance && `자문${x.no} 전용`].filter(Boolean).join(' · ');
+  };
   const valueOf = (form, f, a, n) => f === 'title' || f === 'scope' ? form[f]
     : f === 'imo' ? form.imo : f === 'area' ? form.areas[a][0] : form.areas[a][1][n][f === 'location' ? 0 : 1];
   const max = (f) => f === 'location' ? locationLimit(current()?.files.length) : state?.limits?.[f] ?? 200;
@@ -151,6 +159,16 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
     const title = b.querySelector('[data-case-title]');
     if (title.textContent !== label(w)) title.textContent = label(w);
     if (!w.form) return;
+    if (w.id === pick) {
+      const name = `[자문${w.no}] ${caseName(w)}`;
+      const currentName = root.querySelector('[data-current-case]');
+      if (currentName.textContent !== name) currentName.textContent = name;
+      const hint = root.querySelector('[data-current-guidance]');
+      const scopes = guidanceScopes(w);
+      const text = scopes && '새로 작성할 때 참고할 지시 · ' + scopes;
+      if (hint.textContent !== text) hint.textContent = text;
+      doc.title = name + ' · 문항 검토 — ' + state.card;
+    }
     const markers = w.id === pick ? root.querySelectorAll('.rv-criterion') : null;
     const type = w.reportType !== 'auto' && Object.hasOwn(REPORT_TYPES, w.reportType) && REPORT_TYPES[w.reportType];
     const standard = standardLayout(w.form);
@@ -225,7 +243,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
       `<option value="${id}"${id === (type ? x.reportType : 'auto') ? ' selected' : ''}>${esc(name)}</option>`).join('');
     // 문서가 하나면 이름표 없이(검토 위치에도 붙이지 않는다).
     const files = x.files.map((f, i) => `<button type="button" class="rv-src" data-open="${esc(f.key)}" title="${esc(f.name)} — 누르면 엽니다">`
-      + (x.files.length > 1 ? `<b>자문${x.no}-${i + 1}</b>` : '') + `${esc(f.name)}</button>`).join('');
+      + (x.files.length > 1 ? `<b>${esc(fileTag(x, i))}</b>` : '') + `<span>${esc(f.name)}</span></button>`).join('');
     const rows = form.areas.map(([name, questions], a) => `<tbody>
       <tr class="rv-area"><th colspan="3"><div><span>${AREA[a]}.</span>${field('area', a, null, name, AREA[a] + ' 그룹 이름')}
         <em>${questions.length}문항 · ${questions.length * 4}점</em>
@@ -250,7 +268,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
         <label><span>검토 범위</span>${field('scope', null, null, form.scope, '검토 범위')}</label>
         <label class="rv-check"><input type="checkbox" data-f="imo"${form.imo ? ' checked' : ''}>IMO 정보문서 제출 의견 추가</label>
       </div>
-      ${files ? `<div class="rv-files"><span>자료</span>${files}</div>` : ''}
+      <div class="rv-files">${files ? `<span>원본 파일</span>${files}` : '원본 파일 없음'}</div>
       <div class="rv-criteria">
         <strong>${type ? esc(type) : '기존 양식'} · <span data-current-mix></span></strong>
         <time data-opinion-time hidden></time>
@@ -329,10 +347,10 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
       page.innerHTML = `<p class="rv-status${note ? ' bad' : ''}" role="status">${esc(note || '사이드 패널에서 문항을 불러오는 중입니다.')}</p>`;
       return;
     }
-    doc.title = '문항 검토 — ' + state.card;
     if (!current()?.form) pick = state.works.find((x) => x.form)?.id || '';
     const x = current();
-    const sig = JSON.stringify([pick, x?.reportType, x?.version, x?.form?.areas.map(([, rows]) => rows.length), state.works.map((w) => [w.id, !!w.form, w.origin, w.files.map((f) => f.key)])]);
+    if (!x) doc.title = '문항 검토 — ' + state.card;
+    const sig = JSON.stringify([pick, x?.reportType, x?.version, x?.form?.areas.map(([, rows]) => rows.length), state.works.map((w) => [w.id, w.no, !!w.form, w.origin, w.files.map((f) => [f.key, f.name])])]);
     const status = note || state.why || state.message;
     const bad = !!note || (!state.why && state.bad);
     if (sig !== shape || !root.querySelector('.rv-head')) {
@@ -344,13 +362,18 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
         </header>
         <nav class="rv-cases" aria-label="자문 건">${state.works.map((w) =>
           `<button type="button" data-case="${esc(w.id)}" aria-pressed="${w.id === pick}"${w.form ? '' : ' disabled title="아직 문항을 만들지 않은 건 — 자문 파일 탭에서 만듭니다"'}><span data-case-title></span>${w.form ? '<span data-case-mix></span>' : ''}</button>`).join('')}</nav>
-        <div data-op-library></div>
+        <div class="rv-tools">
+          ${x ? '<div class="rv-current"><strong data-current-case></strong><small data-current-guidance></small></div>' : ''}
+          <div data-op-library></div>
+        </div>
         <fieldset class="rv-body" data-body data-managing="${managing}">${x ? body(x) : '<p class="rv-empty">문항을 만든 건이 없습니다. 자문 파일 탭에서 의견서를 만들어 주세요.</p>'}</fieldset>
         <p class="rv-status" role="status" data-status></p>`;
       library.mount();
     } else if (x) {
       sync(x);
     }
+    const heading = root.querySelector('.rv-head h1');
+    if (heading.textContent !== state.card) heading.textContent = state.card;
     for (const w of state.works) syncLabels(w);
     if (x) {
       clock.show(root.querySelector('[data-opinion-time]'), x);
@@ -531,9 +554,15 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
     if (b.dataset.act === 'word') return send({ op: 'word', id: x.id });
     if (b.dataset.act === 'redo') {
       const reportType = root.querySelector('[data-report-type]').value;
-      const how = x.files.length ? `Claude가 파일 ${x.files.length}개를 다시 읽어 문항을 만듭니다.`
-        + (state.hasGuidance ? ' 이 카드의 참고 지식과 작성 지시도 함께 보냅니다.' : '') : '본문 없이 기본 문항을 만듭니다.';
-      if (confirm(`[자문${x.no}] ${REPORT_TYPES[reportType]} · ${questionMix(x.files.length)}\n${how}\n직접 수정한 내용을 포함해 기존 문항을 기본 구성(5개 그룹, 25문항)으로 교체할까요?`)) {
+      const scopes = guidanceScopes(x);
+      const message = [
+        `[자문${x.no}] ${caseName(x)} · ${REPORT_TYPES[reportType]} · ${questionMix(x.files.length)}`,
+        x.files.length ? `Claude가 원본 파일 ${x.files.length}개를 다시 읽어 문항을 만듭니다.` : '본문 없이 기본 문항을 만듭니다.',
+        scopes && '함께 보낼 참고 지식·작성 지시 · ' + scopes,
+        ...x.files.map((f, i) => `${fileTag(x, i) || '•'} ${f.name}`),
+        '직접 수정한 내용을 포함해 기존 문항을 기본 구성(5개 그룹, 25문항)으로 교체할까요?',
+      ].filter(Boolean).join('\n');
+      if (confirm(message)) {
         send({ op: 'redo', id: x.id, reportType });
       }
     }

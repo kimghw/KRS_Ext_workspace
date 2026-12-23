@@ -92,6 +92,54 @@ test('문서가 둘 이상인 건의 문서 단추는 "자문4-1" · "자문4-2"
   assert.deepEqual(sent.at(-1), { op: 'open', id: 'w4', key: 'f2' });
 });
 
+test('검토 중인 건명과 원본 파일 전체 이름을 표시하고 새 기준 확인창에 이 건에 적용할 지시만 표시한다', async t => {
+  const { blankOpinion } = await import('../src/opiniondraft.js');
+  const page = new JSDOM('<div id="app"></div>').window;
+  t.after(() => page.close());
+  const q = s => page.document.querySelector(s);
+  const [port, panel] = portPair('review');
+  const prompts = [];
+  mountReview({ doc: page.document, connect: () => port, confirm: text => { prompts.push(text); return false; } });
+  const first = '안전성_시험_'.repeat(20) + 'A&B.pdf';
+  const works = [
+    { id: 'w1', no: 1, report: '설계 기준', form: blankOpinion({ report: '의견서' }), files: [{ key: 'f1', name: '설계.txt' }] },
+    { id: 'w2', no: 2, report: '[자문7] 본문 - 시험 계획', form: blankOpinion({ report: '의견서' }), hasGuidance: true,
+      files: [{ key: 'f2', name: first }, { key: 'f3', name: '부록.pdf' }] },
+  ];
+  const push = (hasGuidance, focusId) => panel.postMessage({ op: 'state', card: '화재 안전 자문', editable: true, hasGuidance, works, focusId });
+  const prompt = () => { q('[data-act="redo"]').click(); return prompts.at(-1); };
+  await push(true, 'w2');
+  assert.equal(q('[data-current-case]').textContent, '[자문2] 시험 계획');
+  assert.match(page.document.title, /^\[자문2\] 시험 계획/);
+  assert.deepEqual([...page.document.querySelectorAll('.rv-src span')].map(el => el.textContent), [first, '부록.pdf']);
+  assert.match(q('[data-current-guidance]').textContent, /카드 공통.*자문2 전용/);
+  const both = prompt();
+  assert.match(both, /\[자문2\] 시험 계획/);
+  assert.match(both, /카드 공통.*자문2 전용/);
+  assert.ok(both.includes('자문2-1 ' + first));
+  assert.ok(both.includes('자문2-2 부록.pdf'));
+  assert.doesNotMatch(both, /설계|자문7/);
+  q('[data-case="w1"]').click();
+  assert.equal(q('[data-current-case]').textContent, '[자문1] 설계 기준');
+  const common = prompt();
+  assert.match(common, /카드 공통/);
+  assert.match(common, /설계\.txt/);
+  assert.doesNotMatch(common, /전용|부록|시험 계획/);
+  q('[data-case="w2"]').click();
+  const field = q('[data-f="question"]');
+  await push(false);
+  assert.equal(q('[data-f="question"]'), field);
+  assert.doesNotMatch(q('[data-current-guidance]').textContent, /카드 공통/);
+  const specific = prompt();
+  assert.match(specific, /자문2 전용/);
+  assert.doesNotMatch(specific, /카드 공통/);
+  works[1].files = [];
+  await push(true);
+  assert.equal(q('.rv-files').textContent, '원본 파일 없음');
+  assert.equal(q('[data-current-guidance]').textContent, '');
+  assert.doesNotMatch(prompt(), /카드 공통|전용/);
+});
+
 test('기존 양식도 문항 배치 기준으로 분류하고, 유형별 기준명은 새 기준을 적용한 뒤에 표시한다', async () => {
   const { blankOpinion } = await import('../src/opiniondraft.js');
   const page = new JSDOM('<div id="app"></div>').window;
@@ -411,6 +459,12 @@ test('`탭에서 검토` 는 카드에 묶인 탭을 열고, 탭에서 고친 �
   assert.equal(q('[data-f="location"]').maxLength, 16);
   assert.equal($('[data-op-field="location"]').maxLength, 16);
 
+  const local = $('[data-op="workGuidance"]');
+  local.value = '첫 번째 건에만 적용할 지시';
+  local.dispatchEvent(new panel.Event('input', { bubbles: true }));
+  await t.waitFor(() => assert.match(q('[data-current-guidance]').textContent, /자문1 전용/));
+  assert.doesNotMatch(q('[data-current-guidance]').textContent, /카드 공통|첫 번째 건에만/);
+
   // 7번(나 영역 둘째) 문항을 고친다 → 패널의 문항이 바뀌고 첨부를 다시 만든다.
   const seven = page.document.querySelectorAll('textarea[data-f="question"]')[6];
   seven.value = '용어를 바꿔 썼는가';
@@ -428,6 +482,7 @@ test('`탭에서 검토` 는 카드에 묶인 탭을 열고, 탭에서 고친 �
   title.value = '보고서 검토';
   title.dispatchEvent(new page.Event('input', { bubbles: true }));
   assert.match(page.document.querySelectorAll('[data-case]')[0].textContent, /\[자문1\] 보고서 검토/);
+  assert.equal(q('[data-current-case]').textContent, '[자문1] 보고서');
   await t.waitFor(() => assert.equal(work.consult.works[0].opinion.form.title, '보고서 검토'));
 
   // 패널에서 고치면 탭에 온다(적고 있는 칸이 아니면).
@@ -440,6 +495,8 @@ test('`탭에서 검토` 는 카드에 묶인 탭을 열고, 탭에서 고친 �
   // 둘째 건으로 — 그 건의 문항.
   page.document.querySelectorAll('[data-case]')[1].click();
   assert.equal(q('[data-case][aria-pressed="true"] [data-case-title]').textContent, '[자문2] 가이드라인');
+  assert.equal(q('[data-current-case]').textContent, '[자문2] 가이드라인');
+  assert.equal(q('[data-current-guidance]').textContent, '');
   assert.match(q('.rv-src').textContent, /가이드라인\.txt/);
   assert.equal(q('[data-opinion-time]').textContent, '방금 생성');
   assert.equal(Date.parse(q('[data-opinion-time]').dateTime), work.consult.works[1].opinion.createdAt);

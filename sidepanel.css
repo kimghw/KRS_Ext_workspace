@@ -2214,9 +2214,19 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmo-guidance { font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .gongmun .gmo-guidance summary { cursor: pointer; color: var(--pick); }
 .gongmun .gmo-guidance p { margin-top: 4px; }
+.gongmun .gmo-target { min-width: 0; display: grid; gap: 6px; padding: 8px 10px; border-radius: 9px; background: var(--pick-soft); font-size: 12px; }
+.gongmun .gmo-target label, .gongmun .gmo-source { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); align-items: center; margin: 0; gap: 4px; }
+.gongmun .gmo-target label { font-weight: 600; color: var(--pick); }
+.gongmun .gmo-source { align-items: baseline; line-height: 1.5; color: var(--muted); }
+.gongmun .gmo-source strong { overflow-wrap: anywhere; font-weight: 600; color: var(--fg); }
+.gongmun .gmo-source + .gmo-source { margin-top: 3px; }
+.gongmun .gmo-source button { display: block; min-width: 0; min-height: 0; padding: 0; border: 0; background: transparent; font: inherit; color: var(--fg); text-align: left; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+.gongmun .gmo-source button:hover { color: var(--pick); text-decoration: underline; }
 .gongmun .gmo-notes summary span { margin-left: 5px; color: var(--muted); }
-.gongmun .gmo-box .gmo-notes textarea { display: block; margin-block: 6px 3px; line-height: 1.5; resize: vertical; }
-.gongmun .gmo-notes .gmo-line { justify-content: space-between; font-variant-numeric: tabular-nums; }
+.gongmun .gmo-box .gmo-notes textarea { display: block; margin-block: 3px; line-height: 1.5; resize: vertical; }
+.gongmun .gmo-note-field { margin-top: 8px; }
+.gongmun .gmo-note-field label { margin: 0 auto 0 0; color: var(--fg); font-weight: 600; }
+.gongmun .gmo-notes .gmo-line { min-height: 24px; font-variant-numeric: tabular-nums; }
 .gongmun .gmo-box .gmo-notes button { min-height: 24px; padding-block: 1px; font-size: 12px; }
 .gongmun .gmo-box .gmo-warn { color: color-mix(in srgb, var(--mine) 62%, var(--fg)); }
 .gongmun .gmo-line, .gongmun .gmo-pick { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -2226,11 +2236,13 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmo-box button.primary { color: white; }
 .gongmun .gmo-box button[hidden] { display: none; }
 .gongmun .gmo-box button.ghost { color: var(--pick); }
-.gongmun .gmo-pick select { flex: 1 1 0; }
+.gongmun .gmo-pick strong { margin-right: auto; font-size: 12px; color: var(--pick); }
 .gongmun .gmo-box select, .gongmun .gmo-box input[type="text"], .gongmun .gmo-box textarea { width: 100%; min-height: 31px; min-width: 0; margin: 0; padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; }
 .gongmun .gmo-types { display: grid; gap: 5px; max-height: 15em; overflow: auto; }
 .gongmun .gmo-type { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; min-width: 0; }
 .gongmun .gmo-type span { flex: 1 1 118px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.gongmun .gmo-types .gmo-type span { overflow-wrap: anywhere; white-space: normal; }
+.gongmun .gmo-types .gmo-type[aria-current] span { color: var(--pick); font-weight: 600; }
 .gongmun .gmo-type [data-current-type] { flex-basis: 150px; white-space: normal; }
 .gongmun .gmo-type select { flex: 1 1 135px; }
 @container (max-width: 414px) {
@@ -2268,7 +2280,6 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmo-locations li { padding: 5px 0; border-top: 1px solid var(--line); }
 @container (max-width: 340px) {
   .gongmun .gmo-pick { flex-wrap: wrap; }
-  .gongmun .gmo-pick select { flex-basis: 100%; }
   .gongmun .gmo-export .gmo-check { margin-left: 0; }
 }
 .gongmun .gmc-files, .gongmun .gmc-entries { list-style: none; margin: 0; padding: 0; }
