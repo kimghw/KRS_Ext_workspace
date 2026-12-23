@@ -123,7 +123,8 @@ export async function buildPdf(files, { title = '', toPng = browserToPng } = {})
       }
       for (const page of pages) out.addPage(page);
     } else if (kind === 'jpg') {
-      drawImagePage(out, await out.embedJpg(bytes), TURN_OF[exifOrientation(bytes)] || 0);
+      // pdf-lib 은 JPEG 을 버퍼의 맨 앞(bytes.buffer)부터 읽는다 — ZIP 에서 꺼낸 사진은 ZIP 버퍼의 한 조각이라 제 버퍼로 옮겨 준다(안 그러면 "SOI not found in JPEG").
+      drawImagePage(out, await out.embedJpg(new Uint8Array(bytes)), TURN_OF[exifOrientation(bytes)] || 0);
     } else {
       const png = kind === 'png' ? bytes : await Promise.resolve(toPng(f, bytes)).catch(() => null);
       if (!png) throw new Error(`${f.name}: 이 형식은 PDF 로 바꾸지 못했습니다 — JPG·PNG·PDF 로 넣어 주세요`);

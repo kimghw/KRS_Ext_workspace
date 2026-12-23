@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { PDFDocument } from '../vendor/pdf-lib.esm.min.js';
 import { buildPdf, sniff, exifOrientation, bytesOf } from '../src/pdf.js';
+import { buildZip } from '../src/zip.js';
+import { unzip } from '../mailtrack/ooxml/zipread.js';
 
 let pass = 0;
 const t = (name, fn) => { fn(); pass++; console.log('  ok  ' + name); };
@@ -62,6 +64,17 @@ await ta('시계 방향으로 돌려야 서는 사진(EXIF 6·8)은 선 모양�
 });
 await ta('.jpg 라는 이름의 PNG 도 PNG 로 넣는다', async () => {
   assert.equal((await buildPdf([file('캡처.jpg', Buffer.from(PNG, 'base64'), 'image/jpeg')])).pages, 1);
+});
+await ta('ZIP 에서 꺼낸 사진(ZIP 버퍼의 한 조각)도 묶는다 — 자문 서류 ZIP 의 신분증·통장 사본.jpg', async () => {
+  const parts = await unzip(buildZip([
+    { name: '첨부서류/주민등록증 사본.jpg', data: new Uint8Array(wideJpeg()) },
+    { name: '첨부서류/통장 사본.jpg', data: new Uint8Array(wideJpeg(6)) },
+    { name: '첨부서류/통장 사본.png', data: new Uint8Array(Buffer.from(PNG, 'base64')) },
+    { name: '첨부서류/이력서.pdf', data: await twoPagePdf() },
+  ]));
+  const files = [...parts].map(([name, bytes]) => ({ name, bytes }));
+  assert.ok(files.every((f) => f.bytes.byteOffset > 0), '조각이어야 이 검사가 뜻이 있다');
+  assert.deepEqual(await sizes((await buildPdf(files)).bytes), [[842, 595], [595, 842], [595, 842], [300, 400], [500, 200]]);
 });
 await ta('그 밖의 그림은 PNG 로 바꿔 넣고, 바꿀 수단이 없으면 무엇을 넣으라고 말한다', async () => {
   const gif = file('움짤.gif', Buffer.from('GIF89a....'), 'image/gif');
