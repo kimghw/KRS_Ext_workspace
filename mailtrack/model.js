@@ -349,7 +349,7 @@ export const consultHandoffsOf = (list) => uniqBy(arr(list).map((h) => {
   const address = lower(o.address);
   return address && str(o.at) ? {
     address, stamp: str(o.stamp).slice(0, 80), at: str(o.at), to: { id: str(to.id).trim().slice(0, 60), name: str(to.name).trim().slice(0, 60) },
-    channel: o.channel === 'memo' ? 'memo' : 'teams', file: str(o.file).slice(0, 200),
+    channel: o.channel === 'memo' ? 'memo' : 'teams', file: str(o.file).slice(0, 200), ...(o.auto === true ? { auto: true } : {}),
   } : null;
 }).filter(Boolean), 'address');
 

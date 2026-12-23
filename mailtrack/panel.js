@@ -133,7 +133,7 @@ export function createMailPanel({
   root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload, removeDownloads = defaultRemoveDownloads, clearConsultFiles = null,
   askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null, askMailReply = null, grantLink = null, renderPdf = null, consultHandoff = null,
   openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS, heldRefreshMs = HELD_REFRESH_MS,
-  tickMs = TICK_MS,
+  tickMs = TICK_MS, handoffAgent = null,
 } = {}) {
   if (!sync) throw new Error('createMailPanel: sync 가 필요합니다');
   const host = root || (typeof $ === 'function' ? $('mail') : null) || globalThis.document?.createElement('section');
@@ -204,7 +204,7 @@ export function createMailPanel({
   const unitOf = (b) => b.dataset.batch ? items().filter((x) => x.consult?.batch === b.dataset.batch) : [itemOf(b.dataset.id)].filter(Boolean);
   // 화면을 옮기거나 새로 그려도 같은 메일에서 다시 받기와 정리·등록 지우기가 겹치지 않게 한다.
   const fileOps = new Map();
-  const busyFiles = (it) => fileOps.has(it.id);
+  const busyFiles = (it) => fileOps.has(it.id) || handoffAgent?.busy(it.id);
   function setFileOp(unit, op) {
     if (op && unit.some((it) => it.id === st.itemId)) {
       disarm(el.close);
@@ -276,6 +276,7 @@ export function createMailPanel({
   // 자문 서류 송부 팝업(2026-12-19 — 사람이 확인한 위원마다 ZIP 하나를 행정지원에게). 송부(받는 사람 찾기·보내기)를 꽂지 않았으면 없다.
   const handoffView = consultHandoff ? createHandoffView({
     host, esc, icon, sync, items, handoff: consultHandoff, expert: consultBundle?.expert || null, nameOf: (it, e) => nameOf(it, e),
+    agent: handoffAgent, book: () => st.book,
     changed: () => { absorb(null); paint(); }, now, fmtTime,
   }) : null;
   const consult = createConsultView({
@@ -479,7 +480,7 @@ export function createMailPanel({
   /** 탭을 열 때 — 서버가 살아 있고 마지막 갱신이 autoRefreshMin(기본 10분)보다 오래됐으면 회신과 새 인증 요청을 찾는다. */
   async function probeThenAuto() {
     const ok = await runProbe();
-    if (!ok || !st.shown) return;
+    if (!ok || !monitoring()) return;
     // 도구 목록은 로그인 없이도 온다 — 지난 갱신이 로그인 때문에 실패했으면(장부의 lastSync.kind) 칩을 "로그인 필요" 로 되살린다.
     absorb(null);
     const ls = st.book?.lastSync || {};
@@ -526,7 +527,7 @@ export function createMailPanel({
    * 실패한 서버 확인의 때)에서 그만큼 지났고, 찾을 까닭(autoWork)이 있다. autoTick 이 서버 확인 앞뒤로 부른다.
    */
   function autoReady(since = 0) {
-    if (!st.shown || st.refreshRun || st.probeRun || cliLock.active || st.reg.open || st.edit || st.merging) return false;
+    if (!monitoring() || st.refreshRun || st.handoffRun || st.probeRun || cliLock.active || st.reg.open || st.edit || st.merging) return false;
     const min = Number(settingsOf().autoRefreshMin) || 0;
     if (min <= 0) return false;
     const last = Math.max(Number(st.book?.lastSync?.at) || 0, since || 0);
@@ -536,9 +537,13 @@ export function createMailPanel({
 
   /** 틱 — "마지막 갱신 n분 전" 을 고치고 저절로 갱신할 때인지 본다. 도는 저절로 갱신은 st.auto 에 남긴다(검사가 기다린다). */
   function tick() {
+    if (!monitoring()) { clearInterval(st.tick); st.tick = null; return; }
     paintStamp();
     if (st.auto) return;
-    st.auto = autoTick().catch((e) => { fail('저절로 갱신', e); }).finally(() => { st.auto = null; });
+    st.auto = autoTick().catch((e) => { fail('저절로 갱신', e); }).finally(() => {
+      st.auto = null;
+      if (!st.handoffRun) checkHandoffs();
+    });
   }
 
   /**
@@ -603,6 +608,27 @@ export function createMailPanel({
 
   /* ---------------------------------------------------------- 목록 */
 
+  const monitoring = () => st.shown || handoffAgent?.active();
+
+  // 검사 결과·사람의 수정·동기화가 저장될 때마다 본다. 판정 중 다시 바뀌면 마지막 상태를 한 번 더 본다.
+  function checkHandoffs() {
+    if (!handoffAgent?.active() || st.refreshRun || fileOps.size || st.edit || st.reg.open || cliLock.active) return;
+    if (st.handoffRun) { st.checkAgain = true; return; }
+    st.handoffRun = (async () => {
+      do {
+        st.checkAgain = false;
+        await handoffAgent.check();
+      } while (st.checkAgain && handoffAgent.active());
+      absorb(null);
+      handoffView?.updateJob();
+      if (st.shown) {
+        if (st.view === 'detail' && itemOf(st.itemId)) paintDetail(itemOf(st.itemId));
+        else paintList();
+        paintFileButtons();
+      }
+    })().catch(e => fail('자동 송부', e)).finally(() => { st.handoffRun = null; });
+  }
+
   function paint() {
     paintSummary();
     if (st.view === 'detail' && !itemOf(st.itemId)) {
@@ -625,6 +651,7 @@ export function createMailPanel({
     // 받을 것을 정한 일반 메일도 회신이 오면 바로 확인한다(같은 Claude CLI 차례).
     consult.auto();
     asks.auto();
+    checkHandoffs();
     // 받은 첨부는 PDF 로 바꿔 둔다(위 pdfs — Claude CLI 차례와 상관없이, 다리의 LibreOffice 로).
     // 금고에서 바로 읽는다 — 화면의 캐시(cacheFor, 한 항목만)를 바꾸면 열어 둔 본문이 '읽는 중…' 에 멈춘다(2026-12-20 검토).
     pdfs.auto(items(), (id) => sync.files(id), { done: (n) => log('mail', true, `받은 첨부 PDF 저장: ${n}개`, { files: n }) });
@@ -785,7 +812,7 @@ export function createMailPanel({
       const under = state === 'held' ? docStates?.get(e.key) || stateOf(e) : '';
       const p = isConsult ? byAddr.get(lowerAddr(e.addresses?.[0])) : byKey.get(e.key);
       // 자문 위원의 완료 가운데 사람이 지금 서류를 보고 확인한 것은 '확인함', 그 서류를 행정지원에게 보냈으면 '송부함'(2026-12-19 — 새 회신으로 서류가 바뀌면 풀린다).
-      const mark = isConsult && state === 'done' && p ? (p.handoff && !p.handoffStale && p.confirm ? HANDOFF_TEXT : p.confirm ? CONFIRM_TEXT : '') : '';
+      const mark = isConsult && state === 'done' && p ? (p.handoff && !p.handoffStale && (p.confirm || p.handoff.auto) ? HANDOFF_TEXT : p.confirm ? CONFIRM_TEXT : '') : '';
       const word = mark || stateWord(state, notice, isConsult);
       const underWord = under ? shownText(under, isConsult) : '';
       // 회신을 정하지 못해 선 확인 필요의 까닭(위원 줄·칩·상세 상태 칸의 title).
@@ -870,8 +897,10 @@ export function createMailPanel({
   function handoffText(units) {
     const people = units.flatMap((it) => (it.consult ? consultPeople(it) : []));
     const confirmed = people.filter((p) => p.confirm).length;
-    const sent = people.filter((p) => p.confirm && p.handoff && !p.handoffStale).length;
-    return (confirmed ? ` · 확인 ${confirmed}` : '') + (sent ? ` · 송부 ${sent}` : '');
+    const sent = people.filter((p) => p.handoff && !p.handoffStale && (p.confirm || p.handoff.auto)).length;
+    const job = handoffAgent?.status(units.map(it => it.id));
+    const label = job ? (job.state === 'waiting' ? ' · 자동 송부 대기' : ' · 자동 송부 중지') : '';
+    return (confirmed ? ` · 확인 ${confirmed}` : '') + (sent ? ` · 송부 ${sent}` : '') + label;
   }
 
   /**
@@ -2030,6 +2059,7 @@ export function createMailPanel({
     if (!confirmTwice(btn, '한 번 더 누르면 지웁니다')) return;
     setFileOp([it], 'remove');
     try {
+      if (handoffAgent?.status([it.id])) await handoffAgent.cancel([it.id]);
       const ret = await sync.remove(it.id);
       preview.forget(it.id);
       docsTabs.forget(it.id);
@@ -2069,6 +2099,7 @@ export function createMailPanel({
     const notes = [];
     try {
       const ids = new Set(unit.map((it) => it.id));
+      if (handoffAgent?.status([...ids])) await handoffAgent.cancel([...ids]);
       const asked = (list) => list.filter((it) => it.consult).map(liveAssignments);
       // 카드가 작업 중이면 던진다 — 다른 것을 지우기 전에 먼저.
       if (!cleanOnly && clearConsultFiles && unit.some((it) => it.consult)) {
@@ -2120,6 +2151,8 @@ export function createMailPanel({
     setFileOp(unit, 'remove');
     let gone = 0;
     try {
+      const ids = unit.map(it => it.id);
+      if (handoffAgent?.status(ids)) await handoffAgent.cancel(ids);
       for (const it of unit) {
         absorb(await sync.remove(it.id));
         if (itemOf(it.id) && st.book) st.book = { ...st.book, items: st.book.items.filter((x) => x.id !== it.id) };
@@ -2879,10 +2912,22 @@ export function createMailPanel({
     el.connAuth?.addEventListener('click', () => openUrl(st.conn.authUrl));
   }
 
-  /**
-   * 탭을 열 때 — 장부를 읽어 그리고, 서버 확인과 (조건이 맞으면) 저절로 새로고침은 기다리지 않는다(st.bg 로 남긴다).
-   * 열어 둔 동안은 틱(tick)이 autoRefreshMin 마다 다시 찾는다(2026-12-21) — hide() 가 멈춘다.
-   */
+  // 패널을 다시 열면 이 프로필에서 자동 송부를 켠 경우에만 메일 탭 밖에서도 갱신을 이어 간다.
+  async function resumeHandoffs() {
+    if (!handoffAgent) return;
+    try {
+      await handoffAgent.read();
+      if (!handoffAgent.active() || st.shown) return;
+      const b = await sync.load();
+      if (st.shown || !handoffAgent.active()) return;
+      absorb(b);
+      if (!st.tick) st.tick = setInterval(tick, tickMs);
+      paint();
+      st.bg = probeThenAuto().catch(e => fail('자동 송부 메일 갱신', e));
+    } catch (e) { fail('자동 송부 설정 읽기', e); }
+  }
+
+  /** 메일 탭을 열면 장부부터 그리고 서버 확인과 자동 갱신은 st.bg 에 남긴다. */
   async function show() {
     host.classList.remove('hidden');
     st.shown = true;
@@ -2893,6 +2938,7 @@ export function createMailPanel({
     try {
       const b = await sync.load({ startAutoAccept: true });
       absorb(b && Array.isArray(b.items) ? b : null);
+      await handoffAgent?.read();
     } catch (e) {
       fail('메일 장부 읽기', e);
     }
@@ -2906,8 +2952,10 @@ export function createMailPanel({
     preview.close({ refocus: false });
     host.classList.add('hidden');
     st.shown = false;
-    clearInterval(st.tick);
-    st.tick = null;
+    if (!handoffAgent?.active()) {
+      clearInterval(st.tick);
+      st.tick = null;
+    }
     for (const btn of [...armed.keys()]) disarm(btn);
   }
 
@@ -2964,16 +3012,16 @@ export function createMailPanel({
   }
 
   // 개인 동기화는 MCP 새로고침과 분리한다. 상세 입력과 파일 처리 중에는 적용을 미룬다.
-  const personalSyncReady = () => !st.refreshRun && !st.reg.open && !st.edit && !st.merging &&
+  const personalSyncReady = () => !st.refreshRun && !st.handoffRun && !st.reg.open && !st.edit && !st.merging &&
     !cliLock.active && !(st.shown && st.view === 'detail');
   async function applyPersonalSync() {
     st.cache = null;
     experts.clear();
-    if (!st.shown) return;
+    if (!monitoring()) return;
     absorb(await sync.load());
     paint();
   }
-  return { wire, show, hide, reload, loadSettings, registerConsult, consultOpinions, personalSyncReady, applyPersonalSync, state: () => st };
+  return { wire, show, hide, reload, resumeHandoffs, loadSettings, registerConsult, consultOpinions, personalSyncReady, applyPersonalSync, state: () => st };
 }
 
 /* ------------------------------------------------------------ 화면 뼈대(정적 — 메일에서 온 글은 없다) */

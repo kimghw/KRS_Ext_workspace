@@ -7,7 +7,7 @@
 //
 // 받는 사람: 보낸 메일의 배정(위원 주소 · 맡은 문건)과 같은 자문 카드가 꼭 하나일 때(공문 탭 consultCardOf — sameAssignments) 그 카드의 과제 → R&D 장부의 과제 → 행정지원의
 // 행정 담당(src/send.js adminOf — 맡은 일에 '행정' 이 든 첫 사람, 없으면 첫 사람) → 쪽지의 받는 사람 찾기(memoSuggest)에서 이름이 꼭 하나(adminHit)면 그 사람.
-// 어느 단계에서든 하나로 정하지 못하면 까닭을 돌려주고, 팝업이 이름·ID 로 찾는 칸을 연다 — 추측한 사람에게 보내지 않는다. 늘 팝업의 보내기를 사람이 눌러야 나간다.
+// 어느 단계에서든 하나로 정하지 못하면 까닭을 돌려주고, 팝업이 이름·ID 로 찾는 칸을 연다 — 추측한 사람에게 보내지 않는다. 수동 송부와 자동 송부 모두 사람이 받는 사람을 확인한다.
 // "공문과 함께": 그 자문 카드의 공문 기록(자문 전/후 공문 · 문서번호 · 날짜 — 공문 탭이 남기거나 사람이 카드에서 고른 것)을 보내는 글에 적는다. 기록이 없으면 줄을 뺀다(막지 않는다).
 
 import { BOOK_KEY as RND_KEY, normalizeBook } from './rnd.js';
@@ -16,6 +16,7 @@ import { memoSuggest } from './memo.js';
 import { teamsState } from './teams.js';
 
 const STAGES = [['before', '자문 전 공문'], ['after', '자문 후 공문']];
+const isAuto = (input) => input?.state === '전원 필수 서류 수신 · 자동 송부' && input.count == null;
 const squash = (s) => String(s || '').replace(/\s/g, '').toLowerCase();
 /** 오늘(이 PC 의 날짜, YYYY-MM-DD) — 행위의 사전설정 today. sidepanel 은 todayStr 을 준다. */
 const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -117,19 +118,41 @@ export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.
     return { channel: c.channel, teams: !teamsWhy(t), why: teamsWhy(t) };
   }
 
-  /**
-   * 위원 한 사람의 ZIP 을 보낸다 — 행위 mail.handoff 의 기록을 짓고(관문) 디스패처로 돈다. 송부 팝업의 보내기를 누른 핸들러 안에서만 부른다(그 누름이 확인 — confirmed: record.hash).
-   * @param {{ input: object, file: { name: string, bytes: Uint8Array }, onStage?: Function }} o input 은 handoff.yaml 의 칸
-   * @returns {Promise<{ ok: true, channel: string, to: string, file: string, size: number }>} 실패하면 던진다(ActionError·보내기 오류)
-   */
-  async function send({ input, file, onStage }) {
+  /** 사람이 보내기를 누르거나 자동 송부를 켠 순간에만 위원별 기록과 그 확인 지문을 짝짓는다. */
+  function confirmInput(input) {
     const { record } = actions.build('mail.handoff', { input, preset: { today: today() } });
+    return { record, confirmed: record.hash };
+  }
+
+  /** 자동 송부를 켤 때 확인한 기록을 저장용으로 돌려준다. 아직 받지 않은 파일 수는 적지 않는다. */
+  function approve(input) {
+    if (!isAuto(input)) throw new Error('자동 송부는 전원 수신 문구만 쓰고 파일 수는 비워 주세요.');
+    return confirmInput(input);
+  }
+
+  /** 실행 직전 디스패처가 관문을 다시 거쳐 기록과 사람이 확인한 지문이 같은지 검사한다. */
+  function run({ record, confirmed }, file, onStage) {
+    const input = record.input;
     return actions.run(record, {
-      confirmed: record.hash, file, onStage,
+      confirmed, file, onStage,
       text: `자문 서류 송부 실패: ${input.who}`, data: { channel: input.channel, to: input.to?.id, file: input.file },
       outcome: async (r) => ({ text: `자문 서류 송부(${r.channel === 'teams' ? 'Teams' : '쪽지'}): ${input.who} → ${input.to?.name || input.to?.id}`, data: { channel: r.channel, to: r.to, file: r.file, size: r.size } }),
     });
   }
 
-  return { plan, way, send, find: (q) => suggest(q), title: consultSendTitle, lines: consultSendLines };
+  /** 송부 팝업의 보내기를 누른 핸들러에서 바로 보낸다. */
+  async function send({ input, file, onStage }) {
+    return run(confirmInput(input), file, onStage);
+  }
+
+  /** 전원 수신 뒤에는 저장했던 승인만 쓴다. 날짜·받는 사람·채널을 다시 정하거나 지문을 새로 만들지 않는다. */
+  async function sendApproved({ approval, file, onStage }) {
+    const record = approval?.record;
+    if (record?.action !== 'mail.handoff' || record.v !== 1 || record.by !== 'ui' || !isAuto(record.input)) {
+      throw new Error('사람이 확인한 자문 서류 자동 송부 기록이 없습니다.');
+    }
+    return run(approval, file, onStage);
+  }
+
+  return { plan, way, send, approve, sendApproved, find: (q) => suggest(q), title: consultSendTitle, lines: consultSendLines };
 }

@@ -150,7 +150,7 @@ export function createConsultView({ root, list, esc, fmtTime, sync, items, curre
     const send = typeof handoff === 'function'
       ? `<button type="button" class="small ghost mt-handoff-one" data-handoff="${i}"${p.confirm ? '' : ' disabled'} title="${esc(p.confirm ? (sent ? '이 위원의 서류를 행정지원에게 다시 보냅니다(보낼 내용을 먼저 보입니다)' : '이 위원의 서류를 ZIP 하나로 행정지원에게 보냅니다(보낼 내용을 먼저 보입니다)') : '확인한 위원만 보낼 수 있습니다 — 서류를 보고 확인을 누르세요')}">${sent ? '다시 송부' : '송부'}</button>` : '';
     const log = p.handoff
-      ? `<small class="mt-handoff-note${p.handoffStale ? ' stale' : ''}">${esc((p.handoffStale ? '송부한 뒤 서류가 바뀜 · ' : '송부함 ') + md(p.handoff.at) + ' · ' + (p.handoff.to?.name || p.handoff.to?.id || '') + ' · ' + (WAY[p.handoff.channel] || ''))}</small>` : '';
+      ? `<small class="mt-handoff-note${p.handoffStale ? ' stale' : ''}">${esc((p.handoffStale ? '송부한 뒤 서류가 바뀜 · ' : p.handoff.auto ? '자동 송부함 ' : '송부함 ') + md(p.handoff.at) + ' · ' + (p.handoff.to?.name || p.handoff.to?.id || '') + ' · ' + (WAY[p.handoff.channel] || ''))}</small>` : '';
     return `<div class="mt-doc-acts">${view}${confirm}${save}${send}${log}</div>`;
   }
 

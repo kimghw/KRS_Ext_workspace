@@ -8196,7 +8196,7 @@ export const ACTIONS = {
         "state": {
           "type": "string",
           "label": "서류 상태",
-          "desc": "서류 검사와 사람의 확인 한 줄 — '서류 6/7 · 12-19 21:50 확인함(신분증 사본 확인 필요)'",
+          "desc": "수동 송부는 서류 검사와 사람의 확인 한 줄, 자동 송부는 '전원 필수 서류 수신 · 자동 송부'",
           "read": "서류 상태 한 줄. 모르면 null",
           "llm": true,
           "ui": true,
@@ -8255,7 +8255,7 @@ export const ACTIONS = {
         "count": {
           "type": "integer",
           "label": "파일 수",
-          "desc": "ZIP 에 담은 받은 파일의 수(서류목록.txt 는 빼고) — 글의 첨부 줄",
+          "desc": "ZIP 에 담은 받은 파일의 수(서류목록.txt 는 빼고) — 미리 승인하는 자동 송부에서는 생략한다",
           "read": "담은 파일 수. 모르면 null",
           "llm": true,
           "ui": true,
@@ -8286,7 +8286,7 @@ export const ACTIONS = {
         }
       ],
       "then": [],
-      "next": "송부 칸의 그 위원 줄에 '송부함 · 받는 사람 · 길' 을 남기고(sync.saveConsultHandoff), 실패한 위원은 까닭과 함께 남겨 다시 보낼 수 있게 한다. 자동으로 다시 보내지 않는다"
+      "next": "수동·자동 송부 모두 위원별로 송부 기록을 남긴다(sync.saveConsultHandoff). 실패한 위원은 까닭을 보여 주고 자동으로 다시 보내지 않는다"
     },
     "rnd.project": {
       "id": "rnd.project",

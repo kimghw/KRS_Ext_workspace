@@ -3357,6 +3357,7 @@ async function init() {
   rndgen.wire();
   el.tabMail.addEventListener('click', () => setMode('mail'));
   mail.wire();
+  void mail.resumeHandoffs();
   wirePersonalSync({
     $, ready: () => gongmun.personalSyncReady() && mail.personalSyncReady(),
     refresh: () => mail.applyPersonalSync(),

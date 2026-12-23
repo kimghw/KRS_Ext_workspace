@@ -670,6 +670,8 @@
 .mail .mt-pop-meta dt { color: var(--muted); white-space: nowrap; }
 .mail .mt-pop-meta dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .mail .mt-pop-ways { display: flex; gap: 6px; }
+.mail .mt-auto-info { padding: 10px 12px; background: var(--pick-soft); border-radius: 8px; overflow-wrap: anywhere; }
+.mail .mt-auto-info p { margin: 5px 0 0; }
 .mail .mt-pop-ways button.on { border-color: var(--pick); background: var(--pick-soft); color: var(--pick); }
 .mail .mt-pop-find { display: flex; gap: 6px; margin-top: 6px; }
 .mail .mt-pop-find input { flex: 1; min-width: 0; }

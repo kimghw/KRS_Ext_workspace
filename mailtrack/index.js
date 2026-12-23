@@ -15,6 +15,7 @@
 import { createMailPanel as createPanel, icon } from './panel.js';
 import { mountDocsTab } from './docstab.js';
 import { createSync } from './sync.js';
+import { createHandoffAgent } from './handoffagent.js';
 import { normalizeBook, DEFAULTS } from './model.js';
 import { createBook } from './store/book.js';
 import { createVault } from './store/vault.js';
@@ -93,7 +94,12 @@ export function createMailPanel(deps = {}) {
     // 회신 본문의 링크 받기(links.js) — 권한이 이미 있는 사이트만 저절로 받고, 없으면 묻지 않고 '권한 없음'으로 남긴다(묻기는 화면의 '다시 받기').
     linkFetch: (url, hint = {}) => fetchLink(url, { fetch: getLink, allowed: access.has, text: hint.text || '' }),
   });
-  return createPanel({ ...view, sync, grantLink: access.ask });
+  const handoff = deps.consultHandoff;
+  const handoffAgent = handoff?.approve && handoff?.sendApproved ? createHandoffAgent({
+    handoff, sync, loadBook: book.load, storage, now: deps.now,
+    lock: deps.handoffLock || (fn => navigator.locks.request('mailtrack-handoff', fn)),
+  }) : null;
+  return createPanel({ ...view, sync, handoffAgent, grantLink: access.ask });
 }
 
 /**

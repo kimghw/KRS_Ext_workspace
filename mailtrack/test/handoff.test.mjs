@@ -58,14 +58,14 @@ const FILES = [
   ['s1', 'rx', 'ax', '거부한 것.pdf', '%PDF 거부'], ['s2', 'k1', 'b1', '이력서.pdf', '%PDF 이력서'],
 ];
 
-async function mailWith(t, { handoff = null, book = sample() } = {}) {
+async function mailWith(t, { handoff = null, book = sample(), files = FILES } = {}) {
   const { window } = new JSDOM('<section id="mail"></section>', { pretendToBeVisual: true });
   const $ = (id) => window.document.getElementById(id);
   const store = { mailtrackBook: book };
   const storage = { get: async () => structuredClone(store), set: async (o) => Object.assign(store, structuredClone(o)) };
   const vaultBackend = memoryBackend();
   const vault = createVault(vaultBackend);
-  for (const [itemId, messageId, attachmentId, name, text] of FILES) await vault.putFile({ itemId, messageId, attachmentId, name, bytes: enc(text) });
+  for (const [itemId, messageId, attachmentId, name, text] of files) await vault.putFile({ itemId, messageId, attachmentId, name, bytes: enc(text) });
   await vault.putBody({ itemId: 's1', messageId: 'r1', subject: 'RE: 자문', contentType: 'text', content: '의견서 보냅니다' });
   await vault.putBody({ itemId: 's1', messageId: 'r2', subject: 'RE: 자문', contentType: 'text', content: '서명본입니다' });
   const saved = [], logs = [];
@@ -73,7 +73,7 @@ async function mailWith(t, { handoff = null, book = sample() } = {}) {
     root: $('mail'), now, storage, vaultBackend, fetch: createMcpFake().fetch, logEvent: (...a) => logs.push(a),
     download: async (f) => { saved.push(f); }, openTab: () => {},
     consultBundle: { expert: async (a) => (a === LEE ? { name: '이가상', org: '가상대학교' } : a === KIM ? { name: '김가상', org: '' } : null) },
-    ...(handoff ? { consultHandoff: handoff } : {}),
+    ...(handoff ? { consultHandoff: handoff, handoffLock: (fn) => fn() } : {}),
   });
   mail.wire();
   t.after(() => { mail.hide(); window.close(); });
@@ -92,6 +92,12 @@ function fakeHandoff({ failFor = '', to = { id: 'hgd', name: '홍길동', title:
     find: async () => [to],
     title: (i) => `자문 서류 송부 — ${i.who}`,
     lines: (i) => [`자문: ${i.subject}`, ...(i.docs ? [`관련 공문: ${i.docs}`] : [])],
+    approve: (input) => ({ record: { action: 'mail.handoff', input, hash: 'x', v: 1, by: 'ui' }, confirmed: 'x' }),
+    sendApproved: async ({ approval, file }) => {
+      const { input } = approval.record;
+      sent.push({ approval, input, file });
+      return { ok: true, channel: input.channel, to: input.to.id, file: input.file, size: file.bytes.length };
+    },
     send: async ({ input, file }) => {
       if (failFor && input.who.startsWith(failFor)) throw new Error('쪽지를 보내지 못했습니다');
       sent.push({ input, file });
@@ -282,4 +288,63 @@ test('송부 — 받는 사람을 저절로 정하지 못하면 까닭과 찾기
   await until(() => !pop().querySelector('[data-pop="send"]').disabled, '고른 뒤');
   assert.match(pop().querySelector('.mt-pop-meta').textContent, /홍길동 선임/);
   assert.equal(handoff.sent.length, 0);
+});
+
+test('자동 송부 — 묶음의 한 위원이라도 필수 서류가 부족하면 기다렸다가 전원 수신 뒤 승인한 담당자에게 위원별 ZIP을 한 번씩 보낸다', async (t) => {
+  const book = sample(), files = [], handoff = fakeHandoff();
+  book.lastSync = { ok: true, at: now() };
+  for (const it of book.items) {
+    const [reply] = it.replies;
+    it.replies = [reply];
+    it.synced = it.heldScan = it.fileScan = true;
+    // 수락한 회신 하나에 필수 서류를 하나씩 넣고, 검사 결과의 근거를 실제 금고 파일에 잇는다.
+    reply.attachments = consultPeople(it)[0].rows.map(({ label }, i) => {
+      const id = `doc${i}`, name = `${label}.pdf`, text = `%PDF ${it.id} ${i}`;
+      files.push([it.id, reply.id, id, name, text]);
+      return { id, name, size: enc(text).length, stored: true, missing: false };
+    });
+    const [p] = consultPeople(it);
+    it.consult.review.people = [{
+      address: p.address, stamp: p.stamp, checkedAt: now(), warnings: [],
+      checks: p.attachments.map((a) => ({ state: 'received', name: a.name })),
+      origins: p.attachments.map((a) => ({ messageId: a.messageId, attachmentId: a.id })),
+    }];
+  }
+  const last = book.items[1].consult.review.people[0];
+  const received = structuredClone(last);
+  last.checks[0] = { state: 'missing' };
+  last.origins[0] = null;
+
+  const { $, store, mail } = await mailWith(t, { handoff, book, files });
+  const button = (key) => $('mail').querySelector(`.mt-pop [data-pop="${key}"]:not(:disabled)`);
+  $('mtList').querySelector('.mt-item-handoff').click();
+  await until(() => button('auto'), '자동 송부 설정');
+  button('auto').click();
+  await until(() => button('approve'), '승인 전에 받을 사람과 보낼 길 표시');
+  assert.match($('mail').querySelector('.mt-pop').textContent, /홍길동/);
+  assert.match($('mail').querySelector('.mt-pop').textContent, /쪽지/);
+  assert.equal(handoff.sent.length, 0);
+  button('approve').click();
+  await until(() => store.mailtrackHandoffJobs?.[0]?.state === 'waiting', '전원 수신 대기');
+  await mail.state().handoffRun;
+  assert.equal(handoff.sent.length, 0, '이미 수신한 위원도 아직 보내지 않는다');
+  const { entries } = store.mailtrackHandoffJobs[0];
+  assert.equal(entries.length, 2);
+
+  store.mailtrackBook.items.find((it) => it.id === 's2').consult.review.people[0] = received;
+  await mail.applyPersonalSync();
+  await mail.state().handoffRun;
+  await until(() => handoff.sent.length === 2 && !store.mailtrackHandoffJobs.length, '위원별 송부와 대기 해제');
+  for (const it of store.mailtrackBook.items) {
+    const [p] = consultPeople(it);
+    assert.ok(!p.confirm && p.handoff?.auto === true && !p.handoffStale, '직접 확인 표시 없이 자동 송부 기록만 남긴다');
+    const { input, approval, file } = handoff.sent.find((s) => s.file.name === p.handoff.file);
+    assert.deepEqual(approval, entries.find((e) => e.itemId === it.id).approval, '미리 확인해 둔 위원별 기록을 그대로 실행한다');
+    assert.deepEqual([input.to.id, input.channel, input.state, input.count], ['hgd', 'memo', '전원 필수 서류 수신 · 자동 송부', undefined]);
+    const docs = readZip(file.bytes).filter((e) => e.name !== '서류목록.txt');
+    assert.deepEqual(docs.map((e) => dec(e.data)).sort(), files.filter(([id]) => id === it.id).map((f) => f[4]).sort());
+  }
+  await mail.applyPersonalSync();
+  await mail.state().handoffRun;
+  assert.equal(handoff.sent.length, 2, '같은 검사 결과로 다시 그려도 추가 송부 없음');
 });

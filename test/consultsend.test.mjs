@@ -2,6 +2,8 @@
 // 저장소·받는 사람 찾기·Teams 는 가짜. 실제로 보내지 않는다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createDispatcher } from '../actions/dispatch.js';
+import { registerMail } from '../actions/runners/mail.js';
 import { createConsultSend, consultSendLines, docsLine, projectLabel } from '../src/consultsend.js';
 
 const BOOK = { rndBook: { projects: [
@@ -44,4 +46,66 @@ test('plan — 하나로 정하지 못하면 받는 사람 없이 까닭: 카드
 
 test('way — Teams MCP 가 닿지 않으면 쪽지와 그 까닭', async () => {
   assert.deepEqual(await make().way(), { channel: 'memo', teams: false, why: 'Teams MCP 가 연결돼 있지 않습니다' });
+});
+
+function sending() {
+  const calls = [];
+  const actions = registerMail(createDispatcher(), {
+    memoSend: async (m) => calls.push(m),
+    teamsSendFile: async (m) => calls.push(m),
+  });
+  const input = {
+    who: '이가상(가상대학교)', subject: CARD.name, project: CARD.project, docs: docsLine(CARD.docs),
+    to: { id: 'hgd', name: '홍길동' }, channel: 'memo', file: '자문서류_이가상_가상대.zip', state: '전원 필수 서류 수신 · 자동 송부',
+  };
+  const file = { name: input.file, bytes: new Uint8Array([80, 75, 3, 4]) };
+  return { actions, calls, input, file, sender: createConsultSend({ actions, today: () => '2026-12-23' }) };
+}
+
+test('자동 송부를 켜면 확인한 기록만 남긴다. 나중에 다시 읽은 기록 그대로 보내고 승인이나 입력을 새로 만들지 않는다', async () => {
+  const { actions, calls, input, file, sender } = sending();
+  const approval = JSON.parse(JSON.stringify(sender.approve(input)));
+  assert.equal(approval.confirmed, approval.record.hash);
+  assert.equal(approval.record.preset.today, '2026-12-23');
+  assert.equal(calls.length, 0);
+  input.to.id = 'other';
+  actions.build = () => assert.fail('자동 송부 때 기록을 새로 지으면 안 됩니다');
+  const later = createConsultSend({ actions, today: () => assert.fail('승인한 날을 바꾸면 안 됩니다') });
+  const stages = [];
+  const result = await later.sendApproved({ approval, file, onStage: (s) => stages.push(s) });
+  assert.deepEqual(result, { ok: true, channel: 'memo', to: 'hgd', file: file.name, size: 4 });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].to, ['hgd']);
+  assert.deepEqual(calls[0].lines, consultSendLines({ ...input, to: { id: 'hgd', name: '홍길동' } }));
+  assert.equal(stages.length, 1);
+});
+
+test('자동 송부는 다른 행위·수동 송부·확인 누락·승인 뒤 바뀐 기록이나 ZIP을 실행하지 않는다', async () => {
+  const { actions, calls, input, file, sender } = sending();
+  const manual = { ...input, state: '서류 5/5 · 확인함' };
+  assert.throws(() => sender.approve(manual), /자동 송부/);
+  assert.throws(() => sender.approve({ ...input, count: 2 }), /파일 수/);
+  assert.throws(() => sender.approve({ ...input, to: {} }), /행위 mail\.handoff/);
+  const approval = sender.approve(input);
+  const { record, confirmed } = approval;
+  const attempt = (saved) => sender.sendApproved({ approval: saved, file });
+  await assert.rejects(attempt(null), /자동 송부/);
+  await assert.rejects(attempt({ confirmed, record: { ...record, action: 'trip.send' } }), /자동 송부/);
+  await assert.rejects(attempt({ confirmed, record: { ...record, by: 'llm' } }), /자동 송부/);
+  const other = actions.build('mail.handoff', { input: manual, preset: record.preset }).record;
+  await assert.rejects(attempt({ record: other, confirmed: other.hash }), /자동 송부/);
+  await assert.rejects(attempt({ record }), /확인/);
+  await assert.rejects(attempt({ confirmed, record: { ...record, input: { ...input, channel: 'teams' } } }), /바뀌었습니다/);
+  const changed = sender.approve({ ...input, to: { id: 'other' } });
+  await assert.rejects(attempt({ confirmed, record: changed.record }), /확인/);
+  await assert.rejects(sender.sendApproved({ approval, file: { ...file, name: '다른.zip' } }), /이름이 다릅니다/);
+  assert.equal(calls.length, 0);
+});
+
+test('수동 송부는 직접 확인한 서류 상태와 파일 수를 넣어 즉시 보낸다', async () => {
+  const { calls, input, file, sender } = sending();
+  const manual = { ...input, state: '서류 5/5 · 확인함', count: 3 };
+  assert.equal((await sender.send({ input: manual, file })).ok, true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].lines, consultSendLines(manual));
 });
