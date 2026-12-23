@@ -793,6 +793,53 @@ test('메일의 위원을 이 카드의 위원과 잇는다 — 문건 이름을
   assert.equal(expertOf('none@example.org', ['가', '나'], work), -1);
 });
 
+test('공문 자문 기간은 참여 위원의 기한을 모아 전·후 본문과 세부내역에 쓰고 개인 메일과 분리한다', async t => {
+  const { open, store } = fixture(t);
+  store.gongmunPreset = { dept: '친환경연구팀', head: '부서장' };
+  const w = store.gongmunDraft.consult;
+  w.body = '직접 쓴 문구\n    (2) 자문일자 : [자문기간]';
+  w.draft.method = '서면';
+  w.consult.experts[0].replyBy = '2027-01-02';
+  addExpert(w.consult, { name: '이위원', email: 'lee@example.org', replyBy: '2026-12-29' });
+  addExpert(w.consult, { name: '미배정', replyBy: '2027-02-05' }).works = [];
+  w.draft.cases = casesFrom(w.consult);
+  const actions = createDispatcher({ log() {} });
+  let sent, detail;
+  actions.run = async record => { sent = record.input; return { tabId: 7, docId: 'D1', steps: [] }; };
+  const detailPdf = async d => { detail = d; return { name: '세부내역.pdf', bytes: new Uint8Array([1]), pages: 1 }; };
+  const { $, click, input } = await open('', true, { actions, detailPdf, me: () => '기안자' });
+  const period = '2026. 12. 29. ~ 2027. 1. 2. (5일)';
+  const first = '#gmExperts [data-f="replyBy"]';
+  const second = '#gmExperts .gmc-experts li:nth-child(2) [data-f="replyBy"]';
+  assert.equal($('#gmBody').value, '직접 쓴 문구\n    (2) 자문일자 : ' + period);
+  assert.doesNotMatch($('#gmNeed').textContent, /자문 일자/);
+  assert.match($('.gm-card-meta').textContent, /2026\.12\.29 – 2027\.01\.02/);
+  await click('#gmViewMail');
+  await click('#gmMailModeEach');
+  assert.match($('#gmMailBody').value, /회신 기한: 2027\. 1\. 2\./);
+  assert.doesNotMatch($('#gmMailBody').value, /2026\. 12\. 29\./);
+  await click('#gmViewExperts');
+  input(first, '');
+  assert.match($('#gmBody').value, /2026\. 12\. 29\. \(1일\)$/);
+  input(second, '');
+  assert.equal($('#gmBody').value, w.body);
+  assert.match($('#gmNeed').textContent, /자문 일자/);
+  input(second, '2026-12-29');
+  input(first, '2027-01-02');
+  await click('#gmViewDoc');
+  await click('#gmStageAfter');
+  assert.ok($('#gmBody').value.includes('자문일자 : ' + period));
+  await click('#gmStageBefore');
+  await click('#gmWrite');
+  await settle();
+  assert.ok(sent, $('#gmWriteState').textContent);
+  assert.deepEqual([sent.draft.from, sent.draft.to], ['2026-12-29', '2027-01-02']);
+  assert.ok(sent.body.includes('자문일자 : ' + period));
+  assert.equal(new Map(detail.info).get('자문일자'), period);
+  assert.equal($('#gmF_from').value, '');
+  assert.equal($('#gmF_to').value, '');
+});
+
 test('건별 자문료 — 자문 내역과 파일 양쪽에서 서면·대면 시간·동일 금액을 바꿔도 공문과 저장한 합계가 같다', async t => {
   const { open, save, store } = fixture(t);
   const w = store.gongmunDraft.consult;

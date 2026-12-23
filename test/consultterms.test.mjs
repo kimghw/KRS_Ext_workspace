@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addExpert, addWork, blankConsult, casesFrom, consultCosts } from '../src/consult.js';
 import { mergeCandidates, mergedDraft, selectedParts } from '../src/consultmerge.js';
-import { consultMethod, consultTerms, mergedTerms } from '../src/consultterms.js';
+import { consultMethod, consultPeriodDraft, consultTerms, mergedTerms } from '../src/consultterms.js';
 import { amountOf, compose, consultDetail, draftForRecord, varsFor } from '../src/gongmun.js';
 
 function round(no) {
@@ -41,6 +41,23 @@ test('혼합 방식의 본문·위원별 합계·결재선·세부내역은 건�
   ]);
   assert.equal(detail.total, '1,150,000원');
   assert.deepEqual(work, before);
+});
+
+test('공통 일정과 선택한 라운드별 참여 위원의 회신 기한만 모으고 원본은 보존한다', () => {
+  const first = round(1), next = round(2);
+  Object.assign(first.draft, { from: '2026-12-21', to: '2026-12-25' });
+  first.consult.experts[0].replyBy = '2026-12-23';
+  first.consult.experts[1].replyBy = '2027-01-10';
+  next.consult.experts[0].replyBy = '2026-02-30';
+  next.consult.experts[1].replyBy = '2026-12-28';
+  const before = structuredClone([first, next]);
+  const groups = mergeCandidates([first, next]);
+  const selected = new Set([groups[0].people[0].key, groups[1].people[1].key]);
+  const merged = mergedDraft(first, selectedParts(groups, selected));
+  assert.deepEqual([merged.from, merged.to], ['2026-12-21', '2026-12-28']);
+  assert.equal(consultPeriodDraft(first).to, '2027-01-10');
+  assert.equal(consultPeriodDraft(next).from, '2026-12-28');
+  assert.deepEqual([first, next], before);
 });
 
 test('라운드 부분 병합은 열지 않은 카드도 계산하고 위원별로 다시 묶을 때 방식과 금액의 짝을 지킨다', () => {

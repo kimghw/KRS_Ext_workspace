@@ -349,7 +349,7 @@ export function createConsultBox({
         + `<select data-f="grade" class="gmc-grade" aria-label="등급">${gradeOptions(e.grade)}</select>`
         + '<button type="button" class="icon gmc-del" data-act="del-expert" title="이 자문위원 지우기" aria-label="자문위원 지우기">×</button></div>'
         + `<div class="gmc-row gmc-contact">${text('메일 주소', 'email', e.email, ' inputmode="email"')}`
-        + `<label class="gmc-reply-by" title="날짜를 정하면 이 위원의 자문 요청 메일에 표시합니다">회신 기한<input type="date" data-f="replyBy" value="${esc(e.replyBy || '')}" aria-label="자문위원 ${i + 1} 회신 기한" /></label>`
+        + `<label class="gmc-reply-by" title="이 위원의 요청 메일에 표시하고 참여하는 공문의 자문 기간에 반영합니다">회신 기한<input type="date" data-f="replyBy" value="${esc(e.replyBy || '')}" aria-label="자문위원 ${i + 1} 회신 기한" /></label>`
         + '<span class="gmc-picks" role="group" aria-label="맡을 자문 건">'
         + m.works.map((x, i) => { const on = e.works.includes(x.id); return `<button type="button" class="gmc-pick${on ? ' active' : ''}" data-act="pick" data-work="${esc(x.id)}" aria-pressed="${on}">${i + 1}</button>`; }).join('')
         + '</span></div></li>').join('')}</ol>`

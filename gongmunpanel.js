@@ -58,7 +58,7 @@ import { consultMailGroups } from './src/consultmailgroup.js';
 import { CLOUD_CHECKPOINT, DELETED_CARDS, consultFilesMatch } from './src/personalsync.js';
 import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
 import { refreshConsultFees } from './src/consultbody.js';
-import { consultTerms } from './src/consultterms.js';
+import { consultPeriodDraft, consultTerms } from './src/consultterms.js';
 import { createMergePicker } from './gmconsultmerge.js';
 import { docsForAssignments, mergedOrder, personalPolicy, recordConsultDoc, sourcePeople } from './src/consultmerge.js';
 import { addedName, cardTitle, createConsultCards, docStateLabel, newCard, restoreCardRounds, savedConsults, STAGE_LABEL } from './gmconsultcards.js';
@@ -253,7 +253,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   // 입력이 바뀔 때마다 paintLive가 교체한다. 원본 카드의 계산 결과는 합친 공문이나 다른 카드로 넘기지 않는다.
   const costsByDraft = new WeakMap();
   const costsOf = w => w && !w.merge ? costsByDraft.get(w.draft) : undefined;
-  const outputDraft = w => pricedConsult(w.draft, costsOf(w));
+  const outputDraft = w => pricedConsult(consultPeriodDraft(w), costsOf(w));
   const ctxOf = (w) => ({ me: me(), preset: st.preset, project: projectOf(w), today: today(),
     ...(st.kind === 'consult' && { consultCosts: costsOf(w) }) });
   const docCtxOf = (w) => ({ ...ctxOf(w), consult: w.consult?.edited ? w.consult : null, origin: originOf(w),
@@ -272,7 +272,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    */
   const needsPersonal = (w = docWork()) => isAfter(w) && !!personalPolicy(w);
   /** 공문에 쓰는 초안 — 자문 후면 첨부가 메일로 받은 자문의견서 한 파일(자문 전 공문이 없으면 개인 서류 한 파일도)이다. 카드의 첨부 목록(보고서·의견서 양식)은 자문 전의 것이라 그대로 둔다. */
-  const docDraft = (w) => (isAfter(w) ? { ...w.draft, attach: afterAttach('consult', { personal: needsPersonal(w) }) } : w.draft);
+  const docDraft = (w) => {
+    const draft = outputDraft(w);
+    return isAfter(w) ? { ...draft, attach: afterAttach('consult', { personal: needsPersonal(w) }) } : draft;
+  };
   /** 작성 결과(공문 창·완료)를 두는 열쇠 — 카드마다, 자문 전·후마다. */
   const docKey = () => cardId() + (isAfter() ? ':after' : '') + (docWork()?.merge?.key || '');
   // 행위 디스패처(actions/dispatch.js) — sidepanel 이 만들어 근태·공문 패널이 같이 쓰는 것을 받고, 없으면(단독 테스트) 여기서 만든다.
@@ -1911,9 +1914,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    * 부르는 이름 — 레시피 purpose.yaml 의 need 다. 그것이 남았으면 읽은 문서 칸을 펴 둔다.
    */
   function foldedNeeds(w) {
-    const lim = overLimit(st.kind, outputDraft(w), costsOf(w));
+    const draft = outputDraft(w);
+    const lim = overLimit(st.kind, draft, costsOf(w));
     const folded = new Set((FIELDS[st.kind] || []).filter((f) => !f.open).map((f) => f.need).filter(Boolean));
-    return lim.over || lim.unknown || needs(st.kind, w.draft, { preset: st.preset, project: projectOf(w), projects: choices(), rank: w.rank || '', setting: w.setting || {} }).some((n) => folded.has(n));
+    return lim.over || lim.unknown || needs(st.kind, draft, { preset: st.preset, project: projectOf(w), projects: choices(), rank: w.rank || '', setting: w.setting || {} }).some((n) => folded.has(n));
   }
 
   /**
@@ -3139,7 +3143,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintStage(w);
     const tpl = tplOf();
     const ctx = docCtxOf(w);
-    const c = compose(st.kind, docDraft(w), ctx, tpl);
+    const draft = docDraft(w);
+    const c = compose(st.kind, draft, ctx, tpl);
     // 내 양식으로 만든 공문이면 그 이름도 — 어느 틀로 만들었는지(2026-10-25).
     el.formName.textContent = tpl.id ? `${formLabel(tpl.form)} · ${tpl.name}` : formLabel(tpl.form);
     // 칸이 정해진 폼(외부강의등 신고서)은 본문이 없고 칸마다 넣는다 — 본문 칸은 넣을 칸의 미리보기라 고칠 수 없다(고치면 양식에 들어가지 않으니). 말은 폼의 이름으로(신고서만이 아니다).
@@ -3153,7 +3158,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (document.activeElement !== el.title) el.title.value = w.title ?? c.title;
     if (document.activeElement !== el.body) {
       const saved = st.kind === 'consult' && w.body != null
-        ? refreshConsultFees(refreshConsultOverview(w.body, varsFor(st.kind, docDraft(w), ctx)), c.body) : w.body;
+        ? refreshConsultFees(refreshConsultOverview(w.body, varsFor(st.kind, draft, ctx)), c.body) : w.body;
       el.body.value = preview ? c.body : saved ?? c.body;
     }
     paintBodyTables();
@@ -3404,7 +3409,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const title = String(el.title.value ?? '');
     let body = String(el.body.value ?? '');
     const costs = costsOf(w);
-    if (kind === 'consult') body = refreshConsultFees(body, compose(kind, docDraft(w), docCtxOf(w), tplOf()).body);
+    const source = docDraft(w);
+    if (kind === 'consult') {
+      const ctx = docCtxOf(w);
+      body = refreshConsultFees(refreshConsultOverview(body, varsFor(kind, source, ctx)), compose(kind, source, ctx, tplOf()).body);
+    }
     const form = tplOf().form;
     const p = projectOf(w);
     if (!title.trim()) return writeFail('제목이 비어 있습니다 — 공문 칸의 제목을 적어 주세요.');
@@ -3442,7 +3451,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 못 묶은 첨부는 끝까지 기억해 최종 상태 줄·활동 로그에도 적는다 — 본문의 ※ 첨부는 "견적서 1부" 인데 실제로는 안 올라간 것을 정상 완료처럼 보이지 않게(2026-10-17 Codex 검토).
     let pdfFail = '';
     const originals = after ? [] : originalFiles(w, kind);
-    let draft = draftForRecord(kind, w.draft, costs);
+    let draft = draftForRecord(kind, source, costs);
     // 의견서를 붙이지 못한 위원 — 끝의 상태 줄에 적는다. note 는 공문 작성 단추 아래 줄에 남길 한 마디(개인 서류를 붙였다).
     let short = '';
     let note = '';
@@ -3454,9 +3463,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         note = got.note;
         const lines = afterAttach(kind, { personal: !!got.personal });
         attach = files.map((f, i) => ({ name: f.name, kind: lines[i].label }));
-        draft = draftForRecord(kind, { ...w.draft, attach: lines.map((x, i) => ({ label: x.label, files: [files[i].name] })) }, costs);
+        draft = draftForRecord(kind, { ...source, attach: lines.map((x, i) => ({ label: x.label, files: [files[i].name] })) }, costs);
         // 개인 서류를 하나도 찾지 못했으면 본문의 ※ 첨부에서 그 줄을 뺀다 — 틀로 만든 본문만(직접 고친 본문은 그대로 두고 알린다).
-        if (personal && !got.personal && w.body == null) body = compose(kind, { ...w.draft, attach: lines }, docCtxOf(w), tplOf()).body;
+        if (personal && !got.personal && w.body == null) body = compose(kind, { ...source, attach: lines }, docCtxOf(w), tplOf()).body;
         else if (personal && !got.personal) short += ' · 본문 ※ 첨부의 개인 서류 줄은 창에서 지우세요';
       } else if (kind === 'consult') {
         const groups = w.merge?.attachments || consultAttachments(w.consult, w.files);

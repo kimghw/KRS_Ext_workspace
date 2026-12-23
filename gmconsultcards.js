@@ -1,7 +1,7 @@
 // 자문 요청 한 벌이 카드 하나다. 자문료를 세는 위원 × 문건 표(draft.cases)와는 별개다.
 import { casesOf, consultSubject, consultTotal, won } from './src/gongmun.js';
 import { sourcePeople } from './src/consultmerge.js';
-import { consultMethod } from './src/consultterms.js';
+import { consultMethod, consultPeriodDraft } from './src/consultterms.js';
 
 const cardId = /^consult(?::[\w-]+)?$/;
 const addedSuffix = / \(위원 추가(?: \d+)?\)$/;
@@ -108,8 +108,9 @@ function caption(w) {
 function summary(w, project) {
   const { draft: d, consult: m } = w;
   const date = s => String(s || '').replaceAll('-', '.');
-  const start = date(d.from);
-  const end = date(d.to);
+  const { from, to } = consultPeriodDraft(w);
+  const start = date(from);
+  const end = date(to);
   const period = start && end && start !== end ? start + ' – ' + (start.slice(0, 5) === end.slice(0, 5) ? end.slice(5) : end) : start || end;
   const rows = casesOf(d.cases);
   const count = m?.edited && Array.isArray(m.experts) ? m.experts.filter(e => String(e?.name || '').trim()).length

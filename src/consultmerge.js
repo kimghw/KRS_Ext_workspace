@@ -2,6 +2,7 @@
 import { casesOf, consultAuto, consultSubject } from './gongmun.js';
 import { consultCosts } from './consult.js';
 import { feeSummary } from './consultfee.js';
+import { consultPeriodDraft } from './consultterms.js';
 import { addrsOf, expertOf } from './gmmail.js';
 
 const identity = (e) => JSON.stringify([e.name, e.org, e.title, e.email].map(x => String(x || '').trim().toLowerCase()));
@@ -59,7 +60,7 @@ export function selectedParts(groups, selected) {
 
 export function mergedDraft(active, parts) {
   const cases = parts.flatMap(p => p.rows);
-  const drafts = parts.map(p => p.work.draft);
+  const drafts = parts.map(p => consultPeriodDraft(p.work, p.experts));
   const base = parts.find(p => p.work === active)?.work.draft || drafts[0] || active.draft;
   const dates = drafts.flatMap(d => [d.from, d.to]).filter(Boolean).sort();
   const subjects = parts.flatMap(({ work, rows }) => {

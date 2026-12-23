@@ -1,7 +1,21 @@
-// 문서에서만 쓰는 건별 조건. 초안의 cases와 같은 순서이며 행위 기록에는 계산한 금액만 남긴다.
+// 공문에 적용할 기간과 건별 조건. 위원별 기한은 초안의 cases나 행위 기록에 따로 넣지 않는다.
 import { assignedWorks } from './consult.js';
 import { consultBaseMethod, hasWorkTerms, workTerms } from './consultfee.js';
 import { consultMethods } from './gongmun.js';
+import { isYmd } from './rnd.js';
+
+// 공문에 참여하는 위원의 회신 기한과 카드의 공통 일정을 모두 포함한다.
+// 원본 날짜를 유지해야 기한 삭제·재배정 때 범위가 줄고 위원별 메일에 다른 사람의 기한이 들어가지 않는다.
+export function consultPeriodDraft({ draft, consult }, selected) {
+  if (!consult?.edited) return draft;
+  const participants = selected ?? (consult.experts || []).filter(e => String(e.name || '').trim()
+    && (!consult.works?.length || assignedWorks(consult, e).length));
+  const dates = participants.map(e => e.replyBy).filter(isYmd);
+  if (!dates.length) return draft;
+  dates.push(...[draft.from, draft.to].filter(isYmd));
+  dates.sort();
+  return { ...draft, from: dates[0], to: dates.at(-1) };
+}
 
 function lineTerms(lines) {
   if (lines.some(line => hasWorkTerms(line.work))) return lines.map(line => line.terms);

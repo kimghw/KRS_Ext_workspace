@@ -855,8 +855,14 @@ function consultRoster(expert, affiliation, people = []) {
   }).filter(Boolean).join(' · ');
 }
 
-/** 이전 양식·직접 편집한 공문의 개요에서 현재 성명만 나열한 줄만 보완한다. 표와 다른 문구는 그대로 둔다. */
+/** 이전 양식·직접 편집한 공문의 개요에서 표준 자문일자와 성명만 나열한 위원 줄을 보완한다. */
 export function refreshConsultOverview(body, vars) {
+  // 다른 문구를 고칠 때 본문에 같이 저장된 기간도 갱신한다. 시각·부연 등을 직접 적은 줄은 그대로 둔다.
+  if (vars.자문기간) {
+    body = body.replaceAll('[자문기간]', vars.자문기간).replace(
+      /^([ \t]*(?:\(?\d+[.)][ \t]*)?자문일자[ \t]*[:：][ \t]*)\d{4}\. \d{1,2}\. \d{1,2}\.(?: ~ \d{4}\. \d{1,2}\. \d{1,2}\.)? \(\d+일\)([ \t]*)$/m,
+      (_, prefix, spaces) => prefix + vars.자문기간 + spaces);
+  }
   const names = vars.자문위원;
   const roster = vars.자문위원명단;
   if (!names || !roster || names === roster) return body;
