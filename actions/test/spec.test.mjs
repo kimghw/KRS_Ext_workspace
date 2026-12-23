@@ -500,7 +500,7 @@ t('gongmun 갈래의 kinds 가운데 레시피의 목적은 레시피의 목적 
   for (const k of RECIPE.order) {
     const a = ACTIONS.actions[`gongmun.${k}`];
     assert.ok(a, `gongmun.${k}`);
-    assert.deepEqual(a.llm.tasks.map((t) => t.task), [`gongmun.${k}`, ...(RECIPE.tasks[`gongmunReason.${k}`] ? [`gongmunReason.${k}`] : [])], `${k} 의 작업`);
+    assert.deepEqual(a.llm.tasks.map((t) => t.task), [`gongmun.${k}`, ...(RECIPE.tasks[`gongmunReason.${k}`] ? [`gongmunReason.${k}`] : []), `gongmunAgent.${k}`], `${k} 의 작업`);
     assert.ok(a.llm.tasks.every((t) => t.fills === 'draft'));
     assert.equal(a.runner, 'gongmun.write');
     assert.equal(a.log, 'gongmun');

@@ -11,15 +11,17 @@
 //     registries/settings.yaml     문서설정(프로파일·부서 코드·선택지)
 //     registries/reading.yaml      문서 읽기의 공통 지시문(역할·문서 종류·첨부 파일 종류·요약·견적서 오릴 칸·규칙)
 //     registries/writing.yaml      사유 쓰기의 공통 지시문(역할·답 한 줄·규칙)
+//     registries/agent.yaml        에이전트(채팅)의 공통 지시문(역할·출력 키의 설명·규칙) — 초안의 모든 칸과 공문 제목·본문을 고친다
 //     registries/setup.yaml        공문 설정 채우기의 지시문(과제·과제책임자·부서장 — 참조자는 받지 않는다, 과제 YAML 의 공문.참조자)
 //     registries/vars.yaml         틀의 공통 자리(부서·과제명·첨부 …)의 뜻
 //     <유닛>/forms/<폼>/manifest.yaml · fieldmap.yaml
 //     <유닛>/forms/<폼>/purposes/<목적>/purpose.yaml · body_spec.yaml · attach_rules.yaml
 //     <유닛>/forms/<폼>/purposes/<목적>/mail.yaml · files/   (있을 때만 — 그 갈래에서 보내는 메일의 틀과 고정 첨부, 2026-12-14 자문 요청 메일)
 //
-// Claude 에게 주는 작업(input.yaml 과 같은 꼴)을 셋 만들어 생성물의 tasks 에 둔다 — src/input.js 가 input.yaml 의 작업과 함께 쓴다.
+// Claude 에게 주는 작업(input.yaml 과 같은 꼴)을 넷 만들어 생성물의 tasks 에 둔다 — src/input.js 가 input.yaml 의 작업과 함께 쓴다.
 //   gongmun.<목적>        문서 읽기 — reading.yaml + 갈래의 purpose.yaml(칸마다 read·example, reads, reading, quote_crop)
 //   gongmunReason.<목적>  사유 쓰기 — writing.yaml + 갈래의 purpose.yaml(칸마다 write·example, writing)
+//   gongmunAgent.<목적>   에이전트(채팅) — agent.yaml + 갈래의 purpose.yaml(fields·reads 의 칸 모두 — 고칠 칸의 목록 set·비울 칸 clear·목록 칸·제목·본문·답)
 //   gongmunSetup          공문 설정 채우기 — setup.yaml
 
 import fs from 'node:fs';
@@ -55,6 +57,12 @@ const ROLE_SLOTS = new Set(['품의', '문서']);
 const WRITE_SLOTS = new Set(['품의', '칸']);
 /** 값이 Claude 에게 가는 지시문인 칸의 from — 읽는 칸(document)과 쓰는 칸(write). */
 const PROMPTED = new Set(['document', 'write']);
+/** 에이전트(agent.yaml)의 출력 키 가운데 설명이 있어야 하는 것 · 길이 한도 · 칸의 뜻이 따로 없을 때 붙이는 말의 from. */
+const AGENT_KEYS = ['set', 'set_key', 'set_value', 'clear', 'title', 'body', 'reply'];
+const AGENT_MAX = ['set', 'value', 'title', 'body', 'reply'];
+const AGENT_FROMS = ['auto', 'setup', 'me', 'user'];
+/** 에이전트의 답에서 갈래의 목록 칸(reads 의 list)과 겹치면 안 되는 이름. */
+const AGENT_RESERVED = new Set(['set', 'clear', 'title', 'body', 'reply']);
 const BASES = new Set(['amount', 'division', 'none']);
 const PURPOSE_FILES = ['purpose.yaml', 'body_spec.yaml', 'attach_rules.yaml'];
 /**
@@ -208,6 +216,7 @@ export function readRecipe(root = ROOT) {
   const settings = load(path.join(root, 'registries', 'settings.yaml'));
   const reading = load(path.join(root, 'registries', 'reading.yaml'));
   const writing = load(path.join(root, 'registries', 'writing.yaml'));
+  const agent = load(path.join(root, 'registries', 'agent.yaml'));
   const setup = load(path.join(root, 'registries', 'setup.yaml'));
   const vars = load(path.join(root, 'registries', 'vars.yaml'));
   const forms = [];
@@ -231,11 +240,11 @@ export function readRecipe(root = ROOT) {
       forms.push({ unit, slug, manifest, fieldmap, purposes });
     }
   }
-  return { delegation, settings, reading, writing, setup, vars, forms, errors };
+  return { delegation, settings, reading, writing, agent, setup, vars, forms, errors };
 }
 
 /** 레시피의 모양과 서로 가리키는 것(rule_key·프로파일·칸)을 본다. */
-export function checkRecipe({ delegation, settings, reading, writing, setup, vars, forms, errors: readErrors = [] }) {
+export function checkRecipe({ delegation, settings, reading, writing, agent, setup, vars, forms, errors: readErrors = [] }) {
   const errors = [...readErrors];
   if (readErrors.length) return errors;
   const at = (where, msg) => errors.push(`${where}: ${msg}`);
@@ -306,6 +315,17 @@ export function checkRecipe({ delegation, settings, reading, writing, setup, var
   for (const t of tokensOf(writing.role || '')) if (!WRITE_SLOTS.has(t)) at('writing.yaml role', `{${t}} 는 쓸 수 없는 자리입니다 — {품의}·{칸}만`);
   for (const k of list(writing.after)) checkReadKey(at, 'writing.yaml after', k, false, 'write');
   if (!list(writing.rules).every(isStr)) at('writing.yaml', 'rules 는 글의 목록이어야 합니다');
+
+  // 에이전트(채팅)의 공통 지시문 — 출력 키의 꼴은 생성기가 갈래의 칸으로 만들고(agentTaskOf), 여기에는 그 설명·한도·규칙만 있다.
+  if (!isObj(agent)) at('agent.yaml', '에이전트의 지시문이 없습니다');
+  else {
+    if (!isStr(agent.role)) at('agent.yaml', 'role 이 비어 있습니다');
+    for (const t of tokensOf(agent.role || '')) if (t !== '품의') at('agent.yaml role', `{${t}} 는 쓸 수 없는 자리입니다 — {품의}만`);
+    for (const k of AGENT_KEYS) if (!isStr(agent.keys?.[k])) at('agent.yaml keys', `${k} 의 설명이 비어 있습니다`);
+    for (const k of AGENT_MAX) if (!(Number.isFinite(agent.max?.[k]) && agent.max[k] > 0)) at('agent.yaml max', `${k} 는 양의 수여야 합니다`);
+    if (!(list(agent.rules).length && agent.rules.every(isStr))) at('agent.yaml', 'rules 는 글의 목록이어야 합니다');
+    for (const f of AGENT_FROMS) if (!isStr(agent.from?.[f])) at('agent.yaml from', `${f} 의 말이 비어 있습니다`);
+  }
 
   // 공문 설정 채우기
   if (!isStr(setup.role)) at('setup.yaml', 'role 이 비어 있습니다');
@@ -453,6 +473,8 @@ export function checkRecipe({ delegation, settings, reading, writing, setup, var
       const reads = list(pu.reads);
       if ('reads' in pu && !Array.isArray(pu.reads)) at(`${pw}/purpose.yaml`, 'reads 는 { key, type, read } 의 목록이어야 합니다');
       for (const k of reads) checkReadKey(at, `${pw}/purpose.yaml reads`, k);
+      // 에이전트의 답은 목록 칸을 제 이름의 키로 받는다 — 답의 공통 키(set·clear·title·body·reply)와 겹치면 안 된다.
+      for (const k of reads) if (typeOf(k) === 'list' && AGENT_RESERVED.has(k?.key)) at(`${pw}/purpose.yaml reads`, `목록 칸의 key ${k.key} 는 에이전트 답의 키와 겹칩니다 — 다른 이름으로`);
       const crop = pu.quote_crop;
       if (crop != null) {
         const cw = `${pw}/purpose.yaml quote_crop`;
@@ -636,6 +658,52 @@ export function writeTaskOf(purpose, writing) {
   };
 }
 
+/** 에이전트가 고칠 수 있는 칸 하나의 뜻 한 줄 — "칸 key(이름 — 꼴): 뜻". 뜻은 write(없으면 read, 그것도 없으면 agent.yaml 의 from 말)다. */
+function agentFieldLine(f, agent) {
+  const type = typeOf(f);
+  const shape = { money: '금액(원) — 숫자만', number: '수', date: '날짜 YYYY-MM-DD', time: '시각 HH:MM' }[type]
+    || (type === 'choice' ? `${f.options.map((o) => `"${o}"`).join(' | ')} 가운데 하나` : '글');
+  const what = isStr(f.write) ? f.write : isStr(f.read) ? f.read : agent.from[f.from] || '';
+  const text = String(what).replace(/\s+/g, ' ').trim();
+  const example = 'example' in f ? ` 예: ${exampleText(f.example)}` : '';
+  return `칸 ${f.key}(${f.label || f.key} — ${shape})${text ? `: ${sentence(text)}` : ''}${example}`;
+}
+
+/**
+ * 갈래 하나의 에이전트 작업(gongmunAgent.<목적> — 2026-12-23 사용자 지정: 채팅 칸이 초안의 모든 칸과 공문을 읽고 고친다). 출력 키는
+ * set(고칠 칸의 목록 — key 는 fields 와 reads 가운데 목록이 아닌 칸 모두) · clear(비울 칸) · reads 의 목록 칸(표 전체를 다시 적는다) · title · body · reply.
+ * 칸을 키 하나씩으로 두지 않고 목록 하나로 받는다 — 칸이 스무 개를 넘는 갈래(구매의뢰·외부활동)도 답의 꼴이 작다. 값은 글로 받아 src/gongmun.js applyAgent 가 칸의 형으로 바꾼다.
+ * 칸마다의 뜻은 규칙 뒤에 한 줄씩 붙는다.
+ */
+export function agentTaskOf(purpose, agent) {
+  const scalars = [...purpose.fields, ...list(purpose.reads).filter((k) => typeOf(k) !== 'list')];
+  const lists = list(purpose.reads).filter((k) => typeOf(k) === 'list');
+  const keys = scalars.map((f) => f.key);
+  const flat = (s) => String(s).replace(/\s+/g, ' ').trim();
+  return {
+    title: `${purpose.title} 에이전트 — 채팅으로 초안의 칸과 공문을 고친다`,
+    kinds: [purpose.id],
+    consumer: { module: 'src/gongmun.js', export: 'applyAgent' },
+    next: 'src/gongmun.js applyAgent 가 고칠 칸을 초안에 넣는다(값을 칸의 형으로 바꾼다) → 패널이 제목·본문을 고친 글로 두고 답을 채팅 칸에 보인다 → 사용자가 칸에서 확인한다',
+    role: flat(agent.role).replaceAll('{품의}', purpose.title),
+    fields: {
+      set: {
+        type: 'list', desc: flat(agent.keys.set), max: agent.max.set,
+        item: {
+          key: { type: 'enum', desc: flat(agent.keys.set_key), required: true, values: keys },
+          value: { type: 'string', desc: flat(agent.keys.set_value), required: true, max: agent.max.value },
+        },
+      },
+      clear: { type: 'tags', desc: flat(agent.keys.clear), values: keys },
+      ...Object.fromEntries(lists.map((k) => [k.key, specField({ ...k, read: `${sentence(k.read)} 고칠 때만 표 전체를 다시 적고, 그대로 두면 null 입니다.`, required: false })])),
+      title: { type: 'string', desc: flat(agent.keys.title), max: agent.max.title },
+      body: { type: 'string', desc: flat(agent.keys.body), max: agent.max.body },
+      reply: { type: 'string', desc: flat(agent.keys.reply), required: true, max: agent.max.reply },
+    },
+    rules: [...agent.rules.map(flat), ...scalars.map((f) => agentFieldLine(f, agent))],
+  };
+}
+
 /** 공문 설정 채우기 작업(gongmunSetup) — 부분 수정이다(말하지 않은 칸은 빠진다). */
 export function setupTaskOf(setup) {
   return {
@@ -686,6 +754,7 @@ export function buildRecipe(raw) {
       };
       out.tasks[`gongmun.${id}`] = taskOf(out.purposes[id], raw.reading);
       if (writing) out.tasks[`gongmunReason.${id}`] = writeTaskOf(out.purposes[id], raw.writing);
+      out.tasks[`gongmunAgent.${id}`] = agentTaskOf(out.purposes[id], raw.agent);
     }
   }
   return out;
@@ -711,13 +780,13 @@ export function render(root = ROOT) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes('--prompt')) {
   // 지시문 전문 — 레시피에서 바로 만든다. 글로 바꾸는 것은 확장과 같은 함수(src/input.js 의 promptOf)다.
-  // --prompt <갈래>(문서 읽기) · --prompt <갈래> reason(사유 쓰기) · --prompt setup(공문 설정 채우기)
+  // --prompt <갈래>(문서 읽기) · --prompt <갈래> reason(사유 쓰기) · --prompt <갈래> agent(에이전트) · --prompt setup(공문 설정 채우기)
   const [what, how] = process.argv.slice(process.argv.indexOf('--prompt') + 1);
   let recipe;
   try { recipe = build(); } catch (err) { console.error(err.message); process.exit(1); }
-  const task = recipe.tasks[what === 'setup' ? 'gongmunSetup' : how === 'reason' ? `gongmunReason.${what}` : `gongmun.${what}`];
+  const task = recipe.tasks[what === 'setup' ? 'gongmunSetup' : how === 'reason' ? `gongmunReason.${what}` : how === 'agent' ? `gongmunAgent.${what}` : `gongmun.${what}`];
   if (!task) {
-    console.error(`갈래를 적어 주세요 — ${recipe.order.join(' · ')} (예: --prompt edu · --prompt edu reason · --prompt setup)`);
+    console.error(`갈래를 적어 주세요 — ${recipe.order.join(' · ')} (예: --prompt edu · --prompt edu reason · --prompt edu agent · --prompt setup)`);
     process.exit(1);
   }
   const { promptOf } = await import('../src/input.js');

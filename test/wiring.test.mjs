@@ -2199,7 +2199,7 @@ console.log('공문 탭');
     const need = doc.getElementById('gmNeed').textContent;
     assert.match(need, / 기관명 · 대표자 · 담당부서\(담당자\) · 담당자 연락처 · 주제 · 장소 · 시작일 · 시작 시간 · 종료 시간 · 총 시간 · 사례금 총액 · 직급 · 당월 누적 · 당해 연도 누적 합계$/);
     assert.ok(!/과제/.test(need), `과제는 묻지 않는다 — ${need}`);
-    assert.equal(doc.getElementById('gmAgent').classList.contains('hidden'), true, '사유 칸이 없어 에이전트 칸도 없다');
+    assert.equal(doc.getElementById('gmAgent').classList.contains('hidden'), false, '사유 칸이 없는 갈래에도 에이전트 칸은 선다 — 모든 칸을 고친다(2026-12-23)');
   });
   t('외부활동 — 과제를 고르지 않는다(과제 줄·과제 목록·과제 기본 내용 없음), 결재선은 합의 없이 담당 → 팀장', () => {
     assert.ok(doc.getElementById('gmProjBar').classList.contains('hidden'));
@@ -3020,10 +3020,19 @@ console.log('공문 탭 — 구매: 읽은 문서는 읽은 내용 탭에, 작�
         parts: [{ file: '인프런_1.png', kind: 'order' }, { file: '인프런_2.png', kind: 'content' }],
         quoteArea: [{ file: '인프런_1.png', left: 60, top: 10, right: 95, bottom: 60 }],
       };
+    } else if (props.includes('set')) {
+      // 에이전트(gongmunAgent.purchase) — 말에 따라 칸·품목 표·공문 본문을 고친다.
+      const said = input.slice(input.lastIndexOf('사용자의 말'));   // 이번 말만 — 앞서 주고받은 말·칸의 값에도 같은 낱말이 있다
+      record = said.includes('12개월')
+        ? { set: [{ key: 'total', value: '1016400' }, { key: 'gist', value: 'Hermes Bot 강의 12개월' }], clear: null,
+          items: [{ name: 'Hermes Bot 강의', spec: '12개월 구독', qty: 12, unit: '개월', unitPrice: 84700, amount: 1016400 }], title: null, body: null,
+          reply: '84,700원 × 12개월 = 1,016,400원으로 합계와 품목을 고쳤습니다' }
+        : said.includes('본문에')
+          ? { set: null, clear: null, items: null, title: null, body: '1. 고친 본문\n    - 구독 기간 : 2027. 1. ~ 12.', reply: '본문에 구독 기간 줄을 넣었습니다' }
+          : { set: [{ key: 'reason', value: '고전압 시험 장비 검증 역량 확보에 필요함' }, { key: 'use', value: '시험 장비 검증 교육용' }], clear: null, items: null, title: null, body: null,
+            reply: '사유를 시험 장비 검증 쪽으로 고쳤습니다' };
     } else if (props.includes('reason')) {
-      record = input.includes('사용자의 말')
-        ? { reason: '고전압 시험 장비 검증 역량 확보에 필요함', use: '시험 장비 검증 교육용', reply: '사유를 시험 장비 검증 쪽으로 고쳤습니다' }
-        : { reason: '차단기 시제품 설계에 AI 도구 활용 역량이 필요함', use: 'AI 설계 도구 학습용', reply: null };
+      record = { reason: '차단기 시제품 설계에 AI 도구 활용 역량이 필요함', use: 'AI 설계 도구 학습용', reply: null };
     } else {
       throw new Error(`모르는 작업: ${props}`);
     }
@@ -3130,17 +3139,67 @@ console.log('공문 탭 — 구매: 읽은 문서는 읽은 내용 탭에, 작�
   type(doc.getElementById('gmAgentInput'), '사유를 시험 장비 검증 쪽으로 다시 써 줘');
   doc.getElementById('gmAgentGo').click();
   await settle(200);
-  t('에이전트 칸 — 적은 말과 지금 적힌 사유를 연구 내용과 함께 넘기고, 고쳐 쓴 용도·사유가 칸과 본문에 들어가며 답이 남는다', () => {
-    const ask = reasons().at(-1);
-    assert.equal(reasons().length, 2);
-    assert.match(ask.input, /지금 적힌 구매사유: 차단기 시제품 설계에 AI 도구 활용 역량이 필요함\\n사용자의 말:\\n<<<\\n사유를 시험 장비 검증 쪽으로 다시 써 줘\\n>>>/);
+  const agents = () => asked.filter((a) => a.props.includes('set'));
+  t('에이전트 칸 — 적은 말과 지금 초안의 칸·공문을 연구 내용과 함께 넘기고, 고쳐 쓴 용도·사유가 칸과 본문에 들어가며 답이 남는다(사유 쓰기는 다시 부르지 않는다)', () => {
+    const ask = agents().at(-1);
+    assert.equal(agents().length, 1);
+    assert.equal(reasons().length, 1, '채팅 칸의 말은 사유 쓰기(gongmunReason)가 아니라 에이전트(gongmunAgent)로 간다');
+    assert.match(ask.input, /- reason · 구매사유 \[작성 내용\]: \\"차단기 시제품 설계에 AI 도구 활용 역량이 필요함\\"/);
+    assert.match(ask.input, /- total · 합계 \(VAT 포함, 원\) \[읽은 내용\]: 84700/);
+    assert.match(ask.input, /사용자의 말:\\n<<<\\n사유를 시험 장비 검증 쪽으로 다시 써 줘\\n>>>/);
     assert.match(ask.input, /\[연구개발 계획 — 1차년도\]/);
+    assert.match(ask.input, /지금 공문\(양식 [^)]+\) — 칸으로 만든 글이라 칸을 고치면 따라 바뀝니다\\n제목: Hermes Bot 강의 구매 품의/);
+    assert.match(ask.input, /첨부한 파일 2개\(인프런_1\.png, 인프런_2\.png\)는 사용자가 넣은 원래 문서입니다/);
     assert.equal(field('reason').value, '고전압 시험 장비 검증 역량 확보에 필요함');
     assert.equal(field('use').value, '시험 장비 검증 교육용', '고쳐 달라고 했으니 손으로 고친 용도도 바꾼다');
     assert.match(body(), /용도 : 시험 장비 검증 교육용/);
     assert.deepEqual([...doc.querySelectorAll('#gmAgentLog .gm-say')].map((n) => n.textContent),
       ['사유를 시험 장비 검증 쪽으로 다시 써 줘', '사유를 시험 장비 검증 쪽으로 고쳤습니다']);
     assert.equal(doc.getElementById('gmAgentInput').value, '');
+    assert.match(doc.getElementById('gmStatus').textContent, /^에이전트가 구매사유 · 용도을\(를\) 고쳤습니다\(API 키\)/);
+  });
+  // 2026-12-23 사용자 지정: "채팅으로 요청하면 내용을 작성해줘야지. 채팅은 에이전트지, 공문/작성내용/읽은내용 같이 사용할 수 있게 해줘, 작성내용에만 넣지 말고 쓰기읽기권한도 다 주고".
+  t('에이전트 칸은 작성 내용 탭 안이 아니라 탭 카드 몸통의 끝에 있다 — 공문·작성 내용·읽은 내용 어느 탭에서도 보인다', () => {
+    const agent = doc.getElementById('gmAgent');
+    assert.equal(agent.closest('#gmDraft'), null);
+    assert.equal(agent.parentElement.id, 'gmWorkspaceBody');
+    assert.equal(doc.getElementById('gmWorkspaceBody').lastElementChild, agent, '읽은 내용 칸 뒤 — 비교작성의 두 칸 아래');
+    for (const tab of ['gmViewRead', 'gmViewDoc', 'gmViewDraft']) {
+      doc.getElementById(tab).click();
+      assert.equal(doc.getElementById(tab).getAttribute('aria-selected'), 'true', tab);
+      assert.ok(!agent.classList.contains('hidden') && !agent.hidden, `${tab} 에서도 에이전트 칸이 보인다`);
+    }
+    assert.match(agent.querySelector('.gm-label').textContent, /^에이전트 공문 · 작성 내용 · 읽은 내용을 읽고 고칩니다$/);
+  });
+  doc.getElementById('gmViewRead').click();
+  type(doc.getElementById('gmAgentInput'), '12개월 구독으로 합계 계산해서 넣어 줘');
+  doc.getElementById('gmAgentGo').click();
+  await settle(200);
+  t('에이전트 — 읽은 내용 탭에서 말해도 읽은 칸(합계·품목 요지)과 품목 표를 고치고, 앞서 주고받은 말이 같이 간다. 고친 칸은 손으로 고친 것처럼 남는다', () => {
+    const ask = agents().at(-1);
+    assert.equal(agents().length, 2);
+    assert.match(ask.input, /앞서 주고받은 말\(오래된 것부터\):\\n사용자: 사유를 시험 장비 검증 쪽으로 다시 써 줘\\n에이전트: 사유를 시험 장비 검증 쪽으로 고쳤습니다\\n\\n사용자의 말:\\n<<<\\n12개월 구독으로 합계 계산해서 넣어 줘/);
+    assert.equal(field('total').value, '1,016,400');
+    assert.equal(field('gist').value, 'Hermes Bot 강의 12개월');
+    assert.equal(field('summary').value, 'Hermes Bot 강의 12개월을 구매하고자', '요약은 품목 요지를 따라간다');
+    assert.match(doc.getElementById('gmItems').textContent, /Hermes Bot 강의12개월 구독 · 12개월 · 1,016,400원/);
+    assert.equal(doc.getElementById('gmViewRead').getAttribute('aria-selected'), 'true', '보던 탭 그대로');
+    assert.match(body(), /구매금액 : 1,016,400원 \(VAT 포함\)/);
+    assert.match(doc.getElementById('gmTitle').value, /^Hermes Bot 강의 12개월 구매 품의$/);
+    assert.equal([...doc.querySelectorAll('#gmAgentLog .gm-say')].at(-1).textContent, '84,700원 × 12개월 = 1,016,400원으로 합계와 품목을 고쳤습니다');
+  });
+  doc.getElementById('gmViewDoc').click();
+  type(doc.getElementById('gmAgentInput'), '본문에 구독 기간 줄을 넣어 줘');
+  doc.getElementById('gmAgentGo').click();
+  await settle(200);
+  t('에이전트 — 공문 탭에서 본문을 고쳐 달라고 하면 본문이 직접 고친 글로 바뀌고(양식으로 다시 만들기가 되돌린다), 칸은 그대로다', () => {
+    assert.equal(agents().length, 3);
+    assert.equal(body(), '1. 고친 본문\n    - 구독 기간 : 2027. 1. ~ 12.');
+    assert.ok(!doc.getElementById('gmEdited').classList.contains('hidden'), '직접 고친 글 알림');
+    assert.equal(field('total').value, '1,016,400');
+    doc.getElementById('gmRegen').click();
+    assert.match(body(), /구매금액 : 1,016,400원 \(VAT 포함\)/);
+    assert.ok(doc.getElementById('gmEdited').classList.contains('hidden'));
   });
   t('에이전트 칸은 여러 줄 작성 칸이다 — 글칸이 위에 홀로 폭을 다 쓰고, 아래 줄에 반짝이 · Enter 안내 · 보내기(한 줄 칸인 공문 검색은 그대로)', () => {
     const bar = doc.querySelector('#gmAgent .ask-bar');

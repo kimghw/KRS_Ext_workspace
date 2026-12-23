@@ -144,6 +144,9 @@ console.log('증빙은 글자를 먼저 뽑는다 — PDF 는 글자만, 그림�
     const tile = { name: '화면캡처_inflearn.com_2026-10-08_1.png', type: 'image/png', dataUrl: 'data:image/png;base64,AAAA' };
     // 공문 문서 읽기는 갈래마다 작업이 따로다(공문 레시피가 만든 gongmun.<갈래>) — 넷 다 글자를 먼저 뽑는다.
     assert.deepEqual(['purchase', 'edu', 'trip', 'outside'].filter((k) => TEXT_FIRST.has(`gongmun.${k}`)), ['purchase', 'edu', 'trip', 'outside']);
+    // 공문 에이전트(채팅 칸 — gongmunAgent.<갈래>, 2026-12-23)도 넣은 원래 문서를 같이 받는다 — 같은 길로 글자를 먼저 뽑는다. 사유 쓰기는 글만 받는다.
+    assert.deepEqual(['purchase', 'outside'].filter((k) => TEXT_FIRST.has(`gongmunAgent.${k}`)), ['purchase', 'outside']);
+    assert.ok(!TEXT_FIRST.has('gongmunReason.purchase'));
     const res = await handle({ task: 'gongmun.edu', input: '품의 종류: 교육', files: [tile] }, {
       log,
       text: async (input, files) => ({ input: `${input}\n\nOCR 글자`, files, read: [`${files[0].name}: OCR 300자(믿음 80) — OCR 글자와 그림을 같이 보냄`], lean: false }),

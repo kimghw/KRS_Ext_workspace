@@ -139,6 +139,7 @@ tasks:
   # 프롬프트", "공문 작성은 현재 이렇게 모두 구현해줘"). 생성기는 tools/gen-gongmun.mjs, 지시문 전문은 --prompt.
   #   gongmun.<갈래>        문서 읽기 — 칸마다 읽는 법(purposes/<목적>/purpose.yaml 의 read·example)과 공통 지시문(registries/reading.yaml)
   #   gongmunReason.<갈래>  사유 쓰기 — 칸마다 쓰는 법(purpose.yaml 의 write·writing)과 공통 지시문(registries/writing.yaml)
+  #   gongmunAgent.<갈래>   에이전트(채팅 칸) — 초안의 모든 칸·품목 표·공문 제목·본문을 고친다(registries/agent.yaml + purpose.yaml 의 칸, 2026-12-23)
   #   gongmunSetup          공문 설정 채우기 — registries/setup.yaml
 
   # ------------------------------------------------------------ 자문 대상 본문 한 건 → 자문의견서 문항

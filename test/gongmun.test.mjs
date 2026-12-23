@@ -23,7 +23,7 @@ import { structure, systemPrompt, promptOf, InputError } from '../src/input.js';
 import { checkSpec } from '../tools/gen-input.mjs';
 import { TASKS } from '../src/input.js';
 import { INPUT_SPEC } from '../src/inputspec.js';
-import { DOC_NAMES, whoOf } from '../src/gongmun.js';
+import { DOC_NAMES, whoOf, agentInput, applyAgent, hasAgent } from '../src/gongmun.js';
 import { gongmunInput, gongmunSetupSmart } from '../src/llm.js';
 
 let pass = 0;
@@ -1387,8 +1387,96 @@ console.log('레시피 — 칸마다 읽는 법과 틀의 자리(인라인 프�
   t('공문의 작업은 모두 레시피가 만든다 — input.yaml 에는 공문 작업이 없다(사유 쓰기는 사유 칸이 있는 갈래만 — 외부강의등 신고서는 없다)', () => {
     assert.deepEqual(Object.keys(INPUT_SPEC.tasks).filter((n) => n.startsWith('gongmun')), []);
     assert.deepEqual(Object.keys(TASKS).filter((n) => n.startsWith('gongmun')).sort(),
-      ['gongmunSetup', ...KIND_ORDER.flatMap((k) => [`gongmun.${k}`, ...(REASON_KEYS[k] ? [`gongmunReason.${k}`] : [])])].sort());
+      ['gongmunSetup', ...KIND_ORDER.flatMap((k) => [`gongmun.${k}`, ...(REASON_KEYS[k] ? [`gongmunReason.${k}`] : []), `gongmunAgent.${k}`])].sort());
     assert.ok(!('gongmunReason.outside' in TASKS));
+  });
+  // 2026-12-23 사용자 지정: "채팅으로 요청하면 내용을 작성해줘야지. 채팅은 에이전트지, 공문/작성내용/읽은내용 같이 사용할 수 있게 … 쓰기읽기권한도 다 주고".
+  t('에이전트 — 갈래마다 작업이 있고(사유 칸이 없는 외부활동도), 고칠 칸은 그 갈래의 칸 모두와 reads(목록은 제 이름의 키), 제목·본문·답', () => {
+    const { tasks } = buildRecipe();
+    for (const k of KIND_ORDER) {
+      const task = TASKS[`gongmunAgent.${k}`];
+      assert.ok(hasAgent(k) && task, k);
+      assert.equal(promptOf(tasks[`gongmunAgent.${k}`]), systemPrompt(`gongmunAgent.${k}`), `${k} 의 --prompt agent`);
+      const reads = RECIPE.purposes[k].reads || [];
+      const scalars = [...FIELDS[k].map((f) => f.key), ...reads.filter((r) => r.type !== 'list').map((r) => r.key)];
+      const lists = reads.filter((r) => r.type === 'list').map((r) => r.key);
+      assert.deepEqual(task.fields.set.item.key.values, scalars, `${k} 의 고칠 칸`);
+      assert.deepEqual(task.fields.clear.values, scalars);
+      assert.deepEqual(Object.keys(task.fields), ['set', 'clear', ...lists, 'title', 'body', 'reply'], `${k} 의 답`);
+      assert.ok(task.fields.reply.required && !task.fields.set.required && !task.fields.body.required);
+      const text = systemPrompt(`gongmunAgent.${k}`);
+      assert.match(text, new RegExp(`전자결재 ${rx(KINDS[k].title)} 작성 에이전트`));
+      // 칸마다 뜻 한 줄 — 무슨 칸인지 모르면 맞는 칸에 넣지 못한다.
+      for (const f of FIELDS[k]) assert.ok(text.includes(`- 칸 ${f.key}(${f.label} — `), `${k}.${f.key} 의 뜻`);
+    }
+    const text = systemPrompt('gongmunAgent.purchase');
+    assert.match(text, /"범위가 아니다"·"다른 칸에 직접 적어 달라" 고 돌려보내지 않습니다/);
+    assert.match(text, /셈할 수 있으면 셈합니다\(단가 × 수량, 월 요금 × 개월 수/);
+    assert.match(text, /- 칸 total\(합계 \(VAT 포함, 원\) — 금액\(원\) — 숫자만\)/);
+    assert.match(text, /\n- items \(목록\(30줄까지\) — 줄마다 아래 키의 객체 또는 null\): 품목\./);
+  });
+  t('에이전트의 답 — 답(reply)은 꼭 있고, 모르는 칸의 줄은 빼며, 고칠 것이 없으면 set 은 null', () => {
+    const got = structure('gongmunAgent.purchase', { set: [{ key: 'total', value: '264000' }, { key: 'nope', value: 'x' }], reply: '합계를 넣었습니다' });
+    assert.deepEqual(got.data, { set: [{ key: 'total', value: '264000' }], clear: null, items: null, title: null, body: null, reply: '합계를 넣었습니다' });
+    assert.deepEqual(got.notes, ['고칠 칸 중 1줄은 받을 수 없어 뺐습니다']);
+    assert.deepEqual(structure('gongmunAgent.outside', { reply: '답' }).data, { set: null, clear: null, title: null, body: null, reply: '답' });
+    assert.throws(() => structure('gongmunAgent.purchase', { set: [] }), InputError);
+  });
+  t('에이전트의 입력 — 세 탭에 보이는 것(칸·품목 표·공문·알림)과 과제·읽은 문서·앞서 주고받은 말이 들어가고, 사용자의 말이 맨 끝이다', () => {
+    const draft = { ...blankDraft('purchase', { me: '김거화' }), gist: 'Claude Pro 외 1건', use: 'AI 서비스 구독', currency: 'USD', items: [{ name: 'Claude Pro', qty: 1, unit: '개', unitPrice: null, amount: null }] };
+    const input = agentInput('purchase', draft, { name: '차단기 과제', code: 'RS-1', content: '■ 개발목표', rnd: true }, {
+      ask: '12개월로 x12하면되지', today: '2026-12-23', doc: { title: 'Claude Pro 외 1건 구매 품의', body: '1. 본문', form: '연구업무추진품의' },
+      screen: ['남은 것: 합계', '', '결재선: 기안자 김거화'], source: { label: '견적서', summary: 'AI 구독 견적', from: 'a.pdf' }, notes: ['USD 문서입니다'], text: '월 22달러',
+      files: ['a.pdf'], history: [{ who: 'me', text: '구독기간 27년 1월부터 12월까지' }, { who: 'ai', text: '기간을 반영했습니다' }, { who: 'ai', text: '연결 실패', error: true }],
+    });
+    assert.match(input, /^오늘은 2026-12-23 입니다\.\n품의 종류: 구매품의\n과제명: 차단기 과제\n과제번호: RS-1\n/);
+    assert.match(input, /- use · 용도 \[작성 내용\]: "AI 서비스 구독"/);
+    assert.match(input, /- total · 합계 \(VAT 포함, 원\) \[읽은 내용\]: \(비어 있음\)/);
+    assert.match(input, /- quoteDate · 견적일·발행일·주문일 \[읽은 내용 · 화면에 칸 없음\]: \(비어 있음\)/);
+    assert.match(input, /읽은 문서의 통화: USD/);
+    assert.match(input, /목록 items\(품목\) — 지금 1줄:\n\[\{"name":"Claude Pro"/);
+    assert.match(input, /지금 공문\(양식 연구업무추진품의\) — 칸으로 만든 글이라 칸을 고치면 따라 바뀝니다\n제목: Claude Pro 외 1건 구매 품의\n본문:\n<<<\n1\. 본문\n>>>/);
+    assert.match(input, /화면의 알림:\n- 남은 것: 합계\n- 결재선: 기안자 김거화/);
+    assert.match(input, /읽은 문서: 견적서 · AI 구독 견적 · a\.pdf\n읽을 때의 알림: USD 문서입니다\n첨부한 파일 1개\(a\.pdf\)/);
+    assert.match(input, /읽은 글\(붙여 넣은 글·화면 글자·문서에서 뽑은 글\):\n<<<\n월 22달러\n>>>/);
+    assert.match(input, /앞서 주고받은 말\(오래된 것부터\):\n사용자: 구독기간 27년 1월부터 12월까지\n에이전트: 기간을 반영했습니다\n\n사용자의 말:\n<<<\n12개월로 x12하면되지\n>>>$/);
+    assert.ok(!input.includes('연결 실패'), '실패한 답은 앞서 주고받은 말에 넣지 않는다');
+    // 길어도 다리의 한도(2만 자) 안이고 사용자의 말은 잘리지 않는다 — 긴 글(붙여 넣은 글)부터 줄인다.
+    const long = agentInput('purchase', { ...draft, reason: '가'.repeat(5000) }, { name: 'P', content: '나'.repeat(3000) }, { ask: '끝말', doc: { title: 'T', body: '다'.repeat(9000) }, text: '라'.repeat(30000) });
+    assert.ok(long.length <= 20000, String(long.length));
+    assert.match(long, /사용자의 말:\n<<<\n끝말\n>>>$/);
+    // 과제를 고르지 않는 갈래(외부활동)는 과제 줄이 없고, 공문을 못 만들었으면 그 까닭, 칸이 정해진 폼이면 본문을 고칠 수 없다고 말한다.
+    const out = agentInput('outside', blankDraft('outside', { me: '김거화' }), null, { ask: 'x', doc: { title: 'T', body: 'B', fixed: true } });
+    assert.ok(!/과제명/.test(out));
+    assert.match(out, /칸마다 양식에 넣는 폼이라 본문은 칸의 미리보기입니다/);
+    assert.match(agentInput('purchase', draft, null, { ask: 'x', doc: { none: '합계(원)를 몰라 가리지 못했습니다' } }), /지금 공문: 아직 만들지 못했습니다 — 합계\(원\)를 몰라/);
+  });
+  t('에이전트의 답을 초안에 — 칸의 형으로 바꿔 넣고(금액·날짜·고르는 칸), 표는 통째로, 비울 칸은 비우며, 꼴이 틀린 값은 넣지 않고 이름을 돌려준다', () => {
+    const draft = { ...blankDraft('purchase', { me: '김거화' }), gist: '모니터', summary: summaryOf('모니터'), use: '손으로 쓴 용도', vendor: 'A상사', currency: 'USD' };
+    const items = [{ name: 'Claude Pro', spec: null, qty: 12, unit: '개월', unitPrice: 30000, amount: 360000 }];
+    const done = applyAgent('purchase', draft, {
+      set: [{ key: 'total', value: '360,000원' }, { key: 'gist', value: 'Claude Pro 구독' }, { key: 'use', value: '문헌 조사·문서 작성 지원용' }, { key: 'quoteDate', value: '2026-13-01' }, { key: 'items', value: 'x' }],
+      clear: ['vendor'], items, title: '제목', body: '본문', reply: '고쳤습니다',
+    }, { touched: ['use'] });
+    assert.deepEqual(pick(done.draft, ['total', 'gist', 'summary', 'use', 'vendor', 'currency']),
+      { total: 360000, gist: 'Claude Pro 구독', summary: 'Claude Pro 구독을 구매하고자', use: '문헌 조사·문서 작성 지원용', vendor: '', currency: 'KRW' });
+    assert.deepEqual(done.draft.items, items);
+    assert.deepEqual(done.changed, ['total', 'gist', 'use', 'vendor', 'items'], '손으로 고친 칸(use)도 말로 시켰으니 바꾼다');
+    assert.deepEqual(done.bad, ['견적일·발행일·주문일'], '달력에 없는 날은 넣지 않는다');
+    assert.ok(!('title' in done.draft) && !('body' in done.draft) && !('reply' in done.draft), '제목·본문·답은 초안의 칸이 아니다');
+    assert.equal(draft.total, null, '받은 초안은 그대로다');
+    // 요약을 손으로 고쳤으면 품목 요지를 바꿔도 둔다. 같은 값은 바뀐 것이 아니다.
+    const kept = applyAgent('purchase', { ...draft, summary: '내 요약' }, { set: [{ key: 'gist', value: '노트북' }, { key: 'vendor', value: 'A상사' }] });
+    assert.deepEqual([kept.draft.summary, kept.changed], ['내 요약', ['gist']]);
+    // 고르는 칸은 선택지 가운데 하나만, 비울 수 없다. 교육 구분은 교육장소를 따라간다(손대지 않았을 때).
+    const edu = blankDraft('edu', { me: '김거화' });
+    const e1 = applyAgent('edu', edu, { set: [{ key: 'mode', value: '아무거나' }, { key: 'place', value: '온라인(Zoom)' }, { key: 'from', value: '2027-01-11' }], clear: ['mode'] });
+    assert.deepEqual([e1.draft.mode, e1.draft.from, e1.bad, e1.changed], ['온라인교육', '2027-01-11', ['교육 구분 (제목)'], ['place', 'from']]);
+    // skip — 다른 탭이 짓는 표(자문 건)는 두고 이름을 돌려준다.
+    const cases = [{ name: '홍길동', org: 'KRS', title: '책임', email: null, topic: '검토', report: null, fee: 200000 }];
+    const c1 = applyAgent('consult', blankDraft('consult', { me: '김거화' }), { cases, set: [{ key: 'unit', value: '200000' }] }, { skip: ['cases'] });
+    assert.deepEqual([c1.changed, c1.skipped.length], [['unit'], 1]);
+    assert.deepEqual(applyAgent('consult', blankDraft('consult', { me: '김거화' }), { cases }).changed, ['cases']);
   });
   t('사유 쓰기 — 칸의 write·example 이 지시문이 되고, 답의 키는 칸의 key, 사유 칸은 꼭 있어야 한다', () => {
     for (const k of KIND_ORDER.filter((x) => REASON_KEYS[x])) {

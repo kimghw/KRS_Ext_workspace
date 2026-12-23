@@ -468,8 +468,9 @@ export function spawnClaude({ args, stdin, env, limitMs, cleanup, noDebug = fals
 /**
  * 첨부에서 글자를 먼저 뽑는 작업 — 출장 증빙(receipt)과 공문 문서(gongmun.<갈래> — 견적서·교육 안내문·웹페이지 캡처, 2026-10-08).
  * 공문 문서 읽기는 갈래마다 작업이 따로다(공문 레시피가 만든다 — src/gmrecipe.js 의 tasks).
+ * 공문 에이전트(gongmunAgent.<갈래> — 채팅 칸, 2026-12-23)도 사용자가 넣은 원래 문서를 같이 받는다 — 같은 길로 글자를 먼저 뽑는다.
  */
-export const TEXT_FIRST = new Set(['receipt', ...Object.keys(TASKS).filter((name) => name.startsWith('gongmun.'))]);
+export const TEXT_FIRST = new Set(['receipt', ...Object.keys(TASKS).filter((name) => name.startsWith('gongmun.') || name.startsWith('gongmunAgent.'))]);
 
 /**
  * 첨부에서 글자를 먼저 뽑는다(native/doctext.mjs 의 withText). 그 모듈과 꾸러미(pdfjs-dist·tesseract.js)는 첨부를 읽을 때만

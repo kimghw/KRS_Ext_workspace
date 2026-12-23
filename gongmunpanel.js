@@ -28,7 +28,7 @@ import {
   KIND_KEY, PRESET_KEY, PROJECTS_KEY, TEMPLATES_KEY, DRAFT_KEY, RND_EXTRA_KEY,
   templateOf, templateKey, afterAttach, templatesOf, normalizeTemplates, pickTemplate, addTemplate, editTemplate, removeTemplate, MAX_TEMPLATES, normalizePreset, normalizeProjects, normalizeRndExtra, sameProject, fromRecord, blankDraft, summaryOf,
   overLimit, approvalLine, lineText, compose, needs, attachName, whoOf, DOC_NAMES, won, moneyOf, docNoCandidates, ROLE_LABEL,
-  mergeDraft, applyReason, REASON_KEYS, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, projectRefs, moreLead,
+  mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, projectRefs, moreLead,
   docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_KEY, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase,
   consultAuto, pricedConsult, refreshConsultOverview, varsFor, casesOf, draftForRecord, tableHtml, isTableLine, cellsOf, consultDetail, CONSULT_DETAIL,
   josa, hasBatchim,
@@ -48,7 +48,7 @@ import { BOOK_KEY, normalizeBook, refsText, supportText, MAX_PROJECTS as RND_MAX
 import { SET_KEY as RND_SET_KEY } from './src/rnderp.js';
 import { budgetCheck, budgetText, budgetTitle, itemOf } from './src/gmbudget.js';
 import PLAN from './rerp/plan.js';
-import { askClaude, gongmunSmart, gongmunReasonSmart } from './src/llm.js';
+import { askClaude, gongmunSmart, gongmunReasonSmart, gongmunAgentSmart } from './src/llm.js';
 import { readSlots } from './src/pagecap.js';
 import { dropReady, parseDrop, grabDropped } from './src/mailgrab.js';
 import { cutBoxes, cutDrop, cutName, cutQuote, CUT_PAD, PAD_STEP, MAX_PAD } from './src/quotecut.js';
@@ -99,6 +99,8 @@ const VIA_LABEL = { cli: '로컬 CLI', api: 'API 키', local: '규칙 해석' };
 const CUT_KINDS = new Set(KIND_ORDER.filter((k) => KINDS[k].cut));
 /** 채팅 칸에 남겨 두는 말 수(내 말·답 합쳐서). */
 const CHAT_KEEP = 6;
+/** 에이전트 칸에 남기는 내 말 한 줄의 길이 — 다음 말을 보낼 때 앞서 주고받은 말로 같이 간다(src/gongmun.js agentInput). */
+const SAY_KEEP = 600;
 /**
  * 과제를 갈래 아래의 별칭 칩(gmProjBar)에서 먼저 고르는 갈래(2026-10-08 사용자 지정: "구매, 교육, 출장일때 어떤 과제인지 별칭으로 상단에서 우선 선택") — 과제를 고르는 갈래 모두
  * (레시피 purpose.yaml 의 project 가 false 가 아닌 것, KINDS.project). 과제를 고르지 않는 갈래(외부활동 — 외부강의등 신고서, 2026-10-15)는 고르는 곳이 없다.
@@ -896,6 +898,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.evidenceBody.hidden = !st.view.evidenceOpen;
     el.evidenceToggle.setAttribute('aria-expanded', String(st.view.evidenceOpen));
     el.evidenceToggle.title = `참고 문서 ${st.view.evidenceOpen ? '접기' : '펼치기'}`;
+    paintAgentDock();
   }
 
   function revealEvidence() {
@@ -1277,6 +1280,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         source: { label: what, from: all.length ? filesLine(all) : '붙여 넣은 글', via: got.via, summary: rec.summary },
         // 자문위원·자문 파일 탭의 원본(src/consult.js)은 다시 읽어도 잇는다 — 새로 읽은 자문 건 줄의 사람만 얹는다(absorbRead).
         ...(prev?.consult ? { consult: prev.consult } : {}),
+        // 에이전트와 주고받은 말도 잇는다 — 문서를 더 넣은 뒤의 말이 앞의 말에 이어진다.
+        ...(prev?.agent?.length ? { agent: prev.agent } : {}),
         // 문서에 명시된 주제는 유지한다. 건에서 채운 주제만 파일을 고칠 때 갱신한다.
         ...(kind === 'consult' ? { autoSubject: !rec.subject?.trim() && !!(fresh.subject || prev?.autoSubject) } : {}),
       };
@@ -1371,11 +1376,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   /**
    * 과제의 연구 내용(R&D 탭의 연구개발 계획·진행 기록 — src/gongmun.js 의 rndProjects. 공문 설정의 과제면 거기 적은 과제 내용)으로
    * 사유(구매사유·교육사유)와 용도(교육목적)를 쓴다(2026-10-07 사용자 지정, 2026-10-08 R&D 탭의 과제로). auto 는 저절로 부른 것이다 — 과제를
-   * 골랐고 사유가 비어 있고 Claude 에 닿을 때만 쓴다. 단추로 부르면 있던 사유를 고쳐 쓴다. ask 는 에이전트 칸에 적은 말이다 — 그 말대로 고쳐 쓰고
-   * 답 한 줄(reply)을 돌려준다.
+   * 골랐고 사유가 비어 있고 Claude 에 닿을 때만 쓴다. 단추로 부르면 있던 사유를 고쳐 쓴다. 채팅 칸에 적은 말은 여기로 오지 않는다 — 에이전트(runAgent)가
+   * 모든 칸을 고친다(2026-12-23). 에이전트가 쓰는 동안에는 쓰지 않는다(같은 st.reasonBusy — 두 답이 사유 칸을 서로 덮지 않게).
    * @returns {Promise<{reply: string, error?: string}|null>} 쓰지 않았으면(바쁨·초안 없음·auto 의 조건·그 사이 초안이 바뀜) null
    */
-  async function writeReason(kind = st.kind, { auto = false, ask = '' } = {}) {
+  async function writeReason(kind = st.kind, { auto = false } = {}) {
     const w = st.work[kind];
     if (!w || !REASON_KEYS[kind] || st.reasonBusy) return null;
     const project = projectOf(w);
@@ -1385,11 +1390,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     st.reasonBusy = true;
     paintReasonBtn();
     paintAgent();
-    setStatus(ask ? '에이전트가 용도·사유를 고쳐 쓰는 중입니다…' : `${project ? `「${project.name}」 ${basis}으로 ` : ''}사유를 쓰는 중입니다…`);
+    setStatus(`${project ? `「${project.name}」 ${basis}으로 ` : ''}사유를 쓰는 중입니다…`);
     try {
-      const got = await gongmunReasonSmart(kind, w.draft, project, { apiKey, useNative: cli }, { ask });
+      const got = await gongmunReasonSmart(kind, w.draft, project, { apiKey, useNative: cli });
       if (st.work[kind] !== w) return null;
-      w.draft = applyReason(kind, w.draft, got.data, { touched: w.touched || [], asked: !!ask });
+      w.draft = applyReason(kind, w.draft, got.data, { touched: w.touched || [] });
       saveWork();
       if (st.kind === kind) {
         for (const key of Object.values(REASON_KEYS[kind])) syncField(key);
@@ -1397,8 +1402,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       }
       const hint = project?.content ? ''
         : project?.rnd ? ' R&D 탭에 연구개발 계획(계획서 YAML)이나 진행 기록을 넣어 두면 과제에 더 맞게 씁니다.' : ' 공문 설정에서 과제 내용을 넣어 두면 과제에 더 맞게 씁니다.';
-      setStatus(`${ask ? '고쳐 썼습니다' : '사유를 썼습니다'}(${VIA_LABEL[got.via] || got.via}) — 칸에서 고칠 수 있습니다.${hint}`);
-      logEvent('gongmun', true, `${KINDS[kind].title} 사유 ${ask ? '고쳐 쓰기' : '작성'} · ${project?.name || '과제 없음'} · ${VIA_LABEL[got.via] || got.via}`);
+      setStatus(`사유를 썼습니다(${VIA_LABEL[got.via] || got.via}) — 칸에서 고칠 수 있습니다.${hint}`);
+      logEvent('gongmun', true, `${KINDS[kind].title} 사유 작성 · ${project?.name || '과제 없음'} · ${VIA_LABEL[got.via] || got.via}`);
       return { reply: String(got.data.reply || '').trim() };
     } catch (err) {
       if (!auto || st.ready) setStatus(err.message, 'error');
@@ -1431,12 +1436,35 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   /* ---------------------------------------------------------- 에이전트 칸 */
 
+  /** 에이전트 칸이 서는 탭 — 공문·작성 내용·읽은 내용(2026-12-23 사용자 지정: "공문/작성내용/읽은내용 같이 사용할 수 있게"). 자문의 자문위원·자문 파일·메일 탭은 제 도구가 따로 있다. */
+  const AGENT_TABS = ['doc', 'draft', 'read'];
+
+  /** 에이전트 칸이 보이는가 — 초안이 있고, 그 갈래에 에이전트 작업이 있고, 세 탭 가운데 하나를 보고 있을 때. 탭 카드 몸통의 맨 아래에 서서 세 탭이 같이 쓴다. */
+  function paintAgentDock() {
+    el.agent.classList.toggle('hidden', !cur() || !hasAgent(st.kind) || !AGENT_TABS.includes(st.view.tab));
+  }
+
   /** 에이전트 칸 — 초안마다의 주고받은 말(w.agent)과 보내기 단추. */
   function paintAgent() {
     const w = cur();
-    el.agent.classList.toggle('hidden', !w || !REASON_KEYS[st.kind]);
+    paintAgentDock();
     el.agentGo.disabled = st.reasonBusy;
     el.agentLog.innerHTML = (w?.agent || []).map((m) => `<li class="gm-say ${m.who}${m.error ? ' error' : ''}">${escapeHtml(m.text)}</li>`).join('');
+  }
+
+  /** 에이전트에 보일 지금 공문 — 공문 탭에 보이는 제목·본문 그대로(paintDoc 이 그린 것). 한도·합계 미상으로 공문을 만들지 못했으면 그 까닭. */
+  function agentDoc() {
+    const w = docWork();
+    if (!w || el.doc.classList.contains('hidden')) return { none: el.limit.classList.contains('hidden') ? '초안이 아직 서지 않았습니다' : el.limit.textContent.trim() };
+    const fixed = fieldForm(tplOf().form);
+    return { title: el.title.value, body: el.body.value, form: el.formName.textContent, fixed, edited: w.title != null || (!fixed && w.body != null) };
+  }
+
+  /** 에이전트에 보일 화면의 알림 — 작성 내용 탭의 남은 것·예산 줄·결재선·사례비 누계와 참고 문서 카드의 한도 알림(보이는 것만, 한 줄씩). */
+  function agentScreen() {
+    const seen = (node) => (node && !node.hidden && !node.classList.contains('hidden') ? node.textContent.replace(/\s+/g, ' ').trim() : '');
+    const line = seen(el.line);
+    return [seen(el.need), seen(el.limit), seen(el.budget), seen(el.feeSum), line ? `결재선: ${line}` : ''];
   }
 
   function growAgent() {
@@ -1445,27 +1473,87 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   }
 
   /**
-   * 에이전트 칸에 적은 말대로 고른 과제의 연구 내용(R&D 탭)을 보고 용도·사유를 고쳐 쓴다(2026-10-08 사용자 지정: "에이전트 기능을 이용해서
-   * 대상 rnd 의 연구 내용을 보고 자동으로 입력 … 채팅 기능을 사용할 수 있게"). 쓰는 길은 writeReason(gongmunReasonSmart — 로컬 CLI·API 키)과 같고,
-   * 답 한 줄을 칸 아래에 남긴다(초안마다 CHAT_KEEP 개).
+   * 에이전트 칸에 적은 말대로 초안과 공문을 고친다(2026-12-23 사용자 지정: "채팅으로 요청하면 내용을 작성해줘야지. 채팅은 에이전트지, 공문/작성내용/읽은내용 같이
+   * 사용할 수 있게 해줘, 작성내용에만 넣지 말고 쓰기읽기권한도 다 주고"). 2026-10-08 부터는 용도·사유 두 칸만 고쳐 썼다("에이전트 기능을 이용해서 대상 rnd 의
+   * 연구 내용을 보고 자동으로 입력 … 채팅 기능을 사용할 수 있게") — 기간·품목을 말하고 셈해 달라고 해도 "용도·구매사유 칸의 범위가 아니"라며 두었다.
+   *   읽는 것 — 세 탭에 보이는 것 모두: 초안의 칸(작성 내용·읽은 내용)과 품목 표, 지금 공문의 제목·본문, 화면의 알림(남은 것·한도·예산·결재선), 과제,
+   *            읽은 문서(출처·요약·붙여 넣은 글)와 넣은 파일(이 창이 들고 있을 때 — 비교작성 탭은 파일이 없다), 앞서 주고받은 말(src/gongmun.js agentInput).
+   *   쓰는 것 — 초안의 칸 모두와 품목 표(src/gongmun.js applyAgent — 값을 칸의 형으로 바꾼다), 공문의 제목·본문(직접 고친 글로 남는다 — '양식으로 다시 만들기'가 되돌린다).
+   * 고친 칸은 손으로 고친 것처럼 touched 에 든다(문서를 더 넣어 다시 읽어도 둔다). 답 한 줄을 칸 아래에 남긴다(초안마다 CHAT_KEEP 개).
+   * 작업은 레시피의 gongmunAgent.<갈래>(registries/agent.yaml) — 로컬 CLI·API 키(src/llm.js gongmunAgentSmart).
    */
   async function runAgent() {
     const kind = st.kind;
     const w = cur();
     const text = el.agentInput.value.trim();
-    if (!text || !w || !REASON_KEYS[kind] || st.reasonBusy) return;
-    const answer = { who: 'ai', text: '고쳐 쓰는 중...' };
-    w.agent = [...(w.agent || []), { who: 'me', text: text.length > 160 ? `${text.slice(0, 160)}…` : text }, answer];
+    if (!text || !w || !hasAgent(kind) || st.reasonBusy) return;
+    const history = [...(w.agent || [])];
+    const answer = { who: 'ai', text: '작성하는 중...' };
+    w.agent = [...history, { who: 'me', text: text.length > SAY_KEEP ? `${text.slice(0, SAY_KEEP)}…` : text }, answer];
     el.agentInput.value = '';
     growAgent();
+    st.reasonBusy = true;
+    paintReasonBtn();
     paintAgent();
-    const got = await writeReason(kind, { ask: text });
-    if (!got) answer.text = '그 사이 초안이 바뀌어 넣지 않았습니다.';
-    else if (got.error) Object.assign(answer, { text: got.error, error: true });
-    else answer.text = got.reply || '용도·사유를 고쳐 썼습니다.';
-    w.agent = w.agent.slice(-CHAT_KEEP);
-    saveWork();
-    if (st.kind === kind) paintAgent();
+    setStatus('에이전트가 작성하는 중입니다…');
+    const project = projectOf(w);
+    const { apiKey, cli } = ai();
+    try {
+      // 넣은 원래 문서(그림·PDF)도 같이 보낸다 — 칸에 없는 값(단가·기간·조건)을 거기서 찾는다. 읽기와 같은 장 수까지.
+      const files = (w.files || []).filter((f) => readable(f) && viewable(f) && f.dataUrl).slice(0, MAX_FILES).map(({ name, type, dataUrl }) => ({ name, type, dataUrl }));
+      const input = agentInput(kind, w.draft, project, {
+        ask: text, today: today(), doc: agentDoc(), screen: agentScreen(), source: w.source, notes: w.notes || [], text: w.text || '', files: files.map((f) => f.name), history,
+      });
+      const got = await gongmunAgentSmart(kind, input, { apiKey, useNative: cli, files });
+      if (st.work[kind] !== w) {
+        answer.text = '그 사이 초안이 바뀌어 넣지 않았습니다.';
+        return;
+      }
+      // 자문 건 표는 자문위원·자문 파일 탭이 짓는다(w.consult) — 거기서 지은 표는 여기서 바꾸지 않는다(바꿔도 paintLive 가 되돌린다).
+      const done = applyAgent(kind, w.draft, got.data, { touched: w.touched || [], skip: w.consult?.edited ? ['cases'] : [] });
+      w.draft = done.draft;
+      w.touched = [...new Set([...(w.touched || []), ...done.changed])];
+      // 공문의 제목·본문 — 직접 고친 글과 같은 자리(w.title·w.body)에 둔다. 칸이 정해진 폼의 본문은 미리보기라 받지 않는다.
+      const dw = docWork() || w;
+      const fixed = fieldForm(tplOf().form);
+      const wrote = [];
+      if (got.data.title) { dw.title = got.data.title; wrote.push('공문 제목'); }
+      if (got.data.body && !fixed) { dw.body = got.data.body; wrote.push('공문 본문'); }
+      if (wrote.length && dw.merge) Object.assign(dw.merge.edit, { title: dw.title, body: dw.body });
+      saveWork();
+      if (st.kind === kind) {
+        for (const f of FIELDS[kind] || []) syncField(f.key);
+        paintDraft();
+      }
+      const names = [...done.changed.map((key) => agentLabel(kind, key)), ...wrote];
+      const notes = [
+        done.bad.length ? `넣지 못한 칸: ${done.bad.join(' · ')}(값의 꼴이 맞지 않습니다)` : '',
+        done.skipped.length ? `${done.skipped.join(' · ')}은(는) 자문위원·자문 파일 탭에서 고칩니다` : '',
+        got.data.body && fixed ? '이 양식은 칸마다 넣는 폼이라 본문은 고치지 않았습니다' : '',
+        got.note,
+      ].filter(Boolean);
+      answer.text = [got.data.reply || (names.length ? `${names.join(' · ')}을(를) 고쳤습니다.` : '고칠 것이 없었습니다.'), ...notes].join('\n');
+      setStatus(`에이전트가 ${names.length ? `${names.join(' · ')}을(를) 고쳤습니다` : '답했습니다'}(${VIA_LABEL[got.via] || got.via}) — 칸에서 확인하고 고칠 수 있습니다.`);
+      logEvent('gongmun', true, `${KINDS[kind].title} 에이전트 · ${names.length ? `${names.join(' · ')} 고침` : '답'} · ${VIA_LABEL[got.via] || got.via}`);
+    } catch (err) {
+      Object.assign(answer, { text: err.message, error: true });
+      setStatus(err.message, 'error');
+      logEvent('gongmun', false, `${KINDS[kind].title} 에이전트 실패 · ${err.message}`);
+    } finally {
+      st.reasonBusy = false;
+      w.agent = w.agent.slice(-CHAT_KEEP);
+      if (st.work[kind] === w) saveWork();
+      paintReasonBtn();
+      if (st.kind === kind) paintAgent();
+    }
+  }
+
+  /** 에이전트가 고친 칸을 사람에게 부르는 이름 — 칸의 label, 칸이 없는 것(reads)은 품목 표·읽는 법의 첫 마디. */
+  function agentLabel(kind, key) {
+    const f = (FIELDS[kind] || []).find((x) => x.key === key);
+    if (f) return f.label;
+    const r = (RECIPE.purposes[kind]?.reads || []).find((x) => x.key === key);
+    return r ? String(r.read || '').split(/[.—(]/)[0].trim() || key : key;
   }
 
   function onAgentKey(e) {

@@ -1861,9 +1861,157 @@ export function applyReason(kind, draft, data, { touched = [], asked = false } =
   return out;
 }
 
+/* ------------------------------------------------------------ 에이전트(채팅) — 초안의 모든 칸과 공문을 읽고 고친다 */
+
+/**
+ * 에이전트가 고칠 수 있는 칸 — 갈래마다 레시피의 fields 모두와 reads(칸에는 없지만 초안에 든 것 — 품목 표·견적일·공급가액…) 모두다
+ * (2026-12-23 사용자 지정: "채팅은 에이전트지, 공문/작성내용/읽은내용 같이 사용할 수 있게 … 쓰기읽기권한도 다 주고"). 목록(list)은 표 전체를 바꾸고, 나머지는 칸 하나씩 바꾼다.
+ */
+const AGENT_FIELDS = Object.fromEntries(KIND_ORDER.map((k) => [k, [...FIELDS[k],
+  // reads 에는 화면 이름(label)이 없다 — 읽는 법의 첫 마디("견적일·발행일·주문일")를 이름으로 쓴다.
+  ...(RECIPE.purposes[k].reads || []).map((r) => ({ ...r, label: r.label || String(r.read || '').split(/[.—(]/)[0].trim() || r.key, extra: true }))]]));
+/** 에이전트 작업(gongmunAgent.<갈래>)이 있는 갈래인가. */
+export const hasAgent = (kind) => !!RECIPE.tasks[`gongmunAgent.${kind}`];
+/** 에이전트에 넘기는 글의 몫(자) — 다리가 입력을 2만 자에서 자른다(src/tasktune.js DEFAULT_TUNE.inputMax). 사용자의 말이 맨 끝이라 그 안에 들게 여기서 먼저 맞춘다. */
+const AGENT_ROOM = 19000;
+const AGENT_CAP = { ask: 2000, said: 400, turns: 10, value: 1200, list: 4000, title: 200, body: 5000, text: 6000 };
+const clipTo = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n)}…(줄임)` : t; };
+
+/** 칸의 지금 값을 에이전트에게 보이는 글로 — 금액은 숫자, 빈 칸은 (비어 있음). */
+function agentShown(f, raw) {
+  if (f.type === 'money' || f.type === 'number') return moneyOf(raw) != null ? String(moneyOf(raw)) : '(비어 있음)';
+  const s = String(raw ?? '').trim();
+  return s ? JSON.stringify(clipTo(s, AGENT_CAP.value)) : '(비어 있음)';
+}
+
+/**
+ * 에이전트(레시피가 만든 작업 gongmunAgent.<갈래>)에 줄 글 — 화면의 세 탭에 보이는 것을 모두 담는다: 초안의 칸(작성 내용·읽은 내용)과 목록, 지금 공문(제목·본문),
+ * 화면의 알림(남은 것·한도·예산·결재선), 과제, 읽은 문서(출처·요약·붙여 넣은 글 — 넣은 파일은 첨부로 따로 간다), 앞서 주고받은 말, 그리고 사용자의 말.
+ * 긴 것(붙여 넣은 글)부터 줄여 한도(AGENT_ROOM) 안에 맞춘다 — 사용자의 말은 맨 끝이고 잘리지 않는다.
+ * @param {object} [ctx]
+ * @param {string} [ctx.ask] 채팅 칸에 적은 말
+ * @param {string} [ctx.today] 오늘(YYYY-MM-DD)
+ * @param {{title?: string, body?: string, edited?: boolean, form?: string, fixed?: boolean, none?: string}|null} [ctx.doc] 지금 공문 — none 은 아직 만들지 못한 까닭,
+ *   fixed 는 칸이 정해진 폼(외부강의등 신고서 — 본문이 칸의 미리보기라 직접 고칠 수 없다)
+ * @param {string[]} [ctx.screen] 화면의 알림 줄(남은 것·한도·예산·결재선)
+ * @param {{label?: string, from?: string, summary?: string}|null} [ctx.source] 읽은 문서의 머리
+ * @param {string[]} [ctx.notes] 읽을 때의 알림
+ * @param {string} [ctx.text] 붙여 넣은 글·화면 글자·문서 파일에서 뽑은 글
+ * @param {string[]} [ctx.files] 첨부로 같이 보내는 파일 이름
+ * @param {{who: 'me'|'ai', text: string}[]} [ctx.history] 앞서 주고받은 말(이번 말은 빼고)
+ */
+export function agentInput(kind, draft = {}, project = null, { ask = '', today = '', doc = null, screen = [], source = null, notes = [], text = '', files = [], history = [] } = {}) {
+  const k = AGENT_FIELDS[kind] ? kind : 'purchase';
+  const p = project || {};
+  const d = draft || {};
+  const scalars = AGENT_FIELDS[k].filter((f) => f.type !== 'list');
+  const lists = AGENT_FIELDS[k].filter((f) => f.type === 'list');
+  const where = (f) => (f.extra ? '읽은 내용 · 화면에 칸 없음' : f.open ? '작성 내용' : '읽은 내용');
+  const attach = (Array.isArray(d.attach) ? d.attach : []).map((a) => `${a.label}${a.files?.length ? `(${a.files.join(', ')})` : ''}`).join(' · ');
+  const head = [
+    today ? `오늘은 ${today} 입니다.` : '',
+    `품의 종류: ${KINDS[k].title}`,
+    usesProjectOf(k) ? `과제명: ${p.name || '(고르지 않음)'}` : '',
+    p.code ? `과제번호: ${p.code}` : '',
+    p.about ? `과제 개요: ${p.about}` : '',
+    usesProjectOf(k) ? `과제 내용${p.rnd ? '(R&D 탭의 연구 내용 — 연구개발 계획·진행 기록)' : ''}:\n<<<\n${p.content || '(없음)'}\n>>>` : '',
+    '',
+    '초안의 칸 — key · 이름 [탭]: 지금 값',
+    ...scalars.map((f) => `- ${f.key} · ${f.label} [${where(f)}]: ${agentShown(f, d[f.key])}`),
+    d.currency && d.currency !== 'KRW' ? `- (읽은 문서의 통화: ${d.currency} — 금액 칸은 원화로 적어야 합니다)` : '',
+    ...lists.map((f) => `목록 ${f.key}(${f.label}) — 지금 ${Array.isArray(d[f.key]) ? d[f.key].length : 0}줄:\n${clipTo(JSON.stringify(Array.isArray(d[f.key]) ? d[f.key] : []), AGENT_CAP.list)}`),
+    attach ? `첨부 목록: ${attach}` : '',
+    '',
+    doc?.none ? `지금 공문: 아직 만들지 못했습니다 — ${doc.none}`
+      : doc ? `지금 공문${doc.form ? `(양식 ${doc.form})` : ''}${doc.fixed ? ' — 칸마다 양식에 넣는 폼이라 본문은 칸의 미리보기입니다(body 로 고칠 수 없습니다 — 칸을 고칩니다)' : doc.edited ? ' — 사용자가 직접 고친 글이라 칸을 바꿔도 그대로입니다(칸의 값을 본문에도 넣으려면 body 로 고칩니다)' : ' — 칸으로 만든 글이라 칸을 고치면 따라 바뀝니다'}\n제목: ${clipTo(doc.title, AGENT_CAP.title)}\n본문:\n<<<\n${clipTo(doc.body, AGENT_CAP.body)}\n>>>` : '',
+    screen.filter(Boolean).length ? `화면의 알림:\n${screen.filter(Boolean).map((l) => `- ${l}`).join('\n')}` : '',
+    '',
+    source?.label || source?.summary || source?.from ? `읽은 문서: ${[source.label, source.summary, source.from].filter(Boolean).join(' · ')}` : '',
+    notes.filter(Boolean).length ? `읽을 때의 알림: ${notes.filter(Boolean).join(' · ')}` : '',
+    files.length ? `첨부한 파일 ${files.length}개(${files.join(', ')})는 사용자가 넣은 원래 문서입니다 — 칸에 없는 값(단가·기간·조건)은 여기서 찾습니다.` : '',
+  ].filter((l, i, all) => l !== '' || (i > 0 && all[i - 1] !== '')).join('\n');
+  const said = String(ask || '').trim().slice(0, AGENT_CAP.ask);
+  const turns = (Array.isArray(history) ? history : []).filter((m) => m && String(m.text || '').trim() && !m.error).slice(-AGENT_CAP.turns)
+    .map((m) => `${m.who === 'me' ? '사용자' : '에이전트'}: ${clipTo(String(m.text).trim(), AGENT_CAP.said)}`);
+  const tail = [
+    turns.length ? `앞서 주고받은 말(오래된 것부터):\n${turns.join('\n')}` : '',
+    `사용자의 말:\n<<<\n${said}\n>>>`,
+  ].filter(Boolean).join('\n\n');
+  const pasted = String(text || '').trim();
+  const room = Math.min(AGENT_CAP.text, AGENT_ROOM - head.length - tail.length - 80);
+  const body = pasted && room > 200 ? `읽은 글(붙여 넣은 글·화면 글자·문서에서 뽑은 글):\n<<<\n${clipTo(pasted, room)}\n>>>` : '';
+  return [head.trimEnd(), body, tail].filter(Boolean).join('\n\n');
+}
+
+/** 과제를 고르는 갈래인가(외부활동은 아니다) — KINDS 의 project. */
+function usesProjectOf(kind) { return KINDS[kind]?.project !== false; }
+
+/** 에이전트가 글로 준 값을 칸의 형으로 — 받을 수 없으면 undefined(그 칸은 그대로 둔다). */
+function agentValue(f, raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return undefined;
+  switch (f.type || 'text') {
+    case 'money':
+    case 'number': { const n = moneyOf(s); return n == null ? undefined : n; }
+    case 'date': {
+      const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const day = m && new Date(+m[1], +m[2] - 1, +m[3]);
+      return day && day.getMonth() === +m[2] - 1 && day.getDate() === +m[3] ? s : undefined;
+    }
+    case 'time': return timeOf(s) || undefined;
+    case 'choice': return (f.options || []).includes(s) ? s : undefined;
+    default: return s.slice(0, f.max ?? (f.area ? 1000 : 200));
+  }
+}
+
+/**
+ * 에이전트의 답(관문을 지난 gongmunAgent.<갈래>)을 초안에 넣는다 — set 의 줄마다 그 칸을 칸의 형으로 바꿔 넣고, clear 의 칸은 비우고, 목록 칸은 표 전체를 바꾼다.
+ * 사용자가 말로 시킨 것이라 손으로 고친 칸(touched)이어도 바꾼다 — 바꾼 칸은 changed 로 돌려주고, 패널이 touched 에 더해 문서를 다시 읽어도 두게 한다.
+ * 따라가는 칸은 손으로 고칠 때와 같다: 요약은 품목 요지를(구매 — 손대지 않았을 때), 교육 구분은 교육장소·교육기관을. 합계 칸(amount_field)을 넣으면 원화다(통화를 KRW 로).
+ * 제목·본문·답(title·body·reply)은 초안의 칸이 아니라 패널이 쓴다.
+ * @param {object} data 관문을 지난 답
+ * @param {{touched?: string[], skip?: string[]}} [opts] skip 은 이번에 받지 않을 칸(자문 건 표처럼 다른 탭이 짓는 것)
+ * @returns {{draft: object, changed: string[], bad: string[], skipped: string[]}} bad 는 값이 그 칸의 꼴이 아니라 넣지 못한 칸의 이름, skipped 는 skip 에 걸려 두고 온 칸의 이름
+ */
+export function applyAgent(kind, draft, data, { touched = [], skip = [] } = {}) {
+  const fields = Object.fromEntries((AGENT_FIELDS[kind] || []).map((f) => [f.key, f]));
+  const out = { ...draft };
+  const changed = [];
+  const bad = [];
+  const skipped = [];
+  const put = (key, value) => {
+    if (JSON.stringify(out[key] ?? null) === JSON.stringify(value ?? null)) return;
+    out[key] = value;
+    if (!changed.includes(key)) changed.push(key);
+  };
+  const held = (f) => { if (!skip.includes(f.key)) return false; if (!skipped.includes(f.label)) skipped.push(f.label); return true; };
+  for (const row of Array.isArray(data?.set) ? data.set : []) {
+    const f = fields[row?.key];
+    if (!f || f.type === 'list' || held(f)) continue;
+    const value = agentValue(f, row.value);
+    if (value === undefined) { if (!bad.includes(f.label)) bad.push(f.label); continue; }
+    put(f.key, value);
+  }
+  for (const key of Array.isArray(data?.clear) ? data.clear : []) {
+    const f = fields[key];
+    // 고르는 칸은 비울 수 없다(선택지 가운데 하나여야 한다).
+    if (!f || f.type === 'list' || f.type === 'choice' || held(f)) continue;
+    put(key, f.type === 'money' || f.type === 'number' ? null : '');
+  }
+  for (const f of Object.values(fields)) {
+    if (f.type !== 'list' || !Array.isArray(data?.[f.key]) || held(f)) continue;
+    put(f.key, data[f.key]);
+  }
+  if (changed.includes('gist') && !changed.includes('summary') && 'summary' in out && (draft?.summary ?? '') === summaryOf(draft?.gist)) out.summary = summaryOf(out.gist);
+  if ((changed.includes('place') || changed.includes('provider')) && 'mode' in out && !changed.includes('mode') && !touched.includes('mode')) out.mode = eduModeOf({ ...out, mode: '' });
+  const amount = RECIPE.purposes[kind]?.amount_field;
+  if (amount && changed.includes(amount) && out[amount] != null && out.currency && out.currency !== 'KRW') out.currency = 'KRW';
+  return { draft: out, changed, bad, skipped };
+}
+
 /* ------------------------------------------------------------ 붙여 넣을 꼴 */
 
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc =(s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /**
  * 본문을 편집기(DEXT5)에 넣을 HTML 로. 줄마다 <div> 이고 앞의 빈칸은 &nbsp; 로 지킨다(들여쓰기가 공문의 꼴이다). 빈 줄은 <div><br></div>.

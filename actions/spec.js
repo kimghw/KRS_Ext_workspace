@@ -3790,6 +3790,10 @@ export const ACTIONS = {
           {
             "task": "gongmunReason.purchase",
             "fills": "draft"
+          },
+          {
+            "task": "gongmunAgent.purchase",
+            "fills": "draft"
           }
         ]
       },
@@ -4175,6 +4179,10 @@ export const ACTIONS = {
           {
             "task": "gongmunReason.edu",
             "fills": "draft"
+          },
+          {
+            "task": "gongmunAgent.edu",
+            "fills": "draft"
           }
         ]
       },
@@ -4514,6 +4522,10 @@ export const ACTIONS = {
           {
             "task": "gongmunReason.trip",
             "fills": "draft"
+          },
+          {
+            "task": "gongmunAgent.trip",
+            "fills": "draft"
           }
         ]
       },
@@ -4843,6 +4855,10 @@ export const ACTIONS = {
           },
           {
             "task": "gongmunReason.allowance",
+            "fills": "draft"
+          },
+          {
+            "task": "gongmunAgent.allowance",
             "fills": "draft"
           }
         ]
@@ -5278,6 +5294,10 @@ export const ACTIONS = {
           },
           {
             "task": "gongmunReason.consult",
+            "fills": "draft"
+          },
+          {
+            "task": "gongmunAgent.consult",
             "fills": "draft"
           }
         ]
@@ -5752,6 +5772,10 @@ export const ACTIONS = {
           {
             "task": "gongmunReason.order",
             "fills": "draft"
+          },
+          {
+            "task": "gongmunAgent.order",
+            "fills": "draft"
           }
         ]
       },
@@ -6128,6 +6152,10 @@ export const ACTIONS = {
         "tasks": [
           {
             "task": "gongmun.outside",
+            "fills": "draft"
+          },
+          {
+            "task": "gongmunAgent.outside",
             "fills": "draft"
           }
         ]

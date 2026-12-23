@@ -286,7 +286,7 @@
           <button type="button" id="gmWorkspaceToggle" class="ghost small gm-workspace-toggle" aria-expanded="true" aria-controls="gmWorkspaceBody" aria-label="작성 내용 접기" title="작성 내용 접기"><span id="gmWorkspaceFoldLabel">접기</span><svg class="gm-fold-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>
         <div id="gmWorkspaceBody">
-          <!-- 작성 내용 — 용도·사유·에이전트·결재선. 구매는 합계가 500만원 이상이면 공문을 만들지 않는다(src/gongmun.js 의 PURCHASE_LIMIT). -->
+          <!-- 작성 내용 — 용도·사유·결재선(에이전트 칸은 세 탭 아래 — gmAgent). 구매는 합계가 500만원 이상이면 공문을 만들지 않는다(src/gongmun.js 의 PURCHASE_LIMIT). -->
           <div id="gmDraft" class="gm-draft hidden" role="tabpanel" aria-labelledby="gmViewDraft" tabindex="0">
             <!-- 외부활동의 과제 — 구매·교육·출장은 탭 위의 과제 줄(gmProjBar)에서 고르니 이 둘은 숨는다. -->
             <div id="gmProjLabel" class="gm-label">과제 <small>R&amp;D 탭</small></div>
@@ -307,20 +307,6 @@
             <!-- 구매의뢰(구매요청서)의 회계 계정 줄(2026-10-17) — 고른 과제의 회계 예산 스냅샷(R&D 탭 과제 정보 카드의 회계 예산 — e-accounting)의 계정과목 칩. 누르면 예산 내역 다섯 칸
                  (계정과목코드·계정과목명·I/O 코드·I/O 명·예산금액)이 그 줄로 채워진다(gongmunpanel.js paintAcctRow·onAcctRowClick). 과제에 회계 I/O 가 없으면 숨는다. -->
             <div id="gmAcctRow" class="gm-proj-info gm-acct-row hidden" role="group" aria-label="회계 계정 줄"></div>
-            <!-- 에이전트 — 고른 과제의 연구 내용을 보고 용도·사유를 쓰고, 여기 적은 말대로 고쳐 쓴다(src/llm.js 의 gongmunReasonSmart).
-                 여러 줄 작성 칸(.ask-composer, 2026-10-12 사용자 지정: "에이전트 부분 채팅입력창 개선") — 글칸이 카드 폭을 다 쓰고 적는 대로 자라며(gongmunpanel.js 의 growAgent),
-                 아래 줄에 반짝이 · Enter 안내 · 보내기. 한 줄 칸(근태의 말로 채우기·공문 검색)은 그대로 .ask-bar 한 줄이다. -->
-            <div id="gmAgent" class="gm-chat gm-agent">
-              <div class="ask-bar ask-composer">
-                <textarea id="gmAgentInput" rows="1" aria-label="에이전트에게 — 용도·사유 고쳐 쓰기" title="고른 과제의 연구 내용(R&amp;D 탭의 연구개발 계획·진행 기록)을 보고 용도·사유를 고쳐 씁니다. 예) 사유를 시험 장비 검증 쪽으로 다시 써 줘 · 용도를 더 짧게" placeholder="에이전트에게 — 예) 사유를 시험 장비 검증 쪽으로 다시 써 줘" spellcheck="false"></textarea>
-                <div class="ask-composer-foot">
-                  <span class="sparkle-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/><path d="m20 2 .7 1.3L22 4l-1.3.7L20 6l-.7-1.3L18 4l1.3-.7L20 2Z"/></svg></span>
-                  <span class="ask-composer-hint" aria-hidden="true">Enter 보내기 · Shift+Enter 줄바꿈</span>
-                  <button id="gmAgentGo" class="primary" aria-label="에이전트에게 보내기">보내기 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></button>
-                </div>
-              </div>
-              <ul id="gmAgentLog" class="gm-chat-log" aria-live="polite"></ul>
-            </div>
             <div class="gm-label">결재선</div>
             <div id="gmLine" class="gm-line"></div>
             <p id="gmNeed" class="gm-need" role="status"></p>
@@ -521,6 +507,24 @@
             <div id="gmMoreFields" class="gm-fields"></div>
             <ul id="gmItems" class="gm-items"></ul>
             <div id="gmCut" class="gm-cut hidden"></div>
+          </div>
+          <!-- 에이전트 — 공문 · 작성 내용 · 읽은 내용 세 탭이 같이 쓰는 채팅 칸(2026-12-23 사용자 지정: "채팅으로 요청하면 내용을 작성해줘야지. 채팅은 에이전트지,
+               공문/작성내용/읽은내용 같이 사용할 수 있게 해줘, 작성내용에만 넣지 말고 쓰기읽기권한도 다 주고"). 탭 카드 몸통의 맨 끝에 있어 어느 탭을 보든 그 아래에 서고,
+               비교작성 탭에서는 두 칸 아래에 폭을 다 쓴다(sidepanel.css). 적은 말대로 초안의 모든 칸(작성 내용·읽은 내용의 칸·품목 표)과 공문의 제목·본문을 읽고 고친다
+               (gongmunpanel.js runAgent → src/llm.js gongmunAgentSmart — 레시피 registries/agent.yaml). 2026-10-08 ~ 12-22 에는 작성 내용 탭 안(사유 칸 아래)에서 용도·사유만 고쳐 썼다.
+               여러 줄 작성 칸(.ask-composer, 2026-10-12 사용자 지정: "에이전트 부분 채팅입력창 개선") — 글칸이 카드 폭을 다 쓰고 적는 대로 자라며(gongmunpanel.js 의 growAgent),
+               아래 줄에 반짝이 · Enter 안내 · 보내기. 한 줄 칸(근태의 말로 채우기·공문 검색)은 그대로 .ask-bar 한 줄이다. -->
+          <div id="gmAgent" class="gm-chat gm-agent gm-agent-dock hidden">
+            <div class="gm-label">에이전트 <small>공문 · 작성 내용 · 읽은 내용을 읽고 고칩니다</small></div>
+            <div class="ask-bar ask-composer">
+              <textarea id="gmAgentInput" rows="1" aria-label="에이전트에게 — 공문·작성 내용·읽은 내용 고치기" title="적은 말대로 초안의 모든 칸(용도·사유·품목·합계·기간 …)과 공문의 제목·본문을 읽고 고칩니다. 앞서 주고받은 말도 함께 봅니다. 예) 구독 12개월로 합계 계산해서 넣어 줘 · 사유를 시험 장비 검증 쪽으로 다시 써 줘 · 본문에 구독 기간 줄을 넣어 줘" placeholder="에이전트에게 — 예) 구독 12개월로 합계 계산해서 넣어 줘" spellcheck="false"></textarea>
+              <div class="ask-composer-foot">
+                <span class="sparkle-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/><path d="m20 2 .7 1.3L22 4l-1.3.7L20 6l-.7-1.3L18 4l1.3-.7L20 2Z"/></svg></span>
+                <span class="ask-composer-hint" aria-hidden="true">Enter 보내기 · Shift+Enter 줄바꿈</span>
+                <button id="gmAgentGo" class="primary" aria-label="에이전트에게 보내기">보내기 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></button>
+              </div>
+            </div>
+            <ul id="gmAgentLog" class="gm-chat-log" aria-live="polite"></ul>
           </div>
         </div>
       </div>

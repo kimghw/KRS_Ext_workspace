@@ -25,7 +25,7 @@ import { parseLocal, simpleQuery } from './nlq.js';
 import { parseKtxLocal, simpleKtxRequest } from './ktxnlq.js';
 import { explicitAttendFields } from './quickinput.js';
 import { parseAttendLocal, fixRelativeDates } from './attend.js';
-import { parseSetupLocal, reasonInput, KINDS, REASON_KEYS } from './gongmun.js';
+import { parseSetupLocal, reasonInput, KINDS, REASON_KEYS, hasAgent } from './gongmun.js';
 import { RECIPE } from './gmrecipe.js';
 // 정적으로 가져온다 — 서비스 워커(background.js 의 readReceipt·keepEvidence 가 receiptSmart 를 부른다)는 import() 를 막아
 // 느리게 가져오면 거기서는 늘 실패해 offscreen 길이 영영 닿지 않는다. 가져오기만으로는 chrome·document·Worker 를 만지지 않는다.
@@ -81,8 +81,9 @@ const joined = (...parts) => parts.flat().filter(Boolean).join(', ');
 /**
  * 첨부에서 글자를 먼저 뽑는 작업 — 출장 증빙(receipt)과 공문 문서(gongmun.<갈래>). 다리(native/host.mjs 의 TEXT_FIRST)와 같은 규칙이다.
  * 글만 받는 작업(search.room·search.car·attend·diagnose·공문 설정 채팅 gongmunSetup·사유 쓰기 gongmunReason.*)은 아니다.
+ * 공문 에이전트(gongmunAgent.<갈래>)는 사용자가 넣은 원래 문서를 같이 보니 문서 읽기처럼 글자를 먼저 뽑는다(2026-12-23).
  */
-export const textFirst = (task) => task === 'receipt' || task.startsWith('gongmun.');
+export const textFirst = (task) => task === 'receipt' || task.startsWith('gongmun.') || task.startsWith('gongmunAgent.');
 
 /**
  * API 길의 글자 먼저 뽑기 — doctext/index.js 의 docText(어디서 불렸든 한 진입점: 확장 페이지면 바로, 서비스 워커면 offscreen 문서로).
@@ -271,6 +272,23 @@ export async function gongmunReasonSmart(kind, draft, project, opts, { ask = '' 
   if (!REASON_KEYS[kind]) throw new Error(`${KINDS[kind]?.title || kind} 에는 사유 쓰기가 없습니다`);
   const got = await askClaude(`gongmunReason.${kind}`, reasonInput(kind, draft, project, { ask }), { ...opts, kind });
   if (!got.data) throw new Error(`사유를 쓰지 못했습니다 — ${joined(got.fails) || 'Claude 연결(로컬 CLI 또는 API 키)이 필요합니다'}`);
+  return { data: got.data, via: got.via, costUsd: got.costUsd, note: joined(got.notes) };
+}
+
+/**
+ * 공문 탭의 에이전트(채팅 칸) — 적은 말대로 초안의 모든 칸(작성 내용·읽은 내용·품목 표)과 공문의 제목·본문을 읽고 고친다(2026-12-23 사용자 지정:
+ * "채팅으로 요청하면 내용을 작성해줘야지. 채팅은 에이전트지, 공문/작성내용/읽은내용 같이 사용할 수 있게 … 쓰기읽기권한도 다 주고"). 작업은 레시피가 갈래마다 만든
+ * gongmunAgent.<갈래>(registries/agent.yaml + purpose.yaml 의 칸)이고, 입력은 src/gongmun.js 의 agentInput(화면의 세 탭에 보이는 것 + 과제 + 앞서 주고받은 말)이다.
+ * files 는 사용자가 넣은 원래 문서(그림·PDF) — 칸에 없는 값(단가·기간)을 찾게 같이 보낸다(글자를 먼저 뽑는다 — textFirst). 규칙 해석은 없다 — 로컬 CLI 도 API 키도 안 되면 던진다.
+ * 초안에 넣는 것은 src/gongmun.js 의 applyAgent, 제목·본문·답은 패널(gongmunpanel.js runAgent)이 쓴다.
+ * @param {string} input agentInput 이 만든 글
+ * @param {{apiKey?: string, useNative?: boolean, files?: {name:string,type:string,dataUrl:string}[]}} opts
+ * @returns {Promise<{data: {set: object[]|null, clear: string[]|null, title: string|null, body: string|null, reply: string}, via: 'cli'|'api', costUsd?: number, note?: string}>}
+ */
+export async function gongmunAgentSmart(kind, input, opts = {}) {
+  if (!hasAgent(kind)) throw new Error(`${KINDS[kind]?.title || kind} 에는 에이전트가 없습니다`);
+  const got = await askClaude(`gongmunAgent.${kind}`, input, { ...opts, kind });
+  if (!got.data) throw new Error(`에이전트가 답하지 못했습니다 — ${joined(got.fails) || 'Claude 연결(로컬 CLI 또는 API 키)이 필요합니다'}`);
   return { data: got.data, via: got.via, costUsd: got.costUsd, note: joined(got.notes) };
 }
 

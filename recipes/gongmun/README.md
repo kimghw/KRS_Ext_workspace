@@ -9,6 +9,7 @@ registries/                 모든 목적에 같이 가는 것
   delegation.yaml           위임전결(rule_key → 기준·전결권자·근거)   settings.yaml  문서설정(프로파일·부서 코드·선택지·부서 수신처 receivers)
   reading.yaml              문서 읽기의 공통 지시문                  writing.yaml   사유 쓰기의 공통 지시문
   vars.yaml                 틀의 공통 자리({부서}·{과제명} …)         setup.yaml     공문 설정 채우기(화면에서 뺀 보존 경로 — 머리말)
+  agent.yaml                에이전트(채팅 칸)의 공통 지시문 — 역할·출력 키의 설명·규칙. 고칠 칸은 갈래의 fields·reads 모두(생성기가 gongmunAgent.<목적> 을 만든다, 2026-12-23)
 <유닛>/forms/<폼>/
   manifest.yaml             form_id(FORMID)·label·order·purposes(목적 차례 = 화면의 갈래 차례)·only(이 폼을 고를 수 있는 목적)
   fieldmap.yaml             새 공문 창의 칸 지도 — 제목·과제 피커·본문 편집기, 칸이 정해진 폼이면 source: draft 칸마다, 표가 있으면 rows 절
@@ -51,7 +52,7 @@ node test/gongmun.test.mjs && node --test "actions/test/*.test.mjs" && node test
 | 3 | 같은 폴더 `attach_rules.yaml` | `doc`·`ask`·`more`·`need`·`parts`(읽기가 가린 종류 → 첨부 이름)·`who`(첨부 파일 이름에 붙일 칸) |
 | 4 | `research_task/manifest.yaml` | `purposes` 에 `meeting` — **이 차례가 화면의 갈래 차례**다(보통 outside 앞) |
 | 5 | `node tools/gen-gongmun.mjs` | `src/gmrecipe.js` 다시 만들기. 틀리면 무엇이 틀렸는지만 말하고 끝난다 |
-| 6 | `actions/spec/gongmun/meeting.yaml` | `edu.yaml` 을 본떠 — id·title·summary·`preset.project`(과제를 고르는 갈래)·`preset.kindTitle: { from: recipe:purposes.meeting.title }`·`fields`(공통 칸은 `{ from: domain }`, 초안 `draft: { from: recipe }`)·`llm.tasks`(`gongmun.meeting`, 사유 칸이 있으면 `gongmunReason.meeting`)·runner·uses·next |
+| 6 | `actions/spec/gongmun/meeting.yaml` | `edu.yaml` 을 본떠 — id·title·summary·`preset.project`(과제를 고르는 갈래)·`preset.kindTitle: { from: recipe:purposes.meeting.title }`·`fields`(공통 칸은 `{ from: domain }`, 초안 `draft: { from: recipe }`)·`llm.tasks`(`gongmun.meeting`, 사유 칸이 있으면 `gongmunReason.meeting`, 그리고 `gongmunAgent.meeting` — 에이전트 작업은 갈래마다 늘 생긴다)·runner·uses·next |
 | 7 | `actions/spec/gongmun/_domain.yaml` | `kinds` 에 레시피와 **같은 자리**로 더한다 — 다르면 생성기가 막는다 |
 | 8 | `node tools/gen-actions.mjs` | `actions/spec.js` 다시 만들기 |
 | 9 | `src/gmlist.js` `KIND_RE` | 공문 이력의 갈래 가르기 — 제목의 말(예: `/회의비/`)을 새 갈래로 옮기고 차례(구체적인 것이 앞)를 맞춘다. 지금은 회의비가 구매의 말에 들어 있다 |

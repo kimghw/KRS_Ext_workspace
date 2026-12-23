@@ -1733,6 +1733,12 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gm-label small { margin-left: 4px; color: var(--faint); font-size: 11px; }
 /* 에이전트 칸 — 카드 안의 여러 줄 작성 칸(.ask-composer, 위 .ask-bar 곁의 규칙). 검색 카드의 에이전트 칸은 한 줄 .ask-bar 그대로다. */
 .gongmun .gm-agent { margin: 10px 0 0; padding: 0; }
+/* 에이전트 칸은 공문 · 작성 내용 · 읽은 내용 세 탭이 같이 쓴다(2026-12-23 사용자 지정: "공문/작성내용/읽은내용 같이 사용할 수 있게 … 작성내용에만 넣지 말고") —
+   탭 카드 몸통의 맨 끝에 가름선을 두고 서며, 비교작성 탭의 두 칸 아래에서는 폭을 다 쓴다. */
+.gongmun #gmWorkspaceBody > .gm-agent-dock { margin: 0; padding: 10px 16px 14px; border-top: 1px solid var(--line); }
+.gongmun #gmWorkspaceBody > .gm-agent-dock > .gm-label { margin: 0 0 6px; }
+.gongmun #gmWorkspaceBody.compare > .gm-agent-dock { grid-column: 1 / -1; }
+body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px 18px; }
 /* 오린 견적서 — 가격과 그 둘레. 그림은 패널 폭에 맞추고 너무 길면 줄여 보인다. */
 .gongmun .gm-cut { margin: 12px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
 .gongmun .gm-cut-head { display: flex; align-items: baseline; gap: 8px; margin: 0 2px 6px; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }

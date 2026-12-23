@@ -30,6 +30,7 @@ llm:
   tasks:
     - { task: gongmun.edu, fills: draft }
     - { task: gongmunReason.edu, fills: draft }
+    - { task: gongmunAgent.edu, fills: draft }   # 채팅 칸의 에이전트 — 초안의 모든 칸을 고친다(2026-12-23, 레시피 registries/agent.yaml)
 runner: gongmun.write
 uses:
   - { module: src/gongmun.js, export: writePlan }

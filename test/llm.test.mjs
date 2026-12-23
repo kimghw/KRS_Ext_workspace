@@ -528,6 +528,8 @@ console.log('API 길의 글자 먼저 뽑기 — 첨부가 있는 receipt·gongm
     const [{ TEXT_FIRST }, { TASKS }] = await Promise.all([import('../native/host.mjs'), import('../src/input.js')]);
     assert.deepEqual(Object.keys(TASKS).filter(textFirst).sort(), [...TEXT_FIRST].sort());
     assert.deepEqual(['receipt', 'gongmun.purchase', 'gongmun.edu', 'gongmun.trip', 'gongmun.outside'].filter(textFirst).length, 5);
+    // 공문 에이전트(채팅 칸, 2026-12-23)는 사용자가 넣은 원래 문서를 같이 받는다 — 문서 읽기처럼 글자를 먼저 뽑는다.
+    assert.deepEqual(['gongmunAgent.purchase', 'gongmunAgent.outside'].filter(textFirst).length, 2);
     assert.deepEqual(['search.room', 'search.car', 'attend', 'diagnose', 'gongmunSetup', 'gongmunReason.purchase', 'gongmunReason.edu'].filter(textFirst), []);
   });
 
