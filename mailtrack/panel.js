@@ -137,7 +137,7 @@ export function createMailPanel({
   root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload, removeDownloads = defaultRemoveDownloads, clearConsultFiles = null,
   askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null, askMailReply = null, grantLink = null, renderPdf = null, consultHandoff = null,
   openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS, heldRefreshMs = HELD_REFRESH_MS,
-  tickMs = TICK_MS, handoffAgent = null, consultRound = () => 0,
+  tickMs = TICK_MS, handoffAgent = null, consultRound = () => 0, consultSeries = () => '',
 } = {}) {
   if (!sync) throw new Error('createMailPanel: sync 가 필요합니다');
   const host = root || (typeof $ === 'function' ? $('mail') : null) || globalThis.document?.createElement('section');
@@ -256,6 +256,28 @@ export function createMailPanel({
       out.push(unit);
     }
     return out;
+  }
+  /**
+   * 같은 자문의 라운드(1R·2R …)는 붙여 세운다(2026-12-23 사용자 지정: "왠만하면 같은 가운드는 인접하게 해줘") — 자리는 그 가운데 가장 위에 선 단위의 자리,
+   * 그 안에서는 늦은 라운드가 위(같은 라운드끼리는 서 있던 차례). 어느 자문인지 모르는 단위(consultSeries 가 '' 이거나 메일마다 다름)는 제자리.
+   */
+  function seriesTogether(units) {
+    const keyOf = (unit) => {
+      if (!unit[0].consult) return '';
+      const keys = new Set(unit.map(it => String(consultSeries(it) || '')));
+      return keys.size === 1 ? [...keys][0] : '';
+    };
+    const roundOfUnit = (unit) => Math.max(0, ...unit.map(it => Number(consultRound(it)) || 0));
+    const groups = [];
+    const at = new Map();
+    for (const unit of units) {
+      const key = keyOf(unit);
+      if (key && at.has(key)) { at.get(key).push(unit); continue; }
+      const group = [unit];
+      if (key) at.set(key, group);
+      groups.push(group);
+    }
+    return groups.flatMap(group => (group.length > 1 ? group.sort((a, b) => roundOfUnit(b) - roundOfUnit(a)) : group));
   }
   // 원제목은 그대로 두고 같은 차수로 확인된 자문에만 카드와 같은 배지를 붙인다.
   function roundBadge(unit) {
@@ -672,7 +694,7 @@ export function createMailPanel({
   }
 
   function paintList() {
-    // 진행 중인 것이 위로, 그 안에서는 늦게 보낸 것부터.
+    // 진행 중인 것이 위로, 그 안에서는 늦게 보낸 것부터. 같은 자문의 라운드는 그 뒤에 붙여 세운다(seriesTogether).
     const list = [...items()].sort((a, b) => (isOpen(b) - isOpen(a)) || String(b.sentAt || '').localeCompare(String(a.sentAt || '')));
     const pending = arr(st.book?.pendingConsults);
     el.empty.classList.toggle('hidden', list.length > 0 || pending.length > 0);
@@ -692,7 +714,7 @@ export function createMailPanel({
       return `<div class="mt-check-meta"><span>${esc(r.subject)}<small>${esc(fmtTime(r.sentAt))} · ${row.length > 1 ? `위원별 ${row.length}통 · ` : ''}${esc(to.join(', '))}</small></span>`
         + `<button type="button" class="small ghost" data-cancel="${row.join(',')}">등록 취소</button></div>`;
     }).join('');
-    el.list.innerHTML = unitsOf(list).map((u) => (u.length > 1 ? batchCard(u) : itemCard(u[0]))).join('');
+    el.list.innerHTML = seriesTogether(unitsOf(list)).map((u) => (u.length > 1 ? batchCard(u) : itemCard(u[0]))).join('');
   }
 
   /**

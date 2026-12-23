@@ -1340,6 +1340,31 @@ await ta('자문 한 통과 묶음에서 원제목 앞에 확인한 차수만 �
   window.close();
 });
 
+await ta('같은 자문의 라운드 카드는 붙여 세운다 — 자리는 가장 위에 선 카드, 그 안에서는 늦은 라운드가 위. 어느 자문인지 모르는 카드와 일반 메일은 제자리', async () => {
+  const { window } = new JSDOM('<section id="mail"></section>');
+  const { createMailPanel } = await import('../panel.js');
+  const root = window.document.getElementById('mail');
+  const b = makeBook();
+  const member = (id, day, batch) => restat(baseItem(id, '순서 ' + id, at(day), { consult: { batch, assignments: [] } }));
+  b.items.push(
+    member('s2a', '2026-12-23', 'two'), member('s2b', '2026-12-23', 'two'),
+    restat(baseItem('plain', '순서 plain', at('2026-12-22'))),
+    member('lone', '2026-12-21'),
+    member('other1', '2026-12-20', 'o1'),
+    member('s1', '2026-12-16', 'one'),
+    member('s3', '2026-12-10', 'three'),
+  );
+  const series = { s2a: 'S', s2b: 'S', s1: 'S', s3: 'S', other1: 'O' };
+  const rounds = { s2a: 2, s2b: 2, s1: 1, s3: 3, other1: 1 };
+  const panel = createMailPanel({ root, sync: fakeSync(b), consultRound: it => rounds[it.id] ?? 0, consultSeries: it => series[it.id] ?? '' });
+  panel.state().shown = true;
+  await panel.applyPersonalSync();
+  const order = [...root.querySelectorAll('.mt-subj')].map(node => node.textContent).filter(t => t.startsWith('순서 ')).map(t => t.slice(3));
+  assert.deepEqual(order, ['s3', 's2a', 's1', 'plain', 'lone', 'other1']);
+  panel.hide();
+  window.close();
+});
+
 await ta('위원별로 따로 보낸 자문 메일(같은 consult.batch)은 카드 한 장 — 회신·자문 서류·확인 필요는 합, 위원 칩을 누르면 그 위원의 메일, 지우기는 묶음 모두. 등록 대기도 묶음마다 한 줄·취소는 모두', async () => {
   const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
   const { createMailPanel } = await import('../panel.js');

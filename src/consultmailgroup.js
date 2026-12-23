@@ -22,7 +22,8 @@ export function consultMailGroups(works, slots) {
     const slot = slots?.[card.id];
     if (!slot) continue;
     const sent = sentOf(slot);
-    const owner = { batch: firstConsultBatch(slot)?.id || '', round: card.round || (roots.has(card.id) ? 1 : 0) };
+    // series 는 라운드가 이어진 카드들의 공통 열쇠(1R 카드의 id) — 메일 탭이 같은 자문의 라운드를 붙여 세운다.
+    const owner = { batch: firstConsultBatch(slot)?.id || '', round: card.round || (roots.has(card.id) ? 1 : 0), series: String(card.rootId || card.id || '') };
     for (const id of new Set([slot.batch?.id, ...sent.map(r => r.batch)].filter(valid))) {
       byBatch.set(id, byBatch.has(id) ? null : owner);
     }
@@ -47,5 +48,6 @@ export function consultMailGroups(works, slots) {
       return owner?.batch && byBatch.get(owner.batch) === owner ? owner.batch : '';
     },
     roundOf: it => ownerOf(it)?.round || 0,
+    seriesOf: it => ownerOf(it)?.series || '',
   };
 }

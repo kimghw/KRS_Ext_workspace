@@ -60,6 +60,7 @@ export function siteAccess(api = () => globalThis.chrome?.permissions) {
  * @param {Function} [deps.readConsultGroups] 공문 카드의 발송 기록을 읽고 메일별 추적 묶음을 찾는 함수를 돌려준다.
  * @param {Function} [deps.readConsultSends] 공문 카드의 발송 기록 [{ at, to, subject, assignments, batch? }]. 등록이 빠진 자문 메일을 새로고침 때 채운다.
  * @param {Function} [deps.consultRound] 자문 카드의 차수. 확인할 수 없으면 0.
+ * @param {Function} [deps.consultSeries] 라운드가 이어진 자문 카드들의 공통 열쇠(목록이 같은 자문의 라운드를 붙여 세운다). 확인할 수 없으면 ''.
  * @param {Function} [deps.readConsultText] 이 PC에서 PDF·이미지 글자 읽기
  * @param {{ buildPdf?: Function, toPdf?: Function, expert?: Function }} [deps.consultBundle] 자문 서류 합본(consultbundle.js) — PDF 묶기·워드 → PDF(이 PC 의 Word)·위원의 성명·소속
  * @param {Function} [deps.askMailAsks] 일반 메일의 받을 것 제안(보낸 메일 → Claude CLI, input.yaml mailAsk — ../src/mailasks.js)

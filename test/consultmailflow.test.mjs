@@ -24,10 +24,11 @@ test('발송 기록이 기준이다. 같은 카드의 세 통과 추가 한 통�
     'consult:second': {sent:[{at:8,batch:'other',subject:'원 제목'}]},
     'consult:removed': {sent:[{at:9,batch:'removed',subject:'원 제목'}]},
   };
-  const {groupOf,roundOf} = consultMailGroups(works,slots);
+  const {groupOf,roundOf,seriesOf} = consultMailGroups(works,slots);
   const items = [...sent.map(r=>r.batch),'other','removed'].map(batch=>({consult:{batch}}));
   assert.deepEqual(items.map(groupOf), ['first','first','first','first','other','']);
   assert.deepEqual(items.map(roundOf), [1,1,1,1,2,0]);
+  assert.deepEqual(items.map(seriesOf), ['consult','consult','consult','consult','consult',''], '라운드가 이어진 카드는 같은 열쇠(1R 카드)');
   slots['consult:second'].sent.push({at:10,batch:'changed'});
   assert.equal(consultMailGroups(works,slots).groupOf(items[0]), '', '발송 기록이 겹치면 추측하지 않는다');
 });

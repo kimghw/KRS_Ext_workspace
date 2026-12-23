@@ -1751,6 +1751,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   // 메일 탭부터 열어도 먼저 저장된 발송 이력과 라운드를 쓴다. 초안 전체를 메일 탭에 넘기지 않는다.
   let roundOf = () => 0;
+  let seriesOf = () => '';
   async function savedConsultMail() {
     const saved = await chrome.storage.local.get([DRAFT_KEY, MAIL_KEY, DELETED_CARDS, CLOUD_CHECKPOINT]);
     const deleted = new Set([...(saved[DELETED_CARDS] || []), ...(saved[CLOUD_CHECKPOINT]?.deletedCards || [])]);
@@ -1762,6 +1763,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const { works, slots } = await savedConsultMail();
     const groups = consultMailGroups(works, slots);
     roundOf = groups.roundOf;
+    seriesOf = groups.seriesOf;
     return groups.groupOf;
   }
   /** 카드마다 보낸 자문 메일 — 메일 탭이 추적 등록이 빠진 것을 찾아 채운다. */
@@ -4479,5 +4481,5 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintIntake();
   }
 
-  return { wire, show, hide, reload, paintReady, clearConsultFiles, consultCardOf, readConsultGroups, readConsultSends, consultRound: it => roundOf(it), personalSyncReady, state: st, compareTab: st.compareTab };
+  return { wire, show, hide, reload, paintReady, clearConsultFiles, consultCardOf, readConsultGroups, readConsultSends, consultRound: it => roundOf(it), consultSeries: it => seriesOf(it), personalSyncReady, state: st, compareTab: st.compareTab };
 }
