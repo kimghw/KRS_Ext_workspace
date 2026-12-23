@@ -332,6 +332,27 @@ test('자문 카드 한 장에 주제·위원·첨부·메일·공문을 보존�
   assert.deepEqual(snapshot(reopened), original);
 });
 
+test('자문 카드 제목 앞에 과제 약칭을 한 번만 표시하고 위원 추가 이름과 메일 제목은 유지한다', async t => {
+  const { open, store } = fixture(t);
+  store.gongmunProjects = [{ name: '전력망 안전 검토', alias: 'SSCB' }, { name: '설비 연구' }];
+  const { $, click, input, state } = await open();
+  const picked = '.gm-card-pick[aria-pressed="true"]';
+  const heading = () => $(picked + ' strong span').textContent;
+  assert.equal(heading(), '기존 주제');
+  await click('#gmPick [data-proj="0"]');
+  assert.equal(heading(), '[SSCB] 기존 주제');
+  assert.equal($('#gmMailSubject').value, '기존 메일');
+  assert.equal(state.work.consult.draft.subject, '기존 주제');
+  await click('#gmCardAdd');
+  assert.equal(state.work.consult.card.name, '기존 주제 (위원 추가)');
+  assert.equal(heading(), '[SSCB] 기존 주제 (위원 추가)');
+  assert.equal($(picked).title.split('\n')[0], '2R [SSCB] 기존 주제 (위원 추가)');
+  await click('.gm-card-tools');
+  input('#gmCardName', '[SSCB] 직접 정한 이름');
+  await click('#gmCardSave');
+  assert.equal(heading(), '[SSCB] 직접 정한 이름');
+});
+
 test('자문 카드마다 연결한 과제의 별명과 정식 이름을 보여 주고 과제를 고르면 해당 카드만 갱신한다', async t => {
   const { open, save, store } = fixture(t);
   const name = '전력망 <안전> 검토';

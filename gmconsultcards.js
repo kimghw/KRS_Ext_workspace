@@ -117,11 +117,12 @@ function summary(w, project) {
   const docs = m?.edited && Array.isArray(m.works) ? m.works.length : new Set(rows.map(r => r.report || r.topic).filter(Boolean)).size;
   const total = consultTotal(d) ?? d.fee;
   const name = String(project?.name || w.project || '').trim();
-  const alias = String(project?.alias || '').trim();
-  const projectName = alias && alias !== name ? `[${alias}] ${name}` : name || '미선택';
+  const alias = String(project?.alias || '').trim().replace(/^\[([^\[\]]+)\]$/, '$1').trim();
+  const prefix = alias && alias !== name ? `[${alias}]` : '';
+  const projectName = prefix ? `${prefix} ${name}` : name || '미선택';
   const details = [consultMethod(w), period].filter(Boolean).join(' · ');
   const stats = ['위원 ' + count + '명', '문건 ' + docs + '개', total != null && won(total)].filter(Boolean).join(' · ');
-  return { projectName, lines: [details, stats].filter(Boolean) };
+  return { prefix, projectName, lines: [details, stats].filter(Boolean) };
 }
 
 // 옛 추가 카드는 이름에만 표시가 있다. 위원마다 달라지는 배정·금액을 빼고 원본과 대조한다.
@@ -244,10 +245,12 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
       const selected = w === active;
       const round = w.card.round || (roots.has(w.card.id) ? 1 : 0);
       const badge = round ? '<b class="gm-card-round">' + round + 'R</b>' : '';
-      const text = w.card.round ? title(w).replace(addedSuffix, ' (위원 추가)') : title(w);
+      // 과제 약칭은 카드에서만 보인다. 위원 추가와 메일이 쓰는 원래 이름에는 붙이지 않는다.
+      const { prefix, projectName, lines } = summary(w, project(w));
+      const base = w.card.round ? title(w).replace(addedSuffix, ' (위원 추가)') : title(w);
+      const text = prefix && !base.startsWith(prefix) ? `${prefix} ${base}` : base;
       const label = round ? round + 'R ' + text : text;
       if (selected) activeLabel = label;
-      const { projectName, lines } = summary(w, project(w));
       const chip = docChip(w.card.docs, docState);
       if (w.partialDocs) {
         const people = sourcePeople(w).filter(p => w.partialDocs[p.key]);
