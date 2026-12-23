@@ -139,7 +139,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     // lookup 은 이 세션의 사람 찾기 결과(이름 → { ambiguous } | { notFound } | { error }), row 는 반영 중인 사람 이름, run 은 도는 중인 반영. permPeople 은 이름 → 이메일 캐시(rndSharePeople — src/rndshare.js normalizePeople).
     // 자문·메일 내역 공유(src/consultshare.js — 2026-12-16): memo 는 올리고 받은 것의 기억, note 는 공유하지 못한 자문의 까닭
     consult: { memo: normalizeMemo(null), note: '', busy: false },
-    perm: { open: '', busy: false, cfg: null, folder: '', owner: '', perms: null, lookup: {}, row: '', run: null }, permPeople: normalizePeople(null),
+    perm: { open: '', off: false, busy: false, cfg: null, folder: '', owner: '', perms: null, lookup: {}, row: '', run: null }, permPeople: normalizePeople(null),
     // 예산 정보가 없는 차년도를 보는 중이면 그 과제:차년도(emptyKey) — 들어올 때 R&D 설정을 저절로 폈으면(setAuto) 나갈 때 도로 접는다(2026-10-11 사용자 지정).
     emptyKey: '', setAuto: false,
     // 스킬 목록(rnd/skills.json)은 그 칸을 처음 펼 때 읽는다. 못 읽었으면 까닭을 둔다.
@@ -182,9 +182,27 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
   /** 변경이력 줄에 적은 시각·적은 사람(공유 — 연차 파일의 changes 칸과 같은 칸, 2026-10-18)을 찍는다. */
   const stampChanges = (list) => list.map((c) => ({ ...c, at: Date.now(), by: String(me() || '').trim() }));
 
+  // 칸을 적고 바로 아래의 단추를 누르면 그 눌림(mousedown)에서 칸의 change 가 온다. 거기서 위의 알림 줄이 생기거나 목록을 다시 그리면 단추가 밀려 그 누름이 사라진다 —
+  // 누르고 있는 동안의 알림·다시 그리기는 손을 뗀 뒤로 미룬다. 그 누름이 스스로 알림을 바꾸면(과제 바꾸기 …) 미룬 알림은 버린다.
+  let pressed = false;
+  let waitingStatus = null;
+  const waiting = new Set();
   function setStatus(msg, kind = '') {
+    if (pressed) { waitingStatus = [msg, kind]; return; }
+    waitingStatus = null;
     el.status.className = `status ${kind}`;
     el.status.textContent = msg;
+  }
+  const afterPress = (paint) => { if (pressed) waiting.add(paint); else paint(); };
+  function release() {
+    if (!pressed) return;
+    pressed = false;
+    setTimeout(() => {   // 그 누름의 click 이 끝난 뒤
+      const paints = [...waiting];
+      waiting.clear();
+      for (const paint of paints) paint();
+      if (waitingStatus) setStatus(...waitingStatus);
+    });
   }
 
   /* ---------------------------------------------------------- 저장 */
@@ -315,7 +333,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
       const off = yearEmpty(p, y.n);
       const period = y.start ? `${dot(y.start)} ~ ${dot(y.end)}` : '연구기간 미정';
       const title = off ? `${period} · ${NO_BUDGET}` : period;
-      return `<button type="button" class="rd-year${on ? ' active' : ''}${y.n === now ? ' now' : ''}${off ? ' off' : ''}" data-year="${y.n}" aria-pressed="${on}" title="${title}">${yearLabel(y.n)}${y.n === now && y.start ? '<small>올해</small>' : ''}</button>`;
+      return `<button type="button" class="rd-year${on ? ' active' : ''}${y.n === now ? ' now' : ''}${off ? ' off' : ''}" data-year="${y.n}" aria-pressed="${on}" title="${title}">${yearLabel(y.n)}${yearState(y, today()) === '진행 중' ? '<small>올해</small>' : ''}</button>`;
     }).join('');
     const y = ys.find((x) => x.n === view) || ys[0];
     el.yearNote.textContent = `${yearLabel(y.n)}${y.start ? ` · ${dot(y.start)} ~ ${dot(y.end)}` : ''} · ${yearState(y, today())}`;
@@ -962,7 +980,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     if (changes.length) {
       b.changes.push(...changes);
       setStatus(`예산 계획이 바뀌어 변경이력에 ${changes.length}건을 남겼습니다 — 사유를 적어 두세요.`);
-      paintChanges();
+      afterPress(paintChanges);
     }
     if (rowEl && r) {
       refreshRow(rowEl, r);
@@ -1008,7 +1026,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     if (!p) return;
     const b = curBook(p);
     const src = `연구개발계획서${b.snapshot?.rev ? ` ${b.snapshot.rev}` : ''} 기준`;
-    const none = (what) => `<p class="rd-hint">아직 없습니다 — 맨 아래 칸에 연구개발계획서 YAML(KR_&lt;과제&gt;.yaml)을 넣으면 이 차년도의 ${what} 섭니다.</p>`;
+    const none = (what) => `<p class="rd-hint">아직 없습니다 — 맨 아래 R&amp;D 설정의 연구개발계획서 YAML 넣기에 KR_&lt;과제&gt;.yaml 을 넣으면 이 차년도의 ${what} 섭니다.</p>`;
 
     // 참여연구자 — rERP 에 이어진 차년도면 rERP 참여인력(지급계획)의 표, 아니면 계획서 글의 표(paintStaff — 보이기만, 2026-10-18).
     paintStaff();
@@ -1123,7 +1141,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     const people = roster ? parseRoster(roster.text) : null;
     const src = `연구개발계획서${b.snapshot?.rev ? ` ${b.snapshot.rev}` : ''} 기준`;
     const rosterBody = roster ? (people ? rosterHtml(people) : `<p class="rd-text">${escapeHtml(roster.text)}</p>`)
-      : '<p class="rd-hint">아직 없습니다 — 맨 아래 칸에 연구개발계획서 YAML(KR_&lt;과제&gt;.yaml)을 넣으면 이 차년도의 참여연구자가 섭니다.</p>';
+      : '<p class="rd-hint">아직 없습니다 — 맨 아래 R&amp;D 설정의 연구개발계획서 YAML 넣기에 KR_&lt;과제&gt;.yaml 을 넣으면 이 차년도의 참여연구자가 섭니다.</p>';
     if (st.staffMsgFor !== staffKey(p)) setStaffMsg('');
     el.rosterSrc.textContent = staff ? `rERP ${e.prjNo} · ${erpClock(staff.at)} 조회` : roster ? src : '';
     el.staffRefresh.classList.toggle('hidden', !e || !st.set.erp);
@@ -1302,16 +1320,19 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
   }
   const permRowsNow = (p) => permRows(permNames(p), st.perm.perms, permPeopleNow(), { me: myName() });
   function closePerm() {
-    Object.assign(st.perm, { open: '', busy: false, cfg: null, folder: '', owner: '', perms: null, row: '' });
+    Object.assign(st.perm, { open: '', off: false, busy: false, cfg: null, folder: '', owner: '', perms: null, row: '' });
     setPermMsg('');
     paintPerm();
   }
-  /** 공유 아이콘 — 펴 있으면 접고, 아니면 이 과제:차년도로 펴서 권한을 읽는다. 공유가 꺼져 있으면 안내하고 공유 카드로. */
+  /**
+   * 공유 아이콘 — 펴 있으면 접고, 아니면 이 과제:차년도로 펴서 권한을 읽는다. 공유가 꺼져 있으면 안내하고 공유 카드로.
+   * 꺼진 채 펴서 안내만 남은 칸(off)은 공유를 켜고 와서 다시 누르면 접지 않고 읽는다 — 안내가 "켜고 맞춘 뒤 다시 누르세요" 라고 한다.
+   */
   function togglePerm() {
     const p = cur();
     if (!p) return Promise.resolve(false);
-    if (st.perm.open === staffKey(p)) { closePerm(); return Promise.resolve(false); }
-    Object.assign(st.perm, { open: staffKey(p), cfg: null, folder: '', owner: '', perms: null, row: '' });
+    if (st.perm.open === staffKey(p) && !(st.perm.off && st.share.on)) { closePerm(); return Promise.resolve(false); }
+    Object.assign(st.perm, { open: staffKey(p), off: !st.share.on, cfg: null, folder: '', owner: '', perms: null, row: '' });
     setPermMsg('');
     if (!st.share.on) { paintPerm(); setPermMsg('공유 (SharePoint)가 꺼져 있습니다 — 설정 › Plus 에서 켜고 맞춘 뒤 다시 누르세요.', true); goSettings({ share: true }); return Promise.resolve(false); }
     return loadPerm();
@@ -1573,6 +1594,9 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     const b = curBook(p);
     // 펴 둔 사유는 다시 그려도 펴진 채로 — 다른 줄을 고치거나 사유를 적어도 보던 것이 접히지 않게.
     const opened = new Set([...el.changes.querySelectorAll('li > details.rd-reason[open]')].map((d) => d.parentElement.dataset.ch));
+    // 막 들어간 사유 칸도 그대로 — 한 줄의 사유를 적고 다음 줄의 칸을 바로 눌렀을 때 초점을 잃지 않게.
+    const at = el.changes.contains(document.activeElement) ? document.activeElement : null;
+    const typing = at?.dataset.reason ? { id: at.dataset.reason, value: at.value } : null;
     el.changes.innerHTML = newestFirst(b.changes).map((c) => {
       const diff = c.before || c.after ? `<p class="rd-diff"><s>${escapeHtml(c.before || '(없음)')}</s><span class="rd-arrow" aria-hidden="true">→</span><b>${escapeHtml(c.after || '(없음)')}</b></p>` : '';
       // 주요 변경(날짜·구분·항목·전 → 후)만 펴 두고 사유는 접힌 한 줄 — 접히면 "사유" 뒤에 한 줄로 잘라 보이고 눌러 편다(2026-10-19 사용자 지정 "주요 변경사항만 보이게 하고 세부적인 것은 접어줘").
@@ -1585,6 +1609,8 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
         + `<span class="rd-row-btns">${copyBtn(`data-copy="${c.id}"`, '이 줄')}<button type="button" class="ghost small" data-edit="${c.id}">고치기</button><button type="button" class="ghost small rd-del" data-del="${c.id}">지우기</button></span></div>`
         + diff + reason + '</li>';
     }).join('');
+    const back = typing && [...el.changes.querySelectorAll('[data-reason]')].find((n) => n.dataset.reason === typing.id);
+    if (back) { back.value = typing.value; back.focus(); }
     const open = b.changes.filter((c) => c.auto && !c.reason).length;
     el.changeState.textContent = b.changes.length ? `${b.changes.length}건${open ? ` · 사유 없음 ${open}` : ''}` : '적은 것 없음';
   }
@@ -1674,7 +1700,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     const c = p ? curBook(p).changes.find((x) => x.id === node.dataset.reason) : null;
     if (!c) return;
     c.reason = node.value.trim().slice(0, 1000);
-    if (c.reason) paintChanges();
+    if (c.reason) afterPress(paintChanges);
     save();
   }
 
@@ -2116,7 +2142,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     el.erpLink.disabled = st.erpBusy;
     el.erpUnlink.classList.toggle('hidden', !e);
     el.erpRefresh.disabled = !e || st.erpBusy;
-    el.erpRefresh.title = !e ? '먼저 rERP 과제를 이으세요' : live ? 'rERP 에서 지금 다시 받기 (열 때와 10분마다 저절로 받습니다)' : '지난 차년도 — 마지막 조회를 그대로 둡니다. 누르면 지금 상태로 다시 받습니다';
+    el.erpRefresh.title = !e ? '먼저 rERP 과제를 이으세요' : live ? 'rERP 에서 지금 다시 받기 (탭을 열거나 과제를 고를 때 10분이 지났으면 저절로 받습니다)' : '지난 차년도 — 마지막 조회를 그대로 둡니다. 누르면 지금 상태로 다시 받습니다';
     if (e) {
       const at = e.snap?.at ? `조회 ${erpClock(e.snap.at)}` : '아직 못 받음';
       el.erpInfo.innerHTML = `<b>${escapeHtml(e.prjNo)}</b>${e.anl ? ` ${e.anl}연차` : ''}${e.prjNm ? ` · ${escapeHtml(e.prjNm)}` : ''} · ${at}${live ? '' : ' · 지난 차년도'}`;
@@ -3377,6 +3403,9 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
       }
       if (e.key === 'Escape') closeForm();
     });
+    document.addEventListener('pointerdown', () => { pressed = true; }, true);
+    for (const up of ['pointerup', 'pointercancel']) document.addEventListener(up, release, true);
+    document.addEventListener('pointermove', (e) => { if (!e.buttons) release(); }, true);   // 목록 상자를 펴면 손을 뗀 것이 오지 않는다
     el.budget.addEventListener('input', onBudgetInput);
     el.budget.addEventListener('change', onBudgetChange);
     el.budget.addEventListener('click', onBudgetClick);

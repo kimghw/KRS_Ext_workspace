@@ -2667,7 +2667,8 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .rnd .rd-acct th, .rnd .rd-acct td { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .rnd .rd-acct th { color: var(--muted); font-weight: 600; }
 .rnd .rd-acct th.num, .rnd .rd-acct td.num { text-align: right; font-variant-numeric: tabular-nums; }
-.rnd .rd-acct .rd-acct-name { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* 계정명은 줄이지 않고 줄을 바꾼다 — 잘리면 연구재료비와 연구활동비가 같아 보인다. */
+.rnd .rd-acct .rd-acct-name { max-width: 0; width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .rnd .rd-acct tbody tr:last-child td { border-bottom: 0; }
 .rnd .rd-check { flex-direction: row; align-items: flex-start; gap: 8px; padding: 2px 0; font-size: 12px; line-height: 1.5; color: var(--muted); cursor: pointer; }
 .rnd .rd-check input { flex: none; width: auto; min-height: 0; margin-top: 2px; }
@@ -2692,7 +2693,7 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .rnd details > summary > svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .rnd details > summary::after { content: ""; width: 5px; height: 5px; margin: 0 3px; border-right: 1.4px solid var(--faint); border-bottom: 1.4px solid var(--faint); transform: rotate(-45deg); transition: transform .15s; }
 .rnd details[open] > summary::after { transform: rotate(45deg); }
-.rnd .rd-box > summary > span:first-of-type { color: var(--fg); font-weight: 600; }
+.rnd .rd-box > summary > span:first-of-type { flex: none; color: var(--fg); font-weight: 600; }
 .rnd .rd-box-body { padding: 0 0 14px; }
 
 /* 예산 — 비목 | 계획 | 집행 | 잔액 | × 격자. 줄 아래 가는 막대가 집행률(계획을 넘으면 빨강). */
@@ -2706,6 +2707,8 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .rnd .rd-left.over { color: var(--danger); font-weight: 600; }
 .rnd .rd-brow-del { width: 22px; min-height: 22px; padding: 0; border-radius: 50%; background: transparent; color: var(--faint); font-size: 16px; line-height: 1; }
 .rnd .rd-brow-del:hover { background: var(--surface-soft); color: var(--danger); }
+/* 한 번 누른 뒤의 ‘정말’은 22px 에 들지 않는다 — 왼쪽(잔액)으로 넓힌다. */
+.rnd .rd-brow-del.armed { position: relative; z-index: 1; justify-self: end; width: max-content; padding: 0 8px; border-radius: 11px; font-size: 11px; white-space: nowrap; }
 /* 줄 아래 막대(2026-10-11 사용자 지정 — 미청구·사용계획은 다른 색) — 계획 대비 몫을 이어 붙인다: 파랑 승인액(손으로 적은 집행), 주황 사용계획(예상 비용), 보라 미청구(합계 줄만). 계획을 넘는 몫은 빨강.
    .rd-bars 가 줄 바닥에 깔리고 몫(.rd-bar)마다 left·width 를 % 로 받는다(rndpanel.js barsHtml). "집행에 더하기"의 체크 상자(.rd-tint)가 같은 색이라 범례 노릇을 한다 — 따로 색 점은 두지 않는다(사용자 지정). */
 .rnd { --bar-plan: #e0890a; --bar-unbilled: #8a5cd6; }
@@ -2872,6 +2875,9 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .rnd .rd-new-row input[type="date"] { flex: 0 0 auto; width: 132px; }
 .rnd .rd-new-row select { flex: 0 0 auto; width: auto; }
 .rnd .rd-new-row input[type="text"] { flex: 1; }
+/* 날짜로 시작하는 줄 — 좁으면 글 칸이 아래 줄로 내려간다(폭 340 에서 22px 로 눌렸다). */
+.rnd .rd-new-row:has(> input[type="date"]) { flex-wrap: wrap; }
+.rnd .rd-new-row > input[type="date"] ~ input[type="text"] { flex: 1 1 130px; }
 .rnd .rd-new .rd-actions { margin-top: 2px; }
 .rnd .rd-arrow { flex: none; color: var(--faint); font-size: 12px; }
 .rnd .rd-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -2995,6 +3001,9 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .rnd .rd-set .rd-drop { align-items: flex-start; gap: 5px; min-height: 76px; padding: 14px; background: color-mix(in srgb, var(--pick) 4%, var(--surface)); text-align: left; }
 .rnd .rd-set .rd-drop:hover, .rnd .rd-set .rd-intake.over .rd-drop { background: var(--pick-soft); border-color: var(--pick); }
 .rnd .rd-set .rd-drop-how { padding-left: 22px; line-height: 1.6; }
+@media (max-width: 420px) {
+  .rnd .rd-acct th, .rnd .rd-acct td { padding-inline: 4px; }
+}
 @media (max-width: 400px) {
   .rnd .rd-set .rd-box > summary { flex-wrap: wrap; gap: 3px 7px; padding: 10px 0; }
   .rnd .rd-set .rd-box > summary .summary-detail { order: 1; flex-basis: 100%; margin-left: 22px; text-align: left; }

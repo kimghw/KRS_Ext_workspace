@@ -747,7 +747,7 @@
                  승인전(청구했지만 결재 전) 체크는 2026-10-11 사용자 지정으로 뺐다 — 집행에 더하지 않는다. rERP 집행내역을 끄면(R&D 설정) 이 줄은 숨는다. -->
             <div class="rd-box-tools">
               <!-- 체크 상자 자체가 줄 아래 막대의 색(2026-10-11 사용자 지정 — 미청구·사용계획은 다른 색, 따로 색 점은 두지 않는다 — "체크 박스 자체에 색상을"): 보라 미청구 · 주황 사용계획(rd-tint, accent-color). 파랑은 승인액. -->
-              <div id="rdIncRow" class="rd-inc" title="비목별 집행 칸은 rERP 승인액입니다. 여기서 고른 것을 더합니다 — 미청구: 이 과제 카드로 썼지만 청구 전인 금액(연구활동비 줄에 — 그 줄이 없으면 합계 위에 한 줄) · 사용계획: rERP 집행내역의 ＋ 로 적은 예상 비용. 줄 아래 막대는 파랑 승인액 · 주황 사용계획 · 보라 미청구, 계획을 넘는 몫은 빨강">
+              <div id="rdIncRow" class="rd-inc" title="비목별 집행 칸은 rERP 승인액입니다. 여기서 고른 것을 더합니다 — 미청구: 이 과제 카드로 썼지만 청구 전인 금액(연구활동비 줄에 — 그 줄이 없으면 합계 위에 한 줄) · 사용계획: KR eClass + R&D ERP 현황 확장에서 적은 예상 비용. 줄 아래 막대는 파랑 승인액 · 주황 사용계획 · 보라 미청구, 계획을 넘는 몫은 빨강">
                 <span>집행에 더하기</span>
                 <label><input type="checkbox" id="rdIncUnbilled" class="rd-tint unbilled" />미청구</label>
                 <label><input type="checkbox" id="rdIncPlan" class="rd-tint plan" />사용계획(예상 비용)</label>
@@ -768,7 +768,7 @@
               <div class="rd-erp-head">
                 <span id="rdErpInfo" class="rd-erp-info"></span>
                 <span class="rd-erp-tools">
-                  <button type="button" id="rdErpRefresh" class="rd-icon" title="rERP 에서 지금 다시 받기 (열 때와 10분마다 저절로 받습니다)" aria-label="rERP 에서 다시 받기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg></button>
+                  <button type="button" id="rdErpRefresh" class="rd-icon" title="rERP 에서 지금 다시 받기 (탭을 열거나 과제를 고를 때 10분이 지났으면 저절로 받습니다)" aria-label="rERP 에서 다시 받기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg></button>
                   <button type="button" id="rdErpLink" class="ghost small" title="이 차년도를 rERP 과제에 잇습니다 — 과제번호(없으면 과제명)로 찾고, 못 찾으면 진행 과제 목록에서 고릅니다">rERP 과제 잇기</button>
                   <button type="button" id="rdErpUnlink" class="ghost small hidden" title="이 차년도와 rERP 과제의 연결을 끊습니다 — 집행 칸은 다시 손으로 적습니다">끊기</button>
                 </span>
@@ -787,7 +787,7 @@
                  안은 rndpanel.js 가 그린다(paintAcct). -->
             <details id="rdAcctBox" class="rd-acctbox hidden">
               <summary><span class="rd-erp-title">회계 예산 <small>(원)</small></span><span id="rdAcctState" class="summary-detail"></span></summary>
-              <div class="rd-acct-head"><span id="rdAcctHead"></span><button type="button" id="rdAcctRefresh" class="rd-icon" title="회계(e-accounting)에서 지금 다시 받기 (열 때와 10분마다 저절로 받습니다)" aria-label="회계에서 다시 받기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg></button></div>
+              <div class="rd-acct-head"><span id="rdAcctHead"></span><button type="button" id="rdAcctRefresh" class="rd-icon" title="회계(e-accounting)에서 지금 다시 받기 (과제를 고를 때 10분이 지났으면 저절로 받습니다)" aria-label="회계에서 다시 받기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg></button></div>
               <table id="rdAcctTable" class="rd-acct hidden" aria-label="회계 예산 (계정과목별, 원)"></table>
               <div class="rd-job-act"><p id="rdAcctMsg" class="rd-job-msg" role="status"></p><a id="rdAcctLogin" class="rd-ea-login hidden" href="https://eclass.krs.co.kr/eClassVer4/Home/Index" target="_blank" rel="noopener" title="e-accounting 은 eclass 를 거쳐 들어갑니다 — eclass 에 로그인하면 확장이 e-Accounting 아이콘과 같은 길로 들어갑니다">eclass 로그인</a></div>
             </details>
@@ -894,7 +894,7 @@
         <div class="rd-tools card">
           <button type="button" id="rdCopy" class="primary small" title="보고 있는 과제·차년도의 개요·예산표·참여연구자·연구개발 계획·진행 기록·변경이력을 글로 복사합니다">요약 복사</button>
           <button type="button" id="rdExport" class="ghost small" title="과제 전부를 JSON 파일로 내려받습니다 — 다른 PC·브라우저로 옮기거나 보관할 때">JSON 저장</button>
-          <label class="ghost small rd-import" title="JSON 저장으로 받은 파일을 들여옵니다. 지금 적어 둔 것을 통째로 바꿉니다."><input type="file" id="rdImport" accept="application/json,.json" />JSON 불러오기</label>
+          <label class="ghost small rd-import" title="JSON 저장으로 받은 파일을 들여옵니다. 같은 과제는 파일의 내용으로 바꾸고, 없는 과제는 더합니다. 나머지는 그대로 둡니다."><input type="file" id="rdImport" accept="application/json,.json" />JSON 불러오기</label>
           <button type="button" id="rdImportGm" class="ghost small" title="공문 탭 공문 설정의 과제(과제명·별명·과제번호·책임자·연구기간)를 가져옵니다. 이미 있는 과제는 빈 칸만 채웁니다.">공문 탭의 과제 가져오기</button>
         </div>
       </div>

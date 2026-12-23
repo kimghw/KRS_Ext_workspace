@@ -248,7 +248,7 @@ t('기본 비목 여섯 줄, 아직 적은 것 없음 · 계획서가 없으면 
   assert.deepEqual(rows().map((r) => r[0]), ['인건비', '연구시설·장비비', '연구재료비', '연구활동비', '연구수당', '간접비']);
   assert.equal($('rdBudgetState').textContent, '적은 것 없음');
   assert.deepEqual([$('rdRosterState').textContent, $('rdPlanState').textContent], ['계획서 없음', '계획서 없음']);
-  assert.match($('rdRoster').textContent, /맨 아래 칸에 연구개발계획서 YAML/);
+  assert.match($('rdRoster').textContent, /맨 아래 R&D 설정의 연구개발계획서 YAML 넣기에 KR_<과제>\.yaml 을/);
   assert.ok(hidden('rdRosterTools') && hidden('rdPlanTools'), '복사할 것이 없으면 복사 아이콘도 없다');
   assert.ok(!$('rdRosterBox').open && !$('rdPlanBox').open && !$('rdLogBox').open, '참여연구자·연구개발 계획·진행 기록은 접혀 있다');
   assert.ok($('rdBudgetBox').open, '예산만 펴져 있다');
@@ -2171,7 +2171,7 @@ await ta('저절로 받기 — 막 받았으면 건너뛰고(10분), 오래됐�
   await wait(20);
   assert.ok(hidden('rdStaffRefresh') && hidden('rdStaffMsg') && hidden('rdRosterTools'));
   assert.equal($('rdRosterState').textContent, '계획서 없음');
-  assert.match($('rdRoster').textContent, /맨 아래 칸에 연구개발계획서 YAML[\s\S]*rERP 에 이어지지 않은 차년도/);
+  assert.match($('rdRoster').textContent, /맨 아래 R&D 설정의 연구개발계획서 YAML 넣기에[\s\S]*rERP 에 이어지지 않은 차년도/);
   [...$('rdProjects').querySelectorAll('[data-proj]')].find((b) => b.textContent === 'TEST').click();
   await wait(20);
   assert.equal(staffRows().length, 2);
@@ -2201,7 +2201,9 @@ await ta('공유가 꺼져 있으면 — 아이콘은 보이고, 누르면 칸�
   $('rdStaffShare').click();
   assert.ok(hidden('rdStaffPerm') && !$('rdStaffShare').classList.contains('on') && hidden('rdStaffPermMsg'));
 });
-await ta('켜고 맞춘 뒤 누르면 — 과제 폴더(shareIndex)의 권한을 읽고 이메일을 모르는 이름을 찾는다: 참여연구자(rERP 참여인력)·행정지원(나는 빼고) 줄에 이메일로 맞춘 역할이 체크로, 못 찾은 사람은 잠긴 채 까닭, 폴더에만 있는 사람은 뒤에 연하게. 찾은 이메일은 저장소(rndSharePeople)에 남는다', async () => {
+await ta('꺼진 채 눌러 안내만 남은 칸도, 켜고 맞춘 뒤 한 번 누르면 — 과제 폴더(shareIndex)의 권한을 읽고 이메일을 모르는 이름을 찾는다: 참여연구자(rERP 참여인력)·행정지원(나는 빼고) 줄에 이메일로 맞춘 역할이 체크로, 못 찾은 사람은 잠긴 채 까닭, 폴더에만 있는 사람은 뒤에 연하게. 찾은 이메일은 저장소(rndSharePeople)에 남는다', async () => {
+  $('rdStaffShare').click();
+  assert.ok(!hidden('rdStaffPerm') && /꺼져 있습니다/.test($('rdStaffPermMsg').textContent));
   $('rdShareOn').checked = true;
   change($('rdShareOn'));
   await untilLong(() => /^맞춤 /.test($('rdShareState').textContent) && store.shareIndex?.P7?.folder);
@@ -2427,6 +2429,18 @@ await ta('켜면 자문마다 파일 하나가 과제 폴더로 가고 과제 �
   await until(() => $('rdShareState').textContent === '꺼짐');
 });
 
+console.log('올해');
+const toChip = (name) => [...$('rdProjects').querySelectorAll('[data-proj]')].find((b) => b.textContent === name).click();
+await ta('‘올해’는 오늘이 든 차년도에만 — 끝난 과제의 마지막 차년도, 시작 전 과제의 1차년도에는 붙지 않는다', async () => {
+  const p = bookProject('TEST');
+  const was = { start: p.start, end: p.end, calendar: p.calendar };
+  const look = async (start, end) => { Object.assign(p, { start, end, calendar: true }); toChip('차단기 과제'); await wait(20); toChip('TEST'); await wait(20); return years().map((y) => y.replace('*', '')); };
+  assert.deepEqual(await look('2024-01-01', '2025-12-31'), ['1차년도', '2차년도']);
+  assert.deepEqual(await look('2027-03-01', '2028-12-31'), ['1차년도', '2차년도']);
+  assert.deepEqual(await look('2026-01-01', '2027-12-31'), ['1차년도올해', '2차년도']);
+  Object.assign(p, was);
+});
+
 console.log('다시 열기');
 await ta('저장된 것으로 다시 선다 — 공문 탭에서 다시 가져오지 않는다', async () => {
   await wait(500);
@@ -2445,6 +2459,48 @@ await ta('저장된 것으로 다시 선다 — 공문 탭에서 다시 가져�
   assert.equal(rows().find((r) => r[0] === '인건비')[1], '30,000');
   assert.equal(panel.book().projects.length, 4);
   assert.equal(panel.book().projects[3].years[1].snapshot.rev, 'r2');
+});
+
+console.log('누르는 동안');
+const press = (type) => doc.dispatchEvent(new window.Event(type, { bubbles: true }));
+await ta('계획을 고치고 바로 아래를 누르면 — 누르고 있는 동안에는 알림 줄도 변경이력도 그대로라 화면이 밀리지 않고, 손을 떼면 선다', async () => {
+  const [was, n] = [status(), chItems().length];
+  press('pointerdown');
+  commit(row('인건비').querySelector('[data-k="plan"]'), '3,100만');   // 다른 곳을 누르는 눌림에서 칸의 change 가 온다
+  assert.equal(row('인건비').querySelector('[data-left]').textContent !== '', true, '그 줄은 바로 다시 셈한다');
+  assert.deepEqual([status(), chItems().length], [was, n]);
+  press('pointerup');
+  assert.deepEqual([status(), chItems().length], [was, n], '그 누름의 click 이 먼저');
+  await wait(5);
+  assert.match(status(), /변경이력에 1건을 남겼습니다/);
+  assert.equal(chItems().length, n + 1);
+});
+await ta('그 누름이 다른 과제로 가면 — 앞 과제의 알림은 새 과제 위에 서지 않는다. 고친 것은 앞 과제에 남아 있다', async () => {
+  press('pointerdown');
+  commit(row('인건비').querySelector('[data-k="plan"]'), '3,200만');
+  press('pointerup');
+  toChip('차단기 과제');
+  await wait(20);
+  assert.equal(status(), '');
+  toChip('TEST');
+  await wait(20);
+  assert.equal(row('인건비').querySelector('[data-k="plan"]').value, '32,000');
+});
+await ta('사유를 적고 다음 줄의 사유 칸을 바로 누르면 — 앞 줄은 접힌 한 줄이 되고 누른 칸에 그대로 있다. 손을 뗀 것이 오지 않아도(목록 상자) 마우스가 움직이면 선다', async () => {
+  const cells = () => [...$('rdChanges').querySelectorAll('[data-reason]')];
+  assert.ok(cells().length >= 2, '사유 없는 줄이 둘');
+  const [first, second] = cells();
+  const id = second.dataset.reason;
+  first.focus();
+  first.value = '단가 조정';
+  press('pointerdown');
+  first.dispatchEvent(new window.Event('change', { bubbles: true }));
+  second.focus();
+  second.value = '적는 중';
+  press('pointermove');   // 단추를 누르지 않은 채 움직임 — 손을 뗐다
+  await wait(5);
+  assert.equal(cells().some((n) => n.dataset.reason === first.dataset.reason), false);
+  assert.deepEqual([doc.activeElement.dataset.reason, doc.activeElement.value, doc.activeElement.isConnected], [id, '적는 중', true]);
 });
 
 console.log(`\n${pass} passed`);
