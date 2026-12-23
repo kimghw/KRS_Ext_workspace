@@ -1438,8 +1438,9 @@ export function createRndGenPanel({
       R.yaml.value = fin.text;
       setBusy('rev', false);
       paintRevPreview();
-      say('rev', `고쳤습니다 — ${summary} (다음 판 ${rev}) · ${viaText(out)}. 미리보기를 보고 반영을 누르세요${out?.note ? ` (${out.note})` : ''}`);
-      logEvent('rnd', true, `R&D YAML 고침 — ${project.alias || project.name} ${yearLabel(n)} ${rev}: ${summary} (${viaText(out)})`, { file, via: out?.via, costUsd: out?.costUsd, rev });
+      say('rev', `${diff.length ? `고쳤습니다 — ${summary} (다음 판 ${rev}) · ${viaText(out)}. 미리보기를 보고 반영을 누르세요`
+        : `바뀐 값이 없습니다 · ${viaText(out)}. 무엇을 어떻게 바꿀지 더 자세히 적어 다시 고치거나 취소를 누르세요`}${out?.note ? ` (${out.note})` : ''}`);
+      logEvent('rnd', true, `R&D YAML ${diff.length ? '고침' : '고치기 — 바뀐 값 없음'} — ${project.alias || project.name} ${yearLabel(n)} ${rev}: ${summary} (${viaText(out)})`, { file, via: out?.via, costUsd: out?.costUsd, rev });
     } catch (err) {
       if (run !== st.rev.run) return;
       setBusy('rev', false);

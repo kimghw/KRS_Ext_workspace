@@ -1773,8 +1773,9 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
       clearChangeForm();
       paintAll();
       save();
-      setStatus(`들여왔습니다 — 바꿈 ${res.replaced.length} · 더함 ${res.added.length} (과제 ${st.book.projects.length}개)`);
-      logEvent('rnd', true, `R&D 과제 JSON 불러옴: 바꿈 ${res.replaced.length} · 더함 ${res.added.length}`, { name: file.name });
+      const over = res.skipped.length ? ` · 과제는 ${MAX_PROJECTS}개까지라 넣지 못한 것 ${res.skipped.length}: ${res.skipped.join(', ')} — 안 쓰는 과제를 지우고 다시 불러오세요` : '';
+      setStatus(`들여왔습니다 — 바꿈 ${res.replaced.length} · 더함 ${res.added.length} (과제 ${st.book.projects.length}개)${over}`, over ? 'error' : '');
+      logEvent('rnd', !over, `R&D 과제 JSON 불러옴: 바꿈 ${res.replaced.length} · 더함 ${res.added.length}${over}`, { name: file.name });
     } catch (err) {
       setStatus(`들여오지 못했습니다 — ${err.message}`, 'error');
       logEvent('rnd', false, `R&D 과제 JSON 불러오기 실패: ${err.message}`, { name: file.name });
@@ -3396,6 +3397,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     el.ioSave.addEventListener('click', saveIo);
     el.ioRetry.addEventListener('click', () => { const p = cur(); if (p) { autoIo(p, true); paintHead(); } });
     el.acctRefresh.addEventListener('click', () => { const p = cur(); if (p) acctAuto(p, true); });
+    el.form.addEventListener('input', () => { el.fNeed.textContent = ''; });   // 고치기 시작하면 앞에서 막은 까닭은 걷는다
     el.form.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.target instanceof HTMLElement && e.target.tagName === 'INPUT') {
         e.preventDefault();

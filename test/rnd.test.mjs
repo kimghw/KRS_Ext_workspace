@@ -366,12 +366,18 @@ t('들여온 장부를 얹기 — 같은 id 는 파일 것으로, 없던 과제�
   const file = normalizeBook({ projects: [{ id: 'a', name: 'A', years: { 1: { logs: [{ id: 'l', title: 'file' }] } } }, { id: 'b', name: 'B' }], current: { project: 'b', year: { b: 1 } } });
   const local = normalizeBook({ projects: [{ id: 'a', name: 'A 고침', years: { 1: { logs: [{ id: 'm', title: 'local' }] } } }, { id: 'c', name: 'C' }], current: { project: 'c', year: { c: 1, a: 1 } } });
   const res = restoreBook(local, file);
-  assert.deepEqual([res.replaced, res.added], [['A'], ['B']]);
+  assert.deepEqual([res.replaced, res.added, res.skipped], [['A'], ['B'], []]);
   assert.deepEqual(res.book.projects.map((p) => p.id), ['a', 'c', 'b']);
   assert.equal(res.book.projects[0].name, 'A');
   assert.equal(res.book.projects[0].years[1].logs[0].title, 'file');
   assert.equal(res.book.current.project, 'b');
   assert.deepEqual(res.book.current.year, { c: 1, a: 1, b: 1 });
+});
+t('열 개를 넘어 넣지 못한 과제는 더한 것으로 세지 않고 이름을 돌려준다', () => {
+  const file = normalizeBook({ projects: Array.from({ length: MAX_PROJECTS }, (_, i) => ({ id: `f${i}`, name: `F${i}` })), current: { project: 'f9' } });
+  const res = restoreBook(normalizeBook({ projects: [{ id: 'mine', name: '내 과제' }] }), file);
+  assert.deepEqual([res.added.length, res.skipped, res.book.projects.length], [MAX_PROJECTS - 1, [`F${MAX_PROJECTS - 1}`], MAX_PROJECTS]);
+  assert.ok(res.book.projects.some((p) => p.id === res.book.current.project), '보고 있던 과제가 빠졌으면 있는 과제로');
 });
 
 console.log('요약');

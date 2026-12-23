@@ -1159,6 +1159,19 @@ test('YAML 고치기 — 저장된 원문이 없으면 bookToSnapshot → askRev
   assert.equal(s.logs[0][3].rev, 'r2');
 });
 
+test('YAML 고치기 — 바뀐 값이 하나도 없으면 반영하라고 하지 않고 더 자세히 적으라고 한다', async () => {
+  const s = setup({ revise: async (args) => ({ data: { yaml: args.baseYaml, summary: '바꿀 것 없음', changes: [], warnings: '' }, via: 'cli', note: '' }) });
+  s.panel.wire();
+  s.view();
+  await until(() => s.panel.state().loaded, '저장소');
+  s.$('rdgChange').value = '그대로 두세요';
+  s.click('rdgReviseGo');
+  await until(() => s.panel.state().revise.result, '미리보기');
+  assert.deepEqual([...s.$('rdgDiff').children].map((li) => li.textContent), ['바뀐 값이 없습니다']);
+  assert.match(s.msg('rdgReviseMsg'), /^바뀐 값이 없습니다 · .*더 자세히 적어 다시 고치거나 취소를 누르세요$/);
+  assert.match(s.logs.at(-1)[2], /^R&D YAML 고치기 — 바뀐 값 없음/);
+});
+
 test('YAML 고치기 — 저장된 원문(store.get)이 기준 · 다음 판은 저장된 판·장부 판·답의 판 가운데 큰 것 + 1 · 붙인 문서는 글자만', async () => {
   const s = setup({
     entries: { 'p1:2': { text: `# [재생성 r2]\n${snapText({ 과제명: P1_NAME, rev: 'r2', 차년도: '2차년도' })}`, rev: 'r2', at: '2026-10-12T03:00:00.000Z', file: 'KR_x_r2.yaml', source: 'revise', summary: '' } },

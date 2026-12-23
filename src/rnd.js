@@ -456,11 +456,13 @@ export const exportName = (today = todayStr()) => `R&D과제_${today}.json`;
 /**
  * 파일에서 들여온 장부를 지금 장부에 얹는다 — 같은 id 의 과제는 파일 것으로 바꾸고, 없던 과제는 더하고, 파일에 없는 과제는 그대로 둔다.
  * 통째로 갈아 끼우지 않는 까닭: 다른 PC 의 파일을 들여오다 이 PC 에서만 적어 둔 과제를 잃지 않게.
- * @returns {{ book: object, replaced: string[], added: string[] }}
+ * 과제 수의 한도(MAX_PROJECTS)를 넘는 것은 넣지 못한다 — 말없이 빠지지 않게 skipped 로 돌려준다.
+ * @returns {{ book: object, replaced: string[], added: string[], skipped: string[] }}
  */
 export function restoreBook(book, incoming) {
   const replaced = [];
   const added = [];
+  const skipped = [];
   const projects = book.projects.map((p) => {
     const q = incoming.projects.find((x) => x.id === p.id);
     if (q) replaced.push(q.name);
@@ -468,11 +470,12 @@ export function restoreBook(book, incoming) {
   });
   for (const q of incoming.projects) {
     if (projects.some((p) => p.id === q.id)) continue;
+    if (projects.length >= MAX_PROJECTS) { skipped.push(q.name); continue; }
     projects.push(q);
     added.push(q.name);
   }
   const out = normalizeBook({ projects, current: { project: incoming.current.project, year: { ...book.current.year, ...incoming.current.year } } });
-  return { book: out, replaced, added };
+  return { book: out, replaced, added, skipped };
 }
 
 /** 파일 글 → 장부. JSON 이 아니거나 과제 목록이 없으면 Error. */

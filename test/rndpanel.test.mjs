@@ -564,6 +564,7 @@ t('별칭은 필수이고 다른 과제와 겹치면 안 된다(띄어쓰기·�
 });
 t('종료일이 시작일보다 앞서면 안 됨', () => {
   type($('rdFAlias'), '수소');
+  assert.equal($('rdFNeed').textContent, '', '고치기 시작하면 앞에서 막은 까닭은 걷는다');
   type($('rdFStart'), '2027-01-01');
   type($('rdFEnd'), '2026-12-31');
   $('rdFSave').click();
@@ -656,6 +657,26 @@ await ta('JSON 불러오기 — 같은 id 는 파일 것으로, 없던 과제는
   assert.deepEqual(chips(), [['차단기 과제', true], ['파일 과제', false]]);
   assert.ok(logItems().some((l) => l[1] === '파일에서 온 기록'));
   assert.match(status(), /들여왔습니다 — 바꿈 1 · 더함 1 \(과제 2개\)/);
+});
+await ta('열 개를 넘어 넣지 못한 과제가 있으면 이름을 들어 알린다', async () => {
+  const before = store.rndBook;
+  const obj = JSON.parse(downloads[0].text);
+  obj.projects = Array.from({ length: 10 }, (_, i) => ({ id: `many-${i}`, name: `많은 과제 ${i}` }));
+  const load = async (data) => {
+    Object.defineProperty($('rdImport'), 'files', { value: [new window.File([JSON.stringify(data)], 'many.json')], configurable: true });
+    $('rdImport').dispatchEvent(new window.Event('change', { bubbles: true }));
+    await wait(60);
+  };
+  const [kept, mark] = [structuredClone(panel.book()), chips()];
+  await load(obj);
+  assert.match(status(), /더함 8 \(과제 10개\) · 과제는 10개까지라 넣지 못한 것 2: 많은 과제 8, 많은 과제 9 — 안 쓰는 과제를 지우고/);
+  assert.ok($('rdStatus').classList.contains('error'));
+  // 뒤의 검사를 위해 되돌린다.
+  panel.book().projects.splice(0, 99, ...kept.projects);
+  panel.book().current = kept.current;
+  await load({ ...obj, projects: [kept.projects[0]] });
+  assert.deepEqual(chips().map((c) => c[0]), mark.map((c) => c[0]));
+  assert.ok(before);
 });
 await ta('못 읽는 파일은 말만 하고 아무것도 바꾸지 않는다', async () => {
   const file = new window.File(['{"x":1}'], 'bad.json');
