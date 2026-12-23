@@ -1199,6 +1199,20 @@ await ta('끄면 더는 닿지 않는다 — 과제 정보를 고쳐도', async 
   assert.equal(sp.calls.length, n);
   pickChip('TEST');
 });
+await ta('꺼 둔 채 연결 확인이 로그인 풀림으로 끝나면 OneDrive 열기를 누를 수 있다 — 전에는 꺼져 있으면 잠겨서 로그인하러 갈 길이 없었다(2026-12-24)', async () => {
+  assert.ok($('rdShareOpen').disabled, '꺼져 있으면 잠겨 있다');
+  sp.authList = true;
+  $('plusProbe').click();
+  await until(() => !$('plusProbe').disabled && $('plusProbeState').classList.contains('error'));
+  assert.match($('plusProbeState').textContent, /^OneDrive 에 로그인하세요 — OneDrive 열기에서 Microsoft 에 로그인한 뒤 연결 확인을 다시 누르세요/);
+  assert.ok(!$('rdShareOpen').disabled);
+  assert.equal($('rdShareOpen').textContent, 'OneDrive 열기');
+  assert.equal($('rdShareState').textContent, '꺼짐');
+  sp.authList = false;
+  $('plusProbe').click();
+  await until(() => !$('plusProbe').disabled && !$('plusProbeState').classList.contains('error'));
+  assert.ok($('rdShareOpen').disabled, '닿으면 전처럼 — 꺼져 있으니 잠긴다');
+});
 
 console.log('rERP 집행내역 — kr_ext_rerp 의 과제집행비율 표를 예산 칸 아래에 그대로(rerp/ 로 옮긴 코드, 2026-10-11 사용자 지정)');
 const used = (item) => row(item).querySelector('[data-k="used"]');

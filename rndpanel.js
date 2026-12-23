@@ -146,8 +146,8 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     manifest: null, manifestError: '',
     // 공유 (SharePoint) — 저장해 두는 형편(rndShare: on·folder·at·memo(과제·차년도마다 마지막으로 맞춘 시각·지문 — 병합 기준)·last·error), 마지막으로 맞춘 장부의 지문(shareHash — 고친 것이 있는지),
     // 연구내용 기록처럼 지문 밖에서 바뀐 것(shareDirty), 도는 중인가(shareBusy), 받은 것을 장부에 들이는 중인가(shareApplying — 그동안 되돌이 동기화를 막는다), 마지막 결과(shareState = planSyncState — 과제별 폴더·주소),
-    // 마지막 실패의 종류(shareKind — 'auth' 면 로그인 안내), 링크 복사 같은 잠깐의 알림(shareNote).
-    share: normalizeShare(null), shareHash: '', shareDirty: false, shareBusy: false, shareApplying: false, shareState: null, shareKind: '', shareNote: null,
+    // 마지막 실패의 종류(shareKind — 'auth' 면 로그인 안내), 링크 복사 같은 잠깐의 알림(shareNote). probeAuth 는 [연결 확인]이 로그인 풀림으로 끝났는가 — 공유가 꺼져 있어도 폴더 열기로 로그인할 수 있게.
+    share: normalizeShare(null), shareHash: '', shareDirty: false, shareBusy: false, shareApplying: false, shareState: null, shareKind: '', shareNote: null, probeAuth: false,
     // 처음 받는 과제에서 빈 값으로 덮지 않고 둔 WORKSPACE 몫 칸이 있으면(shareRepush) 맞춘 뒤 한 번 더 돌아 그 값을 파일에 올린다 · 장부에 없는 열쇠로 project 칸보다 먼저 온 별칭(shareAliasWait — project 칸이 오면 함께 넣는다).
     shareRepush: false, shareAliasWait: {},
     // 공유 폴더에서 장부로 더하는 과제(2026-10-19 "sharepoint 의 변경사항을 반영하지 않네?"): 이번 맞춤의 대상에 더한 열쇠(shareAdopting — shareContextForSync), 이번에 만든 수(shareAdopted), 못 더한 까닭(shareAdoptNote — 결과 줄),
@@ -2897,8 +2897,10 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     let r;
     try { r = await share.send({ type: 'shareProbe' }); } catch (err) { r = { ok: false, message: String(err?.message || err) }; }
     el.plusProbe.disabled = false;
+    st.probeAuth = r?.kind === 'auth';
+    paintShare();
     const text = r?.ok ? `${r.message}${r.folder?.path ? ` · ${r.folder.path}` : ''}`
-      : r?.kind === 'auth' ? 'OneDrive 에 로그인하세요 — 폴더 열기에서 Microsoft 에 로그인한 뒤 다시 누르세요' : `연결하지 못했습니다 — ${r?.message || r?.error || '응답 없음'}`;
+      : r?.kind === 'auth' ? 'OneDrive 에 로그인하세요 — OneDrive 열기에서 Microsoft 에 로그인한 뒤 연결 확인을 다시 누르세요' : `연결하지 못했습니다 — ${r?.message || r?.error || '응답 없음'}`;
     setPlusMsg(text, !r?.ok);
     logEvent('rnd', !!r?.ok, `R&D 공유 연결 확인: ${text}`);
     if (moved && st.share.on) runShare('폴더');
@@ -3056,7 +3058,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     if (el.shareWith) el.shareWith.checked = q.shareWith !== 'none';
     el.shareSync.disabled = st.shareBusy || !q.on;
     el.shareLink.disabled = st.shareBusy || !q.on;
-    const auth = !!q.error && st.shareKind === 'auth';
+    const auth = st.probeAuth || (!!q.error && st.shareKind === 'auth');
     const count = s && Number.isFinite(Number(s.count)) ? Number(s.count) : null;
     el.shareState.textContent = !q.on ? '꺼짐' : st.shareBusy ? '맞추는 중…' : q.error ? (auth ? 'OneDrive 에 로그인하세요' : '못 맞춤') : q.at ? `맞춤 ${when(q.at)}${count != null ? ` · 과제 ${count}개` : ''}` : '켜짐';
     if (el.shareGoState) el.shareGoState.textContent = el.shareState.textContent;
@@ -3183,6 +3185,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
         q.at = Number(r.at) || now;
         q.error = '';
         st.shareKind = '';
+        st.probeAuth = false;
         const list = Object.values(pages);
         const waiting = list.filter((pg) => pg?.noFolder).length, failed = list.filter((pg) => pg?.error).length;
         q.last = `맞췄습니다 — 과제 ${Number.isFinite(Number(r.count)) ? Number(r.count) : list.length}개${r.files ? ` · 파일 ${r.files}개` : ''}${r.written ? ` · 씀 ${r.written}` : ''}${r.pulled ? ` · 받음 ${r.pulled}` : ''}${st.shareAdopted ? ` · 더함 ${st.shareAdopted}` : ''}${waiting ? ` · 폴더 없음 ${waiting}(책임자가 만들어 공유할 때까지)` : ''}${failed ? ` · 실패 ${failed}` : ''}${st.shareAdoptNote ? ` · ${st.shareAdoptNote}` : ''}`;
