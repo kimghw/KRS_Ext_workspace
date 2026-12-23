@@ -5712,7 +5712,7 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
   });
   t('메일 본문에 실제로 붙일 ZIP의 용도별 내역과 고정 지급 서류를 한 번씩 표시한다', () => {
     const body = $('gmMailBody').value;
-    assert.match(body, /\[첨부파일 목록\]\n1\) 전기차화재 자문보고서 및 작성양식\.zip\n\s*검토 대상 문서 2개 · 자문의견서 양식 1개\n2\) 자문료 지급 서류 — 자문비_지급서류_및_전문가_이력서\.docx/);
+    assert.match(body, /\[첨부파일 목록\]\n1\) 전기차화재 자문보고서 및 작성양식\.zip\n\s*자문대상 2개 · 자문의견서 양식 1개\n2\) 자문료 지급 서류 — 자문비_지급서류_및_전문가_이력서\.docx/);
     assert.doesNotMatch(body, /\{첨부파일목록\}|자문 의뢰서 1부/);
   });
   const topic = $('gmWorks').querySelector('.gmc-works [data-f="topic"]');

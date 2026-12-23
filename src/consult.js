@@ -537,7 +537,7 @@ export function mailFilesOf(work) {
       dataUrl: f.dataUrl, ...(f.mailPdfs?.length ? { mailPdfs: f.mailPdfs } : {}) }));
 }
 
-const MAIL_FILE_KINDS = ['검토 대상 문서', '자문의견서 양식', '웹 자문의견서', '자문료 지급 서류', '기타 참고자료'];
+const MAIL_FILE_KINDS = ['자문대상', '자문의견서 양식', '웹 자문의견서', '자문료 지급 서류', '기타 참고자료'];
 
 function mailFileKind(file) {
   const [report, opinion, web, payment, other] = MAIL_FILE_KINDS;
@@ -551,6 +551,18 @@ function mailFileKind(file) {
   if (/의견서|작성양식|자문평가설문지|reviewform/i.test(label)) return opinion;
   if (file.fixed || file.work === '' || looksLikeForm(name)) return other;
   return report;
+}
+
+// 자문 건의 번호는 배정표·의견서와 같게 둔다. 첨부 순서가 달라지거나 일부 문서를 빼도 짝을 유지한다.
+function mailFileNumber(row, name, model) {
+  const id = row.opinionFor || row.work;
+  const no = id && list(model?.works).findIndex(w => w.id === id) + 1;
+  if (!no) return /^\[자문\s*([1-9]\d*(?:-\d+)?)\]/.exec(name)?.[1] || '';
+  if (!row.opinionFor && model.files) {
+    const docs = filesOf(model, id);
+    if (docs.length > 1 && docs.includes(row)) return no + '-' + (docs.indexOf(row) + 1);
+  }
+  return String(no);
 }
 
 /** 메일 본문에는 실제로 붙이는 파일만 한 번씩 적는다. ZIP은 내부 경로 대신 문서 종류별 파일 수를 표시한다. */
@@ -571,16 +583,28 @@ export function mailAttachmentList(files, model) {
       const kinds = entries.map(mailFileKind);
       const present = MAIL_FILE_KINDS.filter((k) => kinds.includes(k));
       const counts = present.map((k) => k + ' ' + kinds.filter((x) => x === k).length + '개');
-      groups.get(present[0]).push(name + '\n   ' + counts.join(' · '));
+      groups.get(present[0]).push({ text: name + '\n   ' + counts.join(' · ') });
     } else if (/\.zip$/i.test(name)) {
       // 압축파일 안을 읽지 못했으면 구성과 개수를 추측하지 않는다.
-      groups.get('기타 참고자료').push(name);
+      groups.get('기타 참고자료').push({ text: name });
     } else {
-      const kind = mailFileKind(matching[0] || file);
-      groups.get(kind).push(kind + ' — ' + name);
+      const row = matching[0] || file;
+      const kind = mailFileKind(row);
+      const numbered = kind === MAIL_FILE_KINDS[0] || kind === MAIL_FILE_KINDS[1];
+      groups.get(kind).push({ name, no: numbered ? mailFileNumber(row, name, model) : null });
     }
   }
-  const lines = [...groups.values()].flat().map((line, i) => (i + 1) + ') ' + line);
+  const lines = [];
+  for (const [kind, items] of groups) {
+    // 연결 정보가 없는 첨부만 종류별로 남은 번호를 쓴다. ZIP 요약은 번호를 차지하지 않는다.
+    const taken = new Set(items.filter(item => item.no).map(item => parseInt(item.no, 10)));
+    let next = 1;
+    for (const { text, name, no } of items) {
+      while (taken.has(next)) next++;
+      const label = kind + (no === '' ? next++ : no ?? '');
+      lines.push((lines.length + 1) + ') ' + (text || label + ' — ' + name));
+    }
+  }
   return lines.length ? '[첨부파일 목록]\n' + lines.join('\n') : '';
 }
 

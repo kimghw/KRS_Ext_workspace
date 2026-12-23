@@ -61,7 +61,7 @@ t('composeMail — 수신자 제위·유선 요청 말·자문 주제·일자·�
 t('이전 메일에서 복사한 ZIP·양식 목록은 실제 첨부로 바꾸고, 직접 쓴 번호와 인사는 보존한다', () => {
   const body = '인사\n[첨부파일 목록]\n1) 예전 파일.zip\n   검토 대상 문서 2개 · 자문의견서 양식 1개\n2) 자문의견서 양식 — A.hwp\n1) 별도 안내\n김기안 드림';
   const c = composeMail('consult', DRAFT, { ...CTX, extras: [{ name: '신규.pdf' }], edits: { body } });
-  assert.match(c.body, /인사\n\[첨부파일 목록\]\n1\) 검토 대상 문서 — 신규\.pdf\n2\) 자문료 지급 서류 — .*\.docx\n1\) 별도 안내\n김기안 드림/);
+  assert.match(c.body, /인사\n\[첨부파일 목록\]\n1\) 자문대상1 — 신규\.pdf\n2\) 자문료 지급 서류 — .*\.docx\n1\) 별도 안내\n김기안 드림/);
   assert.equal(mailBody(c.body, '', 'text', c.attachmentList).body, c.body);
   assert.equal(mailBody(c.body, '').body, c.body);
   assert.equal(mailBody('', '', 'text', c.attachmentList).body, '');
@@ -352,7 +352,7 @@ await ta('메일 템플릿의 원문을 저장·재사용하고, 자동 입력�
   assert.equal(text.value, raw);
   $('gmMailTplPreview').click();
   assert.equal($('gmMailTplResultSubject').textContent, '검토 요청 | ' + draft.subject);
-  assert.match($('gmMailTplResultBody').textContent, /검토 대상 문서 — 보고서 & 자료\.pdf.*자문 방식: 서면.*김위원.*문서 A.*김거화 드림/);
+  assert.match($('gmMailTplResultBody').textContent, /자문대상1 — 보고서 & 자료\.pdf.*자문 방식: 서면.*김위원.*문서 A.*김거화 드림/);
   assert.equal($('gmMailTplResultBody').querySelectorAll('table').length, 1);
   assert.equal(saved[MAIL_TEMPLATES_KEY], undefined);
   $('gmMailTplSave').click();
@@ -1067,7 +1067,7 @@ await ta('통합 HTML은 별첨으로 한 번만 표시하고 미리보기, 임�
   assert.deepEqual(rows(), names);
   assert.equal($('gmMailFiles').querySelector('button[data-opinion]').textContent, htmlName);
   assert.match($('gmMailFiles').textContent, /모두 3개/);
-  assert.match($('gmMailBody').value, /검토 대상 문서 1개 · 자문의견서 양식 1개\n2\) 웹 자문의견서 — 자문의견서 및 비용지급서류 작성\.html/);
+  assert.match($('gmMailBody').value, /자문대상 1개 · 자문의견서 양식 1개\n2\) 웹 자문의견서 — 자문의견서 및 비용지급서류 작성\.html/);
   assert.equal($('gmMailWeb').hidden, false);
   $('gmMailPreview').click();
   const rendered = $('gmMailRendered');

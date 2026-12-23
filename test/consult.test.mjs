@@ -13,6 +13,7 @@ import {
   bodyPart, partName, partRenames, addExpertsWork, mailFilesOf,
 } from '../src/consult.js';
 import { casesOf, consultAuto } from '../src/gongmun.js';
+import { composeMail, mailBody } from '../src/gmmail.js';
 import { zipList, unzipEntries } from '../src/officetext.js';
 import { buildZip, readZip } from '../src/zip.js';
 import { createConsultBox, CONSULT_KINDS, SRC_LIMIT } from '../gmconsultbox.js';
@@ -32,13 +33,40 @@ test('메일 첨부파일 목록은 검토 문서·의견서 양식·지급 서�
   ];
   assert.equal(mailAttachmentList(files), [
     '[첨부파일 목록]',
-    '1) 검토 대상 문서 — 위험성 평가.pdf',
-    '2) 검토 대상 문서 — 설계서.pdf',
-    '3) 자문의견서 양식 — 작성양식.hwp',
-    '4) 자문의견서 양식 — 검토의견서.docx',
+    '1) 자문대상1 — 위험성 평가.pdf',
+    '2) 자문대상2 — 설계서.pdf',
+    '3) 자문의견서 양식1 — 작성양식.hwp',
+    '4) 자문의견서 양식2 — 검토의견서.docx',
     '5) 자문료 지급 서류 — 자문비_지급서류_및_전문가_이력서.docx',
     '6) 기타 참고자료 — 안내문.pdf',
   ].join('\n'));
+});
+
+test('메일의 자문대상과 자문의견서 양식은 순서가 달라도 같은 자문 번호를 쓴다', () => {
+  const model = blankConsult();
+  const extras = ['설계.pdf', '평가.docx', '평가 의견서.docx', '설계 의견서.docx'].map(name => ({ name }));
+  const [a, b, formB, formA] = addFiles(model, 'works', extras.map(f => ({ src: f.name })));
+  formA.opinionFor = a.work;
+  formB.opinionFor = b.work;
+  const before = structuredClone({ model, extras });
+  const body = '안녕하세요.\n[첨부파일 목록]\n1) 검토 대상 문서 — 이전.pdf\n2) 자문의견서 양식 — 이전.docx\n직접 쓴 안내';
+  const mail = composeMail('consult', { subject: '설계와 평가' }, { consult: model, extras, edits: { body } });
+  const expected = [
+    '1) 자문대상1 — 설계.pdf', '2) 자문대상2 — 평가.docx',
+    '3) 자문의견서 양식2 — 평가 의견서.docx', '4) 자문의견서 양식1 — 설계 의견서.docx',
+  ];
+  assert.deepEqual(mail.attachmentList.split('\n').slice(1, 5), expected);
+  assert.ok(mail.body.includes(expected.join('\n')));
+  const preview = mailBody(mail.body, '<table></table>', 'html', mail.attachmentList).body;
+  assert.ok(preview.includes(expected.join('<br>')));
+  assert.match(preview, /직접 쓴 안내/);
+  assert.doesNotMatch(preview, /검토 대상 문서|이전\./);
+  assert.deepEqual({ model, extras }, before);
+  assert.equal(mailAttachmentList(extras.slice(1, 3), model),
+    '[첨부파일 목록]\n1) 자문대상2 — 평가.docx\n2) 자문의견서 양식2 — 평가 의견서.docx');
+  addFiles(model, 'works', [{ src: '부록.pdf' }], a.work);
+  assert.equal(mailAttachmentList([extras[0], { name: '부록.pdf' }, extras[3]], model),
+    '[첨부파일 목록]\n1) 자문대상1-1 — 설계.pdf\n2) 자문대상1-2 — 부록.pdf\n3) 자문의견서 양식1 — 설계 의견서.docx');
 });
 
 test('혼합 ZIP은 한 번만 적고 병합 전 파일 수로 구분한다. 메일 첨부에서 뺀 파일이나 자문위원 정보는 표시하지 않는다', () => {
@@ -52,8 +80,8 @@ test('혼합 ZIP은 한 번만 적고 병합 전 파일 수로 구분한다. 메
   assert.equal(mailAttachmentList(files, m), [
     '[첨부파일 목록]',
     '1) 자문자료.zip',
-    '   검토 대상 문서 2개 · 자문의견서 양식 1개 · 기타 참고자료 1개',
-    '2) 자문의견서 양식 — [자문1] 자문의견서 - 평가.docx',
+    '   자문대상 2개 · 자문의견서 양식 1개 · 기타 참고자료 1개',
+    '2) 자문의견서 양식1 — [자문1] 자문의견서 - 평가.docx',
     '3) 기타 참고자료 — 명단.xlsx',
   ].join('\n'));
   assert.equal(mailAttachmentList([], m), '');
