@@ -131,7 +131,7 @@ export async function modifyReservation(plan = {}) {
       lost: false,
       uncertain: true,
       message: `새 예약을 제출했지만 저장됐는지 확인하지 못했습니다(${reason(made)}). ` +
-        '되살리면 이중 예약이 될 수 있어 원래 예약은 손대지 않았습니다 — 사이트에서 확인해 주세요.',
+        '원래 예약은 이미 취소했고, 되살리면 이중 예약이 될 수 있어 되살리지 않았습니다 — 둘 다 없을 수 있으니 사이트에서 확인해 주세요.',
     };
   }
 

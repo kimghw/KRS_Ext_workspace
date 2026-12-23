@@ -94,6 +94,7 @@ await ta('uncertain:true, restore 를 부르지 않는다', async () => {
   assert.equal(r.lost, false, '새 예약이 그 자리를 잡았을 수 있어 사라졌다고 단정하지 않는다');
   assert.equal(plan.restore.calls, 0, '되살리면 이중 예약이 된다');
   assert.match(r.message, /이중 예약/);
+  assert.match(r.message, /원래 예약은 이미 취소했고/, '취소가 먼저다 — 남아 있다고 말하지 않는다');
   assert.match(r.message, /사이트에서 확인/);
 });
 

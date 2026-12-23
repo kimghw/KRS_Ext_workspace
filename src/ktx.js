@@ -14,6 +14,8 @@ import { clickKorailInput } from './korailinput.js';
 export const KORAIL_MAIN = 'https://www.korail.com/ticket/main';
 export const KORAIL_SEARCH = 'https://www.korail.com/ticket/search/general';
 export const KORAIL_LIST = 'https://www.korail.com/ticket/search/list';
+/** 예매를 이어 가는 화면들(결제 직전의 /ticket/reservation/… 처럼) — 조회 화면도 이 아래에 있다. */
+const KORAIL_TICKET = 'https://www.korail.com/ticket/';
 export const KTX_NATIVE_HOST = 'com.krs.meetingroom';
 // 앞의 KTX_TOP 곳은 자주 쓰는 역 — 목록 맨 위에 따로 둔다(2026-11-24 사용자 지정: "수서,서울,부산,오송은 상단에서 리스트를 두고"). 수서는 그날 더했다.
 export const KTX_TOP = 4;
@@ -743,7 +745,7 @@ function fillSaid(query, page) {
 }
 
 /**
- * 줄을 눌렀을 때 코레일 화면으로 간다(2026-11-09). 좌석을 읽은 결과 탭(tabId)이 아직 결과 목록이면 그 탭으로 넘어가고,
+ * 줄을 눌렀을 때 코레일 화면으로 간다(2026-11-09). 좌석을 읽은 결과 탭(tabId)이 아직 결과 목록이거나 예매를 이어 가는 중(결제 직전)이면 그 탭으로 넘어가고,
  * 전용 창에서 읽었으면(session) 그 창을 앞으로 가져온다.
  * 없거나 닫혔으면 승차권 예매 화면을 사이드패널 옆의 현재 탭에서 열고 조건을 채워 둔다 — 조회 제출은 하지 않는다.
  * 조건 없이 부르면 열기만 한다. 현재 탭이 이미 예매 화면이면 다시 불러오지 않고 그 화면에 채운다.
@@ -752,10 +754,12 @@ export async function ktxOpen(input = {}, { api = globalThis.chrome, onStage = (
   if (Number.isInteger(tabId)) {
     try {
       const tab = await api.tabs.get(tabId);
-      if (onKorail(tab, [KORAIL_LIST])) {
+      if (onKorail(tab, [KORAIL_TICKET]) && !onKorail(tab, [KORAIL_SEARCH])) {
         await api.tabs.update(tabId, { active: true });
         if (Number.isInteger(tab.windowId)) await Promise.resolve().then(() => api.windows?.update?.(tab.windowId, { focused: true })).catch(() => {});
-        return { ok: true, filled: false, shown: true, note: '조회한 코레일 탭으로 넘어갔습니다. 좌석 선택·예매·결제는 그 탭에서 진행해 주세요.' };
+        // 좌석을 잡아 결제를 앞둔 탭을 조회 화면으로 옮기면 그 화면을 잃는다 — 보이기만 한다.
+        const note = onKorail(tab, [KORAIL_LIST]) ? '조회한 코레일 탭으로 넘어갔습니다. 좌석 선택·예매·결제는 그 탭에서 진행해 주세요.' : '예매하던 코레일 탭으로 넘어갔습니다. 이어서 할 일은 그 탭에서 진행해 주세요.';
+        return { ok: true, filled: false, shown: true, note };
       }
     } catch { /* 탭이 닫혔다 — 아래 길로 */ }
   }

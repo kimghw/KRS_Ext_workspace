@@ -693,6 +693,7 @@ function paintActions(books, cancels) {
   el.submit.classList.toggle('hidden', onlyCancel);
   el.title.hidden = onlyCancel;
   document.querySelector('label[for="fTitle"]')?.toggleAttribute('hidden', onlyCancel);
+  el.carFields.classList.toggle('hidden', onlyCancel || !isCar());
 
   if (onlyCancel) {
     el.extend.classList.add('hidden');
@@ -754,7 +755,7 @@ function myRecordAt(room, slot) {
 
 /** 취소 선택을 넣는다. 예약 선택이 있으면 예약이 이긴다. */
 function addCancelPick(room, rec) {
-  if (state.picks.some((p) => p.kind === 'book')) {
+  if (state.picks.some((p) => p.kind !== 'cancel')) {
     setStatus('예약 선택이 있어 취소는 함께 고를 수 없습니다. 선택을 지우고 다시 누르세요.', 'error');
     return;
   }
@@ -895,6 +896,7 @@ function attachDrag() {
       if (pick.from < slot) state.picks.push({ room, from: pick.from, to: slot - 1 });
       if (slot < pick.to) state.picks.push({ room, from: slot + 1, to: pick.to });
     } else {
+      state.picks = state.picks.filter((p) => p.kind !== 'cancel');   // 마우스로 고를 때와 같다 — 예약 선택이 취소 선택을 덮는다
       state.picks.push({ room, from: slot, to: slot });
     }
     normalizePicks();
@@ -1776,6 +1778,7 @@ function startEdit(index) {
 }
 
 function cancelEdit() {
+  if (state.editTarget) setStatus('수정을 그만두었습니다. 예약은 그대로입니다.');
   state.editTarget = null;
   paintEditNote();
   paintPicks();
@@ -1818,6 +1821,8 @@ async function runModify() {
   }
   const title = el.title.value.trim() || t.title;
   const next = pickToPayload(run, pick, title);
+  const { slots } = state.day.grid[pick.room];   // 끝나고 다시 읽는 사이 탭을 옮기면 state.day 가 비므로 고른 시각을 먼저 적어 둔다
+  const picked = { start: slots[pick.from].start, end: slots[pick.to].end };
 
   // 되돌릴 값은 **원래 자리, 원래 시간** 이다. 다른 회의실/차량을 골랐을 수 있다.
   const backValue = rowValueOf(t.room);
@@ -1886,12 +1891,7 @@ async function runModify() {
   await load();
 
   if (result.ok) {
-    rememberBooked([{
-      mode: run.kind, date: next.date, room: next.room,
-      start: state.day.grid[pick.room].slots[pick.from].start,
-      end: state.day.grid[pick.room].slots[pick.to].end,
-      at: Date.now(),
-    }]);
+    rememberBooked([{ mode: run.kind, date: next.date, room: next.room, ...picked, at: Date.now() }]);
     setStatus(`수정 확인됨: ${next.room} ${next.start}~${next.end}`);
     return;
   }
@@ -2076,7 +2076,8 @@ const ktx = createKtxBox({
       fire(el.hourStart, 'change');
     }
   },
-  onView: () => paintAskReady(),
+  // 말로 찾은 차량 줄은 차량 보기의 것이다 — 남겨 두면 KTX 보기에서 눌러 보이지 않는 표의 칸이 골라진다.
+  onView: () => { renderFound([]); setAskNote(''); paintAskReady(); },
 });
 createFlightBox({ actions, when: () => ({ date: el.date.value, hour: hours().start }), today: todayStr });
 
@@ -2248,6 +2249,7 @@ function applyMode(mode, { keepSettings = false } = {}) {
   el.editNote.classList.add('hidden');
   state.editTarget = null;
   el.region.hidden = car || mineTab;
+  el.region.parentElement.hidden = el.region.hidden;   // 단추 앞의 핀 그림까지 — 그림만 남으면 시작 시간과 겹친다
   // 말로 찾기는 회의실·차량, 그리고 차량 탭의 KTX 보기(2026-11-06)가 쓴다. 내 예약은 이미 지난 것을 보는 화면이라 뜻이 없다.
   document.querySelector('.ask')?.toggleAttribute('hidden', mineTab || panelTab);
   // 근태·공문·R&D 탭은 날짜 격자도 예약 칸도 쓰지 않는다. 통째로 숨기고 제 화면만 둔다.

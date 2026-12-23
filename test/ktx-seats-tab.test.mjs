@@ -146,6 +146,12 @@ test('줄을 누르면 좌석을 읽은 결과 탭으로 넘어가고, 그 탭�
   assert.deepEqual([r.ok, r.shown, r.filled], [true, true, false]);
   assert.match(r.note, /코레일 탭으로 넘어갔습니다/);
   assert.deepEqual(f.calls, [['update', 4, { active: true }], ['window', 9, { focused: true }]]);
+  // 좌석을 잡아 결제를 앞둔 탭 — 조회 화면으로 옮기면 결제 화면을 잃는다.
+  const held = 'https://www.korail.com/ticket/reservation/detail';
+  const pay = tabsApi({ open: [{ id: 4, url: held, windowId: 9, active: true }] });
+  const kept = await ktxOpen(INPUT, { api: pay.api, wait: noWait, tabId: 4 });
+  assert.deepEqual([kept.ok, kept.shown, kept.filled, pay.tabs.get(4).url], [true, true, false, held]);
+  assert.match(kept.note, /예매하던 코레일 탭으로 넘어갔습니다/);
   for (const tabId of [77, 1]) {
     const gone = tabsApi({ open: [{ id: 1, url: KORAIL_SEARCH, active: true }] });
     const filled = await ktxOpen(INPUT, { api: gone.api, wait: noWait, tabId });
