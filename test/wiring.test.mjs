@@ -2082,6 +2082,7 @@ console.log('공문 탭');
     assert.match(doc.getElementById('gmWriteState').textContent, /^작성 중 — 새 공문 창 · 뒤에서 여는 중/, '단추 아래 상태 줄이 지금 단계를 말한다');
     assert.ok(doc.getElementById('gmWriteState').classList.contains('busy'));
     assert.ok(doc.getElementById('gmShowDoc').disabled, '창이 아직 열리지 않았다');
+    assert.ok(doc.querySelector('#gmDraftCards [data-dc="add"]').disabled, '쓰는 동안 초안 카드도 잠긴다');
     const progress = doc.getElementById('gmWriteLog').textContent;
     assert.match(progress, /뒤에서 여는 중/);
     doc.getElementById('gmViewDraft').click();
@@ -2127,6 +2128,7 @@ console.log('공문 탭');
     assert.ok(ran.some((r) => r.name === 'pageDialog' && r.args[0] === 'line:save'), '검증된 결재선은 저장한다');
   });
   t('공문 작성 — 단계마다 기록이 남고(넣은 문서가 없으면 첨부는 건너뜀), 상태 줄은 작성 완료와 임시저장·상신이 사람 몫이라고 말한다', () => {
+    assert.ok(!doc.querySelector('#gmDraftCards [data-dc="add"]').disabled, '다 쓰면 초안 카드의 잠금이 풀린다');
     assert.deepEqual([...doc.querySelectorAll('#gmWriteLog li')].map((li) => li.className), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'skip']);
     assert.match(doc.getElementById('gmWriteLog').textContent, /과제\(Job Id\) RND-20-2026/);
     assert.match(doc.getElementById('gmWriteLog').textContent, /결재선\(위임전결\) 전결 팀장/);
@@ -3785,6 +3787,16 @@ console.log('공문 탭 — 보고 있는 탭 통째로 캡처해 읽기(2026-10
     assert.match(doc.getElementById('gmBody').value, /※ 첨 부\n {4}1\. 교육 견적서 1부\.\n {4}2\. 교육 내용 1부\.  끝\.$/);
     assert.match(doc.getElementById('gmNeed').textContent, /교육 견적서\(첨부\)/);
     assert.equal(doc.getElementById('gmDropLead').textContent, '교육 견적서(수강료 화면) 더 넣기');
+  });
+  const readBefore = asked.length;
+  tabBtn().click();
+  await settle(40);
+  doc.querySelector('#gmKinds [data-kind="purchase"]').click();
+  await settle(6 * 650 + 900);
+  t('찍는 동안 다른 종류로 옮기면 찍은 화면을 거기에 넣지 않고 까닭을 말한다', () => {
+    assert.match(doc.getElementById('gmStatus').textContent, /^찍는 동안 다른 종류나 카드로 옮겨 찍은 화면을 넣지 않았습니다/);
+    assert.equal(asked.length, readBefore, '읽지도 않는다');
+    assert.ok(doc.getElementById('gmDraft').classList.contains('hidden'), '구매 초안이 생기지 않는다');
   });
   Object.assign(globalThis, { OffscreenCanvas: kept.canvas, createImageBitmap: kept.bitmap, File: kept.file });
 }
@@ -5610,6 +5622,19 @@ console.log('공문 탭 — 에이전트(공문 검색, 2026-10-12 사용자 지
     assert.equal(doc.querySelector('#gmSearchSpan span.active'), null);
     assert.deepEqual(shownIds(), [IN2.id]);
   });
+  input.value = '없는제목';
+  doc.getElementById('gmSearchGo').click();
+  await waitPosts(29);
+  doc.querySelector('#gmSearchSpan [data-span="y1"]').click();
+  await waitPosts(34);
+  t('찾은 것이 없으면 기간·말·방향을 적어 말한다 — "…년부터" 에는 "에" 를 겹치지 않는다', () => {
+    assert.match(doc.querySelector('#gmSearchList .gm-hist-empty').textContent, /^\d{4}년부터 '없는제목' 이 든 받은 공문이 없습니다\.$/);
+  });
+  input.value = '지난달 출장 보고';
+  doc.getElementById('gmSearchGo').click();
+  await waitPosts(39);
+  doc.querySelector('#gmSearchSpan [data-span="3m"]').click();
+  await waitPosts(44);
   doc.querySelector('#gmKinds [data-kind="purchase"]').click();
   await settle(500);
   t('갈래를 누르면 에이전트가 꺼지고 작성 쪽으로 돌아온다 — 끈 것은 저장되고 갈래는 그대로', () => {
@@ -5619,7 +5644,7 @@ console.log('공문 탭 — 에이전트(공문 검색, 2026-10-12 사용자 지
     assert.equal(doc.querySelector('#gmKinds [data-kind="agent"]').getAttribute('aria-pressed'), 'false');
     assert.equal(store.gongmunSearch.on, false);
     assert.equal(store.gongmunKind, 'purchase');
-    assert.equal(posts.length, 24, '다시 읽지 않는다');
+    assert.equal(posts.length, 44, '다시 읽지 않는다');
   });
   const kept = { ...store.gongmunSearch, on: true, at: Date.now() };
   const second = await boot({ mode: 'gongmun', gongmunKind: 'edu', myName: '김거화', gongmunSearch: kept }, { fetchImpl: async () => { throw new Error('offline'); } });

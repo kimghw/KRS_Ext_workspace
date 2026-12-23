@@ -1569,12 +1569,13 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   async function captureTab(act) {
     if (st.busy || st.capturing) return;
     const target = cardId();
+    let kind = '';   // 찍기 시작할 때의 종류 — 고르는 동안에는 옮겨도 된다
     let got = null;
     try {
       got = await pick.shoot(act, {
         key: PICK_KEY, today: today(),
         onStatus: (text) => { setStatus(text); paintIntake(); },
-        onStart: () => { st.capturing = true; paintIntake(); },
+        onStart: () => { kind = st.kind; st.capturing = true; paintIntake(); },
       });
       if (got) logEvent('gongmun', true, `웹페이지 캡처 · ${got.what}`);
     } catch (err) {
@@ -1584,7 +1585,12 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       st.capturing = false;
       paintIntake();
     }
-    if (!got || target !== cardId()) return;
+    if (!got) return;
+    // 찍는 동안 다른 종류나 자문 카드로 옮겼으면 거기에 넣지 않는다 — 구매 화면이 교육 초안의 증빙이 되지 않게.
+    if (target !== cardId() || (kind && kind !== st.kind)) {
+      setStatus('찍는 동안 다른 종류나 카드로 옮겨 찍은 화면을 넣지 않았습니다 — 넣을 곳에서 다시 찍으세요.', 'error');
+      return;
+    }
     // 크롬 PDF 뷰어였으면(2026-11-03 — webpick.js) 찍은 장이 아니라 그 PDF 파일 그대로다 — 끌어다 놓은 파일처럼 읽는다.
     if (got.pdf) return intake({ files: got.files || [], notes: got.notes || [] });
     // 메일이면(webpick.js → src/mailgrab.js) 본문을 찍은 장과 함께 첨부 파일(files — 원본)과 메일 글(text — 제목·보낸 사람·본문)이 온다
@@ -3620,7 +3626,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const rows = searchRows();
     const p = searchPeriod();
     el.searchList.innerHTML = !s.at ? (s.busy ? '<li class="gm-hist-empty">읽는 중…</li>' : '')
-      : !rows.length ? `<li class="gm-hist-empty">${escapeHtml(p.label)}에 ${s.terms.length ? `'${escapeHtml(s.terms.join(' '))}' 이 든 ` : ''}${DIR_LABEL[s.dir]}이 없습니다.</li>`
+      : !rows.length ? `<li class="gm-hist-empty">${escapeHtml(p.label)}${p.label.endsWith('부터') ? '' : '에'} ${s.terms.length ? `'${escapeHtml(s.terms.join(' '))}' 이 든 ` : ''}${DIR_LABEL[s.dir]}이 없습니다.</li>`
         : rows.map(searchCardHtml).join('');
   }
 
@@ -4160,6 +4166,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const abort = new AbortController();
     st.writeAbort = abort;
     paintWrite(kind === 'consult' ? '자문 첨부를 준비하는 중…' : '첨부 PDF 를 만드는 중…');
+    paintDraftCards();   // 쓰는 동안 새 초안·카드 바꾸기·삭제가 잠긴다 — 끝나면(아래 finally·writeCancelled) 푼다
     el.writeLog.classList.remove('hidden');
     el.writeLog.innerHTML = '';
     const shown = new Map();
@@ -4293,6 +4300,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         st.writeAbort = null;
         st.writing = false;
         paintWrite();
+        paintDraftCards();
       }
     }
     return undefined;
@@ -4360,6 +4368,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       setStatus(tab != null ? `${head}. 창이 문서번호를 받은 뒤였다면 공문 이력에 문서작성중으로 남습니다 — 거기서 지우세요.` : `${head}.`);
     }
     paintWrite();
+    paintDraftCards();
     return undefined;
   }
 
