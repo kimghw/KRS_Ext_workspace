@@ -28,7 +28,7 @@ import {
   KIND_KEY, PRESET_KEY, PROJECTS_KEY, TEMPLATES_KEY, DRAFT_KEY, RND_EXTRA_KEY,
   templateOf, templateKey, afterAttach, templatesOf, normalizeTemplates, pickTemplate, addTemplate, editTemplate, removeTemplate, MAX_TEMPLATES, normalizePreset, normalizeProjects, normalizeRndExtra, sameProject, fromRecord, blankDraft, summaryOf,
   overLimit, approvalLine, lineText, compose, needs, attachName, whoOf, DOC_NAMES, won, moneyOf, docNoCandidates, ROLE_LABEL,
-  mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, projectRefs, moreLead,
+  mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, nextYearProject, projectRefs, moreLead,
   docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_KEY, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase, subscribeAuto,
   consultAuto, pricedConsult, refreshConsultOverview, varsFor, casesOf, draftForRecord, tableHtml, isTableLine, cellsOf, consultDetail, CONSULT_DETAIL,
   josa, hasBatchim,
@@ -292,6 +292,13 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   /** 갈래가 과제를 고르는가 — 외부활동(외부강의등 신고서)은 고르지 않는다(KINDS.project). */
   const usesProject = (kind = st.kind) => KINDS[kind]?.project !== false;
   const projectOf = (w, kind = st.kind) => (usesProject(kind) && choices().find((p) => p.name === w?.project)) || null;
+  /**
+   * 사유를 쓰는 근거로 보는 과제 — 기본은 올해 차년도의 연구 내용이고, 초안에서 `차년도` 로 썼으면(w.reasonYear === 'next') 다음 차년도의 것이다
+   * (src/gongmun.js nextYearProject · 2026-12-23 사용자 지정: "이거 기본이 올해인데 차년도 누르면 내년연구내용으로 넣을 수 있도록 해줘"). 사유 쓰기와 에이전트가 본다 —
+   * 공문의 과제 개요·결재선·예산은 늘 projectOf 다. 다음 차년도가 없는 과제(마지막 차년도·공문 설정의 과제)면 올해 것이다.
+   */
+  const nextProjectOf = (w, kind = st.kind) => nextYearProject(st.book, projectOf(w, kind), today());
+  const basisProjectOf = (w, kind = st.kind) => (w?.reasonYear === 'next' && nextProjectOf(w, kind)) || projectOf(w, kind);
   /**
    * 자문 카드의 과제는 카드마다 고정된다(2026-12-19 사용자 지정: "자문은 과제가 픽스되어야 하는데 이건 연결과제를 다른걸 선택하면 이게 변경이 되네") — 과제가 있는
    * 카드는 연결 과제 줄의 칩이 바꾸지 않고 카드의 ⋯(과제 칸)에서만 바꾼다. 칩으로 고르는 것은 과제가 없는 카드의 첫 과제뿐이다. ＋ 새 자문은 기억해 둔 과제로
@@ -1452,15 +1459,24 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    * 사유(구매사유·교육사유)와 용도(교육목적)를 쓴다(2026-10-07 사용자 지정, 2026-10-08 R&D 탭의 과제로). auto 는 저절로 부른 것이다 — 과제를
    * 골랐고 사유가 비어 있고 Claude 에 닿을 때만 쓴다. 단추로 부르면 있던 사유를 고쳐 쓴다. 채팅 칸에 적은 말은 여기로 오지 않는다 — 에이전트(runAgent)가
    * 모든 칸을 고친다(2026-12-23). 에이전트가 쓰는 동안에는 쓰지 않는다(같은 st.reasonBusy — 두 답이 사유 칸을 서로 덮지 않게).
+   * year 는 단추가 고른 근거의 차년도다 — 'next'(`차년도` 단추)면 다음 차년도의 연구 내용으로, 'now'(`연구 내용으로 쓰기`)면 올해 것으로 쓰고 초안에 남긴다(w.reasonYear).
+   * 주지 않으면(저절로 쓸 때) 초안에 남은 대로다.
    * @returns {Promise<{reply: string, error?: string}|null>} 쓰지 않았으면(바쁨·초안 없음·auto 의 조건·그 사이 초안이 바뀜) null
    */
-  async function writeReason(kind = st.kind, { auto = false } = {}) {
+  async function writeReason(kind = st.kind, { auto = false, year = '' } = {}) {
     const w = st.work[kind];
     if (!w || !REASON_KEYS[kind] || st.reasonBusy) return null;
-    const project = projectOf(w);
+    if (year === 'next' && !nextProjectOf(w, kind)) return null;
+    if (year) {
+      if (year === 'next') w.reasonYear = 'next';
+      else delete w.reasonYear;
+      saveWork();
+    }
+    const project = basisProjectOf(w, kind);
     if (auto && (!project || String(w.draft[REASON_KEYS[kind].reason] || '').trim() || !st.ready)) return null;
     const { apiKey, cli } = ai();
-    const basis = project?.rnd ? '연구 내용' : '과제 내용';
+    const next = !!project?.rnd?.next;
+    const basis = project?.rnd ? `${next ? `차년도(${project.rnd.year}차년도) ` : ''}연구 내용` : '과제 내용';
     st.reasonBusy = true;
     paintReasonBtn();
     paintAgent();
@@ -1474,10 +1490,13 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         for (const key of Object.values(REASON_KEYS[kind])) syncField(key);
         paintLive();
       }
-      const hint = project?.content ? ''
+      // 차년도로 썼는데 그 차년도의 계획서가 없으면 앞 차년도의 계획이 근거다 — 그렇다고 알린다.
+      const hint = next && project.rnd.plan !== project.rnd.year
+        ? ` ${project.rnd.year}차년도의 연구개발 계획이 없어 ${project.rnd.plan ? `${project.rnd.plan}차년도의 계획` : '과제 비고'}을 근거로 했습니다 — R&D 탭에 ${project.rnd.year}차년도 계획을 넣어 두면 그것으로 씁니다.`
+        : project?.content ? ''
         : project?.rnd ? ' R&D 탭에 연구개발 계획(계획서 YAML)이나 진행 기록을 넣어 두면 과제에 더 맞게 씁니다.' : ' 공문 설정에서 과제 내용을 넣어 두면 과제에 더 맞게 씁니다.';
       setStatus(`사유를 썼습니다(${VIA_LABEL[got.via] || got.via}) — 칸에서 고칠 수 있습니다.${hint}`);
-      logEvent('gongmun', true, `${KINDS[kind].title} 사유 작성 · ${project?.name || '과제 없음'} · ${VIA_LABEL[got.via] || got.via}`);
+      logEvent('gongmun', true, `${KINDS[kind].title} 사유 작성 · ${project?.name || '과제 없음'}${next ? ` · ${project.rnd.year}차년도` : ''} · ${VIA_LABEL[got.via] || got.via}`);
       return { reply: String(got.data.reply || '').trim() };
     } catch (err) {
       if (!auto || st.ready) setStatus(err.message, 'error');
@@ -1505,7 +1524,15 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     btn.disabled = st.reasonBusy || !p;
     btn.textContent = st.reasonBusy ? '쓰는 중…' : p?.rnd ? '연구 내용으로 쓰기' : '과제 내용으로 쓰기';
     btn.title = !p ? '과제를 먼저 고르세요'
-      : p.rnd ? '고른 과제의 연구 내용(R&D 탭의 연구개발 계획·진행 기록)을 근거로 사유를 다시 씁니다' : '고른 과제의 내용(공문 설정)을 근거로 사유를 다시 씁니다';
+      : p.rnd ? `고른 과제의 올해(${p.rnd.year}차년도) 연구 내용(R&D 탭의 연구개발 계획·진행 기록)을 근거로 사유를 다시 씁니다` : '고른 과제의 내용(공문 설정)을 근거로 사유를 다시 씁니다';
+    // 차년도 — 다음 차년도가 있는 R&D 과제에만 선다. 차년도로 쓴 초안이면 켜진 색.
+    const nextBtn = el.fields.querySelector('[data-act="reason-next"]');
+    if (!nextBtn) return;
+    const np = nextProjectOf(cur());
+    nextBtn.classList.toggle('hidden', !np);
+    nextBtn.disabled = st.reasonBusy || !np;
+    nextBtn.setAttribute('aria-pressed', String(!!np && cur()?.reasonYear === 'next'));
+    nextBtn.title = np ? `다음 차년도(${np.rnd.year}차년도)의 연구 내용을 근거로 사유를 씁니다 — 내년에 쓸 구독·구매` : '';
   }
 
   /* ---------------------------------------------------------- 에이전트 칸 */
@@ -1571,7 +1598,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintReasonBtn();
     paintAgent();
     setStatus('에이전트가 작성하는 중입니다…');
-    const project = projectOf(w);
+    // 차년도로 사유를 쓴 초안이면 에이전트도 그 차년도의 연구 내용을 본다.
+    const project = basisProjectOf(w);
     const { apiKey, cli } = ai();
     try {
       // 넣은 원래 문서(그림·PDF)도 같이 보낸다 — 칸에 없는 값(단가·기간·조건)을 거기서 찾는다. 읽기와 같은 장 수까지.
@@ -2393,7 +2421,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         ? `<textarea id="${id}" data-key="${f.key}" rows="2" placeholder="${escapeHtml(ph)}">${escapeHtml(value)}</textarea>`
         : `<input id="${id}" data-key="${f.key}" type="${type}"${f.type === 'money' || f.type === 'number' ? ' inputmode="numeric"' : ''}`
           + ` value="${escapeHtml(value)}" placeholder="${escapeHtml(ph)}" autocomplete="off" />`;
-    const act = REASON_KEYS[st.kind]?.reason === f.key ? '<button type="button" class="ghost small gm-reason" data-act="reason">과제 내용으로 쓰기</button>' : '';
+    // 사유 칸의 단추 — 차년도(다음 차년도의 연구 내용으로 쓰기 — 다음 차년도가 있는 R&D 과제에만 보인다)와 연구 내용으로 쓰기(올해). 글자·보임은 paintReasonBtn.
+    const act = REASON_KEYS[st.kind]?.reason === f.key ? '<span class="gm-reason-acts"><button type="button" class="ghost small gm-reason gm-reason-next hidden" data-act="reason-next" aria-pressed="false">차년도</button>'
+      + '<button type="button" class="ghost small gm-reason" data-act="reason">과제 내용으로 쓰기</button></span>' : '';
     return `<div class="gm-field${f.wide ? ' wide' : ''}" data-field="${f.key}"><div class="gm-field-head"><label for="${id}">${escapeHtml(f.label)}</label>${act}</div>${input}</div>`;
   }
 
@@ -2518,8 +2548,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   /** 사유 칸 옆의 "과제 내용으로 쓰기". */
   function onFieldClick(e) {
-    const btn = e.target instanceof Element ? e.target.closest('[data-act="reason"]') : null;
-    if (btn && !btn.disabled) writeReason(st.kind);
+    const btn = e.target instanceof Element ? e.target.closest('[data-act="reason"], [data-act="reason-next"]') : null;
+    // 연구 내용으로 쓰기는 올해 차년도, 차년도는 다음 차년도의 연구 내용으로 — 누른 쪽이 초안에 남는다.
+    if (btn && !btn.disabled) writeReason(st.kind, { year: btn.dataset.act === 'reason-next' ? 'next' : 'now' });
   }
 
   /**

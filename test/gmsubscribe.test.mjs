@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 import {
   DEFAULT_PLANS, VAT_RATE, lineOf, subLinesOf, newLine, isBuying, planOf, plansOf, mergePlans, normalizeSubBook, catalogOf, servicesOf, plansFromLines,
-  priceText, planName, periodText, lineCost, itemOfLine, sumSubs, foreignOf, numOf,
+  priceText, planName, periodText, lineCost, itemOfLine, sumSubs, foreignOf, numOf, moneyText, lineMoney, subTotals, billText,
 } from '../src/gmsubscribe.js';
 import { blankDraft, fromRecord, subscribeAuto, compose, draftForRecord, overLimit, mergeDraft, applyAgent } from '../src/gongmun.js';
 import { RECIPE } from '../src/gmrecipe.js';
@@ -83,8 +83,12 @@ t('인원을 곱한다 · 요금·기간이 없으면 까닭', () => {
   assert.equal(lineCost({ service: 'X', plan: 'Y', months: 3 }).why, '요금 없음');
   assert.equal(lineCost({ service: 'X', plan: 'Y', price: 10 }).why, '기간 없음');
 });
-t('기간 글 — 시작일이 있으면 끝 날짜까지', () => {
-  assert.equal(periodText({ months: 12, start: '2027-01-01' }), '2027. 1. 1. ~ 2027. 12. 31. (12개월)');
+// 2026-12-23 사용자 지정: "그리고 월까지만 표기 해도 되고" — 구독 칸은 시작월을 고르고 그 달 1일로 둔다.
+t('기간 글 — 1일에 시작하면 월까지만, 문서에서 읽은 시작일이 1일이 아니면 끝 날짜까지', () => {
+  assert.equal(periodText({ months: 12, start: '2027-01-01' }), '2027. 1. ~ 2027. 12. (12개월)');
+  assert.equal(periodText({ months: 6, start: '2026-10-01' }), '2026. 10. ~ 2027. 3. (6개월)');
+  assert.equal(periodText({ months: 1, start: '2027-03-01' }), '2027. 3. (1개월)');
+  assert.equal(periodText({ months: 12, start: '2027-01-15' }), '2027. 1. 15. ~ 2028. 1. 14. (12개월)');
   assert.equal(periodText({ months: 1, start: '2027-01-31' }), '2027. 1. 31. ~ 2027. 2. 27. (1개월)');
   assert.equal(periodText({ months: 6, start: '' }), '6개월');
   assert.equal(periodText({ months: null }), '');
@@ -104,10 +108,34 @@ const LINES = [
 ];
 t('줄 → 품목 — 이름·사양(사용자·기간·요금·환율)·수량·단가·금액', () => {
   assert.deepEqual(itemOfLine(LINES[0], 1450), {
-    name: 'Claude Max 구독', spec: '사용자 홍길동 책임연구원 · 2027. 1. 1. ~ 2027. 12. 31. (12개월) · 월 $110 · 환율 1,450원/USD', qty: 12, unit: '개월', unitPrice: 159500, amount: 1914000,
+    name: 'Claude Max 구독', spec: '사용자 홍길동 책임연구원 · 2027. 1. ~ 2027. 12. (12개월) · 월 $110 · 합계 $1,320 · 환율 1,450원/USD', qty: 12, unit: '개월', unitPrice: 159500, amount: 1914000,
   });
   assert.equal(itemOfLine(newLine(plan('Claude', 'Pro', 'year')), 1400).name, 'Claude Pro 연간 구독');
   assert.equal(itemOfLine({ months: 3 }), null);
+});
+// 2026-12-23 사용자 지정: "원화/ 달러와.. 만약 달러로 받는다면 병기해주고, 월/년단위 합계도 표기해줘"
+t('줄의 월·연 금액과 외화 병기 — 연 결제는 12로 나눠 월로, 월 결제는 12를 곱해 연으로. 외화 금액은 환율이 없어도 셈한다', () => {
+  assert.equal(moneyText(159000), '159,000원');
+  assert.equal(moneyText(2640, 'USD'), '$2,640');
+  assert.equal(moneyText(18.333, 'USD'), '$18.33');
+  assert.deepEqual(lineMoney(LINES[0], 1450), { amount: 1914000, monthly: 159500, yearly: 1914000, fx: { currency: 'USD', amount: 1320, monthly: 110, yearly: 1320 } });
+  assert.deepEqual(lineMoney(LINES[0]), { amount: null, monthly: null, yearly: null, fx: { currency: 'USD', amount: 1320, monthly: 110, yearly: 1320 } });
+  assert.deepEqual(lineMoney(LINES[1]), { amount: 954000, monthly: 159000, yearly: 1908000, fx: null }, '원화 줄은 병기하지 않는다 — 6개월이어도 연 금액은 12개월 몫');
+  const yearly = lineMoney(newLine(plan('Claude', 'Pro', 'year'), { seats: 2 }), 1400);
+  assert.deepEqual([yearly.amount, yearly.monthly, yearly.yearly, yearly.fx.monthly, yearly.fx.yearly], [616000, 51333, 616000, 36.67, 440]);
+  // 부가세 별도면 외화 금액에도 더한다. 기간이 없으면 외화 합만 비고 월·연은 남는다.
+  assert.equal(lineMoney({ ...LINES[0], vat: 'excluded' }, 1450).fx.amount, 1452);
+  assert.deepEqual(lineMoney({ ...LINES[0], months: null }, 1450).fx, { currency: 'USD', amount: null, monthly: 110, yearly: 1320 });
+});
+t('월 합계·연 합계·합계 — 외화 줄이 있으면 내는 화폐대로의 몫을 병기하고(외화 먼저), 못 셈하면 비운다', () => {
+  const got = subTotals(LINES, 1450);
+  assert.deepEqual([got.monthly, got.yearly, got.total], [318500, 3822000, 2868000]);
+  assert.deepEqual([billText(got.bill.monthly), billText(got.bill.yearly), billText(got.bill.total)], ['$110 + 159,000원', '$1,320 + 1,908,000원', '$1,320 + 954,000원']);
+  assert.equal(got.total, sumSubs(LINES, 1450).total, '합계는 품목 표의 합계와 같다');
+  assert.equal(billText(subTotals([LINES[0]], 1450).bill.total), '$1,320');
+  assert.deepEqual(subTotals([LINES[1]]), { total: 954000, monthly: 159000, yearly: 1908000, bill: { total: [], monthly: [], yearly: [] } }, '원화 줄뿐이면 병기할 것이 없다');
+  assert.deepEqual(subTotals(LINES), { total: null, monthly: null, yearly: null, bill: { total: [], monthly: [], yearly: [] } }, '환율이 없으면 셈하지 못한다');
+  assert.deepEqual(subTotals([{ months: 3 }]), { total: null, monthly: null, yearly: null, bill: { total: [], monthly: [], yearly: [] } }, '이름 없는 줄은 세지 않는다');
 });
 t('합계·품목 요지·구매처 — 환율이 없으면 합계는 비고 까닭을 알린다', () => {
   const no = sumSubs(LINES);
@@ -167,7 +195,7 @@ t('subscribeAuto — 품목 표·합계·품목 요지·구매처·요약을 채
   assert.equal(got.draft.summary, 'Claude Max·ChatGPT Pro 100 구독을 구매하고자');
   const c = compose('purchase', got.draft, { me: '홍길동', today: '2026-12-23' });
   assert.equal(c.title, 'Claude Max·ChatGPT Pro 100 구독 구매 품의');
-  assert.match(c.body, /\(1\) 구매품 : Claude Max 구독\n\s+- 사양 : 사용자 홍길동 책임연구원 · 2027\. 1\. 1\. ~ 2027\. 12\. 31\. \(12개월\)/);
+  assert.match(c.body, /\(1\) 구매품 : Claude Max 구독\n\s+- 사양 : 사용자 홍길동 책임연구원 · 2027\. 1\. ~ 2027\. 12\. \(12개월\) · 월 \$110 · 합계 \$1,320 · 환율 1,450원\/USD\n/);
   assert.match(c.body, /구매금액 : 2,868,000원 \(VAT 포함\)/);
   assert.match(c.body, /구매처 : Anthropic, OpenAI/);
   assert.equal(overLimit('purchase', got.draft).over, false);

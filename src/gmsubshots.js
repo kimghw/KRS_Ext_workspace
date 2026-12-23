@@ -87,6 +87,16 @@ export function createShotStore({ backend = null, load = bundled, defaults = DEF
       if (saved?.files?.length) return { service: saved.service || service, url: saved.url || '', at: saved.at || '', source: saved.source || '받은 것', origin: 'saved', files: saved.files };
       return defaultOf(service).catch(() => null);
     },
+    /**
+     * 그 서비스의 요금제 화면이 있는가 — 받은 것이면 'saved', 기본이면 'default', 없으면 ''. 기본 그림은 읽지 않는다(명세만 본다).
+     * 등록된 요금제가 화면을 모두 가졌는지 구독 칸이 볼 때 쓴다(2026-12-23 사용자 지정: "지금 등록된 요금제는 플랜 캡쳐본을 모두 가지고 있어야 함").
+     */
+    async has(service) {
+      const key = serviceKey(service);
+      if (!key) return '';
+      const saved = await Promise.resolve().then(() => db().get(key)).catch(() => null);
+      return saved?.files?.length ? 'saved' : specOf(service)?.files?.length ? 'default' : '';
+    },
     /** 받은 것을 둔다(기본을 덮는다) — 파일은 요금제 화면의 꼴로 다듬는다. 둘 것이 없으면 false. */
     async put(service, { files = [], url = '', source = '', at = '' } = {}) {
       const key = serviceKey(service);

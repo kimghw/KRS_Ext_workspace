@@ -23,7 +23,7 @@ import { structure, systemPrompt, promptOf, InputError } from '../src/input.js';
 import { checkSpec } from '../tools/gen-input.mjs';
 import { TASKS } from '../src/input.js';
 import { INPUT_SPEC } from '../src/inputspec.js';
-import { DOC_NAMES, whoOf, agentInput, applyAgent, hasAgent } from '../src/gongmun.js';
+import { DOC_NAMES, whoOf, agentInput, applyAgent, hasAgent, nextYearProject } from '../src/gongmun.js';
 import { gongmunInput, gongmunSetupSmart } from '../src/llm.js';
 
 let pass = 0;
@@ -1120,6 +1120,44 @@ console.log('R&D 탭의 과제 — 연구 내용으로 사유 쓰기·에이전�
     const got = rndContent(book.projects[0], '2027-05-01');
     assert.deepEqual([got.year, got.plan, got.logs], [2, 1, 0]);
     assert.match(got.text, /\[연구개발 계획 — 1차년도\]/);
+  });
+  // 2026-12-23 사용자 지정: "이거 기본이 올해인데 차년도 누르면 내년연구내용으로 넣을 수 있도록 해줘"
+  t('차년도 — 다음 차년도의 연구 내용으로 본 과제: 그 차년도의 계획(없으면 앞 차년도의 것), 마지막 차년도·R&D 과제가 아니면 없다', () => {
+    const two = normalizeBook({ projects: [{
+      id: 'p1', name: '반도체 차단기 개발', alias: 'SSCB', start: '2026-04-01', end: '2029-12-31', note: '산업부 과제',
+      years: {
+        1: { logs: [{ date: '2026-04-01', title: '연구개발 계획', key: 'plan', text: '■ 개발목표\n1. 시제품 설계' }, { date: '2026-09-01', title: '시험 장비 선정', text: '프로브 비교' }] },
+        2: { logs: [{ date: '2027-04-01', title: '연구개발 계획', key: 'plan', text: '■ 개발목표\n1. 시제품 제작·시험' }] },
+      },
+    }, { id: 'p2', name: '한 해 과제', start: '2026-01-01', end: '2026-12-31' }] });
+    assert.deepEqual([rndContent(two.projects[0], TODAY, 1).year, rndContent(two.projects[0], TODAY, 1).plan, rndContent(two.projects[0], TODAY, 1).logs], [2, 2, 0]);
+    assert.equal(rndContent(two.projects[0], '2029-06-01', 1).year, rndContent(two.projects[0], '2029-06-01').year, '마지막 차년도를 넘지 않는다');
+    const [a, b] = rndProjects(two, [], TODAY);
+    const next = nextYearProject(two, a, TODAY);
+    assert.deepEqual(next.rnd, { id: 'p1', year: 2, plan: 2, logs: 0, next: true });
+    assert.match(next.content, /^\[연구개발 계획 — 2차년도\]\n■ 개발목표\n1\. 시제품 제작·시험\n\n\[비고\]\n산업부 과제$/);
+    assert.deepEqual({ ...next, content: '', rnd: null }, { ...a, content: '', rnd: null }, '내용과 근거의 형편만 바뀐다');
+    assert.equal(a.rnd.year, 1, '원래 과제는 그대로다');
+    assert.equal(nextYearProject(two, b, TODAY), null, '다음 차년도가 없는 과제(한 해)');
+    assert.equal(nextYearProject(two, a, '2029-06-01'), null, '마지막 차년도');
+    assert.equal(nextYearProject(two, { name: '공문 설정의 과제', content: 'x' }, TODAY), null, 'R&D 탭의 과제가 아니다');
+    assert.equal(nextYearProject(two, null, TODAY), null);
+    // 다음 차년도에 계획서가 없으면 앞 차년도의 계획이 근거다(rnd.plan 이 rnd.year 보다 작다 — 화면이 그렇다고 알린다).
+    const [c] = rndProjects(book, [], TODAY);
+    const fallback = nextYearProject(book, c, TODAY);
+    assert.deepEqual([fallback.rnd.year, fallback.rnd.plan], [2, 1]);
+    assert.match(fallback.content, /\[연구개발 계획 — 1차년도\]/);
+    assert.doesNotMatch(fallback.content, /진행 기록/, '진행 기록은 그 차년도의 것만');
+    // 사유 쓰기·에이전트의 입력 — 다음 차년도라고 적는다. 올해 것이면 전과 같다.
+    const text = reasonInput('purchase', { gist: 'Claude Ultra 구독' }, next);
+    assert.match(text, /과제 내용\(R&D 탭의 연구 내용 — 다음 차년도인 2차년도의 연구개발 계획·진행 기록\):\n<<<\n\[연구개발 계획 — 2차년도\]/);
+    assert.match(text, />>>\n집행 시기: 다음 차년도\(2차년도\) — 그 차년도에 쓸 것이므로 그 차년도의 연구 내용을 근거로 씁니다\n품의할 것:/);
+    const now = reasonInput('purchase', { gist: 'Claude Ultra 구독' }, a);
+    assert.match(now, /과제 내용\(R&D 탭의 연구 내용 — 연구개발 계획·진행 기록\):/);
+    assert.doesNotMatch(now, /집행 시기|다음 차년도/);
+    assert.match(agentInput('purchase', {}, next, { ask: '사유 다시' }), /다음 차년도인 2차년도의 연구개발 계획·진행 기록\)[\s\S]*>>>\n집행 시기: 다음 차년도\(2차년도\)/);
+    assert.equal(agentInput('purchase', {}, a, { ask: '사유 다시' }), agentInput('purchase', {}, { ...a, rnd: { ...a.rnd, next: false } }, { ask: '사유 다시' }));
+    assert.doesNotMatch(agentInput('purchase', {}, a, { ask: '사유 다시' }), /집행 시기/);
   });
   t('R&D 탭의 과제를 공문의 과제로 — 별칭·번호·책임자·연구기간은 그 과제, 개요·계정·빈 칸은 공문 설정의 같은 과제에서', () => {
     const preset = [{ name: '다른 이름', code: 'RS-2026-0001', about: '차단기 과제를 수행하고 있습니다', account: '연구재료비', content: '공문 설정의 내용' },

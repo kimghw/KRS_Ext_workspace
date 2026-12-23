@@ -2373,7 +2373,11 @@ console.log('공문 탭 — 구매: 구독 품의(2026-12-23 사용자 지정: "
   type('#gmSubs [data-sub="rate"]', '1450');
   await ta('환율을 적으면 두 줄을 함께 셈하고, 초안의 구독 줄·환율과 마지막 환율이 저장된다', async () => {
     await settle(480);
-    assert.equal(doc.querySelector('#gmSubs [data-total]').textContent, '합계 2,868,000원');
+    // 달러로 내는 줄이 있으면 내는 화폐대로 병기하고, 줄 아래에 월 합계·연 합계·합계가 선다(2026-12-23 사용자 지정: "달러로 받는다면 병기해주고, 월/년단위 합계도 표기해줘").
+    assert.equal(doc.querySelector('#gmSubs [data-total]').textContent, '합계 2,868,000원 ($1,320 + 954,000원)');
+    assert.deepEqual([...doc.querySelector('#gmSubs [data-sums]').children].map((n) => n.textContent),
+      ['월 합계 318,500원 ($110 + 159,000원)', '연 합계 3,822,000원 ($1,320 + 1,908,000원)', '합계 2,868,000원 ($1,320 + 954,000원)']);
+    assert.match(doc.getElementById('gmItems').textContent, /Claude Max 구독.*12개월 · 월 \$110 · 합계 \$1,320 · 환율 1,450원\/USD/);
     assert.equal(doc.querySelector('#gongmun [data-key="total"]').value, '2,868,000');
     assert.equal(doc.getElementById('gmTitle').value, 'ChatGPT Pro 100·Claude Max 구독 구매 품의');
     assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'));
@@ -3297,6 +3301,31 @@ console.log('공문 탭 — 구매: 읽은 문서는 읽은 내용 탭에, 작�
     assert.equal(field('use').value, 'AI 설계 도구 학습용');
     assert.equal(doc.querySelector('#gmFields [data-act="reason"]').textContent, '연구 내용으로 쓰기');
   });
+  // 2026-12-23 사용자 지정: "이거 기본이 올해인데 차년도 누르면 내년연구내용으로 넣을 수 있도록 해줘"
+  const nextBtn = () => doc.querySelector('#gmFields [data-act="reason-next"]');
+  t('사유 칸의 차년도 단추 — 다음 차년도가 있는 R&D 과제라 연구 내용으로 쓰기 앞에 서고, 올해 기준이라 꺼져 있다', () => {
+    assert.ok(nextBtn() && !nextBtn().classList.contains('hidden'));
+    assert.deepEqual([...doc.querySelectorAll('#gmFields .gm-reason-acts button')].map((b) => b.textContent), ['차년도', '연구 내용으로 쓰기']);
+    assert.equal(nextBtn().getAttribute('aria-pressed'), 'false');
+    assert.match(nextBtn().title, /다음 차년도\(2차년도\)의 연구 내용을 근거로 사유를 씁니다/);
+    assert.match(doc.querySelector('#gmFields [data-act="reason"]').title, /올해\(1차년도\) 연구 내용/);
+  });
+  nextBtn().click();
+  await settle(200);
+  t('차년도를 누르면 다음 차년도의 연구 내용으로 사유를 다시 쓴다 — 단추가 켜지고, 그 차년도의 계획서가 없으면 앞 차년도의 계획으로 썼다고 알린다', () => {
+    assert.equal(reasons().length, 2);
+    assert.match(reasons()[1].input, /과제 내용\(R&D 탭의 연구 내용 — 다음 차년도인 2차년도의 연구개발 계획·진행 기록\):\\n<<<\\n\[연구개발 계획 — 1차년도\]/);
+    assert.match(reasons()[1].input, /집행 시기: 다음 차년도\(2차년도\) — 그 차년도에 쓸 것이므로/);
+    assert.equal(nextBtn().getAttribute('aria-pressed'), 'true');
+    assert.match(doc.getElementById('gmStatus').textContent, /^사유를 썼습니다\(API 키\).*2차년도의 연구개발 계획이 없어 1차년도의 계획을 근거로 했습니다/);
+  });
+  doc.querySelector('#gmFields [data-act="reason"]').click();
+  await settle(200);
+  t('연구 내용으로 쓰기를 누르면 올해 차년도의 연구 내용으로 돌아온다 — 차년도는 꺼진다', () => {
+    assert.equal(reasons().length, 3);
+    assert.doesNotMatch(reasons()[2].input, /다음 차년도/);
+    assert.equal(nextBtn().getAttribute('aria-pressed'), 'false');
+  });
   t('공문의 첨부는 오린 견적서와 강의 내용 두 줄 — PDF 도 둘', () => {
     assert.match(body(), /※ 첨 부\n {4}1\. 견적서 1부\.\n {4}2\. 강의 내용 1부\.  끝\.$/);
     assert.match(doc.getElementById('gmSavePdf').textContent, /첨부 PDF 2개 저장 \(견적서 · 강의 내용\)/);
@@ -3310,7 +3339,7 @@ console.log('공문 탭 — 구매: 읽은 문서는 읽은 내용 탭에, 작�
   t('에이전트 칸 — 적은 말과 지금 초안의 칸·공문을 연구 내용과 함께 넘기고, 고쳐 쓴 용도·사유가 칸과 본문에 들어가며 답이 남는다(사유 쓰기는 다시 부르지 않는다)', () => {
     const ask = agents().at(-1);
     assert.equal(agents().length, 1);
-    assert.equal(reasons().length, 1, '채팅 칸의 말은 사유 쓰기(gongmunReason)가 아니라 에이전트(gongmunAgent)로 간다');
+    assert.equal(reasons().length, 3, '채팅 칸의 말은 사유 쓰기(gongmunReason)가 아니라 에이전트(gongmunAgent)로 간다 — 위에서 누른 세 번 그대로');
     assert.match(ask.input, /- reason · 구매사유 \[작성 내용\]: \\"차단기 시제품 설계에 AI 도구 활용 역량이 필요함\\"/);
     assert.match(ask.input, /- total · 합계 \(VAT 포함, 원\) \[읽은 내용\]: 84700/);
     assert.match(ask.input, /사용자의 말:\\n<<<\\n사유를 시험 장비 검증 쪽으로 다시 써 줘\\n>>>/);

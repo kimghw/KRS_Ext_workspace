@@ -1860,7 +1860,20 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .gongmun .gm-subs-rate small { flex-basis: 100%; opacity: .8; }
 .gongmun .gm-subs-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .gongmun .gm-subs-list:empty { display: none; }
-.gongmun .gm-sub { display: flex; flex-direction: column; gap: 6px; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.gongmun .gm-sub { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+/* 구독 줄은 접는다(details — 2026-12-23 "구독줄을 접었다 편ㅆ다 할 수 있게 해줘"). 머리: 플랜 · 사용자·기간 · 금액 + 사용자(같은 요금제에 사람 더하기)·삭제 — 단추는 접힌 줄에도 있다.
+   편 줄의 머리는 플랜 이름만 보인다(사용자·기간·금액은 아래 칸에 있다 — 자리는 두어 단추가 움직이지 않는다). */
+.gongmun .gm-sub-fold > summary { gap: 6px; min-height: 34px; padding: 0 9px; font-size: 12px; }
+.gongmun .gm-sub-fold > summary::after { flex: none; }
+.gongmun .gm-sub-head { display: flex; flex: 1; align-items: baseline; gap: 6px; min-width: 0; }
+.gongmun .gm-sub-name { flex: 0 1 auto; min-width: 0; color: var(--fg); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gongmun .gm-sub-who { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gongmun .gm-sub-sum { flex: none; color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gongmun .gm-sub-fold[open] > summary :is(.gm-sub-who, .gm-sub-sum) { visibility: hidden; }
+.gongmun .gm-sub-fold > summary button { flex: none; min-height: 24px; padding: 1px 6px; font-size: 12px; white-space: nowrap; }
+.gongmun .gm-sub-user { display: inline-flex; align-items: center; gap: 3px; color: var(--pick); }
+.gongmun .gm-sub-user svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.gongmun .gm-sub-body { display: flex; flex-direction: column; gap: 6px; padding: 0 9px 9px; }
 .gongmun .gm-sub-row { display: flex; gap: 6px; min-width: 0; }
 .gongmun .gm-sub-field { display: flex; flex: 1 1 0; flex-direction: column; gap: 3px; min-width: 0; color: var(--muted); font-size: 11px; }
 .gongmun .gm-sub-field.narrow { flex: 0 1 68px; }
@@ -1875,6 +1888,12 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .gongmun .gm-sub-amount { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
 .gongmun .gm-sub-amount b { color: var(--fg); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .gongmun .gm-subs .gm-miss { opacity: .75; font-style: italic; }
+/* 외화 병기와 줄 아래의 합계(월 합계 · 연 합계 · 합계 — 2026-12-23 "달러로 받는다면 병기해주고, 월/년단위 합계도 표기해줘"). 못 셈한 줄이 있으면 합계 줄은 비어 숨는다. */
+.gongmun .gm-sub-fx { color: var(--muted); font-variant-numeric: tabular-nums; }
+.gongmun .gm-subs-sums { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; padding: 7px 9px; border-radius: 8px; background: var(--surface); color: var(--muted); }
+.gongmun .gm-subs-sums:empty { display: none; }
+.gongmun .gm-subs-sum { white-space: nowrap; }
+.gongmun .gm-subs-sum b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
 .gongmun .gm-subs-add { align-self: flex-start; }
 /* 요금제 가져오기 칸(서비스 이름·주소·파일 경로 한 칸 + 가져오기)과 그 아래 한 줄의 말, 서비스마다의 요금제 화면 줄(기본·받은 것·없음) — 2026-12-23. */
 .gongmun .gm-subs-fetch { display: flex; gap: 6px; min-width: 0; }
@@ -2107,6 +2126,9 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 /* 사유 칸 머리 — 이름 오른쪽에 "과제 내용으로 쓰기". 첨부가 될 문서 줄. 과제 내용 칸. */
 .gongmun .gm-field-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 22px; }
 .gongmun .gm-reason { min-height: 22px; padding: 1px 7px; font-size: 11px; color: var(--pick); border: 1px solid color-mix(in srgb, var(--pick) 35%, var(--line)); border-radius: 7px; }
+/* 사유 칸의 단추 둘 — 차년도(다음 차년도의 연구 내용으로 쓰기, 2026-12-23) · 연구 내용으로 쓰기(올해). 차년도로 쓴 초안이면 차년도가 켜진 색. */
+.gongmun .gm-reason-acts { display: inline-flex; align-items: center; gap: 4px; }
+.gongmun .gm-reason[aria-pressed="true"] { border-color: var(--pick); background: var(--pick-soft); font-weight: 600; }
 .gongmun .gm-attach { color: var(--fg); font-weight: 600; }
 .gongmun .gm-row-fields textarea { grid-column: 1 / -1; min-height: 60px; font-size: 13px; }
 

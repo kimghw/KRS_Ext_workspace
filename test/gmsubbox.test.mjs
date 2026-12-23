@@ -114,14 +114,43 @@ await ta('남겨 둔 환율은 다음 초안의 첫 외화 줄에 저절로 든�
   assert.equal(state.w.draft.total, 22 * 1400 * 12);
 });
 
-await ta('＋ 구독 줄은 앞 줄의 플랜·기간을 잇고 사용자는 비운다 — 삭제하면 다시 셈한다', async () => {
+// 2026-12-23 사용자 지정: "추가 하면,, 1개가 아니라 2개 이상 다른 종을 추가해서 넣을 수 있게 해줘, 그리고 사용자도 추가할 수 있게 해줘, 같은 요금제에 … 구독줄을 접었다 편ㅆ다 할 수 있게 해줘"
+await ta('＋ 구독 줄은 다른 종을 넣는 새 줄이다 — 서비스사를 비우고 앞 줄의 기간·시작월만 잇는다. 여러 종의 합계를 셈한다', async () => {
   const { sub, state, box, q, pick, type, click } = await boot();
   sub.start();
   pick('[data-i="0"] [data-k="servicePick"]', 'Google AI');
   type('[data-i="0"] [data-k="months"]', '3');
+  type('[data-i="0"] [data-k="start"]', '2027-02');
   click('[data-act="sub-add"]');
   assert.equal(box.querySelectorAll('.gm-sub').length, 2);
-  assert.deepEqual([state.w.draft.subs[1].plan, state.w.draft.subs[1].months, state.w.draft.subs[1].user], ['Plus', 3, '']);
+  const added = state.w.draft.subs[1];
+  assert.deepEqual([added.service, added.plan, added.price, added.months, added.start, added.user], ['', '', null, 3, '2027-02-01', '']);
+  assert.equal(q('[data-i="1"] [data-k="servicePick"]').value, '', '서비스사를 고르게 비어 있다');
+  pick('[data-i="1"] [data-k="servicePick"]', 'ChatGPT');
+  click('[data-act="sub-add"]');
+  pick('[data-i="2"] [data-k="servicePick"]', 'Google AI');
+  pick('[data-i="2"] [data-k="planPick"]', 'Pro\u0001month');
+  assert.deepEqual(state.w.draft.subs.map((l) => `${l.service} ${l.plan}`), ['Google AI Plus', 'ChatGPT Pro 100', 'Google AI Pro']);
+  assert.equal(state.w.draft.total, (7500 + 159000 + 29000) * 3);
+  assert.equal(state.w.draft.gist, 'Google AI Plus 외 2건 구독');
+  assert.match(q('.gm-subs-add').title, /다른 서비스·플랜/);
+});
+
+await ta('줄의 사용자 단추는 같은 요금제에 사용자만 비운 줄을 바로 아래에 더한다 — 삭제하면 다시 셈한다', async () => {
+  const { sub, state, box, q, pick, type, click } = await boot();
+  sub.start();
+  pick('[data-i="0"] [data-k="servicePick"]', 'Google AI');
+  type('[data-i="0"] [data-k="months"]', '3');
+  type('[data-i="0"] [data-k="rank"]', '책임연구원');
+  click('[data-act="sub-add"]');
+  pick('[data-i="1"] [data-k="servicePick"]', 'ChatGPT');
+  // 첫 줄(Google AI Plus)에 사용자를 더한다 — ChatGPT 줄 앞, 첫 줄 바로 아래에 선다.
+  click('[data-i="0"] [data-act="sub-user"]');
+  assert.equal(box.querySelectorAll('.gm-sub').length, 3);
+  assert.deepEqual(state.w.draft.subs.map((l) => `${l.service} ${l.plan} ${l.months} ${l.user}${l.rank}`), ['Google AI Plus 3 홍길동책임연구원', 'Google AI Plus 3 ', 'ChatGPT Pro 100 3 ']);
+  assert.match(q('[data-i="0"] [data-act="sub-user"]').textContent, /사용자/);
+  assert.match(q('[data-i="0"] [data-act="sub-user"]').getAttribute('aria-label'), /같은 요금제에 사용자 더하기/);
+  click('[data-i="2"] [data-act="sub-del"]');
   type('[data-i="1"] [data-k="user"]', '김철수');
   assert.equal(state.w.draft.total, 7500 * 3 * 2);
   assert.equal(state.w.draft.gist, 'Google AI Plus 구독');
@@ -131,6 +160,100 @@ await ta('＋ 구독 줄은 앞 줄의 플랜·기간을 잇고 사용자는 비
   assert.equal(state.w.draft.total, 22500);
   click('[data-i="0"] [data-act="sub-del"]');
   assert.deepEqual([state.w.draft.items, state.w.draft.total, state.w.draft.gist], [[], null, '']);
+});
+
+await ta('구독 줄은 접었다 편다 — 접힌 줄의 머리에 플랜 · 사용자 · 기간 · 금액이 보이고, 줄을 더하면 셈이 끝난 줄은 접힌다', async () => {
+  const { sub, state, box, window, q, pick, type, click } = await boot();
+  sub.start();
+  const fold = (i) => q(`[data-i="${i}"] details.gm-sub-fold`);
+  assert.equal(fold(0).open, true, '첫 줄은 펴져 있다');
+  assert.equal(q('[data-i="0"] .gm-sub-name').textContent, '새 구독');
+  pick('[data-i="0"] [data-k="servicePick"]', 'ChatGPT');
+  type('[data-i="0"] [data-k="rank"]', '수석연구원');
+  // 치는 동안에도 머리가 따라온다(다시 그리지 않는다).
+  assert.equal(q('[data-i="0"] [data-head]').textContent, 'ChatGPT Pro 100홍길동 수석연구원 · 12개월1,908,000원');
+  // 머리의 단추는 줄을 접지 않는다 — 접고 펴는 것은 머리를 누를 때만.
+  assert.ok(q('[data-i="0"] summary [data-act="sub-user"]') && q('[data-i="0"] summary [data-act="sub-del"]'), '사용자·삭제는 접힌 줄에도 있게 머리에 둔다');
+  click('[data-i="0"] [data-act="sub-user"]');
+  assert.deepEqual([fold(0).open, fold(1).open], [false, true], '셈이 끝난 줄은 접히고 새 줄이 펴진다');
+  // 사용자가 접힌 줄을 펴면 다시 그려도 펴진 채다.
+  fold(0).open = true;
+  fold(0).dispatchEvent(new window.Event('toggle'));
+  sub.paint();
+  assert.deepEqual([fold(0).open, fold(1).open], [true, true]);
+  fold(1).open = false;
+  fold(1).dispatchEvent(new window.Event('toggle'));
+  sub.paint();
+  assert.deepEqual([fold(0).open, fold(1).open], [true, false]);
+  // 줄을 지우면 접힘도 자리를 따라간다.
+  click('[data-i="0"] [data-act="sub-del"]');
+  assert.equal(box.querySelectorAll('.gm-sub').length, 1);
+  assert.equal(fold(0).open, false);
+  assert.equal(state.w.draft.subs[0].user, '');
+});
+
+await ta('다시 연 초안 — 줄이 둘 이상이면 셈이 끝난 줄은 접혀 있고 못 셈한 줄은 펴져 있다', async () => {
+  const draft = { ...blankDraft('purchase', { me: '홍길동' }), subs: [
+    { service: 'ChatGPT', provider: 'OpenAI', plan: 'Pro 100', price: 159000, currency: 'KRW', cycle: 'month', vat: 'included', months: 12, user: '홍길동' },
+    { service: 'Claude', provider: 'Anthropic', plan: 'Max', price: 110, currency: 'USD', cycle: 'month', months: 12, user: '김철수' },
+  ] };
+  const { q } = await boot({ w: { draft, touched: [] } });
+  assert.deepEqual([q('[data-i="0"] details').open, q('[data-i="1"] details').open], [false, true], '환율이 없어 못 셈한 Claude 줄은 펴져 있다');
+  assert.equal(q('[data-i="1"] .gm-sub-sum').textContent, '$1,320', '환율이 없으면 머리에 외화 금액');
+});
+
+// 2026-12-23 사용자 지정: "그리고 월까지만 표기 해도 되고, 원화/ 달러와.. 만약 달러로 받는다면 병기해주고, 월/년단위 합계도 표기해줘"
+await ta('시작은 월까지만 고르고(그 달 1일로 든다) 기간도 월까지만 적힌다', async () => {
+  const { sub, state, q, pick, type } = await boot();
+  sub.start();
+  pick('[data-i="0"] [data-k="servicePick"]', 'ChatGPT');
+  assert.equal(q('[data-i="0"] [data-k="start"]').type, 'month');
+  type('[data-i="0"] [data-k="start"]', '2027-01');
+  assert.equal(state.w.draft.subs[0].start, '2027-01-01');
+  assert.equal(state.w.draft.items[0].spec, '사용자 홍길동 · 2027. 1. ~ 2027. 12. (12개월) · 월 159,000원 · 부가세 포함');
+  sub.paint();
+  assert.equal(q('[data-i="0"] [data-k="start"]').value, '2027-01');
+  type('[data-i="0"] [data-k="start"]', '');
+  assert.equal(state.w.draft.subs[0].start, '');
+});
+
+await ta('달러로 내는 줄은 원화 옆에 달러를 병기하고, 줄 아래에 월 합계 · 연 합계 · 합계가 선다', async () => {
+  const { sub, state, q, pick, type, click } = await boot({ saved: { rate: 1400 } });
+  sub.start();
+  assert.equal(q('[data-sums]').textContent, '', '셈하기 전에는 합계 줄이 비어 있다');
+  pick('[data-i="0"] [data-k="servicePick"]', 'Claude');
+  pick('[data-i="0"] [data-k="planPick"]', 'Ultra\u0001month');
+  assert.match(q('[data-amount]').textContent, /^3,696,000원 \(\$2,640\) 308,000원 × 12개월/);
+  assert.equal(q('[data-total]').textContent, '합계 3,696,000원 ($2,640)');
+  assert.deepEqual([...q('[data-sums]').children].map((n) => n.textContent), ['월 합계 308,000원 ($220)', '연 합계 3,696,000원 ($2,640)', '합계 3,696,000원 ($2,640)']);
+  // 원화 줄이 섞이면 내는 화폐대로 — 6개월이면 연 합계는 12개월 몫이다.
+  click('[data-act="sub-add"]');
+  pick('[data-i="1"] [data-k="servicePick"]', 'ChatGPT');
+  type('[data-i="1"] [data-k="months"]', '6');
+  assert.deepEqual([...q('[data-sums]').children].map((n) => n.textContent),
+    ['월 합계 467,000원 ($220 + 159,000원)', '연 합계 5,604,000원 ($2,640 + 1,908,000원)', '합계 4,650,000원 ($2,640 + 954,000원)']);
+  assert.equal(state.w.draft.total, 4650000);
+  // 연 결제는 12로 나눠 월 합계에 든다.
+  pick('[data-i="0"] [data-k="planPick"]', 'Pro\u0001year');
+  assert.equal(q('[data-sums]').children[0].textContent, '월 합계 184,667원 ($18.33 + 159,000원)');
+  // 환율을 지우면 못 셈한다 — 합계 줄은 비고 줄에는 달러 금액이 남는다.
+  type('[data-sub="rate"]', '');
+  assert.equal(q('[data-sums]').textContent, '');
+  assert.equal(q('[data-total]').textContent, '셈하지 못한 줄이 있습니다');
+  assert.match(q('[data-i="0"] [data-amount]').textContent, /환율 없음\(USD\) \$220/);
+  // 원화 줄뿐이면 병기하지 않는다.
+  click('[data-i="0"] [data-act="sub-del"]');
+  assert.deepEqual([...q('[data-sums]').children].map((n) => n.textContent), ['월 합계 159,000원', '연 합계 1,908,000원', '합계 954,000원']);
+  assert.equal(q('[data-total]').textContent, '합계 954,000원');
+});
+
+await ta('에이전트에 보이는 요금표 한 줄 — 요금표에 없는 서비스의 요금은 지어내지 않고 요금 조사에 맡기게 한다', async () => {
+  const { sub } = await boot();
+  const hint = sub.hint();
+  assert.match(hint, /구독 요금표: Anthropic Claude Pro 월 \$22/);
+  assert.match(hint, /start 는 시작하는 달의 1일 YYYY-MM-01/);
+  assert.match(hint, /플랜 × 사용자마다 한 줄/);
+  assert.match(hint, /요금표에 없는 서비스·플랜의 요금은 지어내지 않습니다.*price 는 비워 두며.*요금 조사/);
 });
 
 await ta('직접 입력 — 요금표에 없는 서비스·플랜과 요금을 적는다', async () => {
@@ -244,6 +367,33 @@ console.log('요금제 가져오기(2026-12-23 사용자 지정: "없는 경우 
     await settle();
     assert.match(q('.gm-subs-shots').textContent, /요금제 화면.*ChatGPT.*기본 · 2026-12-23 · 2장/);
     assert.equal(box.querySelector('[data-act="shot-drop"]'), null, '기본 화면에는 버리기가 없다');
+  });
+
+  // 2026-12-23 사용자 지정: "일단 지금 등록된 요금제는 플랜 캡쳐본을 모두 가지고 있어야 함"
+  await ta('등록된 요금제는 요금제 화면을 모두 가져야 한다 — 기본 요금표는 모두 있고, 화면 없이 등록된 서비스는 구독 줄에 없어도 없음으로 드러난다', async () => {
+    const k = kit();
+    for (const s of ['Claude', 'ChatGPT', 'Google AI']) assert.equal(await k.shots.has(s), 'default', `${s} 의 기본 요금제 화면`);
+    assert.equal(await k.shots.has('Spark'), '');
+    const base = await boot({ more: k.more });
+    base.sub.start();
+    await settle();
+    assert.equal(base.q('.gm-subs-shots'), null, '기본 요금표는 화면이 모두 있어 드러낼 것이 없다');
+    // 화면 없이 요금만 등록된 서비스(Spark) — 줄은 ChatGPT 뿐이어도 Spark 없음이 보인다.
+    const saved = { plans: [...DEFAULT_PLANS, { service: 'Spark', provider: 'Spark Labs', plan: 'Pro', price: 20, currency: 'USD', cycle: 'month' }] };
+    const { sub, q, pick, box } = await boot({ saved, more: k.more });
+    sub.start();
+    await settle();
+    assert.deepEqual([...box.querySelectorAll('[data-unshot]')].map((n) => n.textContent), ['Spark 없음']);
+    assert.match(q('[data-unshot]').title, /요금표에 등록된 서비스인데 요금제 화면이 없습니다/);
+    pick('[data-i="0"] [data-k="servicePick"]', 'ChatGPT');
+    await settle();
+    assert.match(q('.gm-subs-shots').textContent, /요금제 화면.*ChatGPT.*기본.*Spark 없음/);
+    // 화면을 받아 두면 사라진다.
+    await k.shots.put('Spark', { files: [png('spark.png')], source: '파일', at: '2026-12-23' });
+    assert.equal(await k.shots.has('spark'), 'saved');
+    sub.paint();
+    await settle();
+    assert.equal(box.querySelector('[data-unshot]'), null);
   });
 
   await ta('서비스 이름 — 에이전트가 조사한 요금이 요금표에 들고, 요금제 화면을 찍어 그 서비스의 화면으로 두고, 빈 줄을 첫 플랜으로 채운다', async () => {

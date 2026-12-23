@@ -147,12 +147,15 @@ export const servicesOf = (plans) => [...new Map((plans || []).map((p) => [p.ser
 /** 읽은 구독 줄에서 요금표 후보 — 요금이 적힌 줄. */
 export const plansFromLines = (lines) => plansOf(subLinesOf(lines));
 
+/** 금액 글 — 원화는 "159,000원", 외화는 "$2,640" · "$18.34"(소수 둘째 자리까지). */
+export const moneyText = (amount, currency = 'KRW') => (!currency || currency === 'KRW'
+  ? `${Math.round(amount).toLocaleString('ko-KR')}원`
+  : `${SYMBOL[currency] || `${currency} `}${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`);
+
 /** 요금 글 — "월 $22" · "연 $220" · "월 159,000원". */
 export function priceText(l) {
   if (!(l?.price > 0)) return '';
-  const cur = l.currency || 'KRW';
-  const amount = cur === 'KRW' ? `${l.price.toLocaleString('ko-KR')}원` : `${SYMBOL[cur] || `${cur} `}${l.price.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
-  return `${CYCLE_LABEL[l.cycle || 'month']} ${amount}`;
+  return `${CYCLE_LABEL[l.cycle || 'month']} ${moneyText(l.price, l.currency || 'KRW')}`;
 }
 
 /** 요금표 줄의 이름 — "Claude Pro" (플랜 이름이 서비스 이름으로 시작하면 겹쳐 적지 않는다). */
@@ -163,13 +166,18 @@ export const planName = (l) => {
 };
 
 const dot = (d) => `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`;
+const dotMonth = (d) => `${d.getFullYear()}. ${d.getMonth() + 1}.`;
 
-/** 구독 기간 글 — 시작일이 있으면 "2027. 1. 1. ~ 2027. 12. 31. (12개월)", 없으면 "12개월". 기간이 없으면 빈 글. */
+/**
+ * 구독 기간 글 — 시작이 있으면 월까지만 "2027. 1. ~ 2027. 12. (12개월)"(2026-12-23 사용자 지정: "월까지만 표기 해도 되고" — 구독 칸은 시작월을 고르고 1일로 둔다),
+ * 문서에서 읽은 시작일이 1일이 아니면 날짜까지 "2027. 1. 15. ~ 2028. 1. 14. (12개월)", 시작이 없으면 "12개월". 기간이 없으면 빈 글.
+ */
 export function periodText(l) {
   const months = l?.months ?? 0;
   if (!(months > 0)) return '';
   if (!l.start) return `${months}개월`;
   const [y, m, d] = l.start.split('-').map(Number);
+  if (d === 1) return `${dotMonth(new Date(y, m - 1, 1))}${months > 1 ? ` ~ ${dotMonth(new Date(y, m - 2 + months, 1))}` : ''} (${months}개월)`;
   // 끝 = 시작 + 기간 − 하루. 달의 날 수가 모자라면(1월 31일 + 1개월) 그 달의 말일로.
   const end = new Date(y, m - 1 + months, d);
   if (end.getDate() !== d) end.setDate(0);
@@ -198,6 +206,63 @@ export function lineCost(line, rate = null) {
   return { ...base, units, unitPrice, amount: unitPrice * units, warn: l.vat ? '' : '부가세 포함 여부 확인' };
 }
 
+const cents = (n) => Math.round(n * 100) / 100;
+
+/**
+ * 줄 하나의 월·연 단위 금액과 외화 병기(2026-12-23 사용자 지정: "원화/ 달러와.. 만약 달러로 받는다면 병기해주고, 월/년단위 합계도 표기해줘").
+ *   amount·monthly·yearly  원. monthly 는 한 달 몫(연 결제는 12로 나눈다), yearly 는 한 해 몫(월 결제는 12를 곱한다). 셈할 수 없으면 null.
+ *   fx                     외화로 내는 줄이면 그 화폐의 { currency, amount, monthly, yearly } — 부가세·인원을 넣은 값이고 환율이 없어도 셈한다(기간이 없으면 amount 만 null). 원화 줄은 null.
+ */
+export function lineMoney(line, rate = null) {
+  const l = lineOf(line);
+  const cost = lineCost(l, rate);
+  const yearly = (l.cycle || 'month') === 'year';
+  const per = (n) => (yearly ? { monthly: n / 12, yearly: n } : { monthly: n, yearly: n * 12 });
+  const won = cost.unitPrice == null ? null : per(cost.unitPrice);
+  let fx = null;
+  if (l.currency && l.currency !== 'KRW' && l.price > 0) {
+    const unit = l.price * (l.vat === 'excluded' ? 1 + VAT_RATE : 1) * cost.seats;
+    const units = l.months > 0 && !(yearly && l.months % 12) ? (yearly ? l.months / 12 : l.months) : null;
+    fx = { currency: l.currency, amount: units == null ? null : cents(unit * units), monthly: cents(per(unit).monthly), yearly: cents(per(unit).yearly) };
+  }
+  return { amount: cost.amount, monthly: won ? Math.round(won.monthly) : null, yearly: won ? Math.round(won.yearly) : null, fx };
+}
+
+/**
+ * 구독 줄들의 월 합계·연 합계·합계(원)와, 외화로 내는 줄이 있을 때 내는 화폐대로의 몫(bill — 외화 먼저, 원화 줄이 섞였으면 그 뒤에).
+ * 이름이 있는 줄(품목이 되는 줄)만 센다. 하나라도 못 셈하면 그 합은 null 이다. 외화 줄이 없으면 bill 의 목록은 비어 있다.
+ * @returns {{total: number|null, monthly: number|null, yearly: number|null, bill: Record<'total'|'monthly'|'yearly', {currency: string, amount: number}[]>}}
+ */
+export function subTotals(lines, rate = null) {
+  const keys = ['total', 'monthly', 'yearly'];
+  const sum = { total: 0, monthly: 0, yearly: 0 };
+  const parts = { total: new Map(), monthly: new Map(), yearly: new Map() };
+  let any = false;
+  let foreign = false;
+  for (const l of subLinesOf(lines)) {
+    if (!planName(l)) continue;
+    any = true;
+    const m = lineMoney(l, rate);
+    const won = { total: m.amount, monthly: m.monthly, yearly: m.yearly };
+    const own = m.fx ? { total: m.fx.amount, monthly: m.fx.monthly, yearly: m.fx.yearly } : won;
+    const cur = m.fx ? m.fx.currency : 'KRW';
+    if (m.fx) foreign = true;
+    for (const k of keys) {
+      if (won[k] == null) sum[k] = null;
+      else if (sum[k] != null) sum[k] += won[k];
+      if (own[k] != null) parts[k].set(cur, cents((parts[k].get(cur) || 0) + own[k]));
+    }
+  }
+  const billOf = (k) => (!foreign || sum[k] == null ? [] : [...parts[k]].map(([currency, amount]) => ({ currency, amount })).sort((a, b) => (a.currency === 'KRW') - (b.currency === 'KRW')));
+  return {
+    total: any ? sum.total : null, monthly: any ? sum.monthly : null, yearly: any ? sum.yearly : null,
+    bill: { total: billOf('total'), monthly: billOf('monthly'), yearly: billOf('yearly') },
+  };
+}
+
+/** 내는 화폐대로의 몫을 글로 — "$220" · "$220 + 159,000원". 없으면 빈 글. */
+export const billText = (parts) => (parts || []).map((p) => moneyText(p.amount, p.currency)).join(' + ');
+
 /** 줄 하나 → 품목 표의 줄(레시피 reads items 의 꼴). 이름이 없으면(서비스·플랜을 아직 안 고름) null. */
 export function itemOfLine(line, rate = null) {
   const l = lineOf(line);
@@ -206,9 +271,12 @@ export function itemOfLine(line, rate = null) {
   const cost = lineCost(l, rate);
   const who = [l.user, l.rank].filter(Boolean).join(' ');
   const foreign = !!l.currency && l.currency !== 'KRW';
+  // 외화로 내는 줄은 원화 금액 옆에 외화 합계를 병기한다(품목 표의 금액은 원화다 — 사양에 "합계 $1,320 · 환율 1,450원/USD").
+  const fx = foreign ? lineMoney(l, rate).fx : null;
   const spec = [
     who ? `사용자 ${who}` : '', cost.seats > 1 ? `${cost.seats}명` : '', periodText(l),
     [priceText(l), l.vat ? VAT_LABEL[l.vat] : ''].filter(Boolean).join(' · '),
+    fx?.amount != null ? `합계 ${moneyText(fx.amount, fx.currency)}` : '',
     foreign && numOf(rate) > 0 ? `환율 ${numOf(rate).toLocaleString('ko-KR')}원/${l.currency}` : '',
   ].filter(Boolean).join(' · ').slice(0, SPEC_MAX);
   return {

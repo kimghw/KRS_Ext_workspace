@@ -18,7 +18,7 @@
 
 import { ORIGIN } from './config.js';
 import { RECIPE } from './gmrecipe.js';
-import { currentYear, fileLog, noteLogs, logLines, periodText, yearLabel, supportRefs, MAX_PROJECTS as RND_MAX_PROJECTS } from './rnd.js';
+import { currentYear, yearsOf, fileLog, noteLogs, logLines, periodText, yearLabel, supportRefs, MAX_PROJECTS as RND_MAX_PROJECTS } from './rnd.js';
 import { orderBudgetOf, acctRowFor, soleOrderRow } from './eacct.js';
 import { feeSummary, isWritten, WRITTEN, WRITTEN_FEE } from './consultfee.js';
 import { subLinesOf, isBuying, sumSubs } from './gmsubscribe.js';
@@ -357,11 +357,12 @@ const RND_CONTENT_MAX = 6000;
 /**
  * R&D 과제(src/rnd.js 의 장부 rndBook)의 연구 내용 — 품의 사유를 쓰는 근거. 오늘이 든 차년도의 연구개발 계획(계획서에서 온 개발목표·개발내용·
  * 성능목표·주요결과물·수행일정 — 그 차년도에 없으면 계획서가 있는 앞 차년도, 그것도 없으면 가장 늦은 것)과 그 차년도의 진행 기록, 과제 비고.
- * @returns {{text: string, year: number, plan: number, logs: number}} plan 은 계획을 가져온 차년도(없으면 0), logs 는 진행 기록 수
+ * shift 를 주면 그만큼 뒤 차년도의 것이다(1 — 다음 차년도. 2026-12-23 사용자 지정: "기본이 올해인데 차년도 누르면 내년연구내용으로") — 연구기간의 마지막 차년도를 넘지 않는다.
+ * @returns {{text: string, year: number, plan: number, logs: number}} year 는 본 차년도, plan 은 계획을 가져온 차년도(없으면 0), logs 는 진행 기록 수
  */
-export function rndContent(project, today = '') {
+export function rndContent(project, today = '', shift = 0) {
   const years = project?.years || {};
-  const now = currentYear(project, today || undefined);
+  const now = Math.min(currentYear(project, today || undefined) + Math.max(0, shift), yearsOf(project).at(-1).n);
   const have = Object.keys(years).map(Number).filter((n) => fileLog(years[n], 'plan')).sort((a, b) => b - a);
   const n = have.includes(now) ? now : have.find((k) => k < now) || have[0] || 0;
   const plan = n ? fileLog(years[n], 'plan').text : '';
@@ -403,6 +404,22 @@ export function rndProjects(book, preset = [], today = '', extra = {}) {
       rnd: { id: p.id, year: got.year, plan: got.plan, logs: got.logs },
     };
   });
+}
+
+/**
+ * 그 과제를 다음 차년도의 연구 내용으로 본 것(2026-12-23 사용자 지정: "이거 기본이 올해인데 차년도 누르면 내년연구내용으로 넣을 수 있도록") — 내년에 쓸 구독·구매의 사유를
+ * 쓰는 근거다. 과제 내용(content)과 근거의 형편(rnd.year·plan·logs)만 다음 차년도의 것으로 바꾸고 rnd.next 를 켠다. 나머지 칸은 그대로다.
+ * R&D 탭의 과제가 아니거나 다음 차년도가 없으면(마지막 차년도) null. 다음 차년도에 계획서가 없으면 rndContent 가 앞 차년도의 계획을 쓴다(rnd.plan 이 rnd.year 보다 작다).
+ * @param {{projects?: object[]}} book src/rnd.js 의 장부
+ * @param {object|null} project rndProjects 가 만든 과제
+ */
+export function nextYearProject(book, project, today = '') {
+  const raw = project?.rnd?.id ? (book?.projects || []).find((p) => p?.id === project.rnd.id) : null;
+  if (!raw) return null;
+  const got = rndContent(raw, today, 1);
+  // 오늘이 든 차년도가 마지막이면 다음이 없다(과제에 적힌 rnd.year 가 아니라 오늘로 다시 본다 — 날이 바뀐 뒤의 과제여도 맞게).
+  if (!(got.year > currentYear(raw, today || undefined))) return null;
+  return { ...project, content: got.text || project.content, rnd: { ...project.rnd, year: got.year, plan: got.plan, logs: got.logs, next: true } };
 }
 
 /* ------------------------------------------------------------ 글 다듬기 */
@@ -1873,7 +1890,8 @@ export function reasonInput(kind, draft = {}, project = null, { ask = '' } = {})
     `과제명: ${p.name || '(없음)'}`,
     p.code ? `과제번호: ${p.code}` : '',
     p.about ? `과제 개요: ${p.about}` : '',
-    `과제 내용${p.rnd ? '(R&D 탭의 연구 내용 — 연구개발 계획·진행 기록)' : ''}:\n<<<\n${p.content || '(없음)'}\n>>>`,
+    `${contentHead(p)}:\n<<<\n${p.content || '(없음)'}\n>>>`,
+    nextYearLine(p),
     '',
     '품의할 것:',
     ...what.filter((l) => l.trim()),
@@ -1883,6 +1901,11 @@ export function reasonInput(kind, draft = {}, project = null, { ask = '' } = {})
     ] : []),
   ].filter((l) => l !== '').join('\n');
 }
+
+/** 과제 내용 줄의 머리 — R&D 탭의 연구 내용이면 그렇다고, 다음 차년도로 본 것(nextYearProject)이면 그 차년도라고 적는다. */
+const contentHead = (p) => `과제 내용${p.rnd ? `(R&D 탭의 연구 내용 — ${p.rnd.next ? `다음 차년도인 ${yearLabel(p.rnd.year)}의 ` : ''}연구개발 계획·진행 기록)` : ''}`;
+/** 다음 차년도로 볼 때 덧붙이는 한 줄 — 내년에 쓸 것이라 그 차년도의 연구 내용을 근거로 쓰게 한다. */
+const nextYearLine = (p) => (p.rnd?.next ? `집행 시기: 다음 차년도(${yearLabel(p.rnd.year)}) — 그 차년도에 쓸 것이므로 그 차년도의 연구 내용을 근거로 씁니다` : '');
 
 /**
  * 써 온 사유·용도를 초안에 넣는다 — 답의 키는 칸의 key 다(레시피 purpose.yaml 에서 write 가 있는 칸). 사유(from: write)는 넣고(누른 사람이 원한 것이다),
@@ -1953,7 +1976,8 @@ export function agentInput(kind, draft = {}, project = null, { ask = '', today =
     usesProjectOf(k) ? `과제명: ${p.name || '(고르지 않음)'}` : '',
     p.code ? `과제번호: ${p.code}` : '',
     p.about ? `과제 개요: ${p.about}` : '',
-    usesProjectOf(k) ? `과제 내용${p.rnd ? '(R&D 탭의 연구 내용 — 연구개발 계획·진행 기록)' : ''}:\n<<<\n${p.content || '(없음)'}\n>>>` : '',
+    usesProjectOf(k) ? `${contentHead(p)}:\n<<<\n${p.content || '(없음)'}\n>>>` : '',
+    usesProjectOf(k) ? nextYearLine(p) : '',
     '',
     '초안의 칸 — key · 이름 [탭]: 지금 값',
     ...scalars.map((f) => `- ${f.key} · ${f.label} [${where(f)}]: ${agentShown(f, d[f.key])}`),
