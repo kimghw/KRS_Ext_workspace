@@ -3006,7 +3006,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
   async function consultOnce(pull) {
     if (!st.share.on) return;
     const P = plusNow(), on = P.consultSync && P.projectSync;
-    const kept = await chrome.storage.local.get([CONSULT_SHARE_KEY, 'gongmunDraft', 'mailtrackBook', 'shareIndex', 'personalSyncState']);
+    const kept = await chrome.storage.local.get([CONSULT_SHARE_KEY, 'gongmunDraft', 'mailtrackBook', 'shareIndex', 'personalSyncState', 'personalCloudState']);
     const before = normalizeMemo(kept?.[CONSULT_SHARE_KEY]);
     st.consult.memo = before;
     if (!P.consultSync && !Object.keys(before.mine).length && !before.trash.length && !Object.keys(before.got).length) return;

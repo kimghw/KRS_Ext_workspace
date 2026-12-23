@@ -1273,16 +1273,20 @@
            배선·그리기는 rndpanel.js(paintShare · paintPlus), 맞추는 차례는 rerp/sharesync.js. -->
       <div id="setPlus" class="set-pane plus-pane" role="tabpanel" data-pane="plus" aria-labelledby="setTabPlus" hidden>
         <section class="set-block" aria-label="개인 동기화">
-          <div class="set-block-head"><strong>개인 동기화</strong><span class="summary-detail">이 PC · 같은 Windows 사용자</span></div>
+          <div class="set-block-head"><strong>개인 동기화</strong><span class="summary-detail">본인 프로필 · 본인 PC</span></div>
           <div class="set-options">
             <label class="check-row"><span><strong>자문·메일 이어서 작업</strong> — 이 프로필에서 사용</span><input type="checkbox" id="personalOn" role="switch" disabled /></label>
+            <label class="check-row"><span><strong>PC 사이에도 맞춤</strong> — 내 OneDrive에 저장</span><input type="checkbox" id="personalCloudOn" role="switch" disabled /></label>
           </div>
           <p class="hint">본인 프로필에서만 켜세요. 자문 카드, 발송 내역, 회신 추적, 본문과 첨부를 이 PC에 저장합니다. 과제 공유 설정은 별도입니다.</p>
+          <p class="hint">PC 사이에도 맞추면 자문료와 메일 주소를 포함한 같은 자료가 내 OneDrive의 공유하지 않은 폴더(KRS-Workspace)에 암호 없이 올라갑니다. 이 폴더는 공유하지 마세요.</p>
           <div class="set-actions">
             <button id="personalRun" type="button" class="ghost small" disabled>지금 개인 동기화</button>
             <button id="personalRestore" type="button" class="ghost small" hidden>빠진 항목 다시 받기</button>
           </div>
           <p id="personalStatus" class="hint plus-state" role="status"></p>
+          <p id="personalCloudStatus" class="hint plus-state" role="status"></p>
+          <div class="set-actions"><button id="personalCloudOpen" type="button" class="ghost small" hidden>OneDrive 열기</button></div>
           <div id="personalConflicts"></div>
         </section>
         <div class="set-intro set-has-help">

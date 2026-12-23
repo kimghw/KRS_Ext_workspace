@@ -1,10 +1,13 @@
-// 한 Windows 사용자의 선택한 프로필끼리만 공유한다. SharePoint의 과제별 요약과 별도다.
+// 본인이 켠 프로필끼리만 공유한다 — 같은 PC는 로컬 저장소, PC 사이는 내 OneDrive(personalcloud.js).
+// 저장소마다 기준점이 따로다. SharePoint의 과제별 요약과 별도다.
 import { savedConsults } from '../gmconsultcards.js';
 import { BOOK_VERSION, normalizeBook } from '../mailtrack/model.js';
 import { createChunks, fingerprint } from './personalchunks.js';
 
 export const CHECKPOINT = 'personalSyncState';
-export const LOCAL_KEYS = ['myName','mailtrackBook','gongmunDraft','gongmunMail',CHECKPOINT];
+export const CLOUD_CHECKPOINT = 'personalCloudState';
+const DATA_KEYS = ['myName','mailtrackBook','gongmunDraft','gongmunMail'];
+export const LOCAL_KEYS = [...DATA_KEYS,CHECKPOINT];
 const changed = () => Object.assign(new Error('동기화 중 변경이 있어 잠시 뒤 다시 시도합니다.'), {code:'BUSY'});
 const damaged = () => new Error('개인 동기화 항목이 손상되었습니다. 원본을 확인하세요.');
 const split = key => [key.slice(0,4),key.slice(5)];
@@ -97,7 +100,7 @@ function patchFor(local, incoming) {
 
 // 원본에 남은 다운로드, 진행 중인 Outlook 조회, 다른 공문은 이 프로필의 것을 유지한다.
 // 수신 파일부터 반영하고 두 장부와 기준점을 한 번에 쓴다. 실패 시 이미 쓴 보관함도 되돌린다.
-async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint}) {
+async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey}) {
   const undo = [];
   try {
     for (const key of incoming.keys()) {
@@ -110,7 +113,7 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint}
     }
     const patch = patchFor(local,incoming);
     await guard();
-    await storage.set({...patch, [CHECKPOINT]:checkpoint});
+    await storage.set({...patch, [stateKey]:checkpoint});
   } catch (err) {
     const failed = [];
     for (const {kind,id,previous,key} of undo.reverse()) {
@@ -127,17 +130,20 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint}
   }
 }
 
-/** 같은 항목의 마지막으로 합의한 지문과 두 사본을 비교한다. 삭제는 다른 프로필로 전파하지 않는다. */
-export async function syncPersonal({storage, files, send, ready = ()=>true, full = false, resolve, restore = false, progress}) {
+/** 같은 항목의 마지막으로 합의한 지문과 두 사본을 비교한다. 삭제는 다른 프로필로 전파하지 않는다.
+ * fresh: 저장소가 비워졌으면(사용자가 폴더를 지움) 기준점을 버리고 처음부터 다시 올린다. */
+export async function syncPersonal({storage, files, send, ready = ()=>true, full = false, resolve, restore = false, progress,
+  stateKey = CHECKPOINT, fresh = false}) {
   if (!ready()) throw changed();
-  const local = await storage.get(LOCAL_KEYS);
+  const keys = [...DATA_KEYS,stateKey];
+  const local = await storage.get(keys);
   const guard = async () => {
-    const now = await storage.get(LOCAL_KEYS);
-    if (!ready() || LOCAL_KEYS.some(k=>!same(now[k],local[k]))) throw changed();
+    const now = await storage.get(keys);
+    if (!ready() || keys.some(k=>!same(now[k],local[k]))) throw changed();
   };
-  const before = local[CHECKPOINT] || {};
-  const base = before.base || {};
   const {rev,root} = await send({op:'head'});
+  const before = (!(fresh && !rev) && local[stateKey]) || {};
+  const base = before.base || {};
   if (before.rev > rev || (before.root && before.rev === rev && before.root !== root)) {
     throw new Error('개인 저장소의 버전이 이전보다 오래되었습니다. 원본을 확인하세요.');
   }
@@ -211,7 +217,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   for (const key of incoming.keys()) if (!base[key]) received.add(key);
   const checkpoint = {rev:head.rev, root:head.root, base:next, received:[...received]};
   if (incoming.size || await fingerprint(before) !== await fingerprint(checkpoint)) {
-    await apply({storage,files,local,guard,incoming,rows,chunks,checkpoint});
+    await apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey});
   }
   return result;
 }

@@ -22,7 +22,7 @@ import { savedConsults } from '../gmconsultcards.js';
 // 개인 동기화 수신 사본을 별도의 과제 공유 파일로 다시 발행하지 않는다.
 // 과제 공유를 관리하는 곳은 카드를 만든 프로필이다.
 export function projectSources(kept) {
-  const received = new Set(kept?.personalSyncState?.received || []);
+  const received = new Set([...(kept?.personalSyncState?.received || []), ...(kept?.personalCloudState?.received || [])]);
   return {
     works: savedConsults(kept?.gongmunDraft || {}).filter(w => !received.has('card:' + w.card.id)),
     items: arr(kept?.mailtrackBook?.items).filter(it => !received.has('mail:' + it?.id)),
