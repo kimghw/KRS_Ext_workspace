@@ -1,5 +1,29 @@
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pull.mjs\"",
+            "timeout": 60,
+            "statusMessage": "GitHub 의 새 커밋을 받아 오는 중…"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pull.mjs\"",
+            "timeout": 60,
+            "statusMessage": "GitHub 의 새 커밋을 받아 오는 중…"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
