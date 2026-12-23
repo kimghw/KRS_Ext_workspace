@@ -74,6 +74,10 @@ const BOUNCE_TEXT = '배달 실패';
 /** 사람이 서류를 보고 확인한 위원 · 그 서류를 행정지원에게 보낸 위원의 상태 글자(2026-12-19 — 완료의 한 갈래, 색은 완료와 같다). */
 const CONFIRM_TEXT = '확인함';
 const HANDOFF_TEXT = '발송됨';
+/** 목록 카드의 상태별 수를 세우는 차례 — 사람이 볼 것부터, 기다리는 것, 끝난 것, 제외(2026-12-23). */
+const COUNT_ORDER = [BOUNCE_TEXT, HELD_TEXT, DOC_TEXT.review, DOC_TEXT.failed, DOC_TEXT.missing, ASK_MISSING_TEXT, DOC_TEXT.checking, DOC_TEXT.ready, STATE_TEXT.open, STATE_TEXT.done, CONFIRM_TEXT, HANDOFF_TEXT, STATE_TEXT.excluded];
+const FOLD_OPEN = '펼쳐서 받을 곳마다 보기';
+const FOLD_CLOSE = '접기';
 const shownText = (state, consult = true) => (state === 'held' ? HELD_TEXT : !consult && state === 'missing' ? ASK_MISSING_TEXT : STATE_TEXT[state] || DOC_TEXT[state] || STATE_TEXT.open);
 /** 받을 곳의 상태 글자 — 목록 칩과 상세의 상태 칸이 같은 말을 하도록 둘 다 이것을 쓴다(2026-12-17). notice 는 그 곳을 붙잡은 알림. */
 const stateWord = (state, notice = null, consult = true) => (state === 'held' && notice?.kind === 'ndr' ? BOUNCE_TEXT : shownText(state, consult));
@@ -170,6 +174,8 @@ export function createMailPanel({
 
   const st = {
     wired: false, shown: false, book: null,
+    // 목록에서 펼쳐 둔 카드(foldKey) — 갱신이 목록을 다시 그려도, 상세에 갔다 와도 펼친 채로 둔다. 처음에는 모두 접혀 있다.
+    unfolded: new Set(),
     // 연결 칩 — state: idle·checking·ok·offline·auth·notool·error, authUrl 은 로그인 창 주소(auth 일 때만). probe 는 마지막 확인 결과.
     conn: { state: 'idle', text: '', authUrl: '' }, probe: null, probeFail: '', probeRun: null, refreshRun: null, bg: null, tick: null,
     // 열어 둔 동안의 저절로 갱신(autoTick) — 도는 것(auto), 실패한 서버 확인의 때(autoAt — 서버가 꺼져 있으면 다시 확인도 autoRefreshMin 뒤에), 마지막 실패 글(autoFail — 같은 실패는 한 번만 적는다).
@@ -712,8 +718,10 @@ export function createMailPanel({
     const last = unit.reduce((a, it) => (String(it.sentAt || '') > String(a.sentAt || '') ? it : a), first);
     const atts = (first.attachments || []).filter((a) => !a.isInline).length;
     const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">${ratioText(true, sum.responded, sum.expected)}</span>`;
+    const shown = [];
     const people = unit.flatMap((it) => {
       const views = keyViews(it);
+      shown.push(...views.values());
       const ppl = new Map(consultPeople(it).map((p) => [p.address, p]));
       return (it.expect || []).map((e) => personRow(e, views.get(e.key), it.id, lookButton(it, e, ppl)));
     }).join('');
@@ -722,7 +730,7 @@ export function createMailPanel({
       + `<span class="mt-item-top">${roundBadge(unit)}<span class="mt-subj">${esc(subject)}</span>${badge}</span>`
       + `<span class="mt-item-meta">${fresh ? `<span class="mt-chip new">${esc(st.freshText)}</span> ` : ''}${closed ? '닫음 · ' : ''}위원별 ${unit.length}통 · ${esc(fmtDay(last.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${sum.replies}통${more ? ` · 더한 메일 ${more}통` : ''}${reviewText(sum.review, sum.unplaced)}${heldText(sum.held)}</span>`
       + `<span class="mt-item-meta mt-consult-count">${consultText(sum)}${handoffText(unit)}</span>`
-      + (people ? `<span class="mt-people">${people}</span>` : '')
+      + foldMarkup(`batch:${first.consult.batch}`, shown, 'mt-people', people)
       + '</div>'
       + '<span class="mt-item-tools">'
       + unitTools(unit, `data-batch="${esc(first.consult.batch)}"`)
@@ -756,12 +764,43 @@ export function createMailPanel({
       + `<span class="mt-item-top">${roundBadge([it])}<button type="button" class="mt-item-open" data-open="${esc(it.id)}"><span class="mt-subj">${esc(it.subject || '(제목 없음)')}</span></button>${badge}</span>`
       + `<span class="mt-item-meta">${fresh ? `<span class="mt-chip new">${esc(st.freshText)}</span> ` : ''}${it.closed && !isFinished(it) ? '닫음 · ' : ''}${esc(fmtDay(it.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${replies}통${more ? ` · 더한 메일 ${more}통` : ''}${reviewText(review, unplacedOf(it))}${heldText(heldOf(it))}</span>`
       + (docs ? `<span class="mt-item-meta mt-consult-count">${docs.text}${it.consult ? handoffText([it]) : ''}</span>` : '')
-      + (keys ? `<span class="${it.consult ? 'mt-people' : 'mt-keys'}">${keys}</span>` : '')
+      + foldMarkup(`id:${it.id}`, [...views.values()], it.consult ? 'mt-people' : 'mt-keys', keys)
       + '</div>'
       + '<span class="mt-item-tools">'
       + unitTools([it], `data-id="${esc(it.id)}"`)
       + `<button type="button" class="small ghost mt-item-remove" data-id="${esc(it.id)}" aria-label="등록 지우기: ${esc(it.subject || '(제목 없음)')}" title="이 메일의 등록과 받아 둔 본문·첨부를 지웁니다(메일함은 그대로)">지우기</button>`
       + '</span></li>';
+  }
+
+  /**
+   * 목록 카드의 접힘(2026-12-23 사용자 지정: "4줄 정도만 보여주고 상태별로 숫자만 놔두면 될듯, 아래로 내리기 하면 지금 처럼 보이게") — 접힌 채로는 상태마다 몇 곳인지만
+   * 보이고(글자는 위원 줄·칩과 같은 word 라 수가 어긋나지 않는다), 누르면 받을 곳 줄(rows)이 모두 보인다. 동작 단추(메일 더하기 …)는 접힘 밖에 늘 보인다.
+   */
+  function foldMarkup(key, views, cls, rows) {
+    if (!rows) return '';
+    const open = st.unfolded.has(key);
+    const counts = new Map();
+    for (const v of views) {
+      const c = counts.get(v.word) || { word: v.word, cls: `${v.state}${v.bounced ? ' bounced' : ''}`, n: 0 };
+      c.n++;
+      counts.set(v.word, c);
+    }
+    const rank = (c) => { const i = COUNT_ORDER.indexOf(c.word); return i < 0 ? COUNT_ORDER.length : i; };
+    const list = [...counts.values()].sort((a, b) => rank(a) - rank(b));
+    const said = list.map((c) => `${c.word} ${c.n}`).join(' · ');
+    return `<button type="button" class="mt-fold" data-fold="${esc(key)}" aria-expanded="${open}" aria-label="${esc(`${said} — 받을 곳 모두 보기`)}" title="${open ? FOLD_CLOSE : FOLD_OPEN}">`
+      + `<span class="mt-counts">${list.map((c) => `<span class="mt-count ${c.cls}">${esc(c.word)} <b>${c.n}</b></span>`).join('')}</span>${icon('fold')}</button>`
+      + `<span class="${cls}"${open ? '' : ' hidden'}>${rows}</span>`;
+  }
+
+  /** 접힘을 그 자리에서 여닫는다 — 목록을 다시 그리지 않아 초점과 두 번 누르기 확인이 남는다. */
+  function toggleCard(btn) {
+    const open = btn.getAttribute('aria-expanded') !== 'true';
+    if (open) st.unfolded.add(btn.dataset.fold);
+    else st.unfolded.delete(btn.dataset.fold);
+    btn.setAttribute('aria-expanded', String(open));
+    btn.title = open ? FOLD_CLOSE : FOLD_OPEN;
+    btn.nextElementSibling.hidden = !open;
   }
 
   /**
@@ -2794,6 +2833,8 @@ export function createMailPanel({
       if (ac) return acceptHeld(ac);
       const w = closest(e, '[data-act="web"]');
       if (w) return openUrl(w.dataset.url);
+      const fold = closest(e, '[data-fold]');
+      if (fold) return toggleCard(fold);
       // 메일 더하기·고치기 — 묶음 카드는 위원별 메일 모두가 대상(더하기는 받는 사람에 든 위원의 메일에만), 한 통짜리는 그 메일(고치기는 상세를 열고).
       const restoreBtn = closest(e, '.mt-item-restore');
       if (restoreBtn) return restore(unitOf(restoreBtn));
@@ -3053,6 +3094,7 @@ export function icon(name) {
     inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/>',
     chevron: '<path d="m9 6 6 6-6 6"/>',
     preview: '<path d="M9 21H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l5 5v2M13 2v5h5"/><circle cx="14" cy="15" r="4.5"/><path d="m17.2 18.2 3.8 3.8"/>',
+    fold: '<path d="m6 9 6 6 6-6"/>',
     openDocs: '<path d="M15 2h7v7M22 2 12 12M11 3H9a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3M3 7v13a2 2 0 0 0 2 2h12"/>',
     eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
     close: '<path d="M18 6 6 18M6 6l12 12"/>',

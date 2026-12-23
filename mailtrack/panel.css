@@ -702,3 +702,305 @@
 .mail .mt-pop-text { margin: 0 0 8px; }
 .mail .mt-pop-text summary { color: var(--muted); cursor: pointer; }
 .mail .mt-pop-text pre { margin: 6px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 목록 카드 접기·펼치기와 상태별 수(2026-12-23 사용자 지정: "4줄 정도만 보여주고 상태별로 숫자만 놔두면 될듯, 아래로 내리기 하면 지금 처럼 보이게") — 모양은 agy(Antigravity)가 만들었다. */
+
+.mail :is(.mt-people, .mt-keys)[hidden] {
+  display: none;
+}
+
+/* 동작 단추 띠를 카드 흐름 안으로 들여 좁은 폭·긴 확인 문구에서도 내용과 겹치지 않게 한다. */
+.mail .mt-row:has(.mt-item-tools) {
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.mail .mt-row:has(.mt-item-tools):hover {
+  border-color: color-mix(in srgb, var(--pick) 48%, var(--line));
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--pick) 8%, transparent);
+}
+.mail .mt-row:has(.mt-item-tools):has(.mt-item-open:focus-visible) {
+  outline: 2px solid var(--pick);
+  outline-offset: 2px;
+}
+.mail .mt-row:has(.mt-item-tools):has(.mt-item.closed) {
+  opacity: .68;
+}
+.mail .mt-row.mt-new:has(.mt-item-tools) {
+  border-color: var(--pick);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pick) 25%, transparent);
+}
+.mail .mt-row:has(.mt-item-tools) .mt-item {
+  padding: 11px 13px 6px;
+  border: 0;
+  border-radius: 14px 14px 0 0;
+  background: transparent;
+  box-shadow: none;
+}
+.mail .mt-row:has(.mt-item-tools) .mt-item:hover,
+.mail .mt-row.mt-new:has(.mt-item-tools) .mt-item {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.mail .mt-row:has(.mt-item-tools) .mt-item:active:not(:disabled),
+.mail .mt-item:has(.mt-fold:active) {
+  transform: none;
+}
+.mail .mt-row:has(.mt-item-tools) .mt-item.closed {
+  opacity: 1;
+}
+.mail .mt-row:has(.mt-item-tools) .mt-item:has(.mt-item-open:focus-visible) {
+  outline: none;
+}
+
+/* 접힌 카드 머리·요약: 제목 한 줄 말줄임, 메타·서류 요약은 가깝게 묶는다. */
+.mail .mt-item:has(.mt-fold[aria-expanded="false"]) .mt-item-top {
+  align-items: center;
+  gap: 7px;
+}
+.mail .mt-item:has(.mt-fold[aria-expanded="true"]) .mt-item-top {
+  align-items: flex-start;
+  gap: 8px;
+}
+.mail .mt-item:has(.mt-fold[aria-expanded="true"]) .mt-round {
+  margin-top: 2px;
+}
+.mail .mt-item:has(.mt-fold[aria-expanded="false"]) .mt-subj {
+  display: block;
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: unset;
+}
+.mail .mt-item:has(.mt-fold[aria-expanded="false"]) .mt-badge {
+  padding: 2px 7px;
+  border-radius: 7px;
+  line-height: 18px;
+}
+.mail .mt-item:has(.mt-fold) .mt-item-meta {
+  margin-top: 5px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+.mail .mt-item:has(.mt-fold) .mt-item-meta + .mt-consult-count {
+  margin-top: 2px;
+}
+
+/* 접기·펼치기 띠: 줄 전체가 단추, 왼쪽에 상태별 수 · 오른쪽 끝에 꺾쇠. */
+.mail button.mt-fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  margin-top: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--fg);
+  text-align: left;
+  white-space: normal;
+  transition: background .16s ease, border-color .16s ease;
+}
+.mail button.mt-fold:hover {
+  border-color: color-mix(in srgb, var(--pick) 38%, var(--line));
+  background: color-mix(in srgb, var(--pick-soft) 55%, var(--surface-soft));
+}
+.mail button.mt-fold:active:not(:disabled) {
+  transform: none;
+  background: var(--pick-soft);
+}
+.mail button.mt-fold:focus-visible {
+  outline: 2px solid var(--pick);
+  outline-offset: 2px;
+  border-color: var(--pick);
+}
+.mail button.mt-fold[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--pick) 24%, var(--line));
+  background: color-mix(in srgb, var(--pick-soft) 35%, var(--surface-soft));
+}
+.mail button.mt-fold > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-left: auto;
+  color: var(--muted);
+  transition: transform .18s ease, color .16s ease;
+}
+.mail button.mt-fold:hover > svg,
+.mail button.mt-fold[aria-expanded="true"] > svg {
+  color: var(--pick);
+}
+.mail button.mt-fold[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+
+/* 상태별 수: 처리 필요(채움·점·굵은 글) > 기다림·완료(얇은 칩·숫자 강조) > 제외(테두리 없음). */
+.mail .mt-counts {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  min-width: 0;
+}
+.mail .mt-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.mail .mt-count b {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.mail .mt-count:is(.open, .checking, .ready) {
+  border-color: color-mix(in srgb, var(--pick) 22%, var(--line));
+}
+.mail .mt-count:is(.open, .checking, .ready) b {
+  color: var(--pick);
+}
+.mail .mt-count.done {
+  border-color: color-mix(in srgb, var(--free-line) 55%, var(--line));
+}
+.mail .mt-count.done b {
+  color: color-mix(in srgb, var(--done) 88%, var(--fg));
+}
+.mail .mt-count:is(.held, .review, .bounced, .missing, .failed) {
+  font-weight: 600;
+}
+.mail .mt-count:is(.held, .review, .bounced, .missing, .failed) b {
+  font-weight: 750;
+}
+.mail .mt-count:is(.held, .review, .bounced, .missing, .failed)::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.mail .mt-count.held {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--unknown) 80%, var(--line));
+  background: color-mix(in srgb, var(--unknown) 18%, var(--surface));
+  color: var(--fg);
+}
+.mail .mt-count.review {
+  border-color: color-mix(in srgb, var(--unknown) 70%, var(--line));
+  background: color-mix(in srgb, var(--unknown) 18%, var(--surface));
+  color: var(--fg);
+}
+.mail .mt-count:is(.held, .review)::before {
+  background: var(--unknown);
+}
+.mail .mt-count:is(.missing, .failed) {
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--line));
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: color-mix(in srgb, var(--danger) 85%, var(--fg));
+}
+.mail .mt-count.bounced {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--danger) 65%, var(--line));
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: color-mix(in srgb, var(--danger) 85%, var(--fg));
+}
+.mail .mt-count:is(.bounced, .missing, .failed)::before {
+  background: var(--danger);
+}
+.mail .mt-count.excluded {
+  padding-inline: 3px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 400;
+}
+.mail .mt-count.excluded b {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* 동작 단추 띠: 모든 단추 높이를 맞추고(송부 포함) 카드 아래쪽에 단정하게 붙인다. */
+.mail .mt-row:has(.mt-item-tools) .mt-item-tools {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  max-width: none;
+  margin: 0;
+  padding: 2px 9px 7px;
+}
+.mail .mt-item-tools button {
+  position: static;
+  min-height: 24px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.mail .mt-item-tools button:not(.armed) {
+  border: 1px solid transparent;
+  background: transparent;
+}
+.mail .mt-item-tools button.mt-item-handoff:not(.armed) {
+  color: var(--muted);
+}
+.mail .mt-item-tools button:is(.mt-item-handoff, .mt-item-done):not(.armed):hover {
+  border-color: color-mix(in srgb, var(--pick) 35%, var(--line));
+  background: var(--pick-soft);
+  color: var(--pick);
+}
+.mail .mt-item-tools button.mt-item-remove:not(.armed):hover {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  color: var(--danger);
+}
+
+@media (max-width: 380px) {
+  .mail .mt-row:has(.mt-item-tools) .mt-item {
+    padding: 11px 11px 5px;
+  }
+  .mail .mt-row:has(.mt-item-tools) .mt-item-tools {
+    padding: 2px 7px 6px;
+  }
+  .mail .mt-item-tools button {
+    padding: 2px 6px;
+  }
+  .mail button.mt-fold {
+    gap: 6px;
+    padding: 5px 7px;
+  }
+  .mail .mt-counts {
+    gap: 4px;
+  }
+  .mail .mt-count {
+    padding: 1px 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mail .mt-row:has(.mt-item-tools),
+  .mail button.mt-fold,
+  .mail button.mt-fold > svg {
+    transition: none;
+  }
+}

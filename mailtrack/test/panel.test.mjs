@@ -1553,6 +1553,20 @@ await ta('자문 묶음 카드 — 열지 않고 위원마다 이름(소속) | �
   assert.equal(group().querySelector('.mt-badge').textContent, '위원 2/3 회신', '회신한 위원 수 — 제외한 위원은 세지 않는다');
   assert.match(group().querySelector('.mt-item-meta').textContent, / · 회신 2통 · /, '받은 회신 메일 수(알림은 빼고)');
   assert.equal(group().querySelector('.mt-consult-count').textContent, '자문 서류 0/18');
+  // 접힌 카드 — 상태별 수만, 누르면 위원 줄이 모두(2026-12-23 사용자 지정: "상태별로 숫자만 놔두면 될듯, 아래로 내리기 하면 지금 처럼 보이게").
+  const fold = () => group().querySelector('button.mt-fold');
+  const folded = () => [fold().getAttribute('aria-expanded'), group().querySelector('.mt-people').hidden];
+  assert.deepEqual(folded(), ['false', true], '처음에는 접혀 있다');
+  assert.deepEqual([...fold().querySelectorAll('.mt-count')].map((x) => x.textContent), ['인증 2', '서류 부족 1', '제외 1'], '사람이 볼 것부터');
+  assert.ok(group().closest('.mt-row').querySelector('.mt-item-tools button'), '동작 단추는 접힘 밖');
+  fold().click();
+  assert.deepEqual(folded(), ['true', false]);
+  assert.ok(g('mtDetail').classList.contains('hidden'), '펼치기는 상세를 열지 않는다');
+  group().querySelector('.mt-person[data-open]').click();
+  g('mtBack').click();
+  assert.deepEqual(folded(), ['true', false], '상세에 다녀와 다시 그려도 펼친 채');
+  fold().click();
+  assert.deepEqual(folded(), ['false', true]);
   const row = (x) => [x.querySelector('.mt-person-name').textContent, x.querySelector('.mt-person-state').textContent, x.querySelector('.mt-person-docs').textContent];
   const rows = [...group().querySelectorAll('.mt-person[data-open]')];
   assert.deepEqual(rows.map(row), [
