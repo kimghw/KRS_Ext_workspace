@@ -1309,6 +1309,30 @@ button.danger:hover { filter: brightness(1.08); }
 .attend .at-group.at-lvdays .at-choice .at-msg:empty { display: none; }
 .attend .at-chip:disabled { opacity: .45; cursor: default; }
 .attend .at-chip:disabled:hover { background: var(--surface); border-color: var(--line); }
+/* 유연근무의 출근시간 줄(당일·전체 — 2026-12-23 사용자 지정: "출근시간 우측에 9시 18시에 대해 통상 근무시간,, 클릭하도록 해줘, 그리고 자주 사용하는 시간대도 하나")
+   — 목록과 그 오른쪽의 통상근무·자주 쓰는 시간대 칩이 한 줄이다. 넓으면 반씩 나누고, 좁아지면 칩이 제 폭을 갖고 목록이 남은 폭을 쓴다.
+   더 좁으면 칩과 목록의 글자·여백을 줄인다 — 줄을 넘기거나 글자가 잘리지 않게. 칩은 목록 높이에 선다(이름 줄 13px × 1.5 + 틈 5px 만큼 내린다). */
+.attend .at-flexq { grid-column: 1 / -1; min-width: 0; container-type: inline-size; }
+.attend .at-flexq-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: start; }
+.attend .at-quick { display: grid; grid-template-columns: minmax(max-content, .85fr) minmax(max-content, 1.15fr); gap: 6px; min-width: 0; margin-top: 24.5px; }
+.attend .at-quick .at-chip { min-width: 0; padding-inline: 9px; font-variant-numeric: tabular-nums; }
+@container (max-width: 375px) {
+  .attend .at-flexq-row { grid-template-columns: minmax(0, 1fr) max-content; }
+  .attend .at-quick { grid-template-columns: max-content max-content; gap: 4px; }
+  .attend .at-quick .at-chip { padding-inline: 8px; font-size: 13px; }
+  .attend .at-flexq select { padding-left: 8px; padding-right: 6px; font-size: 13px; }
+}
+@container (max-width: 315px) {
+  .attend .at-flexq-row { gap: 8px; }
+  .attend .at-quick .at-chip { padding-inline: 6px; font-size: 12px; }
+  .attend .at-flexq select { padding-left: 6px; padding-right: 4px; font-size: 12px; }
+}
+@container (max-width: 270px) {
+  .attend .at-flexq-row { gap: 6px; }
+  .attend .at-quick { gap: 3px; }
+  .attend .at-quick .at-chip { padding-inline: 4px; font-size: clamp(9px, 4.4cqi, 11.5px); }
+  .attend .at-flexq select { padding-left: 4px; padding-right: 2px; font-size: clamp(9px, 4.4cqi, 11.5px); }
+}
 /* 차량 조회 — 폼의 날짜·시간에 빈 차량. 머리 줄(기간 · 다시 조회) 아래에 차량마다 한 줄이고, 빈 차량의 줄만 눌린다(누르면 그 자리에서 신청한다). */
 .attend .at-cars { grid-column: 1 / -1; padding: 8px 10px; background: var(--surface-soft); border-radius: 9px; }
 .attend .at-cars-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }

@@ -9,7 +9,7 @@ import {
   KINDS, KIND_MAIN, KIND_MORE, STATUS, MAX_TRIP_DAYS, blankForm, fieldsFor, missingFields, problems, describe, settle,
   nameOf, timeOptions, spanDays, nextSpan, halfOf, halfPlan, halfFlexForm, workStartOn, itemsIn, isPast, rangeCovering,
   listItems, formFromDoc, applyPatch, withSub, attendToday,
-  FLEX_MODES, FLEX_DAYS, flexModeOf, fillFlexWeek, isWelfare, welfareFormFor, leaveBalance,
+  FLEX_MODES, FLEX_DAYS, flexModeOf, fillFlexWeek, favoriteFlexStart, flexQuickPicks, isWelfare, welfareFormFor, leaveBalance,
   acceptsFile, itemsOfKind, EVIDENCE_ACCEPT, statusLabel, CANCELLING_KEY, CANCELLING_LABEL, CANCELLED_LABEL, cancellingOf, pruneCancelling, isCancelDoc, linkCancel,
 } from './src/attend.js';
 import { hrListDocs, hrGetDoc, hrWeekTimes, hrUserLeaves, hrCommutes, hrOpenDoc, hrCloseWorker, hrCancelRefs, HR_SSO_URL } from './src/hr.js';
@@ -544,6 +544,37 @@ export function createAttendPanel({
       + `<span class="at-label">${escapeHtml(f.label)}${req}</span>${input}<span id="${id}_msg" class="at-msg"></span></label>`;
   }
 
+  /**
+   * 출근시간 목록 오른쪽의 통상근무·자주 쓰는 시간대 단추(2026-12-23 사용자 지정: "여기 출근시간 우측에 9시 18시에 대해 통상 근무시간,, 클릭하도록 해줘,
+   * 그리고 자주 사용하는 시간대도 하나 넣어주고"). 기존 칩 모양이다. 누르면 목록의 값을 바꿔 직접 고른 것과 같은 길로 간다(pickQuick).
+   * 자주 쓰는 시간대는 이미 읽어 둔 신청 내역(st.all)에서 센다 — 이것만을 위해 HR 을 따로 읽지 않는다. 켜짐·잠금은 paintQuick 이 맞춘다.
+   */
+  const quickHtml = (f) => `<div class="at-quick" role="group" aria-label="출근시간 빠른 선택">${
+    flexQuickPicks(f, st.form.flexStart, favoriteFlexStart(st.all)).map((p) =>
+      `<button type="button" class="at-chip${p.on ? ' active' : ''}" data-quick="${escapeHtml(p.value)}" aria-pressed="${p.on}" `
+      + `title="${escapeHtml(p.title)}"${p.disabled ? ' disabled' : ''}>${escapeHtml(p.label)}</button>`).join('')}</div>`;
+
+  /**
+   * 출근시간 단추를 지금 폼(기간·날짜·고른 값)과 신청 내역에 맞춘다 — 폼을 새로 그리지 않는다. 목록에서 고르거나 날짜를 옮기면(화~목이면
+   * 07:00·11:00 이 잠긴다) paintNeed 가, 신청 내역을 새로 읽으면 fetchList 가 부른다.
+   */
+  function paintQuick(fields = fieldsFor(st.form)) {
+    const buttons = el.fields.querySelectorAll('.at-quick button[data-quick]');
+    const f = buttons.length ? fields.find((x) => x.quick) : null;
+    if (!f) return;
+    const picks = flexQuickPicks(f, st.form.flexStart, favoriteFlexStart(st.all));
+    buttons.forEach((b, i) => {
+      const p = picks[i];
+      if (!p) return;
+      if (b.dataset.quick !== p.value) b.dataset.quick = p.value;
+      if (b.textContent !== p.label) b.textContent = p.label;
+      if (b.title !== p.title) b.title = p.title;
+      if (b.disabled !== p.disabled) b.disabled = p.disabled;
+      b.classList.toggle('active', p.on);
+      b.setAttribute('aria-pressed', String(p.on));
+    });
+  }
+
   /** 칸을 새로 그린다. 종류·하루 전체가 바뀌거나 밖에서 값을 채웠을 때만 부른다 — 치는 중에 부르면 커서가 날아간다. */
   function paintForm() {
     const kind = KINDS[st.form.kind];
@@ -570,7 +601,8 @@ export function createAttendPanel({
       const g = f.group || '';
       if (g !== group) html += (group ? '</div>' : '') + (g ? `<div class="at-group at-${g}">` : '');
       group = g;
-      html += fieldHtml(f);
+      // 유연근무의 출근시간(당일·전체)은 목록과 그 오른쪽의 통상근무·자주 쓰는 시간대 단추가 한 줄이다(2026-12-23 사용자 지정).
+      html += f.quick ? `<div class="at-flexq"><div class="at-flexq-row">${fieldHtml(f)}${quickHtml(f)}</div></div>` : fieldHtml(f);
       // 휴가의 종류 칩 아래에 연차현황 한 줄(연차·체력단련·저축연차 — 남은 날 / 부여, HR 에서 읽는다. 2026-10-08 사용자 지정).
       if (f.key === 'sub' && st.form.kind === 'leave') html += `<div id="atLeaves" class="at-leaves wide" aria-live="polite">${leavesHtml()}</div>`;
     }
@@ -659,6 +691,7 @@ export function createAttendPanel({
       paintHalfNote();
       paintSpanNote();
       paintFlexNote();
+      paintQuick(fields);
     }
     // 빈 칸은 윤곽선으로, 맞지 않는 칸은 그 칸에 칠하고 적어 알린다. 여기서는 다 채워졌을 때 무엇이 올라가는지만 한 줄로 말한다
     // (빈 칸 이름을 한 번 더 늘어놓던 줄은 뺐다 — 2026-10-02 사용자 지정).
@@ -1540,6 +1573,8 @@ export function createAttendPanel({
   /** 칩을 눌렀을 때. 갈래·구분·며칠간이 바뀌면 물을 칸이 달라지므로 폼을 새로 그린다. */
   function onChipClick(e) {
     const b = e.target instanceof HTMLElement ? e.target.closest('button.at-chip') : null;
+    // 출근시간 옆의 통상근무·자주 쓰는 시간대 단추는 칸(.at-field) 밖에 선다 — 목록에서 고른 것과 같은 길로 보낸다.
+    if (b?.dataset.quick) return pickQuick(b);
     const key = b?.closest('.at-field')?.dataset.key;
     if (!key || st.busy) return;
     disarm();
@@ -1579,6 +1614,17 @@ export function createAttendPanel({
     // 몇 시간은 칩 여럿이 함께 켜질 수 있다. 몇 시간·교통편은 누른 그 칩으로 돌아간다(꺼져도 그 자리다).
     const again = pick ? `[data-span="${pick}"]` : leg ? `[data-choice="${value}"]` : '.active';
     el.fields.querySelector(`.at-field[data-key="${key}"] .at-chip${again}`)?.focus();
+  }
+
+  /**
+   * 통상근무·자주 쓰는 시간대 단추를 눌렀을 때. 출근시간 목록의 값을 바꾸고 change 를 보낸다 — 목록에서 직접 고른 것과 같은 길(onFieldInput)이라
+   * 값·필수 표시·올릴 내용·결재요청 단추가 똑같이 바뀌고, 누른 단추가 켜진다(paintNeed → paintQuick). 잠긴 단추는 눌리지 않는다.
+   */
+  function pickQuick(b) {
+    const select = $('at_flexStart');
+    if (!select || st.busy || b.disabled) return;
+    select.value = b.dataset.quick;
+    select.dispatchEvent(new select.ownerDocument.defaultView.Event('change', { bubbles: true }));
   }
 
   async function onFieldInput(e) {
@@ -3940,6 +3986,8 @@ export function createAttendPanel({
     // 신청일로 읽는다: 보여줄 기간보다 여섯 달 앞에 신청한 것부터 오늘 신청한 것까지.
     const { rows, user } = await hrListDocs({ from: monthsAgo(from < today ? from : today, LIST_REQUEST_LOOKBACK_MONTHS), to: today }, { onStage: setStatus });
     st.all = listItems(rows);
+    // 출근시간 옆의 자주 쓰는 시간대는 이 신청 내역에서 센다 — 방금 올린 것도 여기서 들어온다.
+    paintQuick();
     // 취소가 결재된(원 문서가 결재완료가 아닌) 기록은 걷는다.
     const kept = pruneCancelling(st.cancelKept, st.all);
     if (Object.keys(kept).length !== Object.keys(st.cancelKept).length) {

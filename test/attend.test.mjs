@@ -9,6 +9,7 @@ import {
   workStartOn, halfPlan, halfFlexForm, itemsIn, isPast, rangeCovering, isWelfare, welfareFormFor, nameOf, leaveBalance,
   SUBS, codeOf, withSub, halfOf, halfFromTimes, timeStep, timeOptions, spanDays, spanned, spanEnd, settle, nextSpan, SPAN_HOURS,
   FLEX_TIMES, FLEX_MODES, FLEX_DAYS, flexTimesFor, flexModeOf, fillFlexWeek,
+  FLEX_NORMAL, FLEX_FAVORITE_FALLBACK, favoriteFlexStart, flexQuickPicks,
   acceptsFile, kindOfItem, itemsOfKind, EVIDENCE_ACCEPT, statusLabel, MODIFY_FORM_IDS, MODIFY_LIST_ROUTE, isModifyDoc,
 } from '../src/attend.js';
 
@@ -322,6 +323,76 @@ t('주간의 빈 요일 칸은 지금 근무시간표로 채운다 — 이미 �
   const none = fillFlexWeek({ ...blankForm('flex', TODAY), flexMode: 'week' }, {});
   assert.deepEqual(FLEX_DAYS.map((d) => none[d.key]), ['', '', '', '', ''], '시간표를 모르면 빈 칸으로 둔다');
 });
+
+console.log('유연근무 — 출근시간 옆 통상근무·자주 쓰는 시간대 단추 (2026-12-23 사용자 지정)');
+{
+  // 신청 내역(HR 문서함 목록)의 한 줄. 당일(Daily) 유연근무는 시각 자리에 출근·퇴근이 오고, 주간(Weekly)은 "Weekly" 라는 글이 온다.
+  const flexRow = (docNo, start, statusCode = '5', date = '20261005') => ({
+    docNo, statusCode, formId: 'FW', workCodeKindName: '유연근무', startDate: date, endDate: date, startTime: start.replace(':', ''), endTime: '1800',
+  });
+  const weeklyRow = (docNo, statusCode = '5') => ({ ...flexRow(docNo, '', statusCode), startDate: 'Weekly', endDate: 'Weekly', startTime: 'Weekly', endTime: 'Weekly' });
+  const no = (n) => `202610-11115-${String(n).padStart(4, '0')}`;
+  const fav = (rows) => favoriteFlexStart(listItems(rows));
+  const quickOf = (over) => fieldsFor({ ...blankForm('flex', TODAY), ...over }).find((f) => f.quick);
+  const picks = (over, favorite, value = '') => flexQuickPicks(quickOf(over), value, favorite);
+
+  t('단추는 출근시간 칸이 하나인 당일·전체에만 선다 — 주간(요일 다섯 칸)과 다른 종류에는 없다', () => {
+    const quick = (mode) => fieldsFor({ ...blankForm('flex', TODAY), flexMode: mode }).filter((f) => f.quick).map((f) => f.key);
+    assert.deepEqual([quick('day'), quick('all'), quick('week')], [['flexStart'], ['flexStart'], []]);
+    assert.equal(['trip', 'out', 'leaveout', 'leave', 'health'].some((k) => fieldsFor(blankForm(k, TODAY)).some((f) => f.quick)), false);
+    assert.equal(FLEX_NORMAL, '09:00');
+    assert.equal(FLEX_TIMES.find((x) => x.start === FLEX_NORMAL).label, '09:00 ~ 18:00', '통상근무는 9시~18시');
+  });
+  t('자주 쓰는 시간대: 올려 둔 당일 유연근무의 출근시간 가운데 09:00 을 뺀 가장 잦은 것', () => {
+    const rows = [flexRow(no(1), '09:00'), flexRow(no(2), '09:00'), flexRow(no(3), '09:00'), flexRow(no(4), '09:00'),
+      flexRow(no(5), '08:30'), flexRow(no(6), '08:30'), flexRow(no(7), '08:30'), flexRow(no(8), '10:00'), flexRow(no(9), '10:00')];
+    assert.equal(fav(rows), '08:30', '09:00 이 넷으로 가장 많아도 통상근무라 세지 않는다');
+    assert.equal(fav([flexRow(no(1), '07:00'), flexRow(no(2), '07:00'), flexRow(no(3), '11:00')]), '07:00', '월·금 전용 시간도 자주 쓰는 시간대가 될 수 있다');
+  });
+  t('횟수가 같으면 가장 최근에 신청한 것(문서번호가 늦은 것) — 목록의 차례와 상관없다', () => {
+    const rows = [flexRow(no(1), '08:00'), flexRow(no(2), '08:30'), flexRow(no(3), '08:00'), flexRow(no(5), '08:30')];
+    assert.equal(fav(rows), '08:30', '둘 다 두 번 — 08:30 이 5번으로 더 늦다');
+    assert.equal(favoriteFlexStart([...listItems(rows)].reverse()), '08:30', '차례를 뒤집어도 같다');
+    assert.equal(fav([...rows, flexRow(no(6), '08:00')]), '08:00', '08:00 이 한 번 더 늘면 08:00');
+    assert.equal(fav([flexRow('202609-11115-0099', '10:00'), flexRow('202610-11115-0001', '08:00')]), '08:00', '달이 바뀌어도 번호 차례가 신청 차례다');
+  });
+  t('결재대기·결재요청·결재완료만 센다 — 임시저장·반려·회수, 주간·전체(시각 없음), 다른 신청서는 세지 않는다', () => {
+    const notCounted = [flexRow(no(1), '10:00', '1'), flexRow(no(2), '10:00', '4'), flexRow(no(3), '10:00', '6'), weeklyRow(no(4)), weeklyRow(no(5), '3'),
+      { ...flexRow(no(6), '10:00'), formId: 'TRO', workCodeKindName: '외근' }, { ...flexRow(no(7), '10:00'), startTime: '' }];
+    assert.equal(fav(notCounted), FLEX_FAVORITE_FALLBACK, '셀 것이 하나도 없다');
+    assert.equal(fav([...notCounted, flexRow(no(8), '09:30')]), '09:30', '올려 둔 한 건이 이긴다');
+    assert.deepEqual(['2', '3', '5'].map((s) => fav([flexRow(no(1), '10:00', s)])), ['10:00', '10:00', '10:00']);
+    assert.equal(fav([flexRow(no(1), '10:00', 'D')]), FLEX_FAVORITE_FALLBACK, '삭제된 것은 목록에서 빠진다');
+  });
+  t('셀 기록이 없으면 08:00 ~ 17:00 — 사용자가 정한 값이 아니라 임시로 고른 값이다', () => {
+    assert.equal(FLEX_FAVORITE_FALLBACK, '08:00');
+    assert.deepEqual([favoriteFlexStart([]), favoriteFlexStart(undefined), fav([flexRow(no(1), '09:00')])], ['08:00', '08:00', '08:00']);
+  });
+  t('단추 둘: 통상근무와 띄어 쓰지 않은 시간대 — 풍선말에 무엇이 골라지는지', () => {
+    const [normal, often] = picks({ dateFrom: '2026-10-07' }, '08:30');
+    assert.deepEqual([normal.value, normal.label, normal.title], ['09:00', '통상근무', '통상근무 09:00 ~ 18:00']);
+    assert.deepEqual([often.value, often.label, often.title], ['08:30', '08:30~17:30', '자주 쓰는 시간대 08:30 ~ 17:30']);
+    assert.deepEqual(picks({}, '').map((p) => p.label), ['통상근무', '08:00~17:00'], '자주 쓰는 시간대를 모르면 08:00 ~ 17:00');
+    assert.deepEqual(picks({}, '09:00').map((p) => p.value), ['09:00', '08:00'], '통상근무와 같은 값이 들어와도 두 단추가 겹치지 않는다');
+    assert.deepEqual(picks({}, '07:15').map((p) => p.value), ['09:00', '08:00'], '목록에 없는 시각이면 임시값');
+  });
+  t('지금 값과 같은 단추만 켜진다 — 목록에서 다른 시간을 고르면 둘 다 꺼진다', () => {
+    const on = (value) => picks({ dateFrom: '2026-10-07' }, '08:30', value).map((p) => p.on);
+    assert.deepEqual([on('09:00'), on('08:30'), on('09:30'), on('')], [[true, false], [false, true], [false, false], [false, false]]);
+  });
+  t('화~목 당일과 전체에서는 07:00·11:00 이 자주 쓰는 시간대여도 단추가 잠긴다 — 월·금 당일에는 풀린다(목록과 같은 규칙)', () => {
+    const locked = (over, favorite) => picks(over, favorite).map((p) => p.disabled);
+    for (const favorite of ['07:00', '11:00']) {
+      assert.deepEqual(['2026-10-06', '2026-10-07', '2026-10-08'].map((d) => locked({ dateFrom: d }, favorite)), [[false, true], [false, true], [false, true]], `${favorite} 화·수·목`);
+      assert.deepEqual(['2026-10-05', '2026-10-09'].map((d) => locked({ dateFrom: d }, favorite)), [[false, false], [false, false]], `${favorite} 월·금`);
+      assert.deepEqual(locked({ flexMode: 'all' }, favorite), [false, true], `${favorite} 전체`);
+      assert.match(picks({ dateFrom: '2026-10-06' }, favorite)[1].title, /월·금요일 당일에만 고를 수 있습니다$/, '잠긴 까닭은 풍선말에');
+    }
+    assert.deepEqual(locked({ flexMode: 'all' }, '08:30'), [false, false], '다섯 요일에 다 있는 시간은 전체에서도 된다');
+    assert.deepEqual(locked({ dateFrom: '' }, '07:00'), [false, false], '날짜를 모르면 목록처럼 잠그지 않는다');
+    assert.deepEqual(picks({ dateFrom: '2026-10-06', flexStart: '07:00' }, '07:00', '07:00').map((p) => p.on), [false, false], '잠긴 단추는 값이 같아도 켜 보이지 않는다');
+  });
+}
 t('건강검진: 사유와 첨부파일. 하루 전체면 시각은 묻지 않는다', () => {
   const f = blankForm('health', TODAY);
   assert.deepEqual(missingFields(f), ['purpose', 'file']);

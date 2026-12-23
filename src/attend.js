@@ -73,6 +73,65 @@ export const FLEX_DAYS = [
  */
 export const flexTimesFor = (wide) => FLEX_TIMES.filter((t) => wide || !FLEX_MON_FRI_ONLY.has(t.start));
 
+/** 통상근무의 출근시간 — 09:00 ~ 18:00(2026-12-23 사용자 지정: "출근시간 우측에 9시 18시에 대해 통상 근무시간,, 클릭하도록 해줘"). */
+export const FLEX_NORMAL = '09:00';
+
+/**
+ * 자주 쓰는 시간대를 셀 신청이 없을 때 단추에 보이는 출근시간(08:00 ~ 17:00).
+ * 사용자가 정한 값이 아니다 — 2026-12-23 작업 예약에서 임시로 고른 것이다.
+ */
+export const FLEX_FAVORITE_FALLBACK = '08:00';
+
+/**
+ * 자주 쓰는 출근시간(2026-12-23 사용자 지정: "자주 사용하는 시간대도 하나 넣어주고") — 신청 내역(listItems)의 당일 유연근무 가운데
+ * 올려 둔 것(결재대기·결재요청·결재완료)의 출근시간에서 통상근무(09:00)를 뺀 가장 잦은 것. 횟수가 같으면 가장 최근에 신청한 것
+ * (문서번호가 늦은 것 — 번호가 신청한 차례다). 주간·전체(Weekly)는 목록에 시각이 없어(start 가 빈다) 세지 않고,
+ * 임시저장·반려·회수는 올라간 것이 아니라 세지 않는다. 셀 것이 없으면 FLEX_FAVORITE_FALLBACK.
+ * @param {object[]} items listItems 의 결과
+ */
+export function favoriteFlexStart(items) {
+  const live = new Set([STATUS.WAIT, STATUS.REQUESTED, STATUS.APPROVED]);
+  const tally = new Map();
+  for (const it of items || []) {
+    if (it?.formId !== 'FW' || !live.has(String(it.status)) || it.start === FLEX_NORMAL || !FLEX_TIMES.some((t) => t.start === it.start)) continue;
+    const c = tally.get(it.start) || { n: 0, last: '' };
+    c.n += 1;
+    if (String(it.docNo || '') > c.last) c.last = String(it.docNo || '');
+    tally.set(it.start, c);
+  }
+  let best = '';
+  let top = null;
+  for (const [start, c] of tally) {
+    if (!top || c.n > top.n || (c.n === top.n && c.last > top.last)) [best, top] = [start, c];
+  }
+  return best || FLEX_FAVORITE_FALLBACK;
+}
+
+/**
+ * 출근시간 목록 오른쪽의 두 단추 — 통상근무와 자주 쓰는 시간대(2026-12-23 사용자 지정). field 는 fieldsFor 가 낸 flexStart 칸이고,
+ * 단추의 잠금은 그 칸의 목록을 그대로 따른다(화~목 당일·전체에서는 07:00·11:00 을 못 고른다). 잠긴 단추는 지금 값과 같아도 켜 보이지 않는다.
+ * @param {object} field fieldsFor 의 flexStart 칸(quick)
+ * @param {string} value 지금 고른 출근시간(form.flexStart)
+ * @param {string} favorite favoriteFlexStart 의 결과
+ * @returns {{value:string, label:string, title:string, disabled:boolean, on:boolean}[]}
+ */
+export function flexQuickPicks(field, value, favorite) {
+  const fav = favorite !== FLEX_NORMAL && FLEX_TIMES.some((t) => t.start === favorite) ? favorite : FLEX_FAVORITE_FALLBACK;
+  const pick = (start, label, name) => {
+    const disabled = !!field?.options?.find((o) => o.value === start)?.disabled;
+    const span = FLEX_TIMES.find((t) => t.start === start).label;
+    return {
+      value: start, label, disabled, on: !disabled && value === start,
+      title: `${name} ${span}${disabled ? ' — 07:00·11:00 출근은 월·금요일 당일에만 고를 수 있습니다' : ''}`,
+    };
+  };
+  return [
+    pick(FLEX_NORMAL, '통상근무', '통상근무'),
+    // 단추에는 "08:00~17:00" 처럼 띄어 쓰지 않고 적는다 — 좁은 패널에서도 목록과 한 줄에 들어가게.
+    pick(fav, FLEX_TIMES.find((t) => t.start === fav).label.replace(/\s+/g, ''), '자주 쓰는 시간대'),
+  ];
+}
+
 /** 유연근무를 넣는 길. 유연근무가 아니거나 모르는 값이면 당일이다. */
 export const flexModeOf = (form) => (form?.kind === 'flex' && FLEX_MODES.some((m) => m.value === form.flexMode) ? form.flexMode : 'day');
 
@@ -411,9 +470,11 @@ export function fieldsFor(form) {
     const m = flexModeOf(form);
     // inside 는 날짜 칸처럼 이름(요일)을 칸 안 왼쪽에 적으라는 뜻이다 — 다섯 칸이 세 줄에 들어간다.
     if (m === 'week') return [mode, ...FLEX_DAYS.map((d) => ({ key: d.key, label: d.label, type: 'select', required: true, inside: true, options: times(d.wide) }))];
-    if (m === 'all') return [mode, { key: 'flexStart', label: '출근시간', type: 'select', required: true, options: times(false) }];
+    // quick 은 출근시간 목록 오른쪽에 통상근무·자주 쓰는 시간대 단추를 세우라는 뜻이다(flexQuickPicks — 2026-12-23 사용자 지정).
+    // 출근시간 칸이 하나인 당일·전체에만 있고, 요일 다섯 칸인 주간에는 없다.
+    if (m === 'all') return [mode, { key: 'flexStart', label: '출근시간', type: 'select', required: true, quick: true, options: times(false) }];
     return [mode, date,
-      { key: 'flexStart', label: '출근시간', type: 'select', required: true, options: times(!(dow >= 2 && dow <= 4)) },
+      { key: 'flexStart', label: '출근시간', type: 'select', required: true, quick: true, options: times(!(dow >= 2 && dow <= 4)) },
       { key: 'purpose', label: '사유', type: 'text', required: true, hint: '예) 병원 방문' }];
   }
   const sub = { key: 'sub', label: '종류', type: 'choice', required: true, options: SUBS[k] };
