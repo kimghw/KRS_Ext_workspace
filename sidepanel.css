@@ -1234,7 +1234,7 @@ button.danger:hover { filter: brightness(1.08); }
 .attend .at-list-head, .attend .at-commute-head { justify-content: flex-start; gap: 6px; }
 .attend .at-list-head h2, .attend .at-commute-head h2 { flex: 1; min-width: 0; }
 .attend .at-list-head .head-date, .attend .at-commute-head .head-date { display: block; margin: 3px 0 0; color: var(--faint); font-size: 12px; font-weight: 400; }
-.attend .at-list-head .selection-hint { flex-basis: 100%; }
+.attend .at-list-head .selection-hint { flex-basis: 100%; max-width: none; text-align: left; } /* 좁은 폭의 .selection-hint(예약 화면의 115px)를 따르면 제목이 뭉개진다 */
 .attend .at-list-head .count, .attend .at-commute-head .count { vertical-align: baseline; }
 .attend .at-acts button { min-height: 34px; font-size: 12px; padding: 6px 10px; }
 .attend button.at-request:not(.armed) { color: var(--pick); background: var(--pick-soft); font-weight: 600; }

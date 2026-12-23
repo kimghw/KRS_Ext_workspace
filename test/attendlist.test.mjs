@@ -337,5 +337,24 @@ t('지금 보는 신청 내역에 없는 건이면 그렇다고 말하고 그만
   assert.match(doc.getElementById('atStatus').textContent, /^홈 카드에서 고른 근태가 지금 보는 신청 내역에 없습니다/);
 });
 
+console.log('말로 채우면 그 종류의 신청서와 목록이 보인다 (2026-12-24)');
+const say = async (text) => {
+  doc.getElementById('atChatInput').value = text;
+  doc.getElementById('atChatGo').click();
+  await until(() => !doc.getElementById('atChatGo').disabled && !doc.getElementById('atChatLog').lastElementChild.textContent.includes('읽는 중'), text);
+};
+const formOff = () => doc.getElementById('atForm').classList.contains('hidden');
+await say('잘 부탁합니다');
+t('읽은 것이 없으면 보던 "내역"을 그대로 둔다', () => assert.deepEqual([st.view, formOff()], ['all', true]));
+await say('내일 14시~16시 외근');
+t('"내역"을 보던 중이라도 채운 신청서가 보이고, 목록은 말한 종류의 것만 남는다', () => {
+  assert.deepEqual([st.view, store.attendView, st.form.kind, formOff(), shown()], ['', '', 'out', false, ['O-NEXT']]);
+});
+await say('모레 출장');
+t('다른 종류를 말하면 목록도 그 종류로 바뀐다', () => {
+  assert.equal(st.form.kind, 'trip');
+  assert.ok(shown().includes('T-FAR') && !shown().includes('O-NEXT'), shown().join());
+});
+
 console.log(`\n통과 ${pass}건`);
 process.exit(0);

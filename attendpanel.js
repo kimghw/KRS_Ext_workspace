@@ -1450,14 +1450,18 @@ export function createAttendPanel({
     paintList();
   }
 
+  /** "내역"을 보던 중이면 끈다 — 그동안 숨어 있던 신청서와 고른 종류의 목록이 돌아온다. */
+  function leaveAllView() {
+    if (!st.view) return;
+    st.view = '';
+    chrome.storage.local.set({ attendView: '' });
+  }
+
   function setKind(kind) {
     if (st.edit || !KINDS[kind]) return;
     disarm();
     st.filled.clear();
-    if (st.view) {
-      st.view = '';
-      chrome.storage.local.set({ attendView: '' });
-    }
+    leaveAllView();
     st.form = applyPatch(st.form, { kind }, attendToday()).form;
     chrome.storage.local.set({ attendKind: kind });
     setFold(true);
@@ -1810,12 +1814,15 @@ export function createAttendPanel({
       // 수정 중에는 종류를 바꿀 수 없다. 종류를 말해도 지금 종류에 값만 얹는다.
       const patch = st.edit ? { ...r.patch, kind: undefined } : r.patch;
       const { form, changed } = applyPatch(st.form, patch, attendToday());
+      const seen = `${st.view}|${st.form.kind}`;
       st.form = form;
       st.filled = new Set(changed);
       // 말로 교통편을 정했으면 손댄 것이고, 출장지만 정했으면 지난번에 그 출장지로 갈 때 고른 교통편을 되살린다.
       if (changed.includes('go') || changed.includes('back')) st.transportSet = true;
       else if (changed.includes('place')) recallTransport();
       setFold(true);
+      // "내역"을 보던 중이면 채운 신청서가 가려진 채라 돌아온다. 읽은 것이 없으면 보던 대로 둔다.
+      if (changed.length || patch.kind) leaveAllView();
       const miss = missingFields(form);
       const names = fieldsFor(form).filter((f) => miss.includes(f.key)).map((f) => f.label);
       const tail = !KINDS[form.kind] ? ' 근태 종류를 골라 주세요.'
@@ -1826,6 +1833,10 @@ export function createAttendPanel({
       if (form.kind) chrome.storage.local.set({ attendKind: form.kind });
       paintKinds();
       paintForm();
+      if (`${st.view}|${form.kind}` !== seen) {   // 아래 신청 내역도 말한 종류를 따라온다
+        disarm();
+        paintList();
+      }
       logEvent('attend-ask', true, `"${text}" → [${via}] ${changed.length ? changed.join(', ') : '채운 칸 없음'}${r.note ? ` (${r.note})` : ''}`,
         { via: r.via, kind: form.kind, changed, missing: miss, costUsd: r.costUsd });
     } catch (err) {
@@ -4060,10 +4071,7 @@ export function createAttendPanel({
     st.transportSet = false;
     recallTransport();
     // "내역"에서 불러왔으면 폼이 보여야 한다 — 그 종류의 것만 보기로 돌아온다.
-    if (st.view) {
-      st.view = '';
-      chrome.storage.local.set({ attendView: '' });
-    }
+    leaveAllView();
     setFold(true);
     st.filled.clear();
     paintKinds();

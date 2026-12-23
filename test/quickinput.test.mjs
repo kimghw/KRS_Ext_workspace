@@ -43,6 +43,22 @@ test('명확한 입력만 처리하고 중복·지원하지 않는 칸·모호�
   assert.equal(explicitAttendFields('출장지: 서울', blankForm('out', TODAY)), null);
 });
 
+test('한 줄에 이어 적은 항목은 칸마다 나누고, 나눌 수 없는 것이 섞였으면 한 칸에 통째로 넣지 않고 넘긴다', () => {
+  const form = blankForm('trip', TODAY);
+  for (const text of ['출장지: 광주, 목적: 착수회의', '출장지: 광주 목적: 착수회의', '출장지: 광주 / 목적은: 착수회의', '출장지는 광주, 목적은 착수회의', '출장지: 광주. 목적: 착수회의']) {
+    assert.deepEqual(explicitAttendFields(text, form), { place: '광주', purpose: '착수회의' }, text);
+  }
+  assert.deepEqual(explicitAttendFields('출장지: "서울, 종로구", 장소: 본사, 목적: "협의"', form), { place: '서울, 종로구', venue: '본사', purpose: '협의' });
+  // 쉼표·숫자가 든 보통의 값은 그대로 한 칸이다.
+  for (const [text, want] of [
+    ['출장지: 서울, 부산', { place: '서울, 부산' }], ['목적: 자료 작성, 장소 협의', { purpose: '자료 작성, 장소 협의' }],
+    ['목적: ISO 9001:2015 심사', { purpose: 'ISO 9001:2015 심사' }], ['목적: 11월 정기회의', { purpose: '11월 정기회의' }],
+  ]) assert.deepEqual(explicitAttendFields(text, form), want, text);
+  for (const text of ['출장지: 광주, 날짜: 내일, 목적: 착수회의', '출장지: 대전, 내일 오전 9시', '목적: 회의, 14:00 시작', '출장지: "광주, 목적: 착수회의"', '출장지 대전 장소 연구원']) {
+    assert.equal(explicitAttendFields(text, form), null, text);
+  }
+});
+
 test('KTX의 흔한 역·날짜·시각·인원 요청은 모델 호출 없이 조회 조건으로 바뀐다', async (t) => {
   const calls = backend(t);
   const r = await ktxSmart('모레 아침 9시 부산에서 서울 2명', options);
