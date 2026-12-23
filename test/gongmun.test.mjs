@@ -750,7 +750,7 @@ t('구매 — 제목은 그대로, 본문은 교육·출장처럼 가. 과제 �
 });
 t('남은 것 — 과제·부서장·합의자·용도·구매사유', () => {
   assert.deepEqual(needs('purchase', blankDraft('purchase'), { preset: {}, project: null, projects: [] }),
-    ['과제 등록(R&D 탭)', '부서장(공문 설정)', '부서(공문 설정)', '품목', '합계', '용도', '구매사유']);
+    ['과제 등록(R&D 탭)', '부서장 이름(공문 설정)', '부서(공문 설정)', '품목', '합계', '용도', '구매사유']);
   assert.deepEqual(needs('purchase', { gist: 'x', total: 1, use: 'u', reason: 'r' }, { preset: PRESET, project: { name: 'p' }, projects: [{ name: 'p' }] }), ['합의자(과제책임자)']);
 });
 t('남은 것 — 교육·출장은 제목에 쓸 과제 별명(구매는 묻지 않는다)', () => {
@@ -1270,7 +1270,7 @@ console.log('레시피(recipes/gongmun) — 위임전결·문서설정·쓸 것'
     const short = approvalLine({ ...CTX, kind: 'edu', draft: { fee: 30_000_000 } });
     assert.deepEqual([short.steps.at(-1).name, short.missing], ['노길태', ['소장']]);
     assert.deepEqual(needs('edu', { course: 'c', from: '2026-11-01', fee: 30_000_000, purpose: 'p', reason: 'r' }, { preset: PRESET, project: FULL, projects: [FULL] }),
-      ['소장(공문 설정 — 위임전결)']);
+      ['소장 이름(공문 설정 — 위임전결)']);
     assert.deepEqual(approvalLine({ ...CTX, kind: 'purchase', draft: { total: 1 } }).steps, approvalLine(CTX).steps, '부서장 전결은 예전 결재선과 같다');
   });
   t('문서설정 — 보존 10년 · 기안 팀 채번(부서 이름으로) · 내부결재 · 결재선 공개 · 검색 키워드(과제 별명·출장·외부활동), 이 공문에서 바꾼 것이 이긴다', () => {

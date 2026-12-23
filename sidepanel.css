@@ -1820,6 +1820,7 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gm-step { display: inline-flex; align-items: baseline; gap: 4px; padding: 3px 8px; border-radius: 8px; background: var(--surface-soft); }
 .gongmun .gm-step em, .gongmun .gm-refs em { font-style: normal; font-size: 11px; font-weight: 650; color: var(--pick); }
 .gongmun .gm-step small { color: var(--faint); font-size: 11px; }
+.gongmun .gm-step button[data-preset] { min-height: 0; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .gongmun .gm-step.miss { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
 .gongmun .gm-arrow { color: var(--faint); font-size: 12px; }
 .gongmun .gm-refs { display: inline-flex; gap: 6px; align-items: baseline; padding: 0 2px; color: var(--fg); }

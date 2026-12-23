@@ -67,11 +67,12 @@ function fixture(t) {
     };
     const click = async sel => { $(sel).click(); await settle(); };
     const selected = () => $('.gm-card-pick[aria-pressed="true"]').dataset.card;
-    const remote = (draft, mail) => listeners.forEach(fn => fn({
-      gongmunDraft: { newValue: structuredClone(draft) },
-      ...(mail && { gongmunMail: { newValue: structuredClone(mail) } }),
-    }, 'local'));
-    return { $, input, click, selected, remote, state: panel.state, clear: panel.clearConsultFiles, cardOf: panel.consultCardOf,
+    const changed = changes => listeners.forEach(fn => fn(structuredClone(changes), 'local'));
+    const remote = (draft, mail) => changed({
+      gongmunDraft: { newValue: draft },
+      ...(mail && { gongmunMail: { newValue: mail } }),
+    });
+    return { $, input, click, selected, changed, remote, state: panel.state, clear: panel.clearConsultFiles, cardOf: panel.consultCardOf,
       ready: panel.personalSyncReady, show: panel.show };
   }
   return { open, save, files, store };
@@ -83,6 +84,86 @@ function detailFirst(files) {
   assert.match(new TextDecoder().decode(Uint8Array.from(atob(files[0].base64), c => c.charCodeAt(0))), /^%PDF-detail /);
   return files.slice(1);
 }
+
+test('공문 설정 부서장 이름이 비면 결재선에서 이름 칸으로 이동하고 입력·변경·삭제를 자문 카드와 비교작성 창에 반영한다', async t => {
+  const { open, save, store } = fixture(t);
+  store.gongmunProjects = [{ name: '시험 과제' }];
+  const compare = await open('consult');
+  const view = await open();
+  const missing = '#gmLine button[data-preset="head"]';
+  const notify = async oldValue => {
+    const change = { oldValue };
+    if (store.gongmunPreset) change.newValue = store.gongmunPreset;
+    for (const panel of [view, compare]) panel.changed({ gongmunPreset: change });
+    await settle();
+  };
+  const check = (panel, name) => {
+    assert.equal(panel.$('#gmHead').value, name);
+    assert.equal(!!panel.$(missing), !name && panel === view);
+    const line = panel.$('#gmLine').textContent;
+    if (name) assert.ok(line.replace(/\s/g, '').includes('결재자' + name));
+    else if (panel === compare) assert.match(line, /사이드패널.*부서장/);
+  };
+
+  check(view, '');
+  await view.click(missing);
+  assert.ok(view.$('#gmPresetBox').open);
+  const head = view.$('#gmHead');
+  assert.equal(head.ownerDocument.activeElement, head);
+  view.input('#gmHead', '시험결재자A');
+  await settle();
+  assert.equal(store.gongmunPreset?.head, '시험결재자A', '타이머를 진행하지 않아도 즉시 저장한다');
+  check(view, '시험결재자A');
+  await notify();
+  check(compare, '시험결재자A');
+  await view.click('#gmCardNew');
+  assert.notEqual(view.selected(), 'consult');
+  check(view, '시험결재자A');
+
+  // 다른 창에서 이름을 바꿨지만 아직 이 창에 변경 알림이 도착하지 않은 사이에 과제 저장이 끝난다.
+  const first = store.gongmunPreset;
+  store.gongmunPreset = { ...first, head: '시험결재자B' };
+  view.input('#gmProjList [data-k="alias"]', '새 별명');
+  await save();
+  assert.equal(store.gongmunProjects[0].alias, '새 별명');
+  assert.equal(store.gongmunPreset.head, '시험결재자B');
+  await notify(first);
+  for (const panel of [view, compare]) check(panel, '시험결재자B');
+
+  // 알림이 오기 전에 다른 설정을 고치면 저장된 이름을 함께 읽어 결재선에 반영한다.
+  store.gongmunPreset = { ...store.gongmunPreset, head: '시험결재자C' };
+  view.input('#gmDirector', '시험소장');
+  await settle();
+  assert.equal(store.gongmunPreset.director, '시험소장');
+  assert.equal(store.gongmunPreset.head, '시험결재자C');
+  check(view, '시험결재자C');
+  await compare.show();
+  check(compare, '시험결재자C');
+  const second = store.gongmunPreset;
+  view.input('#gmHead', '');
+  await settle();
+  assert.equal(store.gongmunPreset.head, '');
+  await notify(second);
+  for (const panel of [view, compare]) check(panel, '');
+
+  const cleared = store.gongmunPreset;
+  store.gongmunPreset = second;
+  await notify(cleared);
+  check(compare, '시험결재자C');
+  delete store.gongmunPreset;
+  await notify(second);
+  for (const panel of [view, compare]) {
+    check(panel, '');
+    assert.doesNotMatch(panel.$('#gmLine').textContent, /시험결재자/);
+  }
+
+  view.input('#gmHead', '시험결재자');
+  view.input('#gmHead', '시험결재자D');
+  window.dispatchEvent(new window.Event('pagehide'));
+  assert.equal(store.gongmunPreset?.head, '시험결재자D', '입력 도중 닫아도 마지막 글자까지 저장을 요청한다');
+  await settle();
+  assert.equal(store.gongmunPreset.head, '시험결재자D');
+});
 
 test('개인 동기화 — 열린 카드의 새 파일과 메일을 반영하고 다른 공문은 그대로 둔다', async t => {
   const { open, files, store, save } = fixture(t);

@@ -29,7 +29,7 @@ import {
   templateOf, templateKey, afterAttach, templatesOf, normalizeTemplates, pickTemplate, addTemplate, editTemplate, removeTemplate, MAX_TEMPLATES, normalizePreset, normalizeProjects, normalizeRndExtra, sameProject, fromRecord, blankDraft, summaryOf,
   overLimit, approvalLine, lineText, compose, needs, attachName, whoOf, DOC_NAMES, won, moneyOf, docNoCandidates, ROLE_LABEL,
   mergeDraft, applyReason, REASON_KEYS, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, projectRefs, moreLead,
-  docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase,
+  docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_KEY, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase,
   consultAuto, consultTotal, refreshConsultOverview, varsFor, casesOf, caseFee, draftForRecord, tableHtml, isTableLine, cellsOf, consultDetail, CONSULT_DETAIL,
   josa, hasBatchim,
 } from './src/gongmun.js';
@@ -276,7 +276,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   };
   registerGongmun(actions);
   /**
-   * 사전설정이 읽는 저장소 — 공문 설정(gongmunPreset)은 이 패널이 쓰는 키라 들고 있는 것(st.preset — 저장소에서 읽어 고칠 때마다 400ms 뒤에 쓴다)이 최신이다.
+   * 사전설정이 읽는 저장소 — 공문 설정(gongmunPreset)은 다른 창의 변경과 이 창에서 저장 중인 입력을 합쳐 결재선에 보인다.
    * 고치자마자 공문 작성을 눌러도 화면에 보이는 설정으로 기록을 짓게 저장소 값 위에 얹는다. 나머지 키는 저장소 그대로.
    */
   const storageOf = async (keys) => {
@@ -531,9 +531,44 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (!st.compareTab) w.cut = x.cut || null;
     st.filed[key] = { files: w.files, cut: w.cut, on: w.cut?.on };
   }
-  const savePreset = () => later('preset', () => chrome.storage.local.set({
-    [PRESET_KEY]: st.preset, [PROJECTS_KEY]: normalizeProjects(st.rows), [RND_EXTRA_KEY]: normalizeRndExtra(st.extra),
+  // 과제 수정은 공문 설정을 쓰지 않는다. 다른 창에서 정한 부서장을 이 창의 이전 값으로 덮지 않게 한다.
+  const saveProjects = () => later('projects', () => chrome.storage.local.set({
+    [PROJECTS_KEY]: normalizeProjects(st.rows), [RND_EXTRA_KEY]: normalizeRndExtra(st.extra),
   }));
+
+  // 부서장 등은 입력 즉시 저장한다. 같은 프로필의 창들이 서로 다른 칸을 고치면 최신 설정에 이 창의 수정만 얹는다.
+  const presetEdits = {};
+  let presetSaving = null, presetError = '';
+  function savePreset() {
+    if (!Object.keys(presetEdits).length) return;
+    return presetSaving ??= persistPreset();
+  }
+  async function persistPreset() {
+    const write = async () => {
+      const saved = await chrome.storage.local.get([PRESET_KEY]);
+      const edits = { ...presetEdits };
+      const next = normalizePreset({ ...saved?.[PRESET_KEY], ...edits });
+      applyPreset(next);
+      await chrome.storage.local.set({ [PRESET_KEY]: next });
+      // 저장 응답을 기다리는 동안 이어서 입력한 글자는 다음 저장 몫이다. 빈 문자열도 명시적인 삭제다.
+      for (const [key, value] of Object.entries(edits)) if (presetEdits[key] === value) delete presetEdits[key];
+    };
+    try {
+      const locks = globalThis.navigator?.locks;
+      while (Object.keys(presetEdits).length) {
+        await (locks?.request ? locks.request(PRESET_KEY, write) : write());
+      }
+      presetError = '';
+      return true;
+    } catch (err) {
+      presetError = '저장 실패 · ';
+      setStatus(`공문 설정을 저장하지 못했습니다. 저장 공간을 확인해 주세요. ${err.message}`, 'error');
+      return false;
+    } finally {
+      presetSaving = null;
+      paintPresetState();
+    }
+  }
   const saveTemplates = () => later('tpl', () => chrome.storage.local.set({ [TEMPLATES_KEY]: st.templates }));
   /** 비교작성 탭은 늘 두 칸이라 화면 상태를 남기지 않는다 — 사이드패널의 탭·접힘을 건드리지 않게. */
   const saveView = () => { if (!st.compareTab) later('view', () => chrome.storage.local.set({ [VIEW_KEY]: { ...st.view } })); };
@@ -595,6 +630,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       if (changes[CUT_KEY]) applyCut(changes[CUT_KEY].newValue);
       return;
     }
+    if (area === 'local' && changes[PRESET_KEY] && st.loaded) applyPreset(changes[PRESET_KEY].newValue);
     // 공문 이력 — 다른 창이 읽어 둔 것을 따라간다. 내가 쓴 것(by)은 건너뛴다.
     if (area === 'local' && changes[HIST_KEY] && st.loaded && changes[HIST_KEY].newValue?.by !== INSTANCE) {
       Object.assign(st.hist, normalizeHist(changes[HIST_KEY].newValue));
@@ -687,7 +723,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   async function openCompare() {
     if (!cur() || st.compareTab) return;
     const kind = st.kind;
-    if (await flushWork() === false) return;
+    if (await savePreset() === false || await flushWork() === false) return;
     await stashCut(true);
     const page = chrome.runtime.getURL('sidepanel.html');
     const url = `${page}?compare=${kind}`;
@@ -2212,7 +2248,12 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const steps = line.steps.map((s, i) => `<span class="gm-step"><em>${role(s.role)}</em>${escapeHtml(s.name)}${s.why ? `<small>${s.why}${i === last && line.delegation ? ' · 전결' : ''}</small>` : ''}</span>`);
     if (needLead) steps.splice(1, 0, `<span class="gm-step miss"><em>${role('합의')}</em>과제책임자를 정하세요</span>`);
     // 위임전결로 결재선에 설 직책 가운데 공문 설정에 이름이 없는 것(부서장·소장·본부장).
-    for (const r of line.missing || []) steps.push(`<span class="gm-step miss"><em>${role('결재')}</em>${RANK_WHY[r] || r}을 정하세요</span>`);
+    for (const r of line.missing || []) {
+      const label = escapeHtml(RANK_WHY[r] || r);
+      const prompt = st.compareTab ? `사이드패널 공문 설정에서 ${label} 이름 입력`
+        : `<button type="button" data-preset="${RANK_KEY[r]}">${label} 이름 입력</button>`;
+      steps.push(`<span class="gm-step miss"><em>${role('결재')}</em>${prompt}</span>`);
+    }
     // 한 줄에 — 결재 차례 → 참조자, 덧붙임 말(합의를 뺀 까닭 등)은 줄 끝의 ⓘ 툴팁으로(2026-10-15 사용자 지정: "이건 한줄로 넣어줘").
     const notes = line.notes.join(' · ');
     return `<span class="gm-steps">${steps.join('<span class="gm-arrow" aria-hidden="true">→</span>')}</span>`
@@ -3670,11 +3711,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   /* ---------------------------------------------------------- 공문 설정 */
 
   function paintPreset() {
-    el.dept.value = st.preset.dept;
-    el.head.value = st.preset.head;
-    el.director.value = st.preset.director;
-    el.chief.value = st.preset.chief;
-    el.docNo.value = st.preset.docNo;
+    for (const [key, value] of Object.entries(st.preset)) el[key].value = value;
     paintDocNoHint();
     paintRows();
   }
@@ -3682,7 +3719,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   function paintPresetState() {
     // 접힌 줄에는 결재선에 설 사람(부서장·소장·본부장)만 보인다(2026-10-09 사용자 지정: "부서장,소장,본부장까지만 표기"). 과제 수는 펴면 보인다.
     const p = st.preset;
-    el.presetState.textContent = `부서장 ${p.head || '없음'}${p.director ? ` · 소장 ${p.director}` : ''}${p.chief ? ` · 본부장 ${p.chief}` : ''}`;
+    el.presetState.textContent = `${presetError}부서장 ${p.head || '없음'}${p.director ? ` · 소장 ${p.director}` : ''}${p.chief ? ` · 본부장 ${p.chief}` : ''}`;
     // R&D 탭과 이어져 있으면 그 과제 수, 아니면 여기 적은 과제 수. 한도(열 개)는 정해 둔 몫이 아니라 적지 않는다 — 다 차면 더하기 단추가 잠기며 말한다
     // (2026-10-10 사용자 지정: "꼭 5개일 필요는 없어. 가끔 연장되거나 겹치는 경우 몇개 더 있더라").
     el.projCount.textContent = String(linked() ? st.rnd.length : st.projects.length);
@@ -3758,15 +3795,27 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintPresetState();
   }
 
-  /** 부서·부서장·소장·본부장·문서번호 부서를 고쳤을 때. 결재선이 바로 바뀐다. */
-  function onPresetInput() {
-    st.preset = normalizePreset({
-      dept: el.dept.value, head: el.head.value, director: el.director.value, chief: el.chief.value, docNo: el.docNo.value,
-    });
-    savePreset();
+  function repaintPreset() {
     paintPresetState();
     paintDocNoHint();
     if (cur()) paintLive();
+  }
+
+  /** 다른 창의 설정을 반영한다. 저장 중인 칸과 한글 조합 중인 입력은 이전 저장 알림으로 되돌리지 않는다. */
+  function applyPreset(raw) {
+    const next = normalizePreset({ ...raw, ...presetEdits });
+    const changed = Object.keys(next).filter(key => next[key] !== st.preset[key]);
+    if (!changed.length) return;
+    st.preset = next;
+    for (const key of changed) el[key].value = next[key];
+    repaintPreset();
+  }
+
+  function onPresetInput(patch) {
+    st.preset = normalizePreset({ ...st.preset, ...patch });
+    for (const key of Object.keys(patch)) presetEdits[key] = st.preset[key];
+    savePreset();
+    repaintPreset();
   }
 
   function projectsChanged() {
@@ -3776,7 +3825,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       st.rnd = rndProjects(st.book, st.projects, today(), st.extra);
       overlayAcct();
     }
-    savePreset();
+    saveProjects();
     paintPresetState();
     paintProjects();
     if (cur()) paintLive();
@@ -3887,7 +3936,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const code = c.state === 'one' && !st.preset.docNo && fill(el.docNo, c.code);
     if (!dept && !code) return;
     if (code) deptLearned = depts[0];
-    onPresetInput();
+    onPresetInput({ ...(dept && { dept: el.dept.value }), ...(code && { docNo: el.docNo.value }) });
     logEvent?.('gongmun', true, `공문 설정 — e-Class 인명에서 내 부서 ${depts[0]}${code ? ` · 문서번호 코드 ${c.code}` : ''} 채움`);
   }
 
@@ -3896,13 +3945,18 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const sel = e.target instanceof Element && e.target.tagName === 'SELECT' ? e.target : null;
     if (!sel || !sel.value) return;
     el.docNo.value = sel.value;
-    onPresetInput();
+    onPresetInput({ docNo: sel.value });
   }
 
   /* ---------------------------------------------------------- 탭 */
 
   function wire() {
-    window.addEventListener('pagehide', () => { flushWork(); mailBox.flush(); });
+    window.addEventListener('pagehide', () => {
+      // 창이 사라지면 잠금이나 저장소 읽기 뒤의 콜백은 실행되지 않을 수 있다.
+      if (Object.keys(presetEdits).length) chrome.storage.local.set({ [PRESET_KEY]: st.preset });
+      flushWork();
+      mailBox.flush();
+    });
     el.evidenceToggle.addEventListener('click', () => {
       st.view.evidenceOpen = !st.view.evidenceOpen;
       paintView();
@@ -3994,7 +4048,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 틀에 쓰는 이름 — 누르면 마지막으로 고치던 틀(제목·본문, 처음엔 본문)의 커서 자리에 넣는다.
     for (const node of [el.tplTitle, el.tplBody]) node.addEventListener('focus', () => { tplField = node; });
     el.vars.addEventListener('click', onVarClick);
-    for (const node of [el.dept, el.head, el.director, el.chief, el.docNo]) node.addEventListener('input', onPresetInput);
+    el.line.addEventListener('click', e => {
+      const key = e.target.closest('button[data-preset]')?.dataset.preset;
+      if (key && Object.hasOwn(st.preset, key)) flashFocus(el[key]);
+    });
+    for (const key of Object.keys(st.preset)) el[key].addEventListener('input', () => onPresetInput({ [key]: el[key].value }));
     el.docNoHint.addEventListener('change', onDocNoPick);
     el.projList.addEventListener('input', onRowInput);
     el.projList.addEventListener('click', onRowClick);
@@ -4012,11 +4070,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     document.addEventListener('paste', onPaste);
   }
 
-  /** 탭이 보일 때. 처음 한 번 저장해 둔 갈래·공문 설정·과제·양식·초안을 읽는다. */
+  /** 탭이 보일 때. 처음 한 번 저장해 둔 갈래·과제·양식·초안을 읽는다. */
   async function show() {
     el.root.classList.remove('hidden');
     if (!st.loaded) {
-      const saved = await chrome.storage.local.get([KIND_KEY, PRESET_KEY, PROJECTS_KEY, RND_EXTRA_KEY, TEMPLATES_KEY, DRAFT_KEY, VIEW_KEY, HIST_KEY, SEARCH_KEY]);
+      const saved = await chrome.storage.local.get([KIND_KEY, PROJECTS_KEY, RND_EXTRA_KEY, TEMPLATES_KEY, DRAFT_KEY, VIEW_KEY, HIST_KEY, SEARCH_KEY]);
       Object.assign(st.hist, normalizeHist(saved?.[HIST_KEY]));
       // 에이전트(공문 검색) — 켜 두었으면 그 갈래로 열리고, 찾아 둔 것·적은 말이 그대로 보인다.
       Object.assign(st.search, normalizeSearch(saved?.[SEARCH_KEY]));
@@ -4025,7 +4083,6 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       // 비교작성 탭은 늘 두 칸(작성 내용·읽은 내용)으로 시작하고 연 갈래를 본다.
       if (!st.compareTab) st.view = { tab: TAB_LABEL[view?.tab] ? view.tab : 'draft', evidenceOpen: view?.evidenceOpen !== false, workspaceOpen: view?.workspaceOpen !== false };
       st.kind = st.compareTab || (KINDS[saved?.[KIND_KEY]] ? saved[KIND_KEY] : KIND_ORDER[0]);
-      st.preset = normalizePreset(saved?.[PRESET_KEY]);
       st.projects = normalizeProjects(saved?.[PROJECTS_KEY]);
       st.rows = st.projects.map((p) => ({ ...p }));
       st.extra = normalizeRndExtra(saved?.[RND_EXTRA_KEY]);
@@ -4057,7 +4114,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   /** R&D 탭의 장부(rndBook)를 읽어 초안에서 고를 과제로 — 탭을 열 때마다(R&D 탭에서 과제·연구 내용을 고치고 돌아온다). */
   async function loadBook() {
-    const saved = await chrome.storage.local.get([BOOK_KEY, RND_SET_KEY, PLAN.KEY]);
+    // 탭을 다시 열 때 저장된 공문 설정도 확인한다. 읽는 중에 받은 새 입력·변경 알림이 우선이다.
+    const before = st.preset;
+    const saved = await chrome.storage.local.get([BOOK_KEY, RND_SET_KEY, PLAN.KEY, PRESET_KEY]);
+    if (st.preset === before) st.preset = normalizePreset({ ...saved?.[PRESET_KEY], ...presetEdits });
     st.book = normalizeBook(saved?.[BOOK_KEY]);
     st.rnd = rndProjects(st.book, st.projects, today(), st.extra);
     overlayAcct();

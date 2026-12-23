@@ -1378,7 +1378,7 @@ export function projectRefs(project, kind = '') {
 /** 전결권자의 직책 — 아래에서 위로(레시피 registries/delegation.yaml 의 ranks). */
 export const RANKS = [...RECIPE.delegation.ranks];
 /** 직책 → 공문 설정의 이름 칸. 팀장은 부서장 칸이다. */
-const RANK_KEY = { 팀장: 'head', 소장: 'director', 본부장: 'chief' };
+export const RANK_KEY = { 팀장: 'head', 소장: 'director', 본부장: 'chief' };
 /** 결재선 화면에서 직책을 부르는 이름 — 팀장은 이 확장이 처음부터 '부서장'이라 불렀다. */
 export const RANK_WHY = { 팀장: '부서장' };
 
@@ -1749,10 +1749,10 @@ export function needs(kind, draft, { preset = {}, project = null, projects = [],
     // 제목 틀에 {과제별명} 이 있는 갈래(교육·출장)는 과제 별명으로 쓴다 — 비면 과제명이 그대로 들어가 길어진다(막지는 않는다).
     if (DEFAULT_TEMPLATES[kind]?.title.includes('{과제별명}') && !String(project.alias || '').trim()) out.push('과제 별명(공문 설정 — 제목)');
   }
-  if (!normalizePreset(preset).head) out.push('부서장(공문 설정)');
+  if (!normalizePreset(preset).head) out.push('부서장 이름(공문 설정)');
   if (!normalizePreset(preset).dept) out.push('부서(공문 설정)');
   // 전결권자가 부서장보다 위면(소장·본부장) 그 이름도 있어야 결재선을 세운다. 부서 이름으로 문서번호 부서를 찾지 못하면 적어 달라고 한다.
-  for (const r of approvalLine({ preset, kind, draft, rank }).missing) if (r !== RANKS[0]) out.push(`${r}(공문 설정 — 위임전결)`);
+  for (const r of approvalLine({ preset, kind, draft, rank }).missing) if (r !== RANKS[0]) out.push(`${r} 이름(공문 설정 — 위임전결)`);
   if (normalizePreset(preset).dept && !docSettingOf(kind, preset, setting).docNo) out.push('문서번호 부서(공문 설정)');
   // 꼭 채울 칸 — 레시피 purpose.yaml 에 need 를 적은 칸이 비면 그 이름으로. 꼭 드는 첨부(교육 — 교육 견적서·교육 내용)가 빠졌으면 그것도.
   const d = draft || {};

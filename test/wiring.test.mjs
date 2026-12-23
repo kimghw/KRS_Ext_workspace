@@ -1867,8 +1867,8 @@ console.log('공문 탭');
   doc.getElementById('gmRank').value = '소장';
   doc.getElementById('gmRank').dispatchEvent(new window.Event('change', { bubbles: true }));
   t('전결권자를 소장으로 고르면 결재선에 소장 자리가 서고, 공문 설정에 이름이 없으면 채우라고 한다', () => {
-    assert.match(doc.getElementById('gmLine').textContent, /소장을 정하세요/);
-    assert.match(doc.getElementById('gmNeed').textContent, /소장\(공문 설정 — 위임전결\)/);
+    assert.match(doc.getElementById('gmLine').textContent, /소장 이름 입력/);
+    assert.match(doc.getElementById('gmNeed').textContent, /소장 이름\(공문 설정 — 위임전결\)/);
     assert.match(doc.getElementById('gmSetState').textContent, /^전결 소장 · 보존 10년 · Doc No\. 8100/);
   });
   t('탭 전환과 접기는 문서설정·위임전결을 보존하고 값 갱신으로 자동 펼쳐지지 않는다', () => {
