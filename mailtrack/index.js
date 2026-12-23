@@ -67,6 +67,7 @@ export function siteAccess(api = () => globalThis.chrome?.permissions) {
  * @param {Function} [deps.askMailReceipt] 일반 메일의 회신 확인(받을 곳 한 곳의 회신 단서 → Claude CLI, input.yaml mailReceipt)
  * @param {Function} [deps.askMailReply] 새 회신의 수락·거부 판정(회신 한 통 → Claude CLI, input.yaml mailReply — judge.js, 2026-12-18)
  * @param {{ plan: Function, way: Function, send: Function, find: Function, title: Function, lines: Function }} [deps.consultHandoff] 자문 서류 송부(2026-12-19 — ../src/consultsend.js createConsultSend, 행위 mail.handoff). 없으면 송부 단추가 없다
+ * @param {{ of: Function, read: Function, link: Function }} [deps.consultDocs] 자문 메일의 공문(2026-12-24 — ../src/consultdoc.js). 없으면 목록 카드에 공문 줄이 없다.
  * @param {typeof fetch} [deps.linkFetch] 회신 본문의 링크를 내려받을 fetch(기본 전역 fetch — 받을 때 본다, links.js fetchLink 가 쿠키 없이 부른다)
  * @param {{ has: (url: string) => Promise<boolean>, ask: (url: string) => Promise<boolean> }} [deps.linkAccess] 링크 사이트 접근 권한(기본 chrome.permissions — siteAccess)
  * @param {Function} [deps.renderPdf] 미리보기(preview.js)의 PDF 쪽 그림 — (bytes, { width, maxPages, signal, onPage(Blob, i, total) }) → { total, shown }(sidepanel.js 가 doctext/browser.js pdfPreviewPages 를 꽂는다)

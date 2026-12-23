@@ -137,7 +137,7 @@ export function createMailPanel({
   root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload, removeDownloads = defaultRemoveDownloads, clearConsultFiles = null,
   askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null, askMailReply = null, grantLink = null, renderPdf = null, consultHandoff = null,
   openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS, heldRefreshMs = HELD_REFRESH_MS,
-  tickMs = TICK_MS, handoffAgent = null, consultRound = () => 0, consultSeries = () => '',
+  tickMs = TICK_MS, handoffAgent = null, consultDocs = null, consultRound = () => 0, consultSeries = () => '',
 } = {}) {
   if (!sync) throw new Error('createMailPanel: sync 가 필요합니다');
   const host = root || (typeof $ === 'function' ? $('mail') : null) || globalThis.document?.createElement('section');
@@ -752,6 +752,7 @@ export function createMailPanel({
       + `<span class="mt-item-top">${roundBadge(unit)}<span class="mt-subj">${esc(subject)}</span>${badge}</span>`
       + `<span class="mt-item-meta">${fresh ? `<span class="mt-chip new">${esc(st.freshText)}</span> ` : ''}${closed ? '닫음 · ' : ''}위원별 ${unit.length}통 · ${esc(fmtDay(last.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${sum.replies}통${more ? ` · 더한 메일 ${more}통` : ''}${reviewText(sum.review, sum.unplaced)}${heldText(sum.held)}</span>`
       + `<span class="mt-item-meta mt-consult-count">${consultText(sum)}${handoffText(unit)}</span>`
+      + docMarkup(unit)
       + foldMarkup(`batch:${first.consult.batch}`, shown, 'mt-people', people)
       + '</div>'
       + '<span class="mt-item-tools">'
@@ -759,6 +760,40 @@ export function createMailPanel({
       + (finished || typeof sync.complete !== 'function' ? '' : `<button type="button" class="small ghost mt-item-done" data-batch="${esc(first.consult.batch)}" title="${COMPLETE_TIP}">완료</button>`)
       + `<button type="button" class="small ghost mt-item-remove" data-batch="${esc(first.consult.batch)}" aria-label="등록 지우기: ${esc(subject)} — 위원별 ${unit.length}통" title="위원별 ${unit.length}통의 등록과 받아 둔 본문·첨부를 지웁니다(메일함은 그대로)">지우기</button></span>`
       + '</li>';
+  }
+
+  /** 자문의 공문 줄(2026-12-24 사용자 지정: "여기 표지에서도 공문 링크가 있었으면 좋겠어. 공문 섰는지도 잘 모르겠네") — 결재 상태와 링크. 기록이 없으면 후보와 연결 단추. */
+  function docMarkup(unit) {
+    if (!consultDocs || !unit.every((it) => it.consult)) return '';
+    const got = consultDocs.of(unit);
+    if (!got) return '';
+    const link = (d) => {
+      const name = d.title || d.no || d.id || '번호 없음';
+      const tip = [d.label, d.title, d.no || d.id, d.date].filter(Boolean).join(' · ');
+      return d.url ? `<button type="button" class="mt-doc-open" data-act="web" data-url="${esc(d.url)}" title="${esc(tip)} — 새 탭에서 엽니다">${esc(name)}</button>` : `<span class="mt-doc-open" title="${esc(tip)}">${esc(name)}</span>`;
+    };
+    const state = (d) => (d.state ? `<span class="mt-doc-state">${esc(d.state)}</span>` : '');
+    if (got.docs.length) return got.docs.map((d) => `<span class="mt-item-meta mt-doc"><b>${esc(d.label)}</b>${state(d)}${link(d)}</span>`).join('');
+    if (got.state === 'loading') return '<span class="mt-item-meta mt-doc">공문 확인 중…</span>';
+    if (got.state === 'error') return `<span class="mt-item-meta mt-doc" title="${esc(got.error)}">공문을 확인하지 못했습니다 — e-Class 로그인 확인 후 새로고침</span>`;
+    if (!got.candidates.length) return '<span class="mt-item-meta mt-doc none" title="내 기안함에서 이 자문의 품의를 찾지 못했습니다">공문 없음</span>';
+    return '<span class="mt-item-meta mt-doc none">연결된 공문 없음 — 이 공문이면 연결을 누르세요</span>'
+      + got.candidates.map((d) => `<span class="mt-item-meta mt-doc">${state(d)}${link(d)}`
+        + `<button type="button" class="small ghost" data-doc-link="${esc(d.id)}" data-ids="${esc(unit.map((it) => it.id).join(' '))}">연결</button></span>`).join('');
+  }
+
+  /** 기안함을 읽어 공문 줄을 채운다. 목록을 막지 않는다. */
+  async function readDocs(force = false) {
+    const units = consultDocs ? unitsOf(items().filter((it) => it.consult)) : [];
+    if (!units.length) return;
+    await consultDocs.read(units, { force });
+    if (st.shown) paintList();
+  }
+
+  function linkDoc(btn) {
+    const ids = btn.dataset.ids.split(' ');
+    const unit = items().filter((it) => ids.includes(it.id));
+    return act(btn, '공문 연결', async () => { await consultDocs.link(unit, btn.dataset.docLink); paintList(); }, '공문을 자문 카드에 연결했습니다.');
   }
 
   function itemCard(it) {
@@ -786,6 +821,7 @@ export function createMailPanel({
       + `<span class="mt-item-top">${roundBadge([it])}<button type="button" class="mt-item-open" data-open="${esc(it.id)}"><span class="mt-subj">${esc(it.subject || '(제목 없음)')}</span></button>${badge}</span>`
       + `<span class="mt-item-meta">${fresh ? `<span class="mt-chip new">${esc(st.freshText)}</span> ` : ''}${it.closed && !isFinished(it) ? '닫음 · ' : ''}${esc(fmtDay(it.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${replies}통${more ? ` · 더한 메일 ${more}통` : ''}${reviewText(review, unplacedOf(it))}${heldText(heldOf(it))}</span>`
       + (docs ? `<span class="mt-item-meta mt-consult-count">${docs.text}${it.consult ? handoffText([it]) : ''}</span>` : '')
+      + docMarkup([it])
       + foldMarkup(`id:${it.id}`, [...views.values()], it.consult ? 'mt-people' : 'mt-keys', keys)
       + '</div>'
       + '<span class="mt-item-tools">'
@@ -2822,7 +2858,7 @@ export function createMailPanel({
   function wire() {
     if (st.wired) return;
     st.wired = true;
-    el.refresh.addEventListener('click', () => refresh({ force: false }));
+    el.refresh.addEventListener('click', () => { refresh({ force: false }); readDocs(true); });
     // 메일 더하기로 열려 있으면 보낸 메일 등록으로 바꿔 연다.
     el.register.addEventListener('click', () => (st.reg.open && st.reg.mode === 'register' ? closeReg() : openReg()));
     el.auth.addEventListener('click', () => openUrl(st.conn.authUrl));
@@ -2855,6 +2891,8 @@ export function createMailPanel({
       if (ac) return acceptHeld(ac);
       const w = closest(e, '[data-act="web"]');
       if (w) return openUrl(w.dataset.url);
+      const dl = closest(e, '[data-doc-link]');
+      if (dl) return linkDoc(dl);
       const fold = closest(e, '[data-fold]');
       if (fold) return toggleCard(fold);
       // 메일 더하기·고치기 — 묶음 카드는 위원별 메일 모두가 대상(더하기는 받는 사람에 든 위원의 메일에만), 한 통짜리는 그 메일(고치기는 상세를 열고).
@@ -3016,6 +3054,7 @@ export function createMailPanel({
     paint();
     paintSettings();
     if (st.reg.open) paintRegList();
+    readDocs();
     st.bg = probeThenAuto().catch((e) => { fail('메일 서버 확인', e); });
   }
 

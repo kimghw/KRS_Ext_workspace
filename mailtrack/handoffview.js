@@ -129,10 +129,16 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     const [first] = list;
     if (!first) return { messageTitle: '', messageBody: '' };
     const plan = { ...first.plan };
-    for (const key of ['documentNumber', 'alias', 'project']) {
+    for (const key of ['documentNumber', 'docTitle', 'alias', 'project']) {
       if (list.some(m => m.plan?.[key] !== plan[key])) plan[key] = '';
     }
     return { ...handoff.draft({ who: first.who, plan, count: list.length }), ...c.edits };
+  }
+
+  /** 보낼 위원 모두의 공문이 같을 때만 본문에 그 링크를 붙인다. */
+  function docOf(members) {
+    const url = members[0]?.plan?.docUrl;
+    return url && members.every(m => m.plan?.docUrl === url) ? { docUrl: url, docTitle: String(members[0].plan.docTitle || '').slice(0, 200) } : null;
   }
 
   function inputOf(c, members, auto = false) {
@@ -141,7 +147,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     const state = members.length > 1 ? `위원 ${members.length}명 서류 확인함`
       : `서류 ${p.received}/${p.rows.length}${p.confirm ? ` · ${fmtTime(p.confirm.at)} 확인함` : ''}${off.length ? `(${off.join(', ')} — 수신 아님)` : ''}`;
     return {
-      ...handoffGroup(members), ...handoffMessage({ message: draft(c, members) }),
+      ...handoffGroup(members), ...handoffMessage({ message: draft(c, members) }), ...docOf(members),
       to: { id: c.to.id, name: c.to.name || '' }, channel: c.channel,
       ...(auto ? { state: AUTO_STATE } : { state: state.slice(0, 200), count: members.length }),
     };
@@ -170,7 +176,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     const i = job ? null : inputOf(c, targets, true);
     const preview = job ? '' : `<p>${esc(targets.map(m => m.who).join(', '))}</p>`
       + `<div class="mt-pop-archive">${esc(i.file)} · 위원별 PDF ${targets.length}개 · 한 번에 발송</div>`
-      + `<div class="mt-pop-text"><strong>${esc(handoff.title(i))}</strong><pre>${esc(handoff.lines(i).join('\n'))}</pre></div>`;
+      + `<div class="mt-pop-text"><strong>${esc(handoff.title(i))}</strong><pre>${esc(handoff.lines(i).map(x => x?.text ?? x).join('\n'))}</pre></div>`;
     const note = job ? why || '전원의 필수 서류와 파일을 확인하고 있습니다.' :
       '전원의 필수 서류가 도착하면 아래 위원들의 서류를 한 번에 보냅니다. 수동 선택과 관계없이 제외·발송된 위원은 뺍니다.';
     body().innerHTML = '<div class="mt-auto-info">'
@@ -212,15 +218,19 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     return '';
   }
 
+  const docLink = (doc, text) => `<a href="${esc(doc.docUrl)}" target="_blank" rel="noopener">${esc(text)}</a>`;
+
   function editor(c) {
     if (!c.members.length || c.done) return '';
     const message = draft(c, targets(c));
+    const doc = docOf(targets(c));
     const disabled = c.sending ? ' disabled' : '';
     return '<section class="mt-pop-editor" aria-label="나갈 글">'
       + '<div><strong>나갈 글</strong>'
       + `<button type="button" class="small ghost" data-pop="reset"${disabled}>기본 문구</button></div>`
       + `<label>제목<input type="text" data-field="messageTitle" maxlength="160" required value="${esc(message.messageTitle)}"${disabled}></label>`
       + `<label>본문<textarea data-field="messageBody" rows="3" maxlength="2000" required${disabled}>\n${esc(message.messageBody)}</textarea></label>`
+      + (doc ? `<p class="mt-pop-doc">본문 끝에 링크로 붙습니다: ${docLink(doc, `공문 보기: ${doc.docTitle || '관련 공문'}`)}</p>` : '')
       + '<small class="mt-pop-why error" data-message-error></small></section>';
   }
 
@@ -246,6 +256,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     if (c.job || c.auto) return paintAuto(c);
     const project = [...new Set(c.members.map(m => m.plan?.project).filter(Boolean))].join(' / ');
     const docs = [...new Set(c.members.map((m) => m.plan?.docs || ''))].filter(Boolean).join(' / ');
+    const linked = [...new Map(c.members.filter(m => m.plan?.docUrl).map(m => [m.plan.docUrl, m.plan])).values()];
     const toText = c.to ? addressLine(c.to) : '';
     const off = c.to && c.admin && c.picked && lower(c.to.name) !== lower(c.admin.name) ? `<p class="mt-pop-warn">행정지원 명단의 행정 담당(${esc(c.admin.name)})이 아닌 사람입니다.</p>` : '';
     const search = !c.to || c.searching
@@ -276,7 +287,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     body().innerHTML = '<dl class="mt-pop-meta">'
       + `<dt>받는 사람</dt><dd>${c.to ? `<span>${esc(toText)}</span>${c.sending || c.done ? '' : ' <button type="button" class="small ghost" data-pop="change">바꾸기</button>'}` : `<span class="mt-pop-why">${esc(c.why)}</span>`}${off}${search}</dd>`
       + (project ? `<dt>과제</dt><dd>${esc(project)}</dd>` : '')
-      + `<dt>공문</dt><dd>${docs ? esc(docs) : '<span class="mt-pop-why">' + noDocs + ' 아래 본문에 직접 입력할 수 있습니다.</span>'}</dd>`
+      + `<dt>공문</dt><dd>${docs ? esc(docs) + linked.map(d => `<br>${docLink(d, d.docTitle || '공문 열기')}`).join('') : '<span class="mt-pop-why">' + noDocs + ' 아래 본문에 직접 입력할 수 있습니다.</span>'}</dd>`
       + `<dt>보내는 길</dt><dd class="mt-pop-ways">${ways}</dd>`
       + (auto ? '<dt>에이전트</dt><dd><button type="button" class="small" data-pop="auto" disabled>전원 수신 시 자동 송부</button> <small data-auto-error></small></dd>' : '')
       + '</dl>'

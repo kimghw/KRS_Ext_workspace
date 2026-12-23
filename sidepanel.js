@@ -40,6 +40,7 @@ import { wirePersonalSync } from './src/personalpanel.js';
 import { askConsultReceipt, readConsultText, consultBundleDeps } from './src/consultreceipt.js';
 import { askMailAsks, askMailReceipt, askMailReply } from './src/mailasks.js';
 import { createConsultSend } from './src/consultsend.js';
+import { createConsultDocs } from './src/consultdoc.js';
 import { createRndGen } from './rndgen/index.js';
 import { createGitSync } from './gitsync.js';
 import { createDwrBox } from './dwrbox.js';
@@ -2109,6 +2110,8 @@ const rndgen = createRndGen({
  * 미리보기(2026-12-18)의 PDF 쪽 그림은 브라우저 글자 뽑기 꾸러미의 pdf.js(doctext/browser.js pdfPreviewPages) — 누를 때 불러온다.
  * 자문 서류 송부(2026-12-19 — consultHandoff)는 src/consultsend.js: 메일의 배정으로 공문 탭의 자문 카드(gongmun.consultCardOf)를 찾아 과제의 행정 담당에게, 행위 mail.handoff 로.
  */
+/** 자문 메일의 공문(썼는지·링크 — 2026-12-24) — 메일 목록의 자문 카드와 송부 글이 같이 쓴다. */
+const consultDocs = createConsultDocs({ cardOf: it => gongmun.consultDocCard(it), link: (...a) => gongmun.linkConsultDoc(...a) });
 const mail = createMailPanel({
   root: $('mail'), $, escapeHtml, logEvent, connRoot: $('connOutlook'),
   flash: (btn, text, ms) => flash(btn, text, ms), copyText: (text) => copyText(text),
@@ -2119,7 +2122,8 @@ const mail = createMailPanel({
   consultSeries: it => gongmun.consultSeries(it),
   readConsultGroups: () => gongmun.readConsultGroups(),
   readConsultSends: () => gongmun.readConsultSends(),
-  consultHandoff: createConsultSend({ actions, cardOf: (assignments) => gongmun.consultCardOf(assignments, { roster: true }), today: todayStr }),
+  consultHandoff: createConsultSend({ actions, cardOf: (assignments) => gongmun.consultCardOf(assignments, { roster: true }), today: todayStr, docTitle: id => consultDocs.titleOf(id) }),
+  consultDocs,
 });
 
 /** 내가 넣은 예약을 며칠간 기억한다. 지난 날짜는 버린다. */

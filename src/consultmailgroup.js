@@ -18,12 +18,13 @@ export function consultSends(works, slots, assignmentsOf) {
 export function consultMailGroups(works, slots) {
   const roots = new Set(works.map(w => w.card.rootId).filter(Boolean));
   const byBatch = new Map(), singles = [];
-  for (const { card } of works) {
+  for (const work of works) {
+    const { card } = work;
     const slot = slots?.[card.id];
     if (!slot) continue;
     const sent = sentOf(slot);
     // series 는 라운드가 이어진 카드들의 공통 열쇠(1R 카드의 id) — 메일 탭이 같은 자문의 라운드를 붙여 세운다.
-    const owner = { batch: firstConsultBatch(slot)?.id || '', round: card.round || (roots.has(card.id) ? 1 : 0), series: String(card.rootId || card.id || '') };
+    const owner = { batch: firstConsultBatch(slot)?.id || '', round: card.round || (roots.has(card.id) ? 1 : 0), series: String(card.rootId || card.id || ''), work };
     for (const id of new Set([slot.batch?.id, ...sent.map(r => r.batch)].filter(valid))) {
       byBatch.set(id, byBatch.has(id) ? null : owner);
     }
@@ -49,5 +50,7 @@ export function consultMailGroups(works, slots) {
     },
     roundOf: it => ownerOf(it)?.round || 0,
     seriesOf: it => ownerOf(it)?.series || '',
+    /** 그 메일을 보낸 자문 카드. 확인할 수 없으면 null. */
+    workOf: it => ownerOf(it)?.work || null,
   };
 }

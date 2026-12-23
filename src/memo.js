@@ -59,9 +59,15 @@ export function dextAuthKey(source) {
   return (live.match(/authkey\s*:\s*"([^"]+)"/) || [])[1] || '';
 }
 
-/** 글 줄들을 쪽지 본문(HTML)으로. */
-export const memoHtml = (lines) => (lines || []).map((line) =>
-  `<p>${String(line).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) || '<br>'}</p>`).join('');
+const escapeLine = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/** 글 줄들을 쪽지 본문(HTML)으로. 줄이 { text, href } 면 링크다(https 만). */
+export const memoHtml = (lines) => (lines || []).map((line) => {
+  if (line && typeof line === 'object') {
+    const text = escapeLine(line.text);
+    return `<p>${/^https:\/\//.test(line.href) ? `<a href="${escapeLine(line.href)}" target="_blank">${text}</a>` : text}</p>`;
+  }
+  return `<p>${String(line).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) || '<br>'}</p>`;
+}).join('');
 
 /**
  * 쪽지를 보낸다. 첨부는 하나(묶은 PDF)다.

@@ -1004,3 +1004,15 @@
     transition: none;
   }
 }
+
+/* 자문 카드의 공문 줄(2026-12-24) — 단계 · 결재 상태 · 제목 링크 한 줄. */
+.mail .mt-item .mt-doc { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 3px; }
+.mail .mt-doc > b { flex: none; font-weight: 600; }
+.mail .mt-doc-state { flex: none; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); font-size: 11px; line-height: 18px; }
+.mail .mt-doc-open { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail button.mt-doc-open { min-height: 0; padding: 0; border-radius: 3px; background: none; color: var(--pick); font-size: 12px; text-align: left; }
+.mail button.mt-doc-open:hover { text-decoration: underline; }
+.mail .mt-doc > [data-doc-link] { flex: none; min-height: 22px; margin-left: auto; padding: 1px 8px; color: var(--pick); font-size: 12px; }
+.mail .mt-doc.none { color: color-mix(in srgb, var(--unknown) 70%, var(--fg)); }
+.mail .mt-pop-doc { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.mail :is(.mt-pop-doc, .mt-pop-meta) a { color: var(--pick); }

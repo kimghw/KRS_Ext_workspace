@@ -14,6 +14,8 @@ import { consultAdmins, consultProject } from './consultadmin.js';
 import { findConsultPrior } from './consultprior.js';
 import { memoSuggest } from './memo.js';
 import { teamsState } from './teams.js';
+import { docUrl, isDocId } from './consultdoc.js';
+import { ORIGIN } from './config.js';
 
 const STAGES = [['before', '자문 전 공문'], ['after', '자문 후 공문']];
 const isAuto = (input) => input?.state === '전원 필수 서류 수신 · 자동 송부' && input.count == null;
@@ -27,7 +29,8 @@ export function paymentDraft({ who, plan = {}, count = 1 }) {
   const name = String(who || '').split(/[(（]/)[0].trim();
   const person = count > 1 ? `자문위원 ${count}명의 ` : name && !name.includes('@') ? name + ' 위원의 ' : '';
   const attachment = count > 1 ? '위원별 증빙 서류를 PDF로 병합해 ZIP 한 파일로 첨부합니다.' : '증빙 서류를 첨부합니다.';
-  const ref = plan.documentNumber ? `공문 ${plan.documentNumber}에 따라 ` : '';
+  const doc = plan.docTitle ? `「${plan.docTitle}」${plan.documentNumber ? `(${plan.documentNumber})` : ''}` : plan.documentNumber || '';
+  const ref = doc ? `공문 ${doc}에 따라 ` : '';
   return {
     messageTitle: (label ? `[${label}] ` : '') + '자문비 지출 요청',
     messageBody: `${ref}${person}자문비 지출을 요청드립니다.\n${attachment}`,
@@ -41,7 +44,11 @@ export function consultSendTitle(i) {
 
 /** 새 본문은 빈 줄도 유지한다. 이전 승인에만 당시 서식을 적용한다. */
 export function consultSendLines(i) {
-  if (i.messageBody) return i.messageBody.split(/\r\n?|\n/);
+  if (i.messageBody) {
+    // 공문 링크는 주소가 길어 본문 칸에 적지 않고 끝에 글자 링크 한 줄로 붙인다(2026-12-24). eclass 주소만.
+    const link = String(i.docUrl || '').startsWith(ORIGIN + '/') ? [{ text: `공문 보기: ${i.docTitle || '관련 공문'}`, href: i.docUrl }] : [];
+    return [...i.messageBody.split(/\r\n?|\n/), ...link];
+  }
   return [
     i.project ? `과제: ${i.project}` : '',
     `자문: ${i.subject}`,
@@ -74,7 +81,7 @@ export const projectLabel = (p) => (p ? (p.alias && squash(p.alias) !== squash(p
  *   storage?: (keys: string|string[]) => Promise<object>, suggest?: typeof memoSuggest, teams?: typeof teamsState, today?: () => string }} deps
  *   actions 는 디스패처(mail.handoff 가 등록된 것 — actions/runners/mail.js registerMail), cardOf 는 공문 탭의 consultCardOf.
  */
-export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.storage.local.get(keys), suggest = memoSuggest, teams = teamsState, today = localToday, prior = findConsultPrior } = {}) {
+export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.storage.local.get(keys), suggest = memoSuggest, teams = teamsState, today = localToday, prior = findConsultPrior, docTitle = async () => '' } = {}) {
   // 한 번 연 송부 창 또는 한 번의 발송 직전 검사 안에서만 같은 조회를 공유한다.
   function once(cache, key, read) {
     if (!cache.has(key)) cache.set(key, Promise.resolve().then(read));
@@ -99,7 +106,9 @@ export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.
     out.docs = docsLine(card.docs);
     const docNo = String(card.docs?.before?.docNo || card.docs?.after?.docNo || '').trim();
     // 기안함의 DOCID와 품의서 머리의 EA Id./Doc No.는 다른 번호다.
-    out.documentNumber = /^[A-Z]+-\d{4}-\d{6}$/i.test(docNo) ? '' : docNo;
+    out.documentNumber = isDocId(docNo) ? '' : docNo;
+    out.docUrl = docUrl(docNo);
+    if (out.docUrl) out.docTitle = await once(lookups, 'doc:' + docNo, () => docTitle(docNo)).catch(() => '');
     const projects = await once(lookups, 'projects', async () => {
       const raw = await storage(RND_KEY);
       return normalizeBook(raw?.[RND_KEY] || {}).projects;
@@ -120,6 +129,8 @@ export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.
         .catch(() => { out.lookupFailed = true; return null; });
       if (match?.docNo) {
         out.documentNumber = match.docNo;
+        out.docUrl = docUrl(match.id) || out.docUrl;
+        out.docTitle = match.title || out.docTitle;
         out.docs = docsLine({ ...card.docs, before: { docNo: match.docNo, at: match.at } });
       }
     }

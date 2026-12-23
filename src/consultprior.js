@@ -97,13 +97,14 @@ export async function findConsultPrior({ project, assignments = [], sentAt, docs
     if (looksLogin(html)) throw new AuthError(LOGIN);
     if (!html) throw new Error('품의서 원문을 읽지 못했습니다.');
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    const docNo = text(doc.getElementById('ctl00_ApplineInfoInReportKRTA1_lblDocumentNo'));
+    // lblDocumentNo 는 이름표('EA Id./Doc No.')이고 번호는 lblDocumentCaption 이다(2026-12-24 실측).
+    const docNo = text(doc.getElementById('ctl00_ApplineInfoInReportKRTA1_lblDocumentCaption'));
     if (known && known !== number(row.id) && known !== number(docNo)) continue;
     const raw = bodyLines(html).join('\n').normalize('NFKC');
     const body = raw.replace(/[^\S\n]+/g, '');
     if (!projectMatches(doc, body, project) || !matches(raw, body, topics, people, to)) continue;
     if (result || !/^[A-Z0-9]+(?:-[A-Z0-9]+)+$/i.test(docNo) || number(docNo) === number(row.id)) return null;
-    result = { id: row.id, docNo, at: row.done || row.date, reference: referenceOf(doc) };
+    result = { id: row.id, docNo, title: row.title, at: row.done || row.date, reference: referenceOf(doc) };
   }
   return result;
 }

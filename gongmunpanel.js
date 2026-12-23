@@ -1926,19 +1926,42 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (hit.length !== 1) return { count: hit.length };
     const w = hit[0];
     const card = { count: 1, id: String(w.card?.id ?? ''), name: cardTitle(w), project: String(w.project || ''), docs: docsForAssignments(w, assignments) };
-    if (roster) {
-      // 개별 위원 메일을 열어도 과거 품의와 대조할 때는 카드 전체의 안건과 위원을 쓴다.
-      const people = expertsOf(w);
-      const addresses = [...new Set(people.flatMap(p => addrsOf(p.email).list))];
-      card.names = [...new Set(people.map(p => String(p.name || '').trim()).filter(Boolean))];
-      card.assignments = consultMailAssignments(addresses, w.draft.cases, w.consult);
+    return roster ? { ...card, ...rosterOf(w) } : card;
+  }
+  /** 개별 위원 메일을 열어도 과거 품의와 대조할 때는 카드 전체의 안건과 위원을 쓴다. */
+  function rosterOf(w) {
+    const people = expertsOf(w);
+    const addresses = [...new Set(people.flatMap(p => addrsOf(p.email).list))];
+    return {
+      names: [...new Set(people.map(p => String(p.name || '').trim()).filter(Boolean))],
+      assignments: consultMailAssignments(addresses, w.draft.cases, w.consult),
+    };
+  }
+
+  /** 메일 탭에서 고른 공문을 그 자문 카드에 적는다(2026-12-24). 일부 위원만 공문을 쓴 카드면 그 메일의 위원에게만. */
+  async function linkConsultDoc(id, assignments, stage, rec) {
+    const kept = st.loaded ? null : (await chrome.storage.local.get(DRAFT_KEY))?.[DRAFT_KEY] || {};
+    const works = kept ? [kept.consult, ...(kept.consultOthers || [])].filter(Boolean) : consultWorks();
+    const w = works.find((x) => (x.card?.id ?? 'consult') === id);
+    if (!w) throw new Error('자문 카드를 찾지 못했습니다.');
+    w.card ||= { id };
+    const addresses = new Set(assignments.map((a) => a.address.toLowerCase()));
+    const members = w.partialDocs ? sourcePeople(w).filter((p) => addrsOf(p.expert.email).list.some((a) => addresses.has(a.toLowerCase()))) : [];
+    recordConsultDoc({ work: w, full: !w.partialDocs, members }, stage, rec);
+    if (kept) await chrome.storage.local.set({ [DRAFT_KEY]: { ...kept, by: 'mail' } });
+    else {
+      shareDocs(w.card);
+      saveWork();
+      if (await flushWork() === false) throw new Error('자문 카드를 저장하지 못했습니다.');
+      paintCards();
     }
-    return card;
+    await readConsultGroups();
   }
 
   // 메일 탭부터 열어도 먼저 저장된 발송 이력과 라운드를 쓴다. 초안 전체를 메일 탭에 넘기지 않는다.
   let roundOf = () => 0;
   let seriesOf = () => '';
+  let docCardOf = () => null;
   async function savedConsultMail() {
     const saved = await chrome.storage.local.get([DRAFT_KEY, MAIL_KEY, DELETED_CARDS, CLOUD_CHECKPOINT]);
     const deleted = new Set([...(saved[DELETED_CARDS] || []), ...(saved[CLOUD_CHECKPOINT]?.deletedCards || [])]);
@@ -1951,6 +1974,12 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const groups = consultMailGroups(works, slots);
     roundOf = groups.roundOf;
     seriesOf = groups.seriesOf;
+    docCardOf = (it) => {
+      const w = groups.workOf(it);
+      if (!w) return null;
+      const taken = works.filter((x) => x !== w).flatMap((x) => [x.card.docs, ...Object.values(x.partialDocs || {})]).flatMap((d) => [d?.before?.docNo, d?.after?.docNo]).filter(Boolean);
+      return { id: w.card.id, project: String(w.project || ''), docs: docsForAssignments(w, it.consult.assignments || []), taken, ...rosterOf(w) };
+    };
     return groups.groupOf;
   }
   /** 카드마다 보낸 자문 메일 — 메일 탭이 추적 등록이 빠진 것을 찾아 채운다. */
@@ -4749,5 +4778,5 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintIntake();
   }
 
-  return { wire, show, hide, reload, paintReady, clearConsultFiles, consultCardOf, readConsultGroups, readConsultSends, consultRound: it => roundOf(it), consultSeries: it => seriesOf(it), personalSyncReady, state: st, compareTab: st.compareTab };
+  return { wire, show, hide, reload, paintReady, clearConsultFiles, consultCardOf, linkConsultDoc, consultDocCard: it => docCardOf(it), readConsultGroups, readConsultSends, consultRound: it => roundOf(it), consultSeries: it => seriesOf(it), personalSyncReady, state: st, compareTab: st.compareTab };
 }

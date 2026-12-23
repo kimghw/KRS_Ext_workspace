@@ -20,7 +20,7 @@ const prior = {
 };
 const docNo = 'TEST100-42-2031';
 const page = [
-  '<span id="ctl00_ApplineInfoInReportKRTA1_lblDocumentNo">' + docNo + '</span>',
+  '<span id="ctl00_ApplineInfoInReportKRTA1_lblDocumentNo">EA Id./Doc No.</span><span id="ctl00_ApplineInfoInReportKRTA1_lblDocumentCaption">' + docNo + '</span>',
   '<table><tr><th>Job Id.</th><td><span id="ctl00_ContentPlaceHolder_Content_lblJobID">RND00812031</span></td></tr>',
   '<tr><th>수신</th><td>가상삼 [연구지원팀]</td></tr>',
   '<tr><th>참 조</th><td>가상사 [연구지원팀]</td><th>참조</th><td></td></tr>',
@@ -49,7 +49,7 @@ function fake({ rows = [prior], count = rows.length, html = page } = {}) {
 test('과제·안건·자문위원을 대조하고 목록 ID와 정식 공문번호를 구분한다', async () => {
   const { deps, calls } = fake();
   assert.deepEqual(await findConsultPrior(request, deps), {
-    id: prior.id, docNo, at: prior.done, reference: { name: '가상사', dept: '연구지원팀' },
+    id: prior.id, docNo, title: prior.title, at: prior.done, reference: { name: '가상사', dept: '연구지원팀' },
   });
   const [{ box, from, to, formId, keyword, maxPages }] = calls.lists;
   assert.deepEqual([box, from, to, formId, keyword, maxPages], ['finished', '2031-01-08', '2031-02-08', RESEARCH_FORM, '자문', 2]);

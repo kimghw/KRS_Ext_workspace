@@ -8424,6 +8424,25 @@ export const ACTIONS = {
           "ui": true,
           "log": false,
           "max": 2000
+        },
+        "docTitle": {
+          "type": "string",
+          "label": "공문 제목",
+          "desc": "본문 끝에 붙는 공문 링크의 글. docUrl 과 함께 지정한다",
+          "read": "송부 화면에 보인 공문 제목 그대로",
+          "llm": false,
+          "ui": true,
+          "max": 200
+        },
+        "docUrl": {
+          "type": "string",
+          "label": "공문 링크",
+          "desc": "관련 공문의 eclass 문서 보기 주소. 본문 끝에 링크 한 줄로 붙고, 없으면 붙이지 않는다",
+          "read": "송부 화면에 보인 공문 주소 그대로",
+          "llm": false,
+          "ui": true,
+          "log": false,
+          "max": 600
         }
       },
       "checks": [],
