@@ -380,7 +380,7 @@ console.log('작업마다의 한도(src/tasktune.js) — R&D 스냅샷 뽑기·Y
   await ta('표에 없는 작업은 기본값 그대로 — low·16000·2만 자·60초/120초(이름이 객체의 내장 속성이어도)', async () => {
     assert.deepEqual(DEFAULT_TUNE, { effort: 'low', maxTokens: 16000, inputMax: 20_000, timeoutMs: 60_000, timeoutFilesMs: 120_000 });
     for (const name of ['search.room', 'attend', 'receipt', 'gongmun.edu', 'constructor', '__proto__']) assert.deepEqual(tuneOf(name), DEFAULT_TUNE, name);
-    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt', 'consultLocation', 'mailAsk', 'mailReceipt', 'mailReply']);
+    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt', 'consultLocation', 'consultSplit', 'mailAsk', 'mailReceipt', 'mailReply']);
     assert.equal(tuneOf('consultOpinion').inputMax, 80_000);
     // stream 은 API 길(src/ai.js)만 본다 — 다리는 쓰지 않는다. 기본값에는 키가 없다(다른 작업의 본문에 stream 이 들지 않게).
     assert.deepEqual(tuneOf('rnd.revise'), { effort: 'medium', maxTokens: 32000, inputMax: 150_000, timeoutMs: 600_000, timeoutFilesMs: 600_000, stream: true });
