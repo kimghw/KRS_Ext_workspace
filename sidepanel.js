@@ -342,6 +342,8 @@ function applyAuto() {
     // 고르는 중이거나 회의주제를 쓰는 중이면 건드리지 않는다.
     // 새로 고치면 선택이 지워져서, 폼을 채우는 사이에 고른 게 날아간다.
     if (state.picks.length || state.drag) return;
+    // 예약·취소·수정이 되지 않은 까닭과 "사이트에서 확인" 이 서 있으면 둔다. 새로 읽으면 그 말이 건수로 덮인다.
+    if ($('openSite')) return;
     if ([el.title, el.place, el.passenger].some((input) => document.activeElement === input && input.value.trim())) return;
     load();
   }, AUTO_MS);
@@ -1356,6 +1358,8 @@ async function submitBooking() {
 
   const failed = [];
   let done = 0;
+  let only = null;
+  let detail = '';
 
   try {
     for (let i = 0; i < jobs.length; i++) {
@@ -1416,25 +1420,25 @@ async function submitBooking() {
         }
       }
     }
+
+    // 까닭을 묻는 동안에도 잠가 둔다 — 고른 칸이 아직 서 있어, 그 사이에 한 번 더 누르면 같은 예약이 또 간다.
+    only = failed[0];
+    if (only) {
+      setStatus('예약이 안 된 이유를 확인하는 중...');
+      state.lastFailure = { payload: only.payload, result: only.result };
+      const out = await explainFailure(only.digest);
+      const found = out?.result;
+      if (found) {
+        const tag = { rejected: '사이트 거부', maybe_saved: '저장됐을 수 있음', unknown: '원인 불분명' }[found.verdict] || '';
+        detail = ` — ${tag}: ${found.cause}` +
+          (found.siteMessage ? ` (사이트 문구: "${found.siteMessage}")` : '') +
+          (found.fix ? ` → ${found.fix}` : '');
+        logEvent('diagnose', true, `${only.payload.room} ${only.payload.date}${detail}`, { via: out.via, ...found });
+      }
+    }
   } finally {
     el.submit.disabled = false;
     el.refresh.disabled = false;
-  }
-
-  const only = failed[0];
-  let detail = '';
-  if (only) {
-    setStatus('예약이 안 된 이유를 확인하는 중...');
-    state.lastFailure = { payload: only.payload, result: only.result };
-    const out = await explainFailure(only.digest);
-    const found = out?.result;
-    if (found) {
-      const tag = { rejected: '사이트 거부', maybe_saved: '저장됐을 수 있음', unknown: '원인 불분명' }[found.verdict] || '';
-      detail = ` — ${tag}: ${found.cause}` +
-        (found.siteMessage ? ` (사이트 문구: "${found.siteMessage}")` : '') +
-        (found.fix ? ` → ${found.fix}` : '');
-      logEvent('diagnose', true, `${only.payload.room} ${only.payload.date}${detail}`, { via: out.via, ...found });
-    }
   }
 
   // 넣은 날은 담아 둔 현황이 낡았다. 버려서 다음에 볼 때 다시 읽게 한다.
@@ -1760,6 +1764,11 @@ function startEdit(index) {
 
   const mode = it.kind === 'car' ? 'car' : 'room';
   el.date.value = it.from.date;
+  // 현황에는 모든 지역의 예약이 나온다. 그 예약이 있는 지역의 표를 열어야 원래 자리를 찾아 옮길 수 있다(runModify 의 rowValueOf).
+  if (mode === 'room' && it.region) {
+    state.region = it.region;
+    paintRegion();
+  }
   applyMode(mode).then(() => {
     state.editTarget = {
       kind: mode,
@@ -1772,6 +1781,11 @@ function startEdit(index) {
       end: it.to.minutes,
     };
     el.title.value = it.title || '';
+    // 차량 목록에는 행선지·동승자가 없다. 앞서 다른 예약에 적은 값이 남아 있으면 그대로 따라가므로 비운다.
+    if (mode === 'car') {
+      el.place.value = '';
+      el.passenger.value = '';
+    }
     paintEditNote();
     setStatus(`수정할 새 시간을 고르세요 — 지금은 ${it.room} ${fmtTime(it.from.minutes)}~${fmtTime(it.to.minutes)} 입니다.`);
   });
@@ -1795,9 +1809,9 @@ function paintEditNote() {
   el.editNote.innerHTML =
     `<strong>수정 중</strong> · ${escapeHtml(t.room)} ${fmtTime(t.start)}~${fmtTime(t.end)}<br>` +
     '새 시간을 고르고 누르면 <b>기존 예약을 취소한 뒤 그 시간으로 다시 넣습니다.</b> ' +
-    '다시 넣기가 실패하면 원래대로 되돌립니다.' +
+    '다시 넣지 못하면 원래대로 되돌립니다. 들어갔는지 확인하지 못하면 되돌리지 않으니(이중 예약이 될 수 있습니다) 사이트에서 봐 주세요.' +
     (t.kind === 'car'
-      ? '<br>차량 목록에는 <b>행선지가 남지 않습니다</b> — 행선지를 다시 입력해 주세요. 되돌릴 때도 이 값을 씁니다.'
+      ? '<br>차량 목록에는 <b>행선지와 동승자가 남지 않습니다</b> — 다시 입력해 주세요. 되돌릴 때도 이 값을 씁니다.'
       : '');
 }
 
