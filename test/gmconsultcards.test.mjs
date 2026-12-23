@@ -861,7 +861,12 @@ test('건별 자문료 — 자문 내역과 파일 양쪽에서 서면·대면 �
   assert.deepEqual(state.work.consult.draft.cases.map(c => c.fee), Array(6).fill(200000));
   const draft = '#gmWorkFees .gmc-fee-item:last-child ';
   const files = '#gmWorks .gmc-works > li:last-child ';
+  assert.equal($(draft + '[data-basis]').textContent, '200,000원 × 3명');
+  assert.equal($(draft + '[data-work-terms]').textContent.match(/200,000원/g)?.length, 1, '서면 단가는 한 번만 표시한다');
+  assert.match($(files + '[data-basis]').title, /1인 200,000원 고정/);
   input(draft + '[data-f="method"]', '대면');
+  assert.ok(!$(draft + '[data-work-terms]').classList.contains('is-written'));
+  assert.equal($(files + '[data-f="feeMode"]').hidden, false);
   input(draft + '[data-f="hours"]', '2');
   assert.equal($(files + '[data-f="hours"]').value, '2');
   assert.equal($(files + '[data-subtotal]').textContent, '1,400,000원');
@@ -873,6 +878,8 @@ test('건별 자문료 — 자문 내역과 파일 양쪽에서 서면·대면 �
   assert.equal(cost(), 1350000);
   assert.equal($(draft + '[data-subtotal]').textContent, '750,000원');
   input(draft + '[data-f="method"]', '서면');
+  assert.ok($(files + '[data-work-terms]').classList.contains('is-written'));
+  assert.equal($(draft + '[data-basis]').textContent, '200,000원 × 3명');
   assert.equal(cost(), 1200000, '기존 금액과 등급은 서면에 적용되지 않는다');
   input(draft + '[data-f="method"]', '대면');
   input(draft + '[data-f="feeMode"]', 'grade');

@@ -3,6 +3,7 @@ import { consultBaseMethod, WRITTEN, WRITTEN_FEE } from './src/consultfee.js';
 import { won } from './src/gongmun.js';
 
 const methods = [WRITTEN, '대면', '온라인'];
+const writtenRate = `1인 ${won(WRITTEN_FEE)} 고정`;
 export const feeShortcuts = () => `<div class="gmc-bulk"><span>전체 적용</span>${methods.map(method =>
   `<button type="button" class="ghost small" data-all-method="${method}" aria-pressed="false">${method}</button>`).join('')}</div>`;
 
@@ -11,7 +12,6 @@ export function feeFields(index) {
   return `<div class="gmc-terms" data-work-terms>
     <div class="gmc-term-row">
       <select data-f="method" aria-label="${name} 방식"><option value="">기본</option>${methods.map(method => `<option>${method}</option>`).join('')}</select>
-      <span data-written>1인 ${won(WRITTEN_FEE)} 고정</span>
       <select data-f="feeMode" aria-label="${name} 지급 기준"><option value="grade">등급별</option><option value="flat">동일 금액</option></select>
       <label data-time><input type="number" min="0.01" max="99" step="any" inputmode="decimal" data-f="hours" aria-label="${name} 시간" />시간</label>
       <label data-flat>1인<input type="text" data-f="fee" inputmode="numeric" autocomplete="off" aria-label="${name} 동일 금액(원)" />원</label>
@@ -66,7 +66,7 @@ export function paintFees(el, model, w, byWork) {
       const field = name => box.querySelector(`[data-f="${name}"]`);
       const written = terms.method === WRITTEN;
       const flat = terms.feeMode === 'flat';
-      box.querySelector('[data-written]').hidden = !written;
+      box.classList.toggle('is-written', written);
       field('feeMode').hidden = written;
       box.querySelector('[data-time]').hidden = written;
       box.querySelector('[data-flat]').hidden = written || !flat;
@@ -82,8 +82,8 @@ export function paintFees(el, model, w, byWork) {
         field('fee').value = value?.toLocaleString('ko-KR') ?? '';
       }
       const basis = box.querySelector('[data-basis]');
-      basis.textContent = terms.text;
-      basis.title = terms.detail;
+      basis.textContent = terms.text || (written ? writtenRate : '');
+      basis.title = written ? [writtenRate, terms.detail].filter(Boolean).join('\n') : terms.detail;
       box.querySelector('[data-subtotal]').textContent = terms.total;
     }
   }

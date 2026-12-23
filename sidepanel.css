@@ -2220,9 +2220,16 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmc-term-row input, .gongmun .gmc-term-row select { min-height: 29px; margin: 0; padding: 3px 5px; font-size: 12.5px; width: auto; min-width: 0; }
 .gongmun .gmc-term-row input { width: 88px; text-align: right; }
 .gongmun .gmc-term-row input[type="number"] { width: 54px; }
-.gongmun .gmc-term-row [data-written] { color: var(--pick); font-weight: 600; }
 .gongmun .gmc-term-sum { margin-top: 4px; line-height: 1.5; }
 .gongmun .gmc-term-sum strong { flex: none; color: var(--fg); font-size: 13px; }
+/* 서면은 지급 기준과 시간을 입력하지 않아 방식·산식·소계를 한 줄에 둔다. */
+.gongmun .gmc-terms.is-written { display: flex; align-items: center; gap: 8px; }
+.gongmun .gmc-terms.is-written .gmc-term-sum { flex: auto; min-width: max-content; margin-top: 0; }
+.gongmun .gmc-terms.is-written [data-basis] { color: var(--pick); font-weight: 600; }
+@container (max-width: 310px) {
+  .gongmun .gmc-terms.is-written, .gongmun .gmc-terms.is-written .gmc-term-sum { gap: 4px; }
+  .gongmun .gmc-terms.is-written select { padding-inline: 1px; font-size: 12px; }
+}
 .gongmun .gmc-no { flex: none; width: 20px; height: 20px; border-radius: 6px; background: var(--pick-soft); color: var(--pick); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
 .gongmun .gmc-del { flex: none; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--faint); font-size: 16px; line-height: 1; }
 .gongmun .gmc-del:hover { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }
