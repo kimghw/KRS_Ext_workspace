@@ -299,7 +299,7 @@ export function normalizeConsultRequest(raw) {
  * 옛 장부에서 메일 보안 알림(via 'block')으로 센 받을 곳을 회신대로 다시 맞춘다(2026-12-16 부터 알림은 세지 않는다) — 손으로 정한 곳·제외한 곳은 그대로,
  * 나머지는 센 회신이 있으면 완료(가장 먼저 답한 것), 없으면 기다림(match.js settle 의 수동 아닌 갈래와 같다).
  */
-function recount(expect, replies) {
+export function recount(expect, replies) {
   const counted = replies.filter((r) => r.counted && r.key).sort((a, b) => (timeOf(a.receivedAt) || 0) - (timeOf(b.receivedAt) || 0));
   return expect.map((e) => {
     if (e.manual || e.state === 'excluded') return e;

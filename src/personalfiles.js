@@ -81,6 +81,26 @@ async function mailTransaction(idb, id, mode, bundle) {
   }
 }
 
+/**
+ * PC 사이에서는 메일 본문·첨부를 나누지 않는다(2026-12-23 사용자 지정: "메일은 각자 따로 다운받고 하면 되니깐"). 각 PC가 Outlook에서 받는다(mailtrack/sync.js fillVault).
+ * Outlook에서 다시 받을 수 없는 것 — 사람이 넣은 파일과 본문 링크에서 받은 파일('link:…') — 만 나눈다. 자문 카드의 파일은 그대로다.
+ */
+export function withoutMailFiles(files) {
+  const own = row => String(row.attachmentId).startsWith('link:');
+  return {
+    async read(kind, id) {
+      const data = await files.read(kind, id);
+      return kind === 'mail' ? { bodies: [], files: data.files.filter(own) } : data;
+    },
+    async replace(kind, id, bundle, value) {
+      if (kind !== 'mail') return files.replace(kind, id, bundle);
+      if (value?.cleanedAt) return files.replace(kind, id, { bodies: [], files: [] }); // 다른 PC에서 완료했다
+      const here = await files.read(kind, id);
+      return files.replace(kind, id, { bodies: here.bodies, files: [...here.files.filter(f => !own(f)), ...bundle.files] });
+    },
+  };
+}
+
 export function createPersonalFiles({ idb = globalThis.indexedDB } = {}) {
   const cards = idbBackend({ idb, name: 'krsGongmunFiles', store: 'files' });
   return {

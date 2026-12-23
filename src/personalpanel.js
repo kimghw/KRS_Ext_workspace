@@ -1,5 +1,6 @@
 import { BRIDGE_HOST } from './gmmail.js';
-import { createPersonalFiles } from './personalfiles.js';
+import { createPersonalFiles, withoutMailFiles } from './personalfiles.js';
+import { mergeMail } from './personalmerge.js';
 import { createCloudStore } from './personalcloud.js';
 import { CHECKPOINT, CLOUD_CHECKPOINT, syncPersonal } from './personalsync.js';
 
@@ -53,7 +54,8 @@ let cloud;
 async function runCloudStore({api,...opts}) {
   cloud ||= createCloudStore({api});
   try {
-    return await syncPersonal({...opts, storage:api.storage.local, files:createPersonalFiles(), send:cloud.send, stateKey:CLOUD_CHECKPOINT});
+    return await syncPersonal({...opts, storage:api.storage.local, files:withoutMailFiles(createPersonalFiles()), send:cloud.send,
+      stateKey:CLOUD_CHECKPOINT, merge:mergeMail});
   } finally { await cloud.close(); }
 }
 

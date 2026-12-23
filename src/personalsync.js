@@ -72,9 +72,10 @@ function repairMail(item, bundle, previous) {
   return repaired;
 }
 
-function patchFor(local, incoming) {
+function patchFor(local, incoming, independent) {
   const patch = {};
   const mails = new Map(mailItems(local.mailtrackBook).map(x=>[x.id,x]));
+  const known = new Set(mails.keys());
   const cards = new Map(savedConsults(local.gongmunDraft || {}).map(x=>[x.card.id,x]));
   for (const [key,value] of incoming) {
     const [kind,id] = split(key);
@@ -86,8 +87,9 @@ function patchFor(local, incoming) {
     } else {
       const downloads = mails.get(id)?.downloads;
       mails.set(id, downloads ? {...value,downloads} : value);
-      // 받은 항목의 조회 시작점이 이 프로필의 최근 조회보다 앞설 수 있다.
-      patch.mailtrackBook = {...local.mailtrackBook, v:BOOK_VERSION, syncedUntil:''};
+      patch.mailtrackBook ||= {...local.mailtrackBook, v:BOOK_VERSION};
+      // 받은 항목의 조회 시작점이 이 프로필의 최근 조회보다 앞설 수 있다. PC마다 따로 조회하는 저장소에서 이미 추적하던 것은 그대로 이어 간다.
+      if (!independent || !known.has(id)) patch.mailtrackBook.syncedUntil = '';
     }
   }
   if (patch.mailtrackBook) patch.mailtrackBook.items = [...mails.values()];
@@ -108,10 +110,10 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,
       const bundle = await chunks.unpack(rows[key]);
       const previous = await files.read(kind,id);
       await guard();
-      await files.replace(kind,id,bundle);
+      await files.replace(kind,id,bundle,incoming.get(key));
       undo.push({kind,id,previous,key});
     }
-    const patch = patchFor(local,incoming);
+    const patch = patchFor(local,incoming,stateKey === CLOUD_CHECKPOINT);
     await guard();
     await storage.set({...patch, [stateKey]:checkpoint});
   } catch (err) {
@@ -131,9 +133,10 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,
 }
 
 /** 같은 항목의 마지막으로 합의한 지문과 두 사본을 비교한다. 삭제는 다른 프로필로 전파하지 않는다.
+ * merge(base,local,remote): 메일 기록이 양쪽에서 바뀌었을 때 묻지 않고 합친다. 합칠 때 견줄 마지막 기록도 기준점에 둔다.
  * fresh: 저장소가 비워졌으면(사용자가 폴더를 지움) 기준점을 버리고 처음부터 다시 올린다. */
 export async function syncPersonal({storage, files, send, ready = ()=>true, full = false, resolve, restore = false, progress,
-  stateKey = CHECKPOINT, fresh = false}) {
+  stateKey = CHECKPOINT, fresh = false, merge}) {
   if (!ready()) throw changed();
   const keys = [...DATA_KEYS,stateKey];
   const local = await storage.get(keys);
@@ -151,7 +154,8 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   const remote = await chunks.load(root);
   const identity = await identify(local,remote);
   const rows = {...remote.rows}, next = {...base};
-  const entries = records(local), incoming = new Map(), conflicts = [];
+  const entries = records(local), incoming = new Map(), conflicts = [], merged = new Set();
+  const agreed = (kind,tag,meta,value) => ({tag,meta,...(merge && kind === 'mail' ? {value} : {})});
   let pushed = 0, skipped = 0;
 
   for (const key of new Set([...entries.keys(), ...Object.keys(rows)])) {
@@ -181,8 +185,23 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
         }
       }
       here = await fingerprint(packed);
-      if (here === there) { next[key] = {tag:here,meta}; continue; }
+      if (here === there) { next[key] = agreed(kind,here,meta,value); continue; }
       let upload = !other || old?.tag === there;
+      if (!upload && old?.tag !== here && merge && kind === 'mail') {
+        const both = merge(old?.value,value,await chunks.metadata(other));
+        const theirs = await chunks.unpack(other), row = r => r.messageId + '\x01' + r.attachmentId;
+        const mine = new Set(bundle.files.map(row));
+        if (!both.cleanedAt) bundle.files.push(...theirs.files.filter(r=>!mine.has(row(r))));
+        else bundle.files = [];
+        bundle.files.sort((a,b)=>row(a)<row(b)?-1:1);
+        rows[key] = await chunks.pack(both,bundle);
+        const tag = await fingerprint(rows[key]);
+        next[key] = agreed(kind,tag,await fingerprint(both),both);
+        incoming.set(key,both);
+        merged.add(key);
+        if (tag !== there) pushed++;
+        continue;
+      }
       if (!upload && old?.tag !== here) {
         // 선택 창을 연 뒤 다시 바뀐 사본에는 앞선 결정을 적용하지 않는다.
         const match = resolve?.key === key && resolve.here === here && resolve.there === there;
@@ -195,7 +214,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
       }
       if (upload) {
         rows[key] = packed;
-        next[key] = {tag:here,meta};
+        next[key] = agreed(kind,here,meta,value);
         pushed++;
         continue;
       }
@@ -203,7 +222,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
     const received = await chunks.metadata(other);
     checkValue(key,received);
     incoming.set(key,received);
-    next[key] = {tag:there,meta:await fingerprint(received)};
+    next[key] = agreed(kind,there,await fingerprint(received),received);
   }
 
   let head = {rev,root};
@@ -214,7 +233,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
 
   const result = {rev:head.rev, pushed, pulled:incoming.size, skipped, conflicts};
   const received = new Set(before.received || []);
-  for (const key of incoming.keys()) if (!base[key]) received.add(key);
+  for (const key of incoming.keys()) if (!base[key] && !merged.has(key)) received.add(key);
   const checkpoint = {rev:head.rev, root:head.root, base:next, received:[...received]};
   if (incoming.size || await fingerprint(before) !== await fingerprint(checkpoint)) {
     await apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey});

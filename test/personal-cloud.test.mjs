@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { IDBFactory } from 'fake-indexeddb';
 import { createCloudStore } from '../src/personalcloud.js';
-import { createPersonalFiles } from '../src/personalfiles.js';
+import { createPersonalFiles, withoutMailFiles } from '../src/personalfiles.js';
+import { mergeMail } from '../src/personalmerge.js';
+import { normalizeItem } from '../mailtrack/model.js';
 import { wirePersonalSync } from '../src/personalpanel.js';
 import { CLOUD_CHECKPOINT, syncPersonal } from '../src/personalsync.js';
 import { projectSources } from '../src/consultshare.js';
@@ -225,4 +227,84 @@ test('PC 사이 맞춤은 따로 켜고, 자동일 때는 띄엄띄엄 돌며 �
     assert.equal(calls.cloud.length, before + 1);
     assert.equal($('personalCloudOpen').hidden, true);
   } finally { ui.stop(); window.close(); }
+});
+
+/* ---- 메일은 기록만 — 앱과 같은 배선(withoutMailFiles · mergeMail) ---- */
+const at = n => new Date(Date.parse('2026-12-23T00:00:00Z') + n * 60000).toISOString();
+const reply = (id, key, extra = {}) => ({ id, key, from: { name: '', address: key + '@x.org' }, receivedAt: at(1), kind: 'reply', bodyStored: true,
+  attachments: [{ id: 'f' + id, name: '의견서.pdf', size: 3, stored: true }], ...extra });
+const mail = (replies = [], extra = {}) => normalizeItem({ id: 'm', subject: '자문', sentAt: at(0), to: [{ address: 'a@x.org' }, { address: 'b@x.org' }],
+  expect: ['a', 'b'].map(k => ({ key: k, label: k, addresses: [k + '@x.org'], state: 'open' })), replies,
+  consult: { requestedAt: 1, assignments: ['a', 'b'].map(k => ({ address: k + '@x.org', topics: ['1'] })), ...extra } });
+const accepted = (n, judge) => ({ review: 'accepted', counted: true, reviewedAt: at(n), ...(judge ? { judge: { decision: 'accepted', by: 'claude', at: at(n), applied: true } } : {}) });
+
+test('메일은 확인·수신·분석 결과와 넣은 파일만 나누고 본문·첨부는 올리지도 지우지도 않는다. 카드 파일은 나눈다', async () => {
+  const d = drive(), a = pc(d), b = pc(d);
+  const run = (x, o) => { const c = createCloudStore({ sp: d.sp, api: {}, now: () => d.site.now });
+    return syncPersonal({ files: withoutMailFiles(x.files), storage: x.storage, send: c.send, full: true, stateKey: CLOUD_CHECKPOINT, merge: mergeMail, ...o }); };
+  const secret = 'SECRET-BODY-'.repeat(5);
+  const row = (id, bytes) => ({ itemId: 'm', messageId: 'r1', attachmentId: id, bytes: new Uint8Array(bytes) });
+  a.state.mailtrackBook.items = [mail([reply('r1', 'a', accepted(2, true))], { review: { people: [{ address: 'a@x.org', stamp: 's', checkedAt: at(3), checks: [{ state: 'received' }] }] } })];
+  await a.files.replace('mail', 'm', { bodies: [{ itemId: 'm', messageId: 'r1', content: secret }], files: [row('fr1', [1, 2, 3]), row('link:x', [9])] });
+  a.state.gongmunDraft.consult = { card: { id: 'consult', no: 1 }, draft: { subject: '자문' }, hasFiles: true };
+  await a.files.replace('card', 'consult', { kind: 'consult', files: [{ name: '의견서.docx', dataUrl: 'data:;base64,AAAA' }] });
+  await run(a);
+  const up = [...d.site.files].filter(([p]) => p.includes('/chunks/')).map(([, f]) => Buffer.from(f.text, 'base64').toString('utf8')).join('\n');
+  assert.ok(!up.includes(secret.slice(0, 20)), '본문은 올라가지 않는다');
+
+  await run(b);
+  const got = b.state.mailtrackBook.items[0];
+  assert.equal(got.replies[0].review, 'accepted');
+  assert.equal(got.replies[0].judge.decision, 'accepted');
+  assert.equal(got.consult.review.people[0].checks[0].state, 'received');
+  assert.equal((await b.files.read('card', 'consult')).files[0].name, '의견서.docx');
+  const vault = await b.files.read('mail', 'm');
+  assert.deepEqual([vault.bodies.length, vault.files.map(f => f.attachmentId)], [0, ['link:x']]);
+
+  // 이 PC가 따로 받아 둔 것은 다음 맞춤에도 남고, 완료하면 양쪽에서 지운다
+  await b.files.replace('mail', 'm', { bodies: [{ itemId: 'm', messageId: 'r1', content: secret }], files: [row('fr1', [1, 2, 3]), row('link:x', [9])] });
+  a.state.mailtrackBook.items[0].note = '메모';
+  await run(a);
+  await run(b);
+  assert.equal(b.state.mailtrackBook.items[0].note, '메모');
+  assert.equal((await b.files.read('mail', 'm')).files.length, 2);
+  a.state.mailtrackBook.items[0] = normalizeItem({ ...a.state.mailtrackBook.items[0], closed: true, cleanedAt: at(9) });
+  await a.files.replace('mail', 'm', { bodies: [], files: [] });
+  await run(a);
+  await run(b);
+  assert.deepEqual(await b.files.read('mail', 'm'), { bodies: [], files: [] });
+});
+
+test('두 PC가 같은 메일을 따로 받고 확인해도 묻지 않고 합치며 몇 번을 돌아도 가라앉는다', async () => {
+  const d = drive(), a = pc(d), b = pc(d);
+  const run = x => { const c = createCloudStore({ sp: d.sp, api: {}, now: () => d.site.now });
+    return syncPersonal({ files: withoutMailFiles(x.files), storage: x.storage, send: c.send, full: true, stateKey: CLOUD_CHECKPOINT, merge: mergeMail }); };
+  a.state.mailtrackBook.items = [mail()];
+  await run(a);
+  await run(b);
+  a.state.mailtrackBook.items = [mail([reply('r1', 'a', accepted(2, true))])];
+  b.state.mailtrackBook.items = [mail([reply('r1', 'a', accepted(3, true)), reply('r2', 'b', accepted(4))])];
+  await run(a);
+  const r = await run(b);
+  assert.deepEqual(r.conflicts, []);
+  await run(a);
+  assert.deepEqual(a.state.mailtrackBook.items, b.state.mailtrackBook.items);
+  assert.deepEqual(a.state.mailtrackBook.items[0].expect.map(e => e.state), ['done', 'done']);
+  assert.deepEqual([(await run(a)).pushed, (await run(b)).pushed, (await run(a)).pulled], [0, 0, 0]);
+  assert.equal(projectSources(b.state).items.length, 0);
+});
+
+test('합치기 — 사람의 결정이 Claude보다 앞서고, 확인을 푼 것과 제외도 지킨다', () => {
+  const base = mail([reply('r1', 'a')], { confirms: [{ address: 'a@x.org', stamp: 's', at: at(1) }] });
+  const no = mail([reply('r1', 'a', { review: 'rejected', counted: false, reviewedAt: at(2) })], { confirms: [{ address: 'a@x.org', stamp: 's', at: at(1) }] });
+  const yes = mail([reply('r1', 'a', accepted(5, true))]);
+  for (const [x, y] of [[no, yes], [yes, no]]) {
+    const m = mergeMail(base, x, y);
+    assert.equal(m.replies[0].review, 'rejected');
+    assert.equal(m.expect[0].state, 'open', '받을 곳도 그 결정을 따른다');
+    assert.equal(m.consult.confirms, undefined, '한쪽에서 푼 확인은 풀린다');
+  }
+  const off = normalizeItem({ ...base, expect: base.expect.map(e => (e.key === 'b' ? { ...e, state: 'excluded' } : e)) });
+  assert.equal(mergeMail(base, off, yes).expect[1].state, 'excluded');
+  assert.equal(mergeMail(base, yes, off).expect[1].state, 'excluded');
 });

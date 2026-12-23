@@ -177,6 +177,53 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
   }
 
   /**
+   * 장부에는 받았다고 적혔는데 이 PC 의 금고에 없는 본문·첨부를 Outlook 에서 받아 채운다 — 다른 PC 에서 확인한 기록만 받은 항목이다(개인 동기화의 PC 사이 맞춤,
+   * 2026-12-23 사용자 지정: "메일은 각자 따로 다운받고 … 확인했는지, 수신했는지 클로드가 분석한 결과는 공유"). 장부는 고치지 않는다 — stored 가 바뀌면 검사 결과의 지문이 어긋난다.
+   * 링크에서 받은 파일·넣은 파일(link:)은 동기화가 나르므로 여기서 찾지 않는다. Outlook 에 없는 것은 한 번만 묻는다. 연결이 안 되면
+   * 찾는 것(what — bodies·files)이 비어 있을 때만 던진다 — 빈 파일로 검사해 '미수신' 으로 적지 않게. 원 메일의 본문은 받았다는 표시가 장부에 없어 빼고 본다.
+   */
+  const filling = new Map();        // itemId → 도는 채우기
+  const absent = new Set();         // Outlook 에서도 받지 못한 본문·첨부
+  async function fillVault(itemId, what) {
+    try { await (filling.get(itemId) || startFill(itemId)); } catch (e) { if (e.gaps?.[what]) throw e.cause; }
+  }
+  function startFill(itemId) {
+    const run = (async () => {
+      const it = last.items.find((x) => x.id === itemId);
+      if (!it || it.cleanedAt) return;
+      const mails = [{ ...it, bodyStored: true }, ...it.replies, ...arr(it.followups), ...arr(it.sentReplies)];
+      const bodies = new Set(arr(await vault.bodies(itemId)).map((b) => b.messageId));
+      const files = new Set(arr(await vault.files(itemId)).map((f) => `${f.messageId}\u0001${f.attachmentId}`));
+      const gaps = new Map();
+      for (const m of mails) {
+        const body = m.bodyStored && !bodies.has(m.id) && !absent.has(m.id);
+        const atts = arr(m.attachments).filter((a) => a.stored && !a.gone && downloadable(a) && !a.id.startsWith('link:')
+          && !files.has(`${m.id}\u0001${a.id}`) && !absent.has(`${m.id}\u0001${a.id}`));
+        if (body || atts.length) gaps.set(m.id, { m, body, atts });
+      }
+      if (!gaps.size) return;
+      const errors = [];
+      const lacks = { bodies: [...gaps.values()].some((g) => g.body && g.m.id !== itemId), files: [...gaps.values()].some((g) => g.atts.length) };
+      await outlook.run(async (api) => {
+        const metas = ((await api.attachmentMeta([...gaps.keys()])) || []).filter(Boolean);
+        const ask = metas.filter((m) => gaps.get(m.id)?.atts.length);
+        const dl = ask.length ? (await api.downloadAll(ask.map((m) => m.id), { meta: ask })) || {} : {};
+        for (const [id, { m, body, atts }] of gaps) {
+          const meta = metas.find((x) => x.id === id);
+          if (body && !(await putBody(itemId, id, { subject: m.subject, from: toAddr(m.from || meta?.from), receivedAt: m.receivedAt || m.sentAt, body: meta?.body }, errors))) absent.add(id);
+          for (const a of await putFiles(itemId, id, atts, dl, errors)) if (!a.stored) absent.add(`${id}\u0001${a.id}`);
+        }
+      }).catch((cause) => { throw Object.assign(new Error('메일을 채우지 못했습니다'), { cause, gaps: lacks }); });
+      // 받는 사이 지우거나 완료한 항목의 것은 남기지 않는다.
+      const now2 = last.items.find((x) => x.id === itemId);
+      if (!now2 || now2.cleanedAt) await vault.removeItem(itemId);
+      say(!errors.length, `다른 PC 에서 맞춘 메일의 본문·첨부 받기: ${gaps.size}통`, errors.length ? { errors } : undefined);
+    })().finally(() => filling.delete(itemId));
+    filling.set(itemId, run);
+    return run;
+  }
+
+  /**
    * 링크를 볼 회신인가 — 받을 곳에 이은 사람의 회신 가운데 **수락한 것**만(작업 지시 '받을 곳에 이어진 회신(수락한 것)' — fable·astra 와 정함 2026-12-18:
    * 확인 필요로 남은 회신의 링크로는 바깥에 닿지 않는다). 거부·메일 보안 알림·자동 회신·배달 실패·후보는 아니다. 수락하면 화면이 곧바로 그 회신을 훑게 한다(panel.js — fetchLinks).
    */
@@ -987,9 +1034,9 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     },
 
     /** 금고의 본문들(보낸 메일 + 회신, 받은 차례). */
-    bodies: (itemId) => vault.bodies(itemId),
+    bodies: async (itemId) => { await fillVault(itemId, 'bodies'); return vault.bodies(itemId); },
     /** 금고의 첨부들(바이트 포함). */
-    files: (itemId) => vault.files(itemId),
+    files: async (itemId) => { await fillVault(itemId, 'files'); return vault.files(itemId); },
     /** 받은 첨부를 PDF 로 바꾼 것(2026-12-20 — pdfs.js). 옛 금고·검사의 가짜에 없으면 없는 것처럼. */
     putPdf: (rec) => (typeof vault.putPdf === 'function' ? vault.putPdf(rec) : Promise.resolve(rec)),
     pdfByDigest: (digest) => (typeof vault.pdfByDigest === 'function' ? vault.pdfByDigest(digest) : Promise.resolve(null)),

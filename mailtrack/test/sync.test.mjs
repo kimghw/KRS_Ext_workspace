@@ -172,6 +172,28 @@ async function registered(extra = {}) {
   return { sync, book, vault, outlook, reg, logs, setNow: (ms) => { nowMs = ms; } };
 }
 
+await ta('다른 PC 에서 기록만 받은 항목은 본문·첨부를 Outlook 에서 채운다 — 장부는 그대로, 없는 것은 한 번만 묻고, 연결이 안 되면 던진다', async () => {
+  const { sync, book, vault, outlook } = await registered();
+  const before = JSON.stringify(sync.book().items);
+  outlook.reset();
+  await sync.files('s1');
+  assert.equal(outlook.runs, 0, '다 있으면 묻지 않는다');
+  await vault.removeItem('s1');
+  outlook.data.fail = { attachmentMeta: toolError('offline', '꺼짐') };
+  await assert.rejects(sync.files('s1'), /꺼짐/);
+  outlook.data.fail = null;
+  const [files, bodies] = await Promise.all([sync.files('s1'), sync.bodies('s1')]);
+  assert.deepEqual([...files[0].bytes], [...TPL_BYTES]);
+  assert.match(bodies[0].content, /양식을 채워/);
+  assert.equal(JSON.stringify(sync.book().items), before);
+  await vault.removeItem('s1');
+  outlook.data.metas = {};
+  assert.deepEqual(await sync.files('s1'), []);
+  outlook.reset();
+  await sync.files('s1');
+  assert.equal(outlook.runs, 0, 'Outlook 에 없던 것은 다시 묻지 않는다');
+});
+
 console.log('만들기');
 await ta('createSync — 만들기만 해서는 아무것도 부르지 않는다, book() 은 기본 장부, load() 가 읽는다', async () => {
   const outlook = fakeOutlook();
