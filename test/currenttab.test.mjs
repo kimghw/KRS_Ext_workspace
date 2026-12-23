@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { currentSiteTab } from '../src/currenttab.js';
+import { currentSiteTab, openCurrentTab } from '../src/currenttab.js';
 import { siteFetch, AuthError } from '../src/net.js';
 
 const ORIGIN = 'https://eclass.krs.co.kr';
@@ -30,6 +30,19 @@ test('사이드패널 창의 활성 탭을 정확한 출처로 찾는다', async
   for (const url of ['https://eclass.krs.co.kr.evil.test/', 'https://hr.krs.co.kr/', 'chrome://settings', 'not a URL']) {
     assert.equal(await currentSiteTab(ORIGIN, { api: fakeCurrent(url).api }), null, url);
   }
+});
+
+test('바로가기는 옆 탭에서 열되 탭에서 보기 화면은 덮어쓰지 않는다', async () => {
+  const run = async (url) => {
+    const did = [];
+    await openCurrentTab('https://www.korail.com/', { api: {
+      runtime: { getURL: (p) => `chrome-extension://me/${p}` },
+      tabs: { query: async () => [{ id: 5, url }], update: async () => did.push('update'), create: async () => did.push('create') },
+    } });
+    return did;
+  };
+  assert.deepEqual(await run('https://example.org/'), ['update']);
+  assert.deepEqual(await run('chrome-extension://me/sidepanel.html?view=tab'), ['create']);
 });
 
 test('현재 eclass 탭에서 조회하고 확장 직접 요청을 중복 실행하지 않는다', async (t) => {

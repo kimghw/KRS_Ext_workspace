@@ -45,7 +45,7 @@ button.icon { width: 32px; min-height: 32px; padding: 7px; }
 /* 홈 카드 켜고 끄기(2026-10-26 사용자 지정: "그냥 버튼 누르는 걸로") — 다른 머리 단추와 같은 네모, 켜져 있으면 눌린 모양. */
 .app-header .home-toggle[aria-pressed="true"] { color: var(--pick); border-color: color-mix(in srgb, var(--pick) 30%, var(--line)); background: var(--pick-soft); }
 /* Teams (나) — 제 색 그대로의 Teams 로고. 설정이 끄면 숨는다. */
-.app-header .teams-notes[hidden] { display: none; }
+.app-header .teams-notes[hidden], .app-header .open-in-tab[hidden] { display: none; }
 .refresh.spin svg { animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* GitHub 새 커밋(gitsync.js). 로고(rerp 와 같은 mark-github)는 칠한 모양이라 선 아이콘의 fill/stroke 를 뒤집는다. 새 커밋은 연한 파랑, 받기 완료(다시 불러오기 대기 포함)는 초록 ✓(2026-11-26), 갈라짐·겹침은 빨간 배지로 구분한다. */

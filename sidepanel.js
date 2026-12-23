@@ -2,6 +2,7 @@ import { DEFAULT_HOURS, PORTAL_HOME_URL, TEAMS_NOTES_URL, TEAMS_NOTES_KEY } from
 import { AuthError } from './src/net.js';
 import { createPortalLogin, isPortalHome, loginNotice } from './src/portallogin.js';
 import { captureRaw } from './src/site.js';
+import { isTabView, hashMode, openTabView } from './src/tabview.js';
 import { RUNNERS, runnerOf } from './src/runners.js';
 import { describeModifyResult } from './src/modify.js';
 import { parseSmart, ktxSmart, diagnoseSmart, nativeProbe, nativeLogs } from './src/llm.js';
@@ -86,7 +87,7 @@ const el = {
   scanBar: $('scanBar'), scanNote: $('scanNote'), scanFill: $('scanFill'),
   homeCard: $('homeCard'), teamsButton: $('teamsButton'), qualityYearKeep: $('qualityYearKeep'), homeUncfm: $('homeUncfm'),
   docCirculate: $('docCirculate'), docCirculateState: $('docCirculateState'), tabPicks: $('tabPicks'),
-  panelCap: $('panelCap'), panelCapture: $('panelCapture'), teamsNotes: $('teamsNotes'), teamsNotesOn: $('teamsNotesOn'),
+  panelCap: $('panelCap'), panelCapture: $('panelCapture'), teamsNotes: $('teamsNotes'), openInTab: $('openInTab'), teamsNotesOn: $('teamsNotesOn'),
   specDomains: $('specDomains'), specKinds: $('specKinds'), specFile: $('specFile'), specPath: $('specPath'), specOut: $('specOut'),
   settingsBox: $('settingsBox'), settingsShortcut: $('settingsShortcut'), settingsTabs: $('settingsTabs'), settingsClose: $('settingsClose'), llmModel: $('llmModel'),
   connTeamsUrl: $('connTeamsUrl'), connTeamsState: $('connTeamsState'), connTeamsCheck: $('connTeamsCheck'),
@@ -3434,6 +3435,16 @@ async function init() {
     const [cur] = await chrome.tabs.query({ active: true, currentWindow: true });
     chrome.tabs.create({ url: TEAMS_NOTES_URL, ...(cur ? { index: cur.index + 1, openerTabId: cur.id } : {}) });
   });
+  // 탭에서 보기(src/tabview.js) — 보던 갈래 그대로 크롬 탭에 연다. 사이드 패널은 닫지 않는다(올려 둔 파일은 그 화면에만 있다).
+  el.openInTab.hidden = isTabView();
+  el.openInTab.addEventListener('click', async () => {
+    try {
+      const had = await openTabView(state.mode);
+      logEvent('open', true, `탭에서 보기 — ${had ? '열린 탭을 앞에' : '새 탭'}`, { mode: state.mode });
+    } catch (err) {
+      logEvent('open', false, `탭에서 보기 실패: ${err?.message || err}`, { mode: state.mode });
+    }
+  });
   el.teamsNotesOn.addEventListener('change', () => {
     const on = el.teamsNotesOn.checked;
     chrome.storage.local.set({ [TEAMS_NOTES_KEY]: on });
@@ -3555,7 +3566,18 @@ async function init() {
   // 홈의 WORKSPACE 카드에서 한 건을 눌러 열렸으면 저장된 모드 대신 그 날짜·종류로 간다.
   // 저장된 모드의 탭을 설정에서 꺼 두었으면 보이는 첫 탭으로 연다(src/tabpick.js 의 startMode).
   const jump = await takeHomeJump();
-  const start = startMode(state.tabsOff, saved.mode);
+  const asked = isTabView() ? hashMode() : '';
+  const start = asked || startMode(state.tabsOff, saved.mode);
+  if (isTabView()) {
+    // 읽은 # 은 지운다 — 같은 갈래로 다시 불려도 hashchange 가 오게.
+    const clearHash = () => window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    clearHash();
+    window.addEventListener('hashchange', () => {
+      const mode = hashMode();
+      clearHash();
+      if (mode && (mode !== state.mode || state.settingsOpen)) applyMode(mode);
+    });
+  }
   const first = jump ? applyHomeJump(jump) : start !== 'room' ? applyMode(start) : load();
   // 패널이 이미 열려 있을 때 홈에서 누르면 저장소 변화로 온다.
   chrome.storage.onChanged?.addListener((changes, area) => {

@@ -577,6 +577,43 @@ console.log('머리의 Teams (나) 단추와 설정(일반)의 스위치 (2026-1
   });
 }
 
+console.log('탭에서 보기 (2026-12-24)');
+{
+  const { window, calls } = await boot({ mode: 'gongmun' });
+  const btn = window.document.getElementById('openInTab');
+  const page = 'chrome-extension://test/sidepanel.html?view=tab';
+  window.chrome.tabs.query = async (q) => (q.active ? [{ id: 7, index: 2 }] : []);
+  btn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  t('누르면 보던 갈래로 지금 탭 옆에 연다', () => {
+    assert.equal(btn.hidden, false);
+    assert.deepEqual(calls.tabs.at(-1), { url: `${page}#gongmun`, index: 3 });
+  });
+  const made = calls.tabs.length;
+  window.chrome.tabs.query = async () => [{ id: 9, url: page, windowId: 1 }];
+  btn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  t('이미 열려 있으면 새로 열지 않고 그 탭을 앞에 둔다', () => {
+    assert.equal(calls.tabs.length, made);
+    assert.deepEqual(calls.tabUpdates.at(-1), [9, { active: true, url: `${page}#gongmun` }]);
+  });
+}
+{
+  const { window } = await boot({ mode: 'room' }, { search: '?view=tab#gongmun' });
+  const doc = window.document;
+  t('탭으로 연 화면은 # 의 갈래로 서고 단추는 숨는다', () => {
+    assert.equal(doc.getElementById('openInTab').hidden, true);
+    assert.equal(doc.getElementById('tabGongmun').getAttribute('aria-selected'), 'true');
+    assert.equal(window.location.hash, '');
+  });
+  window.location.hash = '#rnd';
+  await new Promise((r) => setTimeout(r, 40));
+  t('열린 탭을 다른 갈래로 다시 부르면 다시 읽지 않고 옮긴다', () => {
+    assert.equal(doc.getElementById('tabRnd').getAttribute('aria-selected'), 'true');
+    assert.equal(window.location.hash, '');
+  });
+}
+
 console.log('설정(일반)의 Quality 연도 유지 체크박스');
 {
   const { wired, window, store } = await boot({ mode: 'room' });

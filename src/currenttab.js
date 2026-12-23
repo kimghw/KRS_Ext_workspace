@@ -11,9 +11,11 @@ export async function currentSiteTab(origin, { api = globalThis.chrome } = {}) {
   } catch { return null; }
 }
 
-/** 명시적으로 누른 바로가기를 사이드패널 옆 탭에서 연다. */
+/** 명시적으로 누른 바로가기를 사이드패널 옆 탭에서 연다. 그 탭이 이 확장의 화면(탭에서 보기)이면 덮어쓰지 않고 새 탭으로 연다. */
 export async function openCurrentTab(url, { api = globalThis.chrome } = {}) {
   const [tab] = await api.tabs.query?.({ active: true, currentWindow: true }) || [];
-  if (Number.isInteger(tab?.id)) return api.tabs.update(tab.id, { url, active: true });
+  const own = api.runtime?.getURL?.('');
+  const mine = !!own && String(tab?.url || '').startsWith(own);
+  if (Number.isInteger(tab?.id) && !mine) return api.tabs.update(tab.id, { url, active: true });
   return api.tabs.create({ url, active: true });
 }
