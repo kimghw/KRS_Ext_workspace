@@ -1542,6 +1542,8 @@ button.danger:hover { filter: brightness(1.08); }
 .gm-card-cloud summary { cursor: pointer; padding: 4px 0; color: var(--pick); font-weight: 600; }
 .gm-card-cloud ul { margin: 0; padding: 0; max-height: 180px; overflow: auto; scrollbar-width: thin; }
 .gm-card-cloud li { justify-content: space-between; color: var(--fg); padding: 5px 0; border-top: 1px solid var(--line); }
+.gm-card-cloud li > span { flex: 1; }
+.gm-card-cloud button.gm-cloud-remove { color: var(--danger); }
 .gm-card-list {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: 7px; max-height: 186px; overflow: auto; margin-top: 7px; scrollbar-width: thin;
@@ -1587,6 +1589,9 @@ button.danger:hover { filter: brightness(1.08); }
 .gm-card-doc:not([data-doc="none"]) { border-color: var(--pick); color: var(--pick); }
 .gm-card-doc-edit, .gm-card-proj-edit { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
 .gm-card-proj-edit[hidden] { display: none; }
+#gmCardPartialDocs { margin: 8px 0; color: var(--muted); overflow-wrap: anywhere; }
+#gmCardPartialDocs label { margin-top: 5px; }
+#gmCardPartialDocs input { flex: none; }
 .gm-card-proj-edit select { flex: 1; min-width: 0; min-height: 32px; padding: 4px 6px; font-size: 13px; }
 .gm-card-doc-edit select { min-height: 32px; padding: 4px 6px; font-size: 13px; }
 .gm-card-doc-edit input#gmCardDocNo { flex: 1; min-width: 0; min-height: 32px; padding: 6px 9px; font-size: 13px; }
@@ -1839,6 +1844,30 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gm-stage { margin-bottom: 12px; }
 .gongmun .gm-stage .gm-tpl-mode { margin-top: 0; }
 .gongmun .gm-stage .gm-tpl-mode button { min-height: 28px; padding: 3px 14px; font-size: 12.5px; }
+.gm-merge { margin-top: 8px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; font-size: 12px; }
+.gm-merge[hidden], .gm-merge [hidden] { display: none; }
+.gongmun details.gm-merge > summary { padding: 8px 0; min-height: 36px; font-size: 13px; font-weight: 650; line-height: 1.5; }
+.gm-merge > summary span { flex: 1; color: var(--muted); font-size: 12px; font-weight: 500; text-align: right; }
+.gm-merge.merged { border-color: var(--pick); }
+.gm-merge.merged > summary span { color: var(--pick); font-weight: 650; }
+.gm-merge fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
+.gm-merge-actions { display: flex; gap: 4px; flex-wrap: wrap; padding-bottom: 6px; }
+.gm-merge-actions button.small { min-height: 26px; padding: 3px 7px; border: 1px solid var(--line); font-size: 12px; }
+.gm-merge-actions #gmMergeReset { margin-left: auto; }
+#gmMergeList { max-height: 270px; overflow: auto; scrollbar-width: thin; }
+.gm-merge label { display: flex; gap: 7px; align-items: center; padding: 6px 5px 6px 20px; cursor: pointer; line-height: 1.45; }
+.gm-merge label:hover { background: var(--pick-soft); }
+.gm-merge-source + .gm-merge-source { margin-top: 4px; }
+.gongmun details.gm-merge-source > summary { position: sticky; top: 0; background: var(--surface-soft); padding: 5px; min-height: 32px; gap: 7px; border-radius: 5px; color: var(--fg); font-size: 12px; font-weight: 650; }
+.gm-merge-source summary span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gm-merge-source summary small { color: var(--pick); }
+.gm-merge input[type="checkbox"] { accent-color: var(--pick); width: 15px; height: 15px; min-height: 0; padding: 0; margin: 0; flex: none; cursor: pointer; }
+.gm-merge input[type="checkbox"]:focus-visible { outline: 2px solid var(--pick); outline-offset: 2px; }
+.gm-merge label span { min-width: 0; overflow-wrap: anywhere; flex: 1; }
+.gm-merge label small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+.gm-merge label b { flex: none; font-size: 11.5px; font-weight: 550; }
+.gm-merge p { margin: 7px 0; color: var(--muted); font-size: 11.5px; line-height: 1.55; }
+.gm-merge #gmMergeNote { color: var(--danger); }
 .gongmun .gm-opinions { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--surface-soft); font-size: 12px; line-height: 1.6; }
 .gongmun .gm-opinions[hidden] { display: none; }
 .gongmun .gm-stage-note { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: color-mix(in srgb, var(--mine) 70%, var(--fg)); }

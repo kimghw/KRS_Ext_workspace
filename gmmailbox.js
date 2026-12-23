@@ -224,12 +224,12 @@ export function createMailBox({
     clearTimeout(st.saveTimer);
     st.saveTimer = setTimeout(persist, SAVE_WAIT_MS);
   };
-  function removeCard(cardId) {
-    if (!st.loaded) return loaded.then(() => removeCard(cardId));
+  function removeCard(cardId, saved = false) {
+    if (!st.loaded) return loaded.then(() => removeCard(cardId, saved));
     if (!cardId || !st.all[cardId]) return;
     if (cardId === st.key) stopRemaining();
     delete st.all[cardId];
-    return persist();
+    if (!saved) return persist();
   }
 
   function setStatus(text, cls = '') {

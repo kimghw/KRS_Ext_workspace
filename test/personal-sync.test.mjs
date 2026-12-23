@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createPersonalFiles } from '../src/personalfiles.js';
-import { CHECKPOINT, CLOUD_CHECKPOINT, syncPersonal } from '../src/personalsync.js';
+import { createChunks } from '../src/personalchunks.js';
+import { CHECKPOINT, CLOUD_CHECKPOINT, DELETED_CARDS, SYNC_ON, syncPersonal } from '../src/personalsync.js';
 import { normalizeBook } from '../mailtrack/model.js';
 import { projectSources } from '../src/consultshare.js';
 import { newCard, restoreCardRounds, savedConsults } from '../gmconsultcards.js';
@@ -108,6 +109,126 @@ test('빈 목록은 다른 프로필을 지우지 않고 이곳에서 지운 건
   assert.equal((await b.run()).pulled,0);
   assert.equal(b.state.mailtrackBook.items.length,2);
   assert.equal((await a.run({restore:true})).pulled,2);
+});
+
+const cloudRun = (p, options) => p.run({ stateKey:CLOUD_CHECKPOINT, ...options });
+const storeOf = async send => createChunks(send).load((await send({op:'head'})).root);
+const extraCard = id => ({ card:{id, no:2}, draft:{subject:id} });
+const bundle = (kind, name='원본') => ({ kind, files:[{name}] });
+
+test('카드 삭제는 워커가 먼저 올리고 다른 PC에서 수정한 옛 사본도 복원하지 않는다. 다른 자문과 일반 메일은 보존한다', async () => {
+  const send = host(), a = profile(send,['one']), b = profile(send), fresh = profile(send);
+  a.state[SYNC_ON] = b.state[SYNC_ON] = true;
+  a.state.gongmunDraft.consult = card;
+  a.state.gongmunDraft.consultOthers = [extraCard('consult:keep')];
+  a.state.gongmunMail = {consult:{subject:'삭제 예정'}, 'consult:keep':{subject:'남김'}};
+  await a.files.replace('card','consult',bundle('consult'));
+  await cloudRun(a);
+  await cloudRun(b);
+  assert.ok(b.state[CLOUD_CHECKPOINT].received.includes('card:consult'));
+  delete a.state.gongmunDraft.consult;
+  delete a.state.gongmunMail.consult;
+  a.state[DELETED_CARDS] = ['consult'];
+  const sent = await cloudRun(a,{publishOnly:true});
+  assert.deepEqual(sent.deletedCards,['consult']);
+  const remote = await storeOf(send);
+  assert.deepEqual(remote.deletedCards,['consult']);
+  assert.deepEqual(Object.keys(remote.rows),['card:consult:keep','mail:one']);
+  assert.equal(a.state[CLOUD_CHECKPOINT].base['card:consult'],undefined);
+  // 워커가 올릴 때 원본만 남아 있었어도 다음 패널 동기화로 지운다.
+  await cloudRun(a);
+  assert.equal(await a.files.read('card','consult'),null);
+
+  b.state.gongmunDraft.consult.draft.subject = '오프라인 수정';
+  assert.equal((await cloudRun(b,{publishOnly:true})).pushed,0);
+  assert.equal(b.state.gongmunDraft.consult.draft.subject,'오프라인 수정');
+  assert.deepEqual(await b.files.read('card','consult'),bundle('consult'));
+  assert.equal(b.state[CLOUD_CHECKPOINT].received.includes('card:consult'),false);
+  assert.equal(b.state[CLOUD_CHECKPOINT].base['card:consult'],undefined);
+  assert.deepEqual(b.state[CLOUD_CHECKPOINT].deletedCards,['consult']);
+  const result = await cloudRun(b,{restore:true});
+  assert.deepEqual(result.deletedCards,['consult']);
+  assert.deepEqual(result.conflicts,[]);
+  assert.deepEqual(result.missingCards,[]);
+  assert.deepEqual(b.state[DELETED_CARDS],['consult']);
+  assert.deepEqual(b.state.gongmunMail,{'consult:keep':{subject:'남김'}});
+  assert.equal(await b.files.read('card','consult'),null);
+  assert.equal(b.state.gongmunDraft.consult.card.id,'consult:keep');
+  assert.equal(b.state.gongmunDraft.buy.draft.subject,'구매');
+  assert.equal(b.state.mailtrackBook.items[0].id,'one');
+  await cloudRun(fresh,{restore:true});
+  assert.deepEqual(savedConsults(fresh.state.gongmunDraft).map(w=>w.card.id),['consult:keep']);
+  const settled = await cloudRun(b);
+  assert.deepEqual([settled.pushed,settled.pulled],[0,0]);
+});
+
+test('이전 버전에서 지운 자문의 OneDrive 사본만 지운다. 바뀌거나 복원된 판에는 삭제를 적용하지 않는다', async () => {
+  const send = host(), a = profile(send), b = profile(send);
+  a.state.gongmunDraft = {consult:extraCard('consult:a'),consultOthers:[extraCard('consult:b')]};
+  await cloudRun(a);
+  await cloudRun(b);
+  b.state.gongmunDraft = {};
+  const [target,keep] = (await cloudRun(b)).missingCards;
+  await assert.rejects(cloudRun(b,{deleteCard:{...target,tag:'stale'}}),{code:'BUSY'});
+  await assert.rejects(cloudRun(a,{deleteCard:target}),{code:'BUSY'});
+  const result = await cloudRun(b,{deleteCard:target,preferNewCards:true});
+  assert.deepEqual(result.receivedCards,[]);
+  assert.deepEqual(result.missingCards,[keep]);
+  assert.deepEqual(result.deletedCards,['consult:a']);
+  assert.deepEqual(Object.keys((await storeOf(send)).rows),[keep.key]);
+  await cloudRun(a);
+  assert.equal(a.state.gongmunDraft.consult.card.id,'consult:b');
+});
+
+test('새 카드 우선 수신과 한 건 복원에서도 서로 다른 PC의 삭제 표시가 합쳐진다. 표시 없이 빠진 카드는 보존한다', async () => {
+  const send = host(), a = profile(send), b = profile(send);
+  a.state.gongmunDraft = {consult:extraCard('consult:a'),consultOthers:[extraCard('consult:b')]};
+  await cloudRun(a);
+  await cloudRun(b);
+  b.state.gongmunDraft = {};
+  const first = await cloudRun(b);
+  assert.equal(first.skipped,2);
+  const target = first.missingCards.find(x=>x.key==='card:consult:a');
+  a.state[DELETED_CARDS] = ['consult:a'];
+  a.state.gongmunDraft.consult = extraCard('consult:new');
+  await cloudRun(a);
+  b.state[DELETED_CARDS] = ['consult:b'];
+  const result = await cloudRun(b,{preferNewCards:true});
+  assert.equal(result.newCardsFirst,true);
+  assert.deepEqual(result.receivedCards.map(x=>x.key),['card:consult:new']);
+  assert.deepEqual(result.deletedCards,['consult:a','consult:b']);
+  assert.deepEqual((await storeOf(send)).deletedCards,['consult:a','consult:b']);
+  assert.deepEqual(Object.keys((await storeOf(send)).rows),['card:consult:new']);
+  assert.deepEqual((await cloudRun(b,{restoreCard:target})).receivedCards,[]);
+  await cloudRun(a);
+  assert.deepEqual(savedConsults(a.state.gongmunDraft).map(w=>w.card.id),['consult:new']);
+});
+
+test('삭제 수신 중 저장 실패는 원본을 복구하고 다음 동기화에서 초안 없이 남은 파일과 메일 칸도 정리한다', async () => {
+  const send = host(), a = profile(send), b = profile(send);
+  a.state[DELETED_CARDS] = ['consult:x'];
+  await cloudRun(a);
+  b.state.gongmunMail = {'consult:x':{subject:'남은 메일'},buy:{subject:'구매'}};
+  await b.files.replace('card','consult:x',bundle('consult:x'));
+  await assert.rejects(cloudRun(b,{storage:{...b.storage,set:async()=>{ throw Error('QUOTA'); }}}),/QUOTA/);
+  assert.deepEqual(await b.files.read('card','consult:x'),bundle('consult:x'));
+  assert.equal(b.state[DELETED_CARDS],undefined);
+  assert.equal(b.state.gongmunMail['consult:x'].subject,'남은 메일');
+  await cloudRun(b);
+  assert.equal(await b.files.read('card','consult:x'),null);
+  assert.deepEqual(b.state.gongmunMail,{buy:{subject:'구매'}});
+  assert.equal(b.state.gongmunDraft.consult,undefined);
+});
+
+test('OneDrive 삭제 표시는 카드 ID만 받으며 이전 로컬 전용 동기화에는 영향을 주지 않는다', async () => {
+  const send = host(), a = profile(send);
+  a.state[DELETED_CARDS] = ['mail:one'];
+  await assert.rejects(cloudRun(a),/손상/);
+  a.state[DELETED_CARDS] = ['consult:x'];
+  a.state.gongmunDraft.consult = extraCard('consult:x');
+  await a.run();
+  assert.deepEqual(Object.keys((await storeOf(send)).rows),['card:consult:x']);
+  assert.equal((await storeOf(send)).deletedCards,undefined);
 });
 
 test('같은 메일을 다르게 고치면 양쪽을 보존하고 선택한 버전만 적용',async()=>{

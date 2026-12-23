@@ -8,7 +8,7 @@ import { createPersonalFiles, withoutMailFiles } from '../src/personalfiles.js';
 import { mergeMail } from '../src/personalmerge.js';
 import { normalizeItem } from '../mailtrack/model.js';
 import { wirePersonalSync } from '../src/personalpanel.js';
-import { CLOUD_CHECKPOINT, syncPersonal } from '../src/personalsync.js';
+import { CLOUD_CHECKPOINT, DELETED_CARDS, syncPersonal } from '../src/personalsync.js';
 import { projectSources } from '../src/consultshare.js';
 import SPX from '../rerp/spstore.js';
 import { wirePersonalPublish } from '../src/personalpublish.js';
@@ -277,6 +277,27 @@ test('올리다 끊기면 올린 조각부터 이어 가고, 조각이 빠진 �
   await assert.rejects(a.cloud.send({ op: 'commit', rev: 1, root: hash, hashes: [hash] }), { code: 'MISSING' });
   await a.cloud.close();
   assert.equal(names(d.site, 'heads').length, 1);
+});
+
+test('명시적 카드 삭제 후 편집이 없어도 유예가 끝나면 원본 조각을 정리하고 다른 카드의 파일은 보존한다', async () => {
+  const d = drive(), a = pc(d), b = pc(d);
+  const work = no => ({card:{id:'consult:'+no,no},draft:{subject:'검토 '+no},hasFiles:true});
+  a.state.gongmunDraft = {consult:work(1),consultOthers:[work(2)]};
+  for (const id of ['consult:1','consult:2']) {
+    await a.files.replace('card',id,{kind:id,files:[{name:'공통',dataUrl:'x'.repeat(70000)},{name:'파일'+id}]});
+  }
+  const stored = () => [...d.site.files].filter(([p])=>p.includes('/chunks/')).map(([,v])=>Buffer.from(v.text,'base64').toString()).join('');
+  await a.run();
+  a.state.gongmunDraft = {consult:work(2)};
+  a.state[DELETED_CARDS] = ['consult:1'];
+  assert.equal((await a.run()).cardCount,1);
+  assert.match(stored(),/파일consult:1/);
+  d.site.now += 26 * HOUR;
+  const result = await b.run();
+  assert.equal(result.cardCount,1);
+  assert.doesNotMatch(stored(),/파일consult:1/);
+  assert.equal((await b.files.read('card','consult:2')).files[0].dataUrl.length,70000);
+  assert.equal((await b.run()).rev,result.rev,'유예 정리는 한 번만 한다');
 });
 
 test('직전 판까지 남기고 하루 지난 옛 조각만 지운다', async () => {

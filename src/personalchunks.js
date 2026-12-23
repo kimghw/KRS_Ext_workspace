@@ -86,14 +86,14 @@ export function createChunks(send, progress) {
       }
       return state;
     },
-    async commit(rev, state, guard) {
+    async commit(rev, state, guard, removedCards = false) {
       const pages = await write(json(state));
       const rootBytes = utf8.encode(JSON.stringify(pages));
       if (rootBytes.length > LIMIT) throw new Error('개인 동기화 목록이 너무 큽니다.');
       const root = await put(rootBytes);
       const hashes = new Set([root, ...pages, ...Object.values(state.rows).flatMap(references)]);
       await guard();
-      return send({op:'commit', rev, root, hashes:[...hashes]});
+      return send({op:'commit', rev, root, hashes:[...hashes], ...(removedCards ? {removedCards:true} : {})});
     },
     async pack(value, bundle) {
       const values = [], parts = [];

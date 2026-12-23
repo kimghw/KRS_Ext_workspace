@@ -199,6 +199,7 @@
             </select>
             <input type="text" id="gmCardDocNo" maxlength="60" autocomplete="off" spellcheck="false" aria-label="공문 문서번호" />
           </div>
+          <div id="gmCardPartialDocs" hidden></div>
           <div class="gm-card-actions">
             <button type="button" id="gmCardDelete" class="ghost small">삭제</button>
             <button type="button" id="gmCardDone" class="small">완료 표시</button>
@@ -332,6 +333,19 @@
                 <button type="button" id="gmStageBefore" aria-pressed="true" title="자문을 받겠다는 품의 — 보고서와 자문의견서 양식을 붙입니다">자문 전</button>
                 <button type="button" id="gmStageAfter" aria-pressed="false" title="자문을 마친 뒤의 품의 — 메일로 받은 자문의견서를 한 파일로 합쳐 붙입니다(이 카드에 자문 전 공문이 없으면 위원들의 개인 서류도 한 파일로)">자문 후</button>
               </div>
+              <details id="gmMerge" class="gm-merge" hidden>
+                <summary>라운드 병합 <span id="gmMergeSummary"></span></summary>
+                <fieldset id="gmMergePicker">
+                  <div class="gm-merge-actions">
+                    <button type="button" class="ghost small" id="gmMergeAll">전체 선택</button>
+                    <button type="button" class="ghost small" id="gmMergeSent" hidden>발송 기록 있는 위원</button>
+                    <button type="button" class="ghost small" id="gmMergeReset">현재 카드만</button>
+                  </div>
+                  <div id="gmMergeList"></div>
+                  <p>같은 과제의 카드나 위원을 고르세요. 선택을 바꾸면 공문은 양식에서 다시 만들고 원래 카드와 메일은 유지합니다.</p>
+                </fieldset>
+                <p id="gmMergeNote" role="status" hidden></p>
+              </details>
               <!-- 둘 중 하나만(2026-12-19 "2개중 하나 만 하면 되거든") — 카드에 다른 쪽 공문이 기록돼 있으면 한 줄 알린다. 막지는 않는다. -->
               <p id="gmStageNote" class="gm-stage-note" role="status" hidden></p>
               <div id="gmOpinions" class="gm-opinions" hidden>

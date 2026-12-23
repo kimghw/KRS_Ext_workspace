@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import fs from 'node:fs';
 import { wirePersonalSync } from '../src/personalpanel.js';
+import { CLOUD_CHECKPOINT, DELETED_CARDS } from '../src/personalsync.js';
 
 const empty = {rev:1,pulled:0,pushed:0,skipped:0,conflicts:[],missingCards:[],receivedCards:[]};
 const firstCard = {key:'card:consult:first',title:'<a>첫 자문</a>',tag:'first-version'};
@@ -101,7 +102,7 @@ test('지금 동기화에서 고른 자문 한 건과 보존된 나머지 건을
   assert.match($('gmCardCloudStatus').textContent,/보냄 0건 · 받음 0건/);
   assert.equal(cloud.at(-1).restore,undefined);
   assert.equal(missing.open,true);
-  const pick = list.querySelectorAll('button')[1];
+  const pick = list.querySelectorAll('li')[1].querySelector('button');
   assert.equal(pick.textContent,'이 자문 다시 받기');
   let switched = false;
   $('gmCardMore').onclick = ()=>{ switched = true; };
@@ -112,7 +113,7 @@ test('지금 동기화에서 고른 자문 한 건과 보존된 나머지 건을
   assert.equal(cloud.at(-1).restore,undefined);
   assert.equal(cloud.length,3);
   assert.equal(switched,false);
-  assert.equal(list.querySelectorAll('button').length,1);
+  assert.equal(list.querySelectorAll('li').length,1);
   assert.ok(list.textContent.includes(firstCard.title));
   assert.match($('gmCardCloudStatus').textContent,/자문 1건 받음.*진행중/);
   assert.equal($('gmCardCloudStatus').title,secondCard.title);
@@ -125,6 +126,68 @@ test('지금 동기화에서 고른 자문 한 건과 보존된 나머지 건을
   assert.equal($('personalRestore').hidden,true);
   await toggle();
   assert.equal(box.hidden,true);
+});
+
+test('OneDrive에만 남은 카드는 삭제 확인을 받은 뒤에만 지정한 판을 지운다', async t=>{
+  const {$,window,cloud} = await consultPanel(t, opts=>opts.deleteCard
+    ? {...empty,cardCount:0,deletedCards:['consult:first']}
+    : {...empty,cardCount:1,missingCards:[firstCard],skipped:1}, {personalOneDriveOn:true});
+  await $('gmCardCloudRun').onclick();
+  const remove = $('gmCardCloudList').querySelector('.gm-cloud-remove');
+  window.confirm = text=>{ assert.ok(text.includes(firstCard.title)); return false; };
+  await remove.onclick();
+  assert.equal(cloud.length,1);
+  window.confirm = ()=>true;
+  await remove.onclick();
+  assert.deepEqual(cloud[1].deleteCard,{key:firstCard.key,tag:firstCard.tag});
+  assert.equal(cloud[1].restoreCard,undefined);
+  assert.ok($('gmCardCloudMissing').hidden);
+  assert.match($('gmCardCloudStatus').textContent,/OneDrive 자문 0건.*1건 삭제 반영/);
+});
+
+test('삭제한 자문만 복원·충돌 목록에서 빼고 워커가 먼저 처리해도 남은 수와 삭제 결과를 표시한다', async t=>{
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  const results = [
+    {...empty,cardCount:3,missingCards:[firstCard,secondCard],skipped:3,conflicts:[conflict]},
+    {...empty,cardCount:1,missingCards:[secondCard],skipped:2},
+  ];
+  const {$,store,cloud} = await consultPanel(t, ()=>results.shift(), {personalOneDriveOn:true}, {now:()=>0});
+  await $('gmCardCloudRun').onclick();
+  const list = $('gmCardCloudList');
+  const removed = ['consult:first','consult:third'];
+  await store.set({[DELETED_CARDS]:removed,gongmunDraft:{}});
+  assert.equal(list.querySelectorAll('li').length,1);
+  assert.equal(list.querySelector('span').textContent,secondCard.title);
+  assert.match($('personalRestore').textContent,/2건/,'다른 자문과 메일의 복원은 유지');
+  assert.equal($('personalConflicts').textContent,'');
+  await store.set({[CLOUD_CHECKPOINT]:{deletedCards:removed}});
+  t.mock.timers.tick(2500);
+  await settle();
+  assert.equal(cloud.length,2,'직전 동기화 1분 이내여도 삭제를 확인한다');
+  for (const id of ['personalStatus','gmCardCloudStatus']) {
+    assert.match($(id).textContent,/OneDrive 자문 1건.*자문 2건 삭제 반영/);
+    assert.doesNotMatch($(id).textContent,/변경 없음/);
+  }
+  $('personalOn').click();
+  await settle();
+  await store.set({[DELETED_CARDS]:[...removed,'consult:second']});
+  t.mock.timers.tick(60000);
+  await settle();
+  assert.equal(cloud.length,2,'동기화를 끄면 자동 확인하지 않는다');
+});
+
+test('새 자문을 먼저 받는 동안 다른 PC에서 지운 카드도 한 번만 집계한다', async t=>{
+  const results = [
+    {...empty,newCardsFirst:true,cardCount:1,pulled:2,receivedCards:[secondCard],deletedCards:['consult:first']},
+    {...empty,cardCount:1},
+    {...empty,cardCount:1},
+  ];
+  const {$} = await consultPanel(t, ()=>results.shift(), {personalOneDriveOn:true});
+  await $('gmCardCloudRun').onclick();
+  assert.match($('gmCardCloudStatus').textContent,/OneDrive 자문 1건.*받음 2건.*자문 1건 삭제 반영.*자문 1건 받음/);
+  await $('gmCardCloudRun').onclick();
+  assert.match($('gmCardCloudStatus').textContent,/변경 없음/);
+  assert.doesNotMatch($('gmCardCloudStatus').textContent,/삭제/);
 });
 
 test('선택한 자문을 받을 수 없을 때 재시도와 로그인 방법을 안내하고 임의로 다시 받지 않는다', async t=>{

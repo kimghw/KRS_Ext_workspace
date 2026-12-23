@@ -23,6 +23,11 @@ function category(file, name) {
 
 /** 파일을 열기 전의 첨부 목록. entries에는 원본을 다시 찾을 이름과 경로만 남긴다. */
 export function consultAttachments(model, sources = []) {
+  return groupConsultAttachments(consultAttachmentEntries(model, sources));
+}
+
+// 통합 HTML은 해당 카드에 개별 양식이 없을 때만 쓴다. 여러 카드를 묶을 때도 이 판단은 카드마다 한다.
+export function consultAttachmentEntries(model, sources = []) {
   // 같은 ZIP을 다른 이름이나 MIME 형식으로 넣어도 같은 항목은 한 번만. 이름·크기가 같은 다른 파일은 유지한다.
   const available = new Map();
   const seen = new Map();
@@ -45,12 +50,16 @@ export function consultAttachments(model, sources = []) {
     members.add(member);
     groups[kind].push({ src, path, name });
   }
+  return { report: groups.report, opinion: groups.opinion.length ? groups.opinion : groups.html };
+}
+
+export function groupConsultAttachments({ report, opinion }) {
   const group = (label, entries) => ({
     label, files: [...new Set(entries.map((e) => e.src))], count: entries.length, original: true, entries,
   });
   return [
-    group('자문 대상 보고서', groups.report),
-    group('자문의견서', groups.opinion.length ? groups.opinion : groups.html),
+    group('자문 대상 보고서', report),
+    group('자문의견서', opinion),
   ].filter((g) => g.count);
 }
 

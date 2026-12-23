@@ -1,5 +1,6 @@
 // 자문 요청 한 벌이 카드 하나다. 자문료를 세는 위원 × 문건 표(draft.cases)와는 별개다.
 import { casesOf, consultSubject, consultTotal, won } from './src/gongmun.js';
+import { sourcePeople } from './src/consultmerge.js';
 
 const cardId = /^consult(?::[\w-]+)?$/;
 const addedSuffix = / \(위원 추가(?: \d+)?\)$/;
@@ -82,7 +83,13 @@ export function savedConsults(kept) {
     const from = normalizeOrigin(w.card?.from);
     if (docs) card.docs = docs;
     if (from) card.from = from;
-    result.push({ ...w, card });
+    const work = { ...w, card };
+    if (w.partialDocs) {
+      const entries = sourcePeople(work).map(p => [p.key, normalizeDocs(w.partialDocs[p.key])]).filter(([, d]) => d);
+      if (entries.length) work.partialDocs = Object.fromEntries(entries);
+      else delete work.partialDocs;
+    }
+    result.push(work);
   }
   return result;
 }
@@ -182,6 +189,7 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
   const projSel = $('gmCardProject');
   const docStage = $('gmCardDocStage');
   const docNo = $('gmCardDocNo');
+  const partial = $('gmCardPartialDocs');
   const confirm = $('gmCardConfirm');
   const more = $('gmCardMore');
   let active = null;
@@ -240,6 +248,14 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
       if (selected) activeLabel = label;
       const { projectName, lines } = summary(w, project(w));
       const chip = docChip(w.card.docs, docState);
+      if (w.partialDocs) {
+        const people = sourcePeople(w).filter(p => w.partialDocs[p.key]);
+        if (people.length) {
+          chip.label = (chip.stage === 'none' ? '' : chip.label + ' · ') + '부분 공문 ' + people.length + '명';
+          if (chip.stage === 'none') { chip.stage = 'partial'; chip.tip = []; }
+          for (const p of people) chip.tip.push(p.expert.name + ' · ' + docChip(w.partialDocs[p.key], docState).tip.join(', '));
+        }
+      }
       const origin = w.card.from ? ['위원 추가 — 원 카드 「' + (w.card.from.name || w.card.from.subject || '이름 없음') + '」'] : [];
       const check = selected ? '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor" stroke="none"/><path d="m6 10 2.6 2.7 5.5-5.6" stroke="white"/></svg>' : '';
       return `<div class="gm-card-item"${seen(w) ? '' : ' hidden'}><button type="button" class="gm-card-pick" data-card="${esc(w.card.id)}" aria-pressed="${selected}"
@@ -313,6 +329,14 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
   // 공문 — 이미 나간 자문(패널로 쓰지 않은 카드)도 사람이 고른다(2026-12-19). 자문 전·후 둘 다 있는 카드(패널로 둘 다 썼다)에만 '자문 전·후 공문' 이 선다.
   // 문서번호는 한쪽만 고른 때 그 쪽의 것 — 비워도 된다.
   function paintDocEdit() {
+    const rows = active.partialDocs ? sourcePeople(active).flatMap(p => STAGES.flatMap(stage => {
+      const rec = active.partialDocs[p.key]?.[stage];
+      if (!rec) return [];
+      const text = [p.expert.name, STAGE_LABEL[stage], rec.docNo, docStateLabel(rec, docState)].filter(Boolean).join(' · ');
+      return [`<label><input type="checkbox" value="${esc(p.key)}" data-stage="${stage}">${esc(text)}</label>`];
+    })) : [];
+    partial.hidden = !rows.length;
+    partial.innerHTML = rows.length ? '부분 공문 기록 해제 · 지울 기록을 체크하고 저장하세요.' + rows.join('') : '';
     const stage = docsStage(active.card.docs);
     docStage.querySelector('option[value="both"]')?.remove();
     if (stage === 'both') docStage.insertAdjacentHTML('beforeend', '<option value="both">' + STAGE_LABEL.both + '</option>');
@@ -333,7 +357,8 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
   }
   // 과제는 저장(칸에서 Enter 도 저장)으로만 바꾼다 — 완료 표시는 과제 칸에서 고른 것을 쓰지 않는다(2026-12-19 fable·astra 협의).
   function save(done, withProject = true) {
-    change({ name: name.value.trim(), done, docs: docsPicked(), ...(withProject && !projRow.hidden ? { project: projSel.value } : {}) });
+    const forget = withProject ? [...partial.querySelectorAll('input:checked')].map(el => [el.value, el.dataset.stage]) : [];
+    change({ name: name.value.trim(), done, docs: docsPicked(), forget, ...(withProject && !projRow.hidden ? { project: projSel.value } : {}) });
     cancel();
   }
   docStage.addEventListener('change', () => {
@@ -347,7 +372,7 @@ export function createConsultCards({ $, escapeHtml: esc, project, projects = () 
   $('gmCardSave').addEventListener('click', () => save(active.card.done));
   $('gmCardDone').addEventListener('click', () => save(!active.card.done, false));
   $('gmCardDelete').addEventListener('click', () => {
-    $('gmCardWarning').textContent = '「' + activeLabel + '」 카드를 삭제할까요? 이 브라우저에 저장한 자문 내역, 첨부 파일, 메일 작성 내용이 함께 삭제됩니다.';
+    $('gmCardWarning').textContent = '「' + activeLabel + '」 카드의 초안, 첨부 파일과 메일 작성 기록을 삭제할까요? 동기화하면 OneDrive와 다른 PC에서도 삭제되며 다시 받을 수 없습니다. Outlook 메일과 전자결재 문서는 유지됩니다.';
     confirm.hidden = false;
     $('gmCardKeep').focus();
   });

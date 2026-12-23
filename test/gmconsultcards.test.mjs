@@ -466,7 +466,9 @@ test('카드 이름과 완료 표시를 보존하고 삭제를 확인한 카드�
   await click('.gm-card-tools');
   await click('#gmCardDelete');
   assert.equal($('#gmCardConfirm').hidden, false);
+  assert.match($('#gmCardWarning').textContent, /OneDrive와 다른 PC/);
   await click('#gmCardKeep');
+  assert.equal(store.personalDeletedCards, undefined);
   assert.ok($('#gmCardConfirm').hidden);
   assert.equal(selected(), 'consult');
   assert.ok(files.has('consult'));
@@ -479,6 +481,7 @@ test('카드 이름과 완료 표시를 보존하고 삭제를 확인한 카드�
   assert.equal(store.gongmunDraft.consultOthers?.length ?? 0, 0);
   assert.equal(store.gongmunMail[other].subject, '남길 메일');
   assert.ok(!store.gongmunMail.consult && !files.has('consult'));
+  assert.deepEqual(store.personalDeletedCards, ['consult']);
   assert.equal(store.gongmunDraft.edu.draft.course, '기존 교육');
 });
 
@@ -532,12 +535,15 @@ test('공문 탭을 열기 전에 메일을 완료해도 카드의 파일을 지
 
 test('마지막 카드를 삭제한 뒤 자문 파일로 시작하면 새 카드의 수신자와 파일이 비어 있다', async t => {
   const { open, store } = fixture(t);
+  store.personalDeletedCards = ['consult:previous'];
   const { $, click, selected } = await open();
   await click('.gm-card-tools');
   await click('#gmCardDelete');
   await click('#gmCardRemove');
   assert.equal($('#gmCardCount').textContent, '0');
   assert.ok(!store.gongmunDraft.consult && !$('#gmStartOpinions').hidden);
+  assert.deepEqual(store.personalDeletedCards, ['consult:previous', 'consult']);
+  assert.ok(!store.gongmunMail.consult);
   await click('#gmStartOpinions');
   assert.match(selected(), /^consult:/);
   assert.ok(!$('#gmWorks').hidden);
@@ -745,6 +751,106 @@ test('메일의 위원을 이 카드의 위원과 잇는다 — 문건 이름을
   assert.equal(expertOf('kim@example.org', ['가', '옛 이름'], work, [card(['가.pdf', '옛 이름.pdf'])]), -1);
   assert.equal(expertOf('kim@example.org', ['다른 자문'], work), -1);
   assert.equal(expertOf('none@example.org', ['가', '나'], work), -1);
+});
+
+test('라운드 병합 — 같은 과제의 위원만 골라 본문·세부내역·회신을 합치고, 일부만 쓴 카드는 전체 완료로 남기지 않는다', async t => {
+  const { open, save, store, files: savedFiles } = fixture(t);
+  twoProjects(store);
+  store.gongmunPreset = { dept: '친환경연구팀', head: '부서장' };
+  const first = store.gongmunDraft.consult;
+  first.card = { id: 'consult', no: 1, rootId: null };
+  first.project = SOC;
+  addExpert(first.consult, { name: '이위원', email: 'lee@example.org' });
+  store.gongmunMail.consult.sent = [{ at: 1, name: '김위원', to: ['old@example.org'], subject: '요청' }];
+  Object.assign(first.draft, { unit: 200000, cases: casesFrom(first.consult) });
+  const second = addExpertsWork(first, { id: 'consult:two', no: 2, rootId: 'consult', round: 2 });
+  savedFiles.set(second.card.id, { kind: second.card.id, files: structuredClone(savedFiles.get('consult').files) });
+  second.hasFiles = true;
+  second.card.docs = { before: { docNo: 'D1', at: '', by: 'user' } };
+  addExpert(second.consult, { name: '박위원', email: 'park@example.org' });
+  addExpert(second.consult, { name: '최위원', email: 'choi@example.org' });
+  Object.assign(second.draft, { unit: 300000, cases: casesFrom(second.consult) });
+  // 같은 원본에서 추가했어도 과제를 옮긴 카드는 섞을 수 없다.
+  const other = addExpertsWork(first, { id: 'consult:other', no: 3, rootId: 'consult', round: 3 });
+  other.project = MMC;
+  addExpert(other.consult, { name: '정위원', email: 'jung@example.org' });
+  other.draft.cases = casesFrom(other.consult);
+  store.gongmunDraft.consultOthers = [second, other];
+  const sources = [first, second, other];
+  const addresses = sources.flatMap(w => w.consult.experts.map(e => e.email));
+  const originals = sources.map(w => w.draft.cases);
+  const runs = [], merged = [];
+  const actions = createDispatcher({ log() {} });
+  actions.run = async (record, ctx) => { runs.push({ record, files: ctx.files }); return { tabId: 7, docId: 'D2', steps: [] }; };
+  const consultOpinions = async (order, opts = {}) => {
+    const positions = addresses.map(address => order(address, ['보고서']));
+    const people = addresses.map((address, i) => ({ address, order: positions[i], state: 'ready', count: 1, total: 1,
+      personal: { checked: true, received: 4, total: 4 } })).filter(p => p.order >= 0);
+    if (!opts.merge) return { people };
+    const own = people.filter(p => typeof opts.personal === 'function' ? opts.personal(p.order) : opts.personal);
+    merged.push({ positions, personal: own.map(p => p.address) });
+    return { people, bytes: new Uint8Array([1]), personal: { bytes: new Uint8Array([2]),
+      people: own.map(p => ({ address: p.address, count: 4, missing: [] })) } };
+  };
+  const { $, click } = await open('', true, { actions, consultOpinions, me: () => '기안자' });
+  await click('#gmViewDoc');
+  assert.ok(!$('#gmMerge').hidden);
+  await click('#gmMerge summary');
+  const group = 'input[data-merge-card="consult:two"]';
+  assert.equal($(group).checked, false);
+  assert.equal($('input[data-merge-card="consult:other"]'), null);
+  await click('#gmMergeSent');
+  assert.match($('#gmBody').value, /김위원/);
+  assert.doesNotMatch($('#gmBody').value, /이위원|박위원/);
+  await click('input[data-merge-card="consult"]');
+  await click('input[data-merge-card="consult"]');
+  assert.ok($('#gmWrite').disabled, '선택한 위원이 없으면 공문 작성을 막는다');
+  await click('#gmMergeAll');
+  assert.match($('#gmBody').value, /김위원.*이위원.*박위원.*최위원/);
+  assert.match($('#gmBody').value, /4건 \| 1,000,000원/);
+  assert.match($('#gmBody').value, /자문 대상 보고서 1부/, '다른 카드에 복사된 동일 문건은 한 번만 첨부');
+  assert.doesNotMatch($('#gmBody').value, /정위원|기존 공문/);
+  await click('#gmMergeReset');
+  assert.equal($('#gmBody').value, '기존 공문');
+  assert.equal($(group).checked, false);
+
+  await click('#gmStageAfter');
+  await click(group);
+  await click('input[data-source="consult"][data-merge-person="1"]');
+  const body = $('#gmBody').value;
+  assert.match(body, /김위원.*박위원.*최위원/);
+  assert.doesNotMatch(body, /이위원|정위원/);
+  assert.match(body, /3건 \| 800,000원/);
+  await click('#gmWrite');
+  await settle();
+  assert.deepEqual(merged, [{ positions: [0, -1, 1, 2, -1], personal: ['kim@example.org'] }]);
+  assert.equal(runs.length, 1, $('#gmWriteState').textContent);
+  const { record, files } = runs[0];
+  assert.equal(record.action, 'gongmun.consult');
+  assert.equal(record.input.stage, 'after');
+  assert.equal(record.input.body, body);
+  assert.equal(record.input.draft.fee, 800000);
+  assert.deepEqual(record.input.draft.cases.map(r => r.name), ['김위원', '박위원', '최위원']);
+  assert.deepEqual(detailFirst(files).map(f => f.name), ['전문가자문의견서_통합본_3명.pdf', '전문가개인정보_통합본_1명.pdf']);
+  assert.equal(new TextDecoder().decode(Uint8Array.from(atob(files[0].base64), c => c.charCodeAt(0))), '%PDF-detail 김위원,박위원,최위원');
+  await click('#gmDone');
+  await save();
+  const saved = [store.gongmunDraft.consult, ...store.gongmunDraft.consultOthers];
+  assert.deepEqual(saved.map(w => w.draft.cases), originals);
+  assert.equal(saved[0].card.done, false);
+  assert.equal(saved[0].card.docs?.after, undefined);
+  assert.equal(saved[1].card.docs.before.docNo, 'D1');
+  assert.equal(saved[1].card.docs.after.docNo, 'D2');
+  assert.equal(saved[2].card.docs, undefined);
+  const reopened = await open();
+  const lookup = async address => (await reopened.cardOf([{ address, topics: ['보고서'] }])).docs;
+  assert.match(reopened.$('.gm-card-pick[aria-pressed="true"] .gm-card-doc').textContent, /부분 공문 1명/);
+  assert.equal((await lookup('kim@example.org')).after.docNo, 'D2');
+  assert.equal(await lookup('lee@example.org'), null);
+  await reopened.click('.gm-card-tools');
+  await reopened.click('#gmCardPartialDocs input');
+  await reopened.click('#gmCardSave');
+  assert.equal(await lookup('kim@example.org'), null);
 });
 
 test('자문 후 공문 — 제목 · 본문 · 양식을 따로 두고, 쓸 때 메일로 받은 의견서를 한 파일로 첨부한다. 한 부도 없으면 쓰지 않는다', async t => {

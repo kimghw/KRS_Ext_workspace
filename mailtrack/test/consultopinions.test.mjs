@@ -42,6 +42,40 @@ test('같은 위원에게 다시 보냈으면 늦게 보낸 메일부터 보고,
   assert.deepEqual(got.people, [{ address: 'a@x.org', count: 1, total: 2 }]);
 });
 
+test('같은 위원의 라운드별 의견서는 각각 세고 개인 서류는 자문 전 공문이 없는 배정에서 한 번만 붙인다', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { createMailPanel } = await import('../panel.js');
+  const round = (id, assigned, names) => {
+    const item = mail(id, 'a@x.org', names?.map((name) => [name]));
+    item.consult.assignments[0].topics = assigned;
+    return item;
+  };
+  const items = book([
+    round('third', ['하역'], ['자문의견서 - 하역.pdf', '이력서 3.pdf']),
+    round('second', ['수소', '암모니아'], ['자문의견서 - 수소.pdf', '이력서 2.pdf']),
+    round('first', ['화재'], ['자문의견서 - 화재.pdf', '이력서 1.docx']),
+    round('waiting', ['복원성']),
+    round('excluded', ['운항'], ['자문의견서 - 운항.pdf', '이력서 4.pdf']),
+  ]);
+  const lists = [];
+  const sync = {
+    load: async () => ({ items }),
+    files: async (id) => {
+      assert.notEqual(id, 'excluded');
+      return ['a0', 'a1'].map((attachmentId) => ({ messageId: 'r-' + id, attachmentId, bytes: enc('%PDF ' + id) }));
+    },
+  };
+  const panel = createMailPanel({
+    root: new JSDOM('<section></section>').window.document.querySelector('section'), sync,
+    consultBundle: { toPdf: assert.fail, buildPdf: async (list) => { lists.push(list.map((f) => f.name)); return { bytes: enc('%PDF') }; } },
+  });
+  const pick = (_, [topic]) => ['화재', '복원성', '수소', '하역'].indexOf(topic);
+  const got = await panel.consultOpinions(pick, { merge: true, personal: (i) => i >= 2 });
+  assert.deepEqual(got.people.map((p) => [p.order, p.count, p.total]), [[0, 1, 1], [1, 0, 0], [2, 1, 2], [3, 1, 1]]);
+  assert.deepEqual(lists, [['자문의견서 - 화재.pdf', '자문의견서 - 수소.pdf', '자문의견서 - 하역.pdf'], ['이력서 2.pdf']]);
+  assert.deepEqual(got.personal.people.map((p) => [p.address, p.count]), [['a@x.org', 1]]);
+});
+
 test('여러 위원의 의견서만 PDF 한 파일로 — 개인 서류는 넣지 않고, 워드는 다리 한도(40개) 안에서 나눠 바꾸며, 합치지 못한 파일은 알린다', async () => {
   const addresses = Array.from({ length: 20 }, (_, i) => `e${i}@x.org`);
   const items = book(addresses.map((a, i) => mail('m' + i, a, [['회신.zip'], ...(i === 1 ? [['자문의견서 - 추가.hwp']] : [])])));

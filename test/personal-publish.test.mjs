@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CHECKPOINT, CLOUD_CHECKPOINT } from '../src/personalsync.js';
+import { CHECKPOINT, CLOUD_CHECKPOINT, DELETED_CARDS } from '../src/personalsync.js';
 import { wirePersonalPublish } from '../src/personalpublish.js';
 
 const card = (name, subject = name) => ({ card: { id: 'consult:' + name }, draft: { subject } });
@@ -40,10 +40,11 @@ function worker(sync = async () => ({})) {
       data[key] = next;
       events.change({ [key]: { oldValue, newValue: next } }, 'local');
     },
-    async run() {
+    async run(immediate = false) {
       assert.equal(waits.size, 1);
       const [[fn, ms]] = waits;
-      assert.ok(ms > 0 && ms < 30000);
+      if (immediate) assert.equal(ms, 0);
+      else assert.ok(ms > 0 && ms < 30000);
       waits.delete(fn);
       await fn();
       assert.equal(alive.size, 0);
@@ -70,6 +71,49 @@ test('패널 없이도 새 자문과 기존 자문의 수정·완료를 모아 O
   w.save({ ...draft(card('received')), by: 'personalSync' });
   w.events.change({ gongmunDraft: { newValue: draft(card('remote')) }, [CHECKPOINT]: {} }, 'local');
   w.events.change({ gongmunDraft: { newValue: draft(card('session')) } }, 'session');
+  assert.equal(w.waits.size, 0);
+});
+
+test('명시적으로 지운 마지막 자문은 패널을 닫아도 즉시 전송하고 목록에서 빠진 것만으로는 삭제하지 않는다', async () => {
+  const w = worker();
+  w.data.gongmunDraft = draft(card('last'));
+  w.save({});
+  assert.equal(w.waits.size, 0);
+  w.save(['consult:last'], DELETED_CARDS);
+  await w.run(true);
+  assert.equal(w.calls[0].publish, true);
+  w.events.start();
+  await w.run();
+  assert.equal(w.calls[1].publish, true, '반영 전에 브라우저를 닫았으면 시작 때 재시도');
+  w.data[CLOUD_CHECKPOINT] = { deletedCards: ['consult:last'] };
+  w.events.start();
+  await w.run();
+  assert.equal(w.calls[2].publish, undefined, '이미 처리한 삭제 내역만 남았다');
+  w.data.gongmunMail = { consult: { subject: '예전 카드' } };
+  w.save(['consult:last', 'consult'], DELETED_CARDS);
+  w.save({}, 'gongmunMail');
+  await w.run(true);
+  assert.equal(w.calls[3].publish, true, '작성 칸 정리가 이어져도 지연하지 않는다');
+  w.save(draft(card('next')));
+  assert.deepEqual([...w.waits.values()], [6000], '삭제가 끝나면 일반 편집은 다시 모아 보낸다');
+  await w.run();
+  w.events.change({ [DELETED_CARDS]: { newValue: ['consult:other'] }, [CLOUD_CHECKPOINT]: {} }, 'local');
+  assert.equal(w.waits.size, 0, '동기화로 받은 삭제를 다시 올리지 않는다');
+  const off = worker();
+  off.data.personalOneDriveOn = false;
+  off.save(['consult:last'], DELETED_CARDS);
+  await off.run(true);
+  assert.deepEqual(off.calls, []);
+});
+
+test('삭제 전송 중에 새 편집을 저장해도 다음 발행은 일반 간격을 쓴다', async () => {
+  const w = worker(async () => {
+    if (w.calls.length === 1) w.save(draft(card('next')));
+  });
+  w.save(['consult:last'], DELETED_CARDS);
+  await w.run(true);
+  assert.deepEqual([...w.waits.values()], [6000]);
+  await w.run();
   assert.equal(w.waits.size, 0);
 });
 

@@ -2991,7 +2991,7 @@ export function createMailPanel({
   /**
    * 공문 탭의 자문 후 공문이 부른다 — 이 공문의 위원(order)마다 의견서가 왔는가. fresh 면 받은 메일을 먼저 다시 찾는다(실패는 메일 탭의 알림 줄에 남고, 받아 둔 것으로 답한다).
    * merge 면 받은 자문의견서를 PDF 한 파일로 합친다. 장부만 보고 합본은 남기지 않는다.
-   * personal 이면(자문 전 공문이 없는 카드 — 2026-12-19) 위원들의 개인 서류도 PDF 한 파일로 따로 합친다(got.personal — consultbundle.js mergeOpinions).
+   * personal 이면 위원들의 개인 서류도 PDF 한 파일로 따로 합친다. 함수이면 personal(order)가 참인 배정에서만 찾는다.
    */
   async function consultOpinions(order, { fresh = false, merge = false, personal = false, progress } = {}) {
     if (fresh) await refresh({ force: true, why: '자문 후 공문' });
@@ -3003,12 +3003,15 @@ export function createMailPanel({
       if (!read.has(id)) read.set(id, sync.files(id));
       return read.get(id);
     };
-    const merged = await mergeOpinions(people.filter((p) => p.sources.length), { ...consultBundle, filesOf, progress, personal });
-    log('mail', !!merged.bytes, personal ? '자문의견서·개인 서류 한 파일씩 합치기' : '자문의견서 한 파일로 합치기', {
-      people: merged.people.length, files: merged.people.reduce((n, p) => n + p.count, 0),
+    const ready = people.filter((p) => p.sources.length);
+    const merged = await mergeOpinions(ready, { ...consultBundle, filesOf, progress, personal });
+    // mergeOpinions 는 넣은 차례대로 한 줄씩 돌려준다. 주소만으로 찾으면 같은 위원의 다른 배정도 첫 줄의 건수를 받는다.
+    const counts = new Map(ready.map((p, i) => [p, merged.people[i]]));
+    log('mail', !!merged.bytes, merged.personal?.bytes ? '자문의견서·개인 서류 한 파일씩 합치기' : '자문의견서 한 파일로 합치기', {
+      people: new Set(ready.map((p) => p.address)).size, files: merged.people.reduce((n, p) => n + p.count, 0),
       ...(merged.personal ? { personal: merged.personal.people.filter((p) => p.count).length } : {}),
     });
-    return { ...merged, people: people.map((p) => ({ ...p, ...(merged.people.find((m) => m.address === p.address) || { count: 0, total: 0 }) })) };
+    return { ...merged, people: people.map((p) => ({ ...p, ...(counts.get(p) || { count: 0, total: 0 }) })) };
   }
 
   // 개인 동기화는 MCP 새로고침과 분리한다. 상세 입력과 파일 처리 중에는 적용을 미룬다.

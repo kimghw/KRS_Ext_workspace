@@ -13,7 +13,7 @@ const personalOf = (p) => {
 
 /**
  * @param {object[]} items 장부의 메일들
- * @param {(address: string, topics: string[]) => number} order 이 공문의 위원이면 차례(0부터), 아니면 -1
+ * @param {(address: string, topics: string[], batch?: string) => number} order 공문에 포함할 배정의 차례(0부터), 아니면 -1
  * @returns {{ address: string, order: number, state: 'ready'|'gone'|'empty'|'waiting', sources: { id: string, person: object }[], personal: { received: number, total: number, checked: boolean } }[]}
  *   위원 차례대로. sources 는 첨부를 읽을 수 있는 메일(늦게 보낸 것부터). personal 은 개인 서류를 가장 많이 받았다고 본 메일의 것(자문 전 공문이 없는 카드의 자문 후 공문 — 2026-12-19)
  */
@@ -22,15 +22,17 @@ export function opinionPeople(items, order) {
   const sent = (it) => Date.parse(it.sentAt) || 0;
   for (const it of (items || []).filter((x) => x?.consult).sort((a, b) => sent(b) - sent(a))) {
     for (const person of consultPeople(it)) {
-      const at = order(person.address, person.topics);
+      const at = order(person.address, person.topics, it.consult.batch);
       if (!(at >= 0)) continue;
       const state = stateOf(person);
       const own = personalOf(person);
-      const hit = found.get(person.address) || { address: person.address, order: at, state, sources: [], personal: own };
+      // 같은 주소라도 라운드별로 배정이 다르면 각각의 의견서가 필요하다. 같은 배정의 재발송만 후보로 묶는다.
+      const key = JSON.stringify([at, person.address]);
+      const hit = found.get(key) || { address: person.address, order: at, state, sources: [], personal: own };
       if (RANK.indexOf(state) < RANK.indexOf(hit.state)) hit.state = state;
       if (own.received > hit.personal.received || (own.received === hit.personal.received && own.checked && !hit.personal.checked)) hit.personal = own;
       if (state === 'ready') hit.sources.push({ id: it.id, person });
-      found.set(person.address, hit);
+      found.set(key, hit);
     }
   }
   return [...found.values()].sort((a, b) => a.order - b.order);

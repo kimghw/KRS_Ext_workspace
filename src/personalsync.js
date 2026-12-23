@@ -6,6 +6,7 @@ import { MAIL_KINDS, mailTemplateProblem } from './gmmail.js';
 
 export const CHECKPOINT = 'personalSyncState';
 export const CLOUD_CHECKPOINT = 'personalCloudState';
+export const DELETED_CARDS = 'personalDeletedCards';
 export const SYNC_ON = 'personalOneDriveOn';
 export const SYNC_FLAGS = [SYNC_ON,'personalSyncOn','personalCloudOn'];
 // 예전 로컬 전용 동의만으로 개인 자료를 OneDrive에 올리지 않는다.
@@ -21,6 +22,12 @@ const split = key => [key.slice(0,4),key.slice(5)];
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 const list = v => Array.isArray(v) ? v : [];
 const mailItems = book => book?.v >= BOOK_VERSION ? list(book.items) : normalizeBook(book).items;
+
+// 카드 관리에서 직접 지운 ID만 전파한다. 빈 초안이나 목록에서 빠진 카드로 삭제를 추정하지 않는다.
+function deletedIds(ids = []) {
+  if (!Array.isArray(ids) || ids.some(id=>typeof id !== 'string' || !/^consult(?::[\w-]+)?$/.test(id))) throw damaged();
+  return new Set(ids);
+}
 
 function cardRecords(local) {
   const result = new Map();
@@ -140,9 +147,11 @@ function patchFor(local, incoming, independent) {
   for (const [key,value] of incoming) {
     const [kind,id] = split(key);
     if (kind === 'card') {
-      cards.set(id,value.work);
+      if (value === null) {
+        if (!cards.delete(id) && !Object.hasOwn(local.gongmunMail || {},id)) continue;
+      } else cards.set(id,value.work);
       patch.gongmunMail ||= {...local.gongmunMail};
-      if (value.slot) patch.gongmunMail[id] = value.slot;
+      if (value?.slot) patch.gongmunMail[id] = value.slot;
       else delete patch.gongmunMail[id];
     } else {
       mails ||= new Map(mailItems(local.mailtrackBook).map(x=>[x.id,x]));
@@ -158,33 +167,40 @@ function patchFor(local, incoming, independent) {
   if (patch.gongmunMail) {
     const [consult,...consultOthers] = cards.values();
     patch.gongmunDraft = {...local.gongmunDraft,consult,consultOthers,by:'personalSync',syncStamp:Date.now()};
+    if (!consult) delete patch.gongmunDraft.consult;
   }
   return patch;
 }
 
 // 원본에 남은 다운로드, 진행 중인 Outlook 조회, 다른 공문은 이 프로필의 것을 유지한다.
 // 수신 파일부터 반영하고 두 장부와 기준점을 한 번에 쓴다. 실패 시 이미 쓴 보관함도 되돌린다.
-async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey,templatePatch}) {
+async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey,extra}) {
   const undo = [];
   try {
-    for (const key of incoming.keys()) {
+    for (const [key,value] of incoming) {
       const [kind,id] = split(key);
-      const bundle = await chunks.unpack(rows[key]);
-      if (kind === 'card' && incoming.get(key).work.hasFiles && !bundle?.files?.length) throw damaged();
+      const bundle = value === null ? null : await chunks.unpack(rows[key]);
+      if (kind === 'card' && value?.work.hasFiles && !bundle?.files?.length) throw damaged();
       const previous = await files.read(kind,id);
+      if (value === null && previous == null) continue;
       await guard();
-      await files.replace(kind,id,bundle,incoming.get(key));
+      await files.replace(kind,id,bundle,value);
       undo.push({kind,id,previous,key});
     }
     const patch = patchFor(local,incoming,stateKey === CLOUD_CHECKPOINT);
     await guard();
-    await storage.set({...patch,...templatePatch, [stateKey]:checkpoint});
+    await storage.set({...patch,...extra, [stateKey]:checkpoint});
   } catch (err) {
     const failed = [];
     for (const {kind,id,previous,key} of undo.reverse()) {
       try {
         // 다른 창이 이미 고친 파일을 예전 것으로 되돌리지 않는다.
-        const current = await chunks.pack(incoming.get(key),await files.read(kind,id));
+        const data = await files.read(kind,id);
+        if (incoming.get(key) === null) {
+          if (data == null) await files.replace(kind,id,previous);
+          continue;
+        }
+        const current = await chunks.pack(incoming.get(key),data);
         if (same(current.files,rows[key].files) && same(current.parts,rows[key].parts)) {
           await files.replace(kind,id,previous);
         }
@@ -195,23 +211,26 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,
   }
 }
 
-/** 같은 항목의 마지막으로 합의한 지문과 두 사본을 비교한다. 삭제는 다른 프로필로 전파하지 않는다.
+/** 같은 항목의 마지막으로 합의한 지문과 두 사본을 비교한다. OneDrive에서는 명시적인 카드 삭제를 먼저 반영한다.
  * merge(base,local,remote): 메일 기록이 양쪽에서 바뀌었을 때 묻지 않고 합친다. 합칠 때 견줄 마지막 기록도 기준점에 둔다.
  * fresh: 저장소가 비워졌으면(사용자가 폴더를 지움) 기준점을 버리고 처음부터 다시 올린다.
  * publishOnly: 서비스 워커가 원격에서 바뀌지 않은 항목만 올린다. 수신·병합은 패널이 맡는다.
  * preferNewCards: 처음 보는 OneDrive 카드를 다른 자료보다 먼저 저장한다. 나머지는 패널이 이어서 맞춘다. */
 export async function syncPersonal({storage, files, send, ready = ()=>true, full = false, resolve, restore = false, progress,
-  stateKey = CHECKPOINT, fresh = false, merge, restoreCard, publishOnly = false, preferNewCards = false}) {
+  stateKey = CHECKPOINT, fresh = false, merge, restoreCard, deleteCard, publishOnly = false, preferNewCards = false}) {
   if (!ready()) throw changed();
   const cloud = stateKey === CLOUD_CHECKPOINT;
+  const single = deleteCard || restoreCard;
+  if (single && (!cloud || typeof single.key !== 'string' || !/^card:consult(?::[\w-]+)?$/.test(single.key))) throw changed();
   const keys = [...DATA_KEYS,stateKey];
+  if (cloud) keys.push(DELETED_CARDS);
   if (publishOnly) {
-    if (!cloud || fresh || restoreCard || restore || resolve) throw changed();
+    if (!cloud || fresh || single || restore || resolve) throw changed();
     keys.push(...SYNC_FLAGS);
   }
   const local = await storage.get(keys);
   if (publishOnly && !oneDriveEnabled(local)) throw changed();
-  const {rev,root} = await send({op:'head'});
+  const {rev,root,cleanupDue} = await send({op:'head'});
   const before = (!(fresh && !rev) && local[stateKey]) || {};
   const base = before.base || {};
   if (before.rev > rev || (before.root && before.rev === rev && before.root !== root)) {
@@ -229,12 +248,44 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   };
   const rows = {...remote.rows}, next = {...base};
   const entries = cardRecords(local), incoming = new Map(), merged = new Set();
-  const newKeys = cloud && preferNewCards && !publishOnly && !restoreCard && !restore && !resolve
+  const receivedKeys = new Set(before.received || []);
+  // 삭제한 카드의 사본은 새 카드 우선 수신·충돌 선택·복원·워커 전송 대상에서 모두 뺀다.
+  // 워커도 원격 목록과 기준점을 정리하고, 이 PC의 초안·메일 칸·파일 정리는 패널이 맡는다.
+  const hereDeleted = deletedIds(cloud ? local[DELETED_CARDS] : undefined);
+  const thereDeleted = deletedIds(cloud ? remote.deletedCards : undefined);
+  const deletions = new Set([...hereDeleted,...thereDeleted,...deletedIds(cloud ? before.deletedCards : undefined)]);
+  // 보관 목록에서 선택한 바로 그 판만 처리한다. 다른 PC가 이미 고쳤거나 여기서 복원한 카드는 삭제하지 않는다.
+  if (single && !deletions.has(single.key.slice(5))) {
+    const {key,tag} = single;
+    if (!rows[key] || entries.has(key) || await fingerprint(rows[key]) !== tag) throw changed();
+    if (deleteCard) {
+      if (!base[key] || restoreCard || restore || fresh || resolve) throw changed();
+      deletions.add(key.slice(5));
+    }
+  }
+  const deletedCards = [...deletions].sort();
+  const removed = [];
+  let sentDeletes = 0;
+  for (const id of deletedCards) {
+    const key = 'card:'+id;
+    const sendDelete = !thereDeleted.has(id) || Object.hasOwn(rows,key);
+    // 초안을 지운 뒤 패널이 닫혀 IndexedDB에 원본만 남은 경우도 정리한다.
+    const receiveDelete = !publishOnly && (!hereDeleted.has(id) || entries.has(key) ||
+      Object.hasOwn(local.gongmunMail || {},id) || await files.read('card',id) != null);
+    if (sendDelete) sentDeletes++;
+    if (receiveDelete) incoming.set(key,null);
+    if (sendDelete || receiveDelete) removed.push(id);
+    entries.delete(key);
+    delete rows[key];
+    delete next[key];
+    receivedKeys.delete(key);
+  }
+  const newKeys = cloud && preferNewCards && !publishOnly && !single && !restore && !resolve
     ? Object.keys(rows).filter(key=>key.startsWith('card:') && !entries.has(key) && !base[key]) : [];
   const cardsOnly = newKeys.length > 0;
   if (!cardsOnly) addMailRecords(entries,local);
   // 새 카드만 주고받는 차례에는 공통 틀도 손대지 않는다 — 원격 사본과 기준점을 그대로 넘긴다.
-  const templates = await syncTemplates(local,remote,before,resolve,restoreCard || cardsOnly,publishOnly);
+  const templates = await syncTemplates(local,remote,before,resolve,single || cardsOnly,publishOnly);
   const conflicts = [...templates.conflicts];
   const guard = async () => {
     const now = await storage.get(keys);
@@ -245,7 +296,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   const missingCards = [], receivedCards = [];
   const agreed = (kind,tag,meta,value) => ({tag,meta,...((merge || publishOnly) && kind === 'mail' ? {value} : {}),
     ...(cloud && kind === 'card' ? {title:cardTitle(value.work)} : {})});
-  let pushed = templates.pushed, skipped = 0, retry = false;
+  let pushed = templates.pushed + sentDeletes, skipped = 0, retry = false;
   async function receive(key,tag,value) {
     const [kind] = split(key);
     checkValue(key,value);
@@ -253,10 +304,6 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
     incoming.set(key,value);
     next[key] = agreed(kind,tag,await fingerprint(value),value);
   }
-
-  // 한 건 다시 받기는 화면에 보인 OneDrive 사본만 읽는다. 확인 사이에 복원됐거나 바뀌었으면 새 목록으로 돌아간다.
-  if (restoreCard && (!cloud || !restoreCard.key?.startsWith('card:') || !rows[restoreCard.key] ||
-      entries.has(restoreCard.key) || await fingerprint(rows[restoreCard.key]) !== restoreCard.tag)) throw changed();
 
   const targets = publishOnly ? entries.keys() : newKeys.length ? newKeys : [...entries.keys(), ...Object.keys(rows)];
   for (const key of new Set(targets)) {
@@ -278,14 +325,14 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
           title = cardTitle(received.work);
           if (old.tag === there) next[key] = {...old,title};
         }
-        if (restoreCard || old.tag === there || received.work.card.done) {
+        if (single || old.tag === there || received.work.card.done) {
           missingCards.push({key,title,tag:there});
           skipped++;
           continue;
         }
       } else { skipped++; continue; }
     }
-    if (restoreCard && !selected) continue;
+    if (single && !selected) continue;
     let here, packed;
     if (value) {
       const meta = await fingerprint(value);
@@ -348,23 +395,28 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   }
 
   let head = {rev,root};
-  if (pushed || (!publishOnly && !cardsOnly && !restoreCard && root && identity.account && !remote.account)) {
+  const cleanup = cloud && cleanupDue && deletedCards.length;
+  if (pushed || (!publishOnly && !cardsOnly && !single && root && (cleanup || identity.account && !remote.account))) {
     if (!ready()) throw changed();
     head = await chunks.commit(rev, {...remote,...identity,rows,
-      ...(Object.keys(templates.values).length ? {mailTemplates:templates.values} : {})},guard);
+      ...(deletedCards.length ? {deletedCards} : {}),
+      ...(Object.keys(templates.values).length ? {mailTemplates:templates.values} : {})},guard,sentDeletes > 0);
   } else if ((incoming.size || templates.pulled) && (await send({op:'head'})).rev !== rev) throw changed();
 
   const result = {rev:head.rev, pushed, pulled:incoming.size+templates.pulled, skipped, conflicts, missingCards, receivedCards};
   if (cloud) result.cardCount = Object.keys(rows).filter(key=>key.startsWith('card:')).length;
+  if (removed.length) result.deletedCards = removed;
   if (newKeys.length) result.newCardsFirst = true;
   if (retry) result.retry = true;
-  if (publishOnly && !pushed) return result;
-  const received = new Set(before.received || []);
-  for (const key of incoming.keys()) if (!base[key] && !merged.has(key)) received.add(key);
-  const checkpoint = {rev:head.rev, root:head.root, base:next, received:[...received],
+  if (publishOnly && !pushed && !deletedCards.length) return result;
+  for (const [key,value] of incoming) if (value && !base[key] && !merged.has(key)) receivedKeys.add(key);
+  const checkpoint = {rev:head.rev, root:head.root, base:next, received:[...receivedKeys],
+    ...(deletedCards.length ? {deletedCards} : {}),
     ...(Object.keys(templates.base).length ? {templates:templates.base} : {})};
-  if (incoming.size || templates.pulled || await fingerprint(before) !== await fingerprint(checkpoint)) {
-    await apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey,templatePatch:templates.patch});
+  const extra = templates.patch;
+  if (!publishOnly && deletedCards.length && !same(local[DELETED_CARDS],deletedCards)) extra[DELETED_CARDS] = deletedCards;
+  if (incoming.size || Object.keys(extra).length || await fingerprint(before) !== await fingerprint(checkpoint)) {
+    await apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey,extra});
   }
   return result;
 }

@@ -23,6 +23,8 @@ import { savedConsults } from '../gmconsultcards.js';
 // 과제 공유를 관리하는 곳은 카드를 만든 프로필이다.
 export function projectSources(kept) {
   const received = new Set([...(kept?.personalSyncState?.received || []), ...(kept?.personalCloudState?.received || [])]);
+  // 워커가 원격 삭제를 확인하고 패널이 로컬 초안을 정리하기 전에도 다시 공유하지 않는다.
+  for (const id of arr(kept?.personalCloudState?.deletedCards)) received.add('card:' + id);
   return {
     works: savedConsults(kept?.gongmunDraft || {}).filter(w => !received.has('card:' + w.card.id)),
     items: arr(kept?.mailtrackBook?.items).filter(it => !received.has('mail:' + it?.id)),

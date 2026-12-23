@@ -57,10 +57,18 @@ export function createCloudStore({ sp = SPX, api = globalThis.chrome, fetch = (.
     return data;
   }
 
+  function useHead(next) {
+    head = next;
+    if (small.size) {
+      const used = new Set(head.hashes);
+      for (const hash of small.keys()) if (!used.has(hash)) small.delete(hash);
+    }
+  }
+
   async function readHead() {
     const [rev = 0] = await revisions();
-    if (!rev) head = { rev: 0, root: null, hashes: [] };
-    else if (head?.rev !== rev) head = await readRevision(rev);
+    if (!rev) useHead({ rev: 0, root: null, hashes: [] });
+    else if (head?.rev !== rev) useHead(await readRevision(rev));
     return head;
   }
 
@@ -142,7 +150,7 @@ export function createCloudStore({ sp = SPX, api = globalThis.chrome, fetch = (.
     return {};
   }
 
-  async function commit({ rev, root, hashes }) {
+  async function commit({ rev, root, hashes, removedCards }) {
     const w = await open();
     if ((await readHead()).rev !== rev) throw stale();
     const present = new Set((await files((await folders()).chunks)).filter(f => f.length > 0).map(f => f.name));
@@ -150,6 +158,10 @@ export function createCloudStore({ sp = SPX, api = globalThis.chrome, fetch = (.
 
     // id가 있어 같은 내용을 낸 다른 PC의 파일을 내 것으로 여기지 않는다.
     const mine = { v: 1, rev: rev + 1, root, hashes, id: crypto.randomUUID() };
+    // 마지막 카드 삭제 후 더 이상 편집하지 않아도 유예가 지난 다음 맞춤에서 이전 판을 정리한다.
+    // 실제 파일 삭제는 tidy가 서버 시각·참조를 다시 확인한 뒤에만 한다.
+    if (removedCards) mine.cleanupAfter = now() + GRACE + HOUR;
+    else if (head.cleanupAfter > now()) mine.cleanupAfter = head.cleanupAfter;
     const text = JSON.stringify(mine);
     let found = null, made;
     try {
@@ -162,7 +174,7 @@ export function createCloudStore({ sp = SPX, api = globalThis.chrome, fetch = (.
     }
     if (!made.created && found !== text) throw stale();
     const before = head;
-    head = mine;
+    useHead(mine);
     // 정리가 안 돼도 저장은 끝났다. 남은 것은 다음 저장 때 지운다.
     await tidy(w, before, Date.parse(made.meta?.modified) || now()).catch(() => {});
     return { rev: head.rev, root };
@@ -183,7 +195,10 @@ export function createCloudStore({ sp = SPX, api = globalThis.chrome, fetch = (.
   return {
     async send(msg) {
       switch (msg.op) {
-        case 'head': { const { rev, root } = await readHead(); return { rev, root }; }
+        case 'head': {
+          const { rev, root, cleanupAfter } = await readHead();
+          return { rev, root, ...(cleanupAfter && cleanupAfter <= now() ? {cleanupDue:true} : {}) };
+        }
         case 'get': return get(msg.hash);
         case 'put': return put(msg.hash, msg.data);
         case 'commit': return commit(msg);
