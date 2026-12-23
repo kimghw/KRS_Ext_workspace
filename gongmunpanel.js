@@ -1058,7 +1058,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.workspaceToggle.setAttribute('aria-label', label);
     el.workspaceToggle.title = label;
     el.viewDoc.disabled = !canDoc;
-    el.viewDoc.title = show && !canDoc ? '참고 문서에서 합계 금액을 확인하세요' : '공문 제목·본문·문서설정';
+    el.viewDoc.title = show && !canDoc ? '합계 금액(원)을 확인하세요' : '공문 제목·본문·문서설정';
     el.viewRead.disabled = compare;
     if (compare) el.viewRead.title = '비교작성 — 읽은 내용은 오른쪽에 있습니다';
     el.compare.hidden = !!st.compareTab;
@@ -1710,7 +1710,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   /** 에이전트에 보일 지금 공문 — 공문 탭에 보이는 제목·본문 그대로(paintDoc 이 그린 것). 한도·합계 미상으로 공문을 만들지 못했으면 그 까닭. */
   function agentDoc() {
     const w = docWork();
-    if (!w || el.doc.classList.contains('hidden')) return { none: el.limit.classList.contains('hidden') ? '초안이 아직 서지 않았습니다' : el.limit.textContent.trim() };
+    if (!w) return { none: '초안이 아직 서지 않았습니다' };
+    if (el.doc.classList.contains('hidden')) return { none: el.limit.classList.contains('hidden') ? '합계(원)를 아직 모릅니다' : el.limit.textContent.trim() };
     const fixed = fieldForm(tplOf().form);
     return { title: el.title.value, body: el.body.value, form: el.formName.textContent, fixed, edited: w.title != null || (!fixed && w.body != null) };
   }
@@ -3015,9 +3016,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const doc = docWork();
     const lim = overLimit(st.kind, outputDraft(doc), costsOf(doc));
     const blocked = lim.over || lim.unknown;
-    el.limit.classList.toggle('hidden', !blocked);
+    // 합계를 모를 때는 알림을 띄우지 않는다(2026-12-24 사용자 지정: "구지 이걸 넣을 필요가 없을거 같은데") — 남은 것의 '합계'와 읽은 문서의 통화 알림이 말한다.
+    el.limit.classList.toggle('hidden', !lim.over);
     paintCompareQuote(w);
-    el.limit.classList.toggle('warn', !lim.over);
     // 합계 칸은 읽은 내용 탭에 있다 — 새로 한도에 걸리면 그 탭을 열고(비교작성이면 오른쪽에 있다) 한도 알림이 있는 참고 문서도 편다.
     // 구독 줄로 셈하는 초안은 탭을 옮기지 않는다 — 합계는 구독 칸(작성 내용 탭)에서 정해지고, 못 셈한 까닭(환율 없음 …)도 거기 적힌다. 한도 알림만 편다.
     if (blocked && !st.blocked[st.kind]) {
@@ -3028,8 +3029,6 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (lim.over) {
       el.limit.innerHTML = `합계 <strong>${won(lim.amount)}</strong> — 부서 ${escapeHtml(KINDS[st.kind].title)}는 <strong>${manwon(lim.limit)}까지</strong>만 작성합니다. `
         + '합계를 잘못 읽었으면 읽은 문서의 합계 칸을 고쳐 주세요.';
-    } else if (lim.unknown) {
-      el.limit.textContent = `합계(원)를 몰라 ${manwon(lim.limit)} 이하인지 가리지 못했습니다 — 읽은 문서의 합계 칸에 부가세 포함 금액(원)을 적어 주세요.`;
     }
     const account = el.moreFields.querySelector('[data-key="account"]');
     if (account) account.placeholder = projectOf(w)?.account || KINDS[st.kind].account;

@@ -130,11 +130,24 @@ test('초안 카드 — 쓰던 초안을 카드로 두고 새 초안을 쓰며, 
   assert.equal(store.gongmunDraft.purchase, undefined);
 });
 
-test('갈래를 바꾸면 앞 갈래의 알림이 남지 않고, 돌아오면 쓰던 초안이 그대로다', async (t) => {
-  // 합계를 모르는 구매 초안 — 한도 알림이 선다.
+test('합계를 모르는 구매 초안 — 한도 알림은 띄우지 않고 남은 것에만 합계가 선다(2026-12-24 "구지 이걸 넣을 필요가 없을거 같은데")', async (t) => {
   const { open } = fixture(t, { draft: { purchase: { draft: { ...blankDraft('purchase'), gist: '구독' }, source: { label: '직접 입력' }, project: '' } } });
   const p = await open();
-  assert.ok(!p.$('#gmLimit').classList.contains('hidden'), '구매 — 합계를 몰라 한도 알림');
+  assert.ok(p.$('#gmLimit').classList.contains('hidden'));
+  assert.match(p.$('#gmNeed').textContent, /합계/);
+  assert.ok(p.$('#gmViewDoc').disabled, '공문은 합계를 알아야 선다');
+  p.input('#gongmun [data-key="total"]', '12,000,000');
+  assert.ok(!p.$('#gmLimit').classList.contains('hidden'), '1,000만원을 넘으면 알린다');
+  p.input('#gongmun [data-key="total"]', '1,200,000');
+  assert.ok(p.$('#gmLimit').classList.contains('hidden'));
+  assert.ok(!p.$('#gmViewDoc').disabled);
+});
+
+test('갈래를 바꾸면 앞 갈래의 알림이 남지 않고, 돌아오면 쓰던 초안이 그대로다', async (t) => {
+  // 한도를 넘은 구매 초안 — 한도 알림이 선다.
+  const { open } = fixture(t, { draft: { purchase: { draft: { ...blankDraft('purchase'), gist: '구독', total: 12_000_000 }, source: { label: '직접 입력' }, project: '' } } });
+  const p = await open();
+  assert.ok(!p.$('#gmLimit').classList.contains('hidden'), '구매 — 1,000만원을 넘어 한도 알림');
 
   await p.click('#gmKinds [data-kind="edu"]');
   assert.ok(p.$('#gmLimit').classList.contains('hidden'), '교육에는 구매의 한도 알림이 남지 않는다');
