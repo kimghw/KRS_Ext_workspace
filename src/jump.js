@@ -4,7 +4,7 @@
 // 패널만 안다(내 이름은 설정 → 일반의 내 이름 칸, 공문 설정은 공문 탭의 공문 설정 칸, 폼의 칸은 그 칸) — 패널이 표(table)로 주면 여기서 둘을 맞춰
 // 상태줄 끝에 단추를 세운다. 누르면 그 자리로 옮기고 잠깐 윤곽선을 켠다(flashFocus).
 //
-//   problemsOf(err, entry, table) 관문 오류 → 까닭 글의 목록 — "me 가 없습니다" 의 안쪽 이름을 칸 이름으로   (순수)
+//   problemsOf(err, entry, table) 관문 오류 → 까닭 글의 목록 — "me 가 없습니다"·"title 가 99자를 넘습니다" 의 안쪽 이름을 칸 이름으로   (순수)
 //   jumpsOf(err, entry, table)   관문 오류 → [{ where, key, why, label, go }]   (순수 — DOM 없음)
 //   paintJumps(statusEl, jumps)  상태줄 끝에 단추를 세운다(없으면 걷는다)
 //   flashFocus(node)             그 자리로 옮기고 초점을 두며 윤곽선을 잠깐 켠다
@@ -41,7 +41,8 @@ export function labelOf(entry, where, key) {
 const asGo = (v) => (typeof v === 'function' ? { go: v } : v && typeof v.go === 'function' ? v : null);
 
 /**
- * 관문이 막은 까닭을 사람 말로 — 빈 칸은 안쪽 이름("me 가 없습니다") 대신 칸 이름으로("내 이름 칸이 비어 있습니다"). 이름을 모르는 칸과 다른 까닭은 그대로 둔다.
+ * 관문이 막은 까닭을 사람 말로 — 안쪽 이름 대신 칸 이름으로: "me 가 없습니다" → "내 이름 칸이 비어 있습니다", "title 가 99자를 넘습니다(120자)" → "제목 칸이 99자를 …".
+ * 관문(src/input.js)이 까닭을 적는 꼴은 셋이다 — 이름 뒤에 "가 …" · "값(…)이 …" · "에 …". 이름을 모르는 칸과 다른 까닭은 그대로 둔다.
  * @returns {string[]}
  */
 export function problemsOf(err, entry, table = {}) {
@@ -51,9 +52,11 @@ export function problemsOf(err, entry, table = {}) {
     return [key, asGo(table[where]?.[key])?.label || labelOf(entry, where, key)];
   }));
   return (Array.isArray(err?.problems) ? err.problems : [err?.message || String(err)]).map((p) => {
-    const key = /^(\S+) 가 (?:없습니다|비어 있습니다)$/.exec(p)?.[1];
+    const [, key, why] = /^(\S+) (가 .+|값\(.+|에 .+)$/s.exec(p) || [];
     const name = names.get(key);
-    return name && name !== key ? `${name} 칸이 비어 있습니다` : p;
+    if (!name || name === key) return p;
+    if (/^가 (?:없습니다|비어 있습니다)$/.test(why)) return `${name} 칸이 비어 있습니다`;
+    return why.startsWith('가 ') ? `${name} 칸이 ${why.slice(2)}` : `${name} 칸${why.startsWith('값') ? '의 ' : ''}${why}`;
   });
 }
 

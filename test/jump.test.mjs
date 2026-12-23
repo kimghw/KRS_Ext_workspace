@@ -42,6 +42,13 @@ t('막은 까닭은 안쪽 이름 대신 칸 이름으로 — 패널이 준 이�
   assert.deepEqual(problemsOf(new Error('끊겼습니다'), null), ['끊겼습니다']);
 });
 
+t('비지 않고 틀린 칸도 칸 이름으로 — 너무 길거나, 값이 틀렸거나, 받을 수 없는 값이 섞였거나', () => {
+  const e = Object.assign(new Error('x'), { problems: ['title 가 99자를 넘습니다(120자)', 'draft.total 값(많이)이 틀렸습니다', 'draft.items 에 받을 수 없는 값(x)이 있습니다', 'draft.items[1].name 가 200자를 넘습니다(240자)', '종료일이 시작일보다 앞섭니다', 'nowhere 값(3)이 틀렸습니다'], missing: [
+    { where: 'input', key: 'title', why: 'invalid' }, { where: 'input', key: 'draft.total', why: 'invalid' }, { where: 'input', key: 'draft.items', why: 'invalid' }, { where: 'input', key: 'draft.items[1].name', why: 'invalid' }, { where: 'input', key: 'nowhere', why: 'invalid' }] });
+  assert.deepEqual(problemsOf(e, ENTRY), ['제목 칸이 99자를 넘습니다(120자)', '합계 (VAT 포함, 원) 칸의 값(많이)이 틀렸습니다', '품목 칸에 받을 수 없는 값(x)이 있습니다', '품목명 칸이 200자를 넘습니다(240자)',
+    '종료일이 시작일보다 앞섭니다', 'nowhere 값(3)이 틀렸습니다']);
+});
+
 console.log('단추 목록');
 t('관문 오류가 아니면 빈 목록이고, 갈 곳을 모르는 칸은 뺀다', () => {
   assert.deepEqual(missingOf(new Error('x')), []);

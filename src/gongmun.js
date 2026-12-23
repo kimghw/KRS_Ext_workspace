@@ -1258,6 +1258,8 @@ export function fromRecord(kind, rec, { me = '', files = [], cut = null } = {}) 
 }
 
 const blank = (v) => v == null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
+/** 갈래마다 합계가 드는 칸(레시피 purpose.yaml 의 amount_field — 구매 total · 교육 fee · 출장 cost …). */
+const AMOUNT_KEYS = new Set(Object.values(RECIPE.purposes).map((p) => p.amount_field).filter(Boolean));
 
 /**
  * 문서를 더 넣어 다시 읽었을 때(교육 견적서 뒤에 교육 내용 캡처 등) 새로 읽은 초안을 쓰던 초안에 얹는다.
@@ -1269,6 +1271,8 @@ export function mergeDraft(prev, next, touched = []) {
     if (key === 'attach') continue;
     if (touched.includes(key) || blank(out[key])) out[key] = value;
   }
+  // 고친 합계는 고칠 때의 화폐다 — 원화로 고친 초안에 외화 문서를 더 넣어도 다시 외화가 되지 않게.
+  if (prev?.currency && touched.some((k) => AMOUNT_KEYS.has(k))) out.currency = prev.currency;
   // 구매의 요약 줄은 손대지 않았으면 (고쳤을 수도 있는) 품목 요지를 따라간다.
   if ('gist' in out && !touched.includes('summary')) out.summary = summaryOf(out.gist);
   // 교육 구분도 손대지 않았으면 (고쳤을 수도 있는) 교육장소·교육기관을 따라간다.
@@ -1667,6 +1671,7 @@ export function lineText(line) {
 const span = (from, to) => {
   if (!from) return '';
   if (!to || to === from) return `${dotDate(from)} (1일)`;
+  if (to < from) return `${dotDate(from)} ~ ${dotDate(to)}`;   // 끝나는 날이 앞서면 날수를 세지 않는다 — needs 가 알린다
   const days = Math.round((new Date(`${to}T00:00`) - new Date(`${from}T00:00`)) / 86_400_000) + 1;
   return `${dotDate(from)} ~ ${dotDate(to)} (${days}일)`;
 };
@@ -1954,6 +1959,8 @@ export function needs(kind, draft, { preset = {}, project = null, projects = [],
   for (const f of FIELDS[kind] || []) {
     if (f.need && (f.type === 'money' || f.type === 'number' ? moneyOf(d[f.key]) == null : !String(d[f.key] ?? '').trim())) out.push(f.need);
   }
+  const last = (FIELDS[kind] || []).find((f) => f.key === 'to');
+  if (last && ymdOf(d.from) && ymdOf(d.to) && d.to < d.from) out.push(`${last.label}(시작하는 날보다 앞섭니다)`);
   for (const doc of missingDocs(kind, d.attach, d)) out.push(`${doc.label}(첨부)`);
   return out;
 }

@@ -194,8 +194,22 @@ t('교육 — 교육명·기간·교육비, 참석자는 나', () => {
   const { draft } = fromRecord('edu', { docType: 'course', provider: '한국전력기술교육원', course: '전력변환 설계 실무', from: '2026-10-12', to: '2026-10-14', fee: 450000 }, { me: '김거화' });
   assert.deepEqual([draft.course, draft.provider, draft.from, draft.to, draft.fee, draft.attendees], ['전력변환 설계 실무', '한국전력기술교육원', '2026-10-12', '2026-10-14', 450000, '김거화']);
 });
-t('외화 문서는 원화로 고쳐 달라고 알린다', () => {
+t('외화 문서는 원화로 고쳐 달라고 알린다 — 원화로 고친 합계는 문서를 더 넣어 다시 읽어도 원화다', () => {
   assert.match(fromRecord('purchase', { currency: 'USD', total: 500 }).notes.join(), /USD/);
+  const prev = { ...fromRecord('purchase', { currency: 'USD', total: 1200 }).draft, total: 1740000, currency: 'KRW' };
+  const next = fromRecord('purchase', { currency: 'USD', total: 1200 }).draft;
+  assert.deepEqual(pick(mergeDraft(prev, next, ['total']), ['total', 'currency']), { total: 1740000, currency: 'KRW' });
+  assert.deepEqual(pick(mergeDraft(prev, next, []), ['total', 'currency']), { total: 1200, currency: 'USD' }, '고치지 않았으면 새로 읽은 것');
+});
+t('끝나는 날이 시작하는 날보다 앞서면 날수를 세지 않고, 남은 것에 적는다', () => {
+  const draft = { ...blankDraft('trip', { me: '김거화' }), place: '부산', from: '2027-01-12', to: '2027-01-10', cost: 1, purpose: 'p', reason: 'r' };
+  const ctx = { me: '김거화', project: { name: '과제', alias: '과제', lead: '박기도' } };
+  assert.match(compose('trip', draft, ctx).body, /2027\. 1\. 12\. ~ 2027\. 1\. 10\.(?! ?\()/);
+  assert.doesNotMatch(compose('trip', draft, ctx).body, /-1일/);
+  const left = (d) => needs('trip', d, { preset: { dept: '수소전기추진연구팀', head: '노길태' }, project: ctx.project, projects: [ctx.project] });
+  assert.ok(left(draft).includes('종료일(시작하는 날보다 앞섭니다)'), left(draft).join());
+  assert.ok(!left({ ...draft, to: '2027-01-12' }).some((x) => /앞섭니다/.test(x)));
+  assert.match(compose('trip', { ...draft, to: '2027-01-14' }, ctx).body, /2027\. 1\. 12\. ~ 2027\. 1\. 14\. \(3일\)/);
 });
 
 // 2026-12-23 사용자 지정: "사람 이름 넣으면 직급을 추천해주거나 자동을 넣어 줄 수 있을거 같은데. 공문에도 직급을 같이 넣어줘"

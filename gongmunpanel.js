@@ -405,7 +405,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   const actions = given || createDispatcher({ log: (e) => logEvent(e.kind, e.ok, e.text, e.data) });
   /**
    * 관문이 막은 빈 곳으로 가는 단추의 표(src/jump.js) — 공문의 칸(제목·본문·전결권자·문서설정)은 공문 보기에, 초안 칸(draft.…)과 과제·첨부는
-   * 작성 내용에 있다. 내 이름은 설정 → 일반, 공문 설정(부서·부서장·소장·본부장·문서번호 부서)은 아래 공문 설정 칸이다.
+   * 작성 내용(펼쳐 두지 않는 칸은 읽은 내용)에 있다. 내 이름은 설정 → 일반, 공문 설정(부서·부서장·소장·본부장·문서번호 부서)은 아래 공문 설정 칸이다.
    */
   const JUMPS = {
     input: {
@@ -424,7 +424,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       if (root !== 'draft') return null;
       const sub = String(key).split('.')[1];
       const node = sub ? el.root.querySelector(`[data-key="${sub}"]`) : null;
-      return node ? () => { selectView('draft'); flashFocus(node); } : null;
+      // 펼쳐 두지 않는 칸(구매처 …)은 읽은 내용 탭에 있다 — 그 칸이 있는 탭을 연다. 단추에는 그 칸의 이름을 적는다.
+      const label = (FIELDS[st.kind] || []).find((f) => f.key === sub)?.label;
+      return node ? { label, go: () => { selectView(el.readView.contains(node) ? 'read' : 'draft'); flashFocus(node); } } : null;
     },
   };
   registerGongmun(actions);
@@ -2598,8 +2600,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 첨부가 될 문서 — 문서 종류마다 한 줄(교육이면 교육 견적서·교육 내용, 오린 견적서면 견적서·강의 내용).
     const attach = (w.draft.attach || []).filter((a) => a.files?.length)
       .map((a) => `${a.label}${a.count ? ` ${a.count}부` : a.files.length > 1 ? ` ${a.files.length}장` : ''}`).join(' · ');
+    // 외화 문서의 알림 — 합계를 고쳐 원화가 되었으면 고쳐 달라는 말을 거두고, 적은 값을 원화로 본다고 적는다.
+    const notes = (w.notes || []).map((n) => (w.draft.currency === 'KRW' ? n.replace(/합계를 원화로 고쳐 주세요$/, '금액 칸에 적은 값을 원화로 봅니다') : n));
     el.source.innerHTML = `<span>${head}</span>${attach ? `<span class="gm-attach">첨부 · ${escapeHtml(attach)}</span>` : ''}`
-      + (w.notes || []).map((n) => `<span class="gm-note">${escapeHtml(n)}</span>`).join('');
+      + notes.map((n) => `<span class="gm-note">${escapeHtml(n)}</span>`).join('');
     el.viewRead.title = [src.label, attach ? `첨부 ${attach}` : ''].filter(Boolean).join(' · ') || '읽은 문서의 칸·품목·첨부';
     paintCut();
   }
@@ -2862,6 +2866,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       w.draft.mode = eduModeOf({ ...w.draft, mode: '' });
       syncField('mode');
     }
+    // 외화 문서 — "합계를 원화로 고쳐 주세요" 라고 하니 여기 적은 합계는 원화다(에이전트가 고칠 때와 같다 — src/gongmun.js 의 applyAgent). 화폐를 그대로 두면 고쳐도 공문이 서지 않는다.
+    if (f.key === RECIPE.purposes[st.kind]?.amount_field && w.draft[f.key] != null && w.draft.currency && w.draft.currency !== 'KRW') {
+      w.draft.currency = 'KRW';
+      paintSource();
+    }
     // 사용자가 고친 칸 — 문서를 더 넣어 다시 읽어도 그대로 둔다(src/gongmun.js 의 mergeDraft).
     w.touched = [...new Set([...(w.touched || []), f.key])];
     saveWork();
@@ -3028,7 +3037,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     st.blocked[st.kind] = blocked;
     if (lim.over) {
       el.limit.innerHTML = `합계 <strong>${won(lim.amount)}</strong> — 부서 ${escapeHtml(KINDS[st.kind].title)}는 <strong>${manwon(lim.limit)}까지</strong>만 작성합니다. `
-        + '합계를 잘못 읽었으면 읽은 문서의 합계 칸을 고쳐 주세요.';
+        + (doc?.draft?.subs?.length ? '구독 칸의 가격·인원·기간을 확인해 주세요.' : '합계를 잘못 읽었으면 읽은 문서의 합계 칸을 고쳐 주세요.');
     }
     const account = el.moreFields.querySelector('[data-key="account"]');
     if (account) account.placeholder = projectOf(w)?.account || KINDS[st.kind].account;

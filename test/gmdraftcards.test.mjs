@@ -143,6 +143,36 @@ test('합계를 모르는 구매 초안 — 한도 알림은 띄우지 않고 �
   assert.ok(!p.$('#gmViewDoc').disabled);
 });
 
+test('외화 견적서로 세운 구매 — 합계 칸에 원 금액을 적으면 공문 탭이 열리고, 고쳐 달라던 알림도 바뀐다', async (t) => {
+  const { open, save, store } = fixture(t, { draft: { purchase: {
+    draft: { ...blankDraft('purchase'), gist: '노트북', vendor: '가게', total: 1200, currency: 'USD' }, source: { label: '견적서 · 가게' }, notes: ['USD 문서입니다 — 합계를 원화로 고쳐 주세요'], project: '' } } });
+  const p = await open();
+  assert.ok(p.$('#gmViewDoc').disabled, '외화 합계로는 한도를 가리지 못한다');
+  assert.match(p.$('#gmSource').textContent, /합계를 원화로 고쳐 주세요/);
+  p.input('#gongmun [data-key="total"]', '1,740,000');
+  assert.ok(!p.$('#gmViewDoc').disabled, '시키는 대로 고치면 열린다');
+  assert.match(p.$('#gmSource').textContent, /USD 문서입니다 — 금액 칸에 적은 값을 원화로 봅니다/);
+  await save();
+  assert.equal(store.gongmunDraft.purchase.draft.currency, 'KRW');
+  p.input('#gongmun [data-key="total"]', '');
+  assert.ok(p.$('#gmViewDoc').disabled, '비우면 다시 모르는 것이다');
+});
+
+test('너무 긴 칸이 있어 막히면 그 칸의 이름으로 말하고, 단추는 그 칸이 있는 탭을 연다', async (t) => {
+  const { open } = fixture(t, { draft: { purchase: { draft: { ...blankDraft('purchase'), gist: '노트북', vendor: '가'.repeat(240), total: 1_200_000 }, source: { label: '직접 입력' }, project: '' } } });
+  const p = await open();
+  await p.click('#gmViewDoc');
+  await p.click('#gmWrite');
+  for (let i = 0; i < 20 && !p.$('#gmWriteState .jump'); i++) await settle();
+  assert.match(p.$('#gmWriteState').textContent, /구매처 칸이 200자를 넘습니다\(240자\)/);
+  assert.doesNotMatch(p.$('#gmWriteState').textContent, /draft\./);
+  const go = p.$('#gmWriteState .jump[data-jump="input:draft"]');
+  assert.equal(go.textContent, '구매처 고치기 →');
+  go.click();
+  assert.equal(p.$('#gmViewRead').getAttribute('aria-selected'), 'true', '구매처는 읽은 내용 탭에 있다');
+  assert.equal(p.window.document.activeElement, p.$('#gongmun [data-key="vendor"]'));
+});
+
 test('갈래를 바꾸면 앞 갈래의 알림이 남지 않고, 돌아오면 쓰던 초안이 그대로다', async (t) => {
   // 한도를 넘은 구매 초안 — 한도 알림이 선다.
   const { open } = fixture(t, { draft: { purchase: { draft: { ...blankDraft('purchase'), gist: '구독', total: 12_000_000 }, source: { label: '직접 입력' }, project: '' } } });
