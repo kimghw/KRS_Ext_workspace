@@ -5,3 +5,5 @@ rnd/skills/** text eol=lf
 # git 은 깨끗하다고 보는데 검사만 빨갛다(2026-12-21 밤 npm test — src/inputspec.js). 줄바꿈을 LF 로 고정한다.
 src/inputspec.js text eol=lf
 actions/spec.js text eol=lf
+# 공문 레시피의 생성물도 같다 — 생성기 출력(LF)과 바이트로 견준다(tools/gen-gongmun.mjs --check · test/gongmun.test.mjs). stash·checkout 이 CRLF 로 풀면 검사만 빨갛다(2026-12-23).
+src/gmrecipe.js text eol=lf
