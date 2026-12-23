@@ -2699,7 +2699,7 @@ console.log('공문 탭 — 비교작성 탭(2026-10-09 사용자 지정: "비�
   t('사이드패널에서 비우면 여기도 비고 어디서 넣는지 적힌다 — 다시 넣으면 따라 선다', () => {
     remote({ gongmunDraft: { newValue: { lastProject: '', by: 'panel' } } });
     assert.ok(doc.getElementById('gmWorkspace').classList.contains('hidden'));
-    assert.match(doc.getElementById('gmStatus').textContent, /사이드패널의 공문 탭에서 문서를 넣거나 문서 없이 쓰기/);
+    assert.match(doc.getElementById('gmStatus').textContent, /문서 없이 쓰기로 여기서 바로 쓰거나, 사이드패널의 공문 탭에서 문서를 넣으면/);
     remote({ gongmunDraft: { newValue: { by: 'panel', edu: { draft: { ...blankDraft('edu', { me: '김거화' }), course: '다시 넣은 교육' }, source: { label: '교육 안내문' } } } } });
     assert.ok(!doc.getElementById('gmWorkspace').classList.contains('hidden'));
     assert.equal(field('course').value, '다시 넣은 교육');

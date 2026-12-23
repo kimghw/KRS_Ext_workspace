@@ -1520,6 +1520,31 @@ button.danger:hover { filter: brightness(1.08); }
 .gongmun .gm-kind.active small { color: rgb(255 255 255 / 75%); }
 /* 결재 중인 품의 수 — 지금은 자문(2026-12-14 사용자 지정: "자문탭에는 진행 중인 자문건 수를 넣어줘" · 세는 것은 "결재 중인 자문 품의"). 공문 이력을 읽을 때마다 바뀐다. */
 .gongmun .gm-kind .gm-kind-count { color: var(--pick); font-weight: 700; }
+/* 쓰고 있는 초안이 있는 갈래 — 단추 글 뒤의 점(2026-12-24 — 다른 갈래로 가도 쓰던 것이 남아 있음이 보이게, gongmunpanel.js paintKindDrafts). */
+.gongmun .gm-kind.has-draft::after { content: ""; flex: none; width: 5px; height: 5px; margin-left: 3px; border-radius: 50%; background: var(--pick); }
+.gongmun .gm-kind.active.has-draft::after { background: #fff; }
+/* 초안 카드(자문 밖의 갈래 — gmdraftcards.js, 2026-12-24 사용자 지정: "구매구독이라면 이것도 카드를 두고 2개 이상 동시에" · "작성하던 내용도 '정리' 삭제/취소?") —
+   자문 카드와 같은 꼴의 카드 줄: 머리(갈래 초안 n · ＋ 새 초안)와 카드(무엇 · 과제·금액, 오른쪽에 삭제). 고른 카드는 강조색. */
+.gm-draft-cards { margin: 0 0 12px; }
+.gm-draft-cards[hidden] { display: none; }
+.gm-dc-head { display: flex; align-items: center; gap: 6px; margin: 0 2px; }
+.gm-dc-head h2 { margin-right: auto; }
+.gm-dc-head button.small { font-size: 12px; gap: 3px; }
+.gm-dc-head svg { width: 15px; height: 15px; stroke-width: 2; }
+.gm-dc-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 7px; margin: 7px 0 0; padding: 0; list-style: none; }
+.gm-dc-item { display: flex; align-items: center; min-width: 0; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+.gm-dc-item:hover { border-color: var(--pick); }
+.gm-dc-item.active { border-color: var(--pick); background: var(--pick-soft); }
+.gongmun button.gm-dc-pick {
+  flex: 1; min-width: 0; display: grid; justify-items: start; grid-template-columns: minmax(0, 1fr); gap: 3px; min-height: 0;
+  padding: 9px 4px 9px 12px; text-align: left; background: none; border: 0; border-radius: 13px; color: var(--fg);
+}
+.gm-dc-pick strong, .gm-dc-pick small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gm-dc-pick strong { font-size: 14px; font-weight: 650; }
+.gm-dc-item.active .gm-dc-pick strong { color: var(--pick); }
+.gm-dc-pick small { color: var(--muted); font-size: 12px; }
+.gm-dc-pick:disabled { opacity: .55; }
+.gongmun button.gm-dc-del { flex: none; margin-right: 8px; min-height: 26px; padding: 2px 8px; font-size: 12px; }
 /* 구매의 하위 메뉴 — 갈래 줄 바로 아래의 `구독`(2026-12-23 사용자 지정: "근데 구매 누르면 구독이라는 메뉴가 안나오냐"). 구매 단추(첫 칸) 아래에 서고, 구독 줄이 있는 초안이면 켜진 색. */
 .gongmun .gm-subkind-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-left: 4px; }
 .gongmun .gm-subkind-row::before { content: "└"; color: var(--faint); font-size: 12px; line-height: 1; }
@@ -1753,10 +1778,13 @@ button.danger:hover { filter: brightness(1.08); }
 /* 비교작성 탭 — sidepanel.html?compare=갈래 를 크롬 탭으로 연 것(sidepanel.js 의 initCompareTab). 공문 탭만, 넓게. 문서 넣기·비우기·오린 견적서 다시 오리기·
    양식·공문 설정은 사이드패널에서 한다(읽은 파일이 거기 있다). 참고 문서 카드는 상태 말·한도 알림이 있을 때만 보인다. */
 body.compare-tab .app { max-width: 1240px; }
-body.compare-tab .gongmun #gmCardCloud, body.compare-tab .gongmun #gmIntake, body.compare-tab .gongmun #gmReset, body.compare-tab .gongmun #gmTplBox, body.compare-tab .gongmun #gmPresetBox,
+body.compare-tab .gongmun #gmCardCloud, body.compare-tab .gongmun #gmIntake.compact, body.compare-tab .gongmun #gmIntake .gm-drop, body.compare-tab .gongmun #gmCapture,
+body.compare-tab .gongmun #gmIntake .cli-help, body.compare-tab .gongmun #gmReset, body.compare-tab .gongmun #gmTplBox, body.compare-tab .gongmun #gmPresetBox,
 body.compare-tab .gongmun #gmHistBox, body.compare-tab .gongmun .gm-fee-sum [data-act="ledger"],
 body.compare-tab .gongmun .gm-cut-acts, body.compare-tab .gongmun [data-act="rnd"] { display: none; }
-body.compare-tab .gongmun .gm-evidence:has(.status:empty):has(.gm-limit.hidden) { display: none; }
+/* 초안이 없는 갈래에서는 문서 없이 쓰기·구독 품의 쓰기만 남긴다(2026-12-24 — 비교작성 탭에서도 다른 갈래를 바로 쓰기 시작하게. 문서 넣기·캡처는 사이드패널). */
+body.compare-tab .gongmun #gmIntake .gm-intake-actions { justify-content: flex-start; margin-top: 8px; }
+body.compare-tab .gongmun .gm-evidence:has(#gmIntake.compact):has(.status:empty):has(.gm-limit.hidden) { display: none; }
 body.compare-tab .gongmun .gm-evidence-body { margin-top: 0; }
 body.compare-tab .gongmun .gm-draft, body.compare-tab .gongmun .gm-doc, body.compare-tab .gongmun .gm-read-view { padding: 16px 22px 18px; }
 body.compare-tab .gongmun .gm-cut img { max-height: 520px; }

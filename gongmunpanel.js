@@ -69,6 +69,7 @@ import { memoSuggest } from './src/memo.js';
 import { idbBackend } from './src/evidence.js';
 import { fetchAcct, fiscalYearOf } from './src/eacct.js';
 import { createSubBox } from './gmsubbox.js';
+import { createDraftCards, DRAFT_MAX } from './gmdraftcards.js';
 import { plansFromLines, servicesIn, serviceKey } from './src/gmsubscribe.js';
 import { createShotStore, SHOT_PART } from './src/gmsubshots.js';
 import { sourceKind, urlOf, captureUrl, allowSites } from './src/urlcap.js';
@@ -99,8 +100,12 @@ const RANKS_MAX = 200;
 const CUT_KEY = 'gongmunCut';
 /** 이 창의 표 — 저장한 초안에 적어 두어(by) 저장소 변화가 내가 쓴 것인지 가린다(사이드패널과 비교작성 탭이 같은 초안을 본다). */
 const INSTANCE = Math.random().toString(36).slice(2, 10);
-/** 비교작성 탭에 초안이 없을 때의 안내. */
-const NO_DRAFT_TAB = '사이드패널의 공문 탭에서 문서를 넣거나 문서 없이 쓰기를 누르면 여기에 보입니다.';
+/**
+ * 비교작성 탭에 초안이 없을 때의 안내 — 문서 없이 쓰기(구매는 구독 품의 쓰기)는 여기서도 되고(2026-12-24 사용자 지정: "교육으로 갔으면 … 이제 교육을 작성할 수 있게 해야"),
+ * 문서 넣기와 자문 카드 만들기는 사이드패널에서 한다.
+ */
+const NO_DRAFT_TAB = '문서 없이 쓰기로 여기서 바로 쓰거나, 사이드패널의 공문 탭에서 문서를 넣으면 여기에 보입니다.';
+const NO_CARD_TAB = '자문 카드는 사이드패널의 공문 탭에서 만듭니다 — 만들면 여기에 보입니다.';
 const VIA_LABEL = { cli: '로컬 CLI', api: 'API 키', local: '규칙 해석' };
 /** 견적서를 오리는 갈래 — 구매(쇼핑몰 화면)와 교육(온라인 강의 페이지의 수강료 칸 — 2026-10-08 사용자 지정). 레시피 purpose.yaml 의 quote_crop. */
 const CUT_KINDS = new Set(KIND_ORDER.filter((k) => KINDS[k].cut));
@@ -216,6 +221,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 갈래마다 쓰고 있는 것 — { draft, source, notes, project(과제명), title·body(직접 고쳤으면 그 글, 아니면 null), files(읽은 파일 — 저장하지 않는다),
     //   parts(읽기가 가린 파일마다의 종류), cut(구매·교육 — 가격과 그 둘레를 오린 견적서, src/quotecut.js — 저장하지 않는다) }
     work: {},
+    // 자문 밖의 갈래에서 쓰다가 카드로 둔 다른 초안들(갈래 → 작업들 — 초안 카드, gmdraftcards.js). 화면과 그 밖의 코드는 work[갈래](고른 초안)만 본다.
+    parked: {},
     // 선택한 카드는 기존 작업 경로(work.consult)를 쓴다. 나머지는 카드 목록과 저장에만 참여한다.
     consultOthers: [],
     // tab 은 작성 내용(draft)·공문(doc)·읽은 내용(read). 비교작성 탭(compareTab)이면 읽은 내용은 늘 오른쪽에 있어 tab 은 draft·doc 뿐이고 저장하지 않는다.
@@ -239,6 +246,21 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   };
 
   const cur = () => st.work[st.kind] || null;
+  /**
+   * 초안 카드(자문 밖의 갈래 — 2026-12-24 사용자 지정: "구매구독이라면 이것도 카드를 두고 2개 이상 동시에 만들수도 있으면 좋겠어" · "작성하던 내용도 '정리' 삭제/취소?").
+   * 갈래마다 고른 초안이 work[갈래]이고 나머지는 parked[갈래]에 카드로 둔다 — 고른 것이 없을 수도 있다(`＋ 새 초안` 을 누른 뒤 · 고른 것을 지운 뒤: 문서 넣는 곳이 선다).
+   * 초안의 열쇠(draftKey)는 읽은 파일을 두는 자리(keepFiles)이기도 하다 — 카드가 생기기 전의 초안은 갈래 이름 그대로이고, 그 자리가 차 있을 때 만든 초안은 fid 를 받는다.
+   */
+  const parkedOf = (k = st.kind) => st.parked[k] || [];
+  const draftsOf = (k = st.kind) => (k === 'consult' ? [] : [st.work[k], ...parkedOf(k)].filter(Boolean));
+  const draftKey = (w, k) => (typeof w?.fid === 'string' && w.fid ? w.fid : k);
+  /** 새 작업의 자리 — 앞 작업을 갈아 끼우는 것이면(prev — 문서를 더 넣어 다시 읽음) 그 자리 그대로, 아니면 만든 차례(no)와 빈 열쇠를 받는다. */
+  function slotFor(kind, prev = null) {
+    if (prev) return { ...(prev.fid ? { fid: prev.fid } : {}), ...(prev.no ? { no: prev.no } : {}) };
+    const others = parkedOf(kind);
+    const no = Math.max(0, ...others.map((w) => w.no || 1)) + 1;
+    return { ...(others.some((w) => !w.fid) ? { fid: `${kind}:${Math.random().toString(36).slice(2, 10)}` } : {}), ...(others.length ? { no } : {}) };
+  }
   // 구독 칸(구매 갈래 — gmsubbox.js, 2026-12-23 사용자 지정: "구매에 구독을 넣고 … 서비스사, 플랜종류, 기간, 사용자, 직급 이렇게 넣으면 알아서 계산"). 구독 줄을 고치면 onSubsChange 가 다시 셈한다.
   /**
    * 구독 칸의 요금제 가져오기 길(gmsubbox.js fetchPlans — 2026-12-23 사용자 지정: "없는 경우 에이전트가 조사해서 리스트 갖어오고 플랜도 캡쳐해서 … 첨부로" · "url 이나
@@ -373,8 +395,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const draft = outputDraft(w);
     return isAfter(w) ? { ...draft, attach: afterAttach('consult', { personal: needsPersonal(w) }) } : draft;
   };
-  /** 작성 결과(공문 창·완료)를 두는 열쇠 — 카드마다, 자문 전·후마다. */
-  const docKey = () => cardId() + (isAfter() ? ':after' : '') + (docWork()?.merge?.key || '');
+  /**
+   * 작성 결과(공문 창·완료)를 두는 열쇠 — 카드마다, 자문 전·후마다. 자문 밖의 갈래는 갈래마다·초안 카드마다다 — 전에는 모두 '' 한 칸이라 구매를 쓴 뒤 교육으로 가도
+   * 구매의 `작성 완료`·`공문 보기` 가 남았다(2026-12-24 사용자 지정: "교육으로 갔으면 … 아직 내용은 구매에 머물러 있는거 같음").
+   */
+  const docKey = () => (st.kind === 'consult' ? cardId() + (isAfter() ? ':after' : '') + (docWork()?.merge?.key || '') : draftKey(cur(), st.kind));
   // 행위 디스패처(actions/dispatch.js) — sidepanel 이 만들어 근태·공문 패널이 같이 쓰는 것을 받고, 없으면(단독 테스트) 여기서 만든다.
   // 공문 실행기(gongmun.write — actions/runners/gongmun.js)는 여기서 등록한다. 활동 로그는 디스패처가 run 마다 한 줄 남긴다.
   const actions = given || createDispatcher({ log: (e) => logEvent(e.kind, e.ok, e.text, e.data) });
@@ -620,6 +645,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     keepFiles();
     const out = { lastProject: st.lastProject, by: INSTANCE };
     for (const k of KIND_ORDER) if (k !== 'consult' && st.work[k]) out[k] = withoutFiles(st.work[k]);
+    // 카드로 둔 다른 초안들 — 갈래마다(초안 카드).
+    const parked = Object.fromEntries(KIND_ORDER.filter((k) => k !== 'consult' && parkedOf(k).length).map((k) => [k, parkedOf(k).map(withoutFiles)]));
+    if (Object.keys(parked).length) out.parked = parked;
     const [first, ...others] = consultWorks().filter(w => !deletedCards.has(w.card.id) && w.card.id !== removal?.id);
     if (first) out.consult = withoutFiles(first);
     if (others.length) out.consultOthers = others.map(withoutFiles);
@@ -659,7 +687,14 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   function keepFiles() {
     if (st.compareTab) return;
-    const entries = KIND_ORDER.filter(k => k !== 'consult').map(k => [k, st.work[k]]);
+    // 초안마다 제 자리(draftKey)에 — 갈래 이름 자리를 쓰는 초안이 없으면 그 자리를 비운다(비우기·삭제). fid 자리는 지울 때 바로 비운다(dropDraftFiles).
+    const entries = [];
+    for (const k of KIND_ORDER) {
+      if (k === 'consult') continue;
+      const list = draftsOf(k);
+      if (!list.some((w) => !w.fid)) entries.push([k, undefined]);
+      for (const w of list) entries.push([draftKey(w, k), w]);
+    }
     for (const w of consultWorks()) if (w.files) entries.push([w.card.id, w]);
     for (const [key, w] of entries) {
       const files = w?.files || [];
@@ -691,7 +726,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   /** 다른 자문의 대용량 파일은 그 카드를 열 때만 읽는다. 예전 자문은 'consult' 키를 그대로 쓴다. */
   async function loadFiles(kind, w) {
     if (!w || w.files?.length || (w.card && w.files)) return;
-    const key = w.card?.id || kind;
+    const key = w.card?.id || draftKey(w, kind);
     fileReads++;
     const x = await filesBackend.get(key).catch(() => null).finally(() => { fileReads--; });
     if (w.card && (deletedCards.has(key) || !consultFilesMatch(w, x))) return;
@@ -764,6 +799,28 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       out.draft = { ...w.draft, attach: attachOf(k, [...sources.values()], null, null, w.consult) };
     }
     return out;
+  }
+
+  /** 저장소의 초안 한 벌에서 그 갈래의 카드로 둔 초안들 — 꼴이 맞고 열쇠가 겹치지 않는 것만(고른 초안 active 와도). */
+  function savedParked(kept, k, active) {
+    const list = Array.isArray(kept?.parked?.[k]) ? kept.parked[k] : [];
+    const seen = new Set(active?.draft && typeof active.draft === 'object' ? [draftKey(active, k)] : []);
+    return list.filter((w) => {
+      if (!w?.draft || typeof w.draft !== 'object') return false;
+      const key = draftKey(w, k);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, DRAFT_MAX);
+  }
+
+  /** 지운 초안의 읽은 파일·오린 견적서를 보관함에서 지운다 — 앞선 쓰기 뒤에 서고, 못 지워도 말하지 않는다(남은 것은 그 자리의 다음 쓰기가 덮는다). */
+  function dropDraftFiles(key) {
+    delete st.filed[key];
+    const task = (fileWrites.get(key) || Promise.resolve()).then(() => filesBackend.delete(key)).catch(() => {}).finally(() => {
+      if (fileWrites.get(key) === task) fileWrites.delete(key);
+    });
+    fileWrites.set(key, task);
   }
 
   function setConsults([active, ...others]) {
@@ -841,16 +898,37 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       }
       if (personal || (st.dirty && k === st.kind)) continue;
       const w = kept[k];
+      // 초안 카드 — 이 창이 들고 있던 것(읽은 파일·오린 견적서)은 같은 열쇠의 초안에 잇는다. 다른 창이 고른 카드를 바꿨으면 여기서도 그 카드가 고른 것이 된다.
+      const mine = new Map(draftsOf(k).map((x) => [draftKey(x, k), x]));
+      const wasKey = st.work[k] ? draftKey(st.work[k], k) : '';
+      const wasParked = parkedOf(k).map((x) => draftKey(x, k)).join('|');
+      const others = savedParked(kept, k, w).map((x) => restoreWork(k, x, mine.get(draftKey(x, k))));
+      if (others.length) st.parked[k] = others;
+      else delete st.parked[k];
       if (!w?.draft || typeof w.draft !== 'object') {
         if (st.work[k]) {
           delete st.work[k];
           delete st.blocked[k];
-          repaint = repaint || k === st.kind;
         }
-        continue;
+      } else {
+        st.work[k] = restoreWork(k, w, mine.get(draftKey(w, k)));
+        // 이 창이 아직 읽은 파일을 들지 않은 카드가 고른 것이 됐으면 보관함에서 읽는다(사이드패널).
+        const now = st.work[k];
+        if (draftKey(now, k) !== wasKey) {
+          delete st.blocked[k];
+          loadFiles(k, now).then(() => {
+            if (st.work[k] !== now) return;
+            if (SUB_KINDS.has(k) && now.draft.subs?.length) syncSubShots(now);
+            if (k === st.kind && now.files?.length) { paintDraft(); paintIntake(); }
+          });
+        }
       }
-      st.work[k] = restoreWork(k, w, st.work[k]);
-      repaint = repaint || k === st.kind;
+      // 다른 창이 지운 초안의 읽은 파일은 여기서 지운다(파일은 사이드패널이 든다).
+      const left = new Set(draftsOf(k).map((x) => draftKey(x, k)));
+      if (!st.compareTab) for (const key of mine.keys()) if (!left.has(key)) dropDraftFiles(key);
+      const changed = !!st.work[k] || !!wasKey || wasParked !== others.map((x) => draftKey(x, k)).join('|');
+      repaint = repaint || (changed && k === st.kind);
+      if (changed && k !== st.kind) paintKindDrafts();
     }
     if (!personal && typeof kept.lastProject === 'string') st.lastProject = kept.lastProject;
     if (!repaint) return;
@@ -872,12 +950,15 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (!session?.set || st.compareTab) return Promise.resolve();
     const out = {};
     let changed = force;
+    // of 는 그 오린 견적서가 어느 초안 카드의 것인지 — 비교작성 탭이 다른 카드를 보고 있으면 붙이지 않는다(applyCut).
+    const of = {};
     for (const k of KIND_ORDER) {
       const c = st.work[k]?.cut || null;
-      if (c) out[k] = c;
+      if (c) { out[k] = c; of[k] = draftKey(st.work[k], k); }
       if (st.stashed[k] !== c) changed = true;
       st.stashed[k] = c;
     }
+    out.of = of;
     if (!changed) return Promise.resolve();
     return Promise.resolve(session.set({ [CUT_KEY]: out })).catch(() => {});
   }
@@ -885,7 +966,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   /** 비교작성 탭 — 사이드패널이 건넨 오린 견적서를 초안에 붙인다(세션 저장소를 읽거나 그 변화를 받아서). */
   function applyCut(all) {
     if (!st.compareTab) return;
-    for (const k of KIND_ORDER) if (st.work[k]) st.work[k].cut = all?.[k] || null;
+    for (const k of KIND_ORDER) if (st.work[k]) st.work[k].cut = (all?.of?.[k] ?? k) === draftKey(st.work[k], k) ? all?.[k] || null : null;
     paintCut();
   }
 
@@ -1055,7 +1136,23 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     }).join('')}${agent}</div>${SUB_KINDS.has(st.kind) && !agentOn() ? SUB_MENU : ''}`;
     paintOrderBtn();
     paintKindCounts();
+    paintKindDrafts();
     paintSubMenu();
+  }
+
+  /**
+   * 갈래 단추의 점 — 그 갈래에 쓰고 있는 초안이 있다(2026-12-24 사용자 지정: "구매를 작성하다가 … 교육으로 갔으면 구매는 그대로 두고"). 다른 갈래로 가도 쓰던 것이 남아 있음이
+   * 보인다. 자문은 제 카드와 결재 중 수가 있어 붙이지 않는다. 단추를 다시 그리지 않고 표시만 고친다(초안이 생기고 없어질 때).
+   */
+  function paintKindDrafts() {
+    for (const k of KIND_ORDER) {
+      if (k === 'consult') continue;
+      const btn = el.kinds.querySelector(`.gm-kind[data-kind="${k}"]`);
+      if (!btn) continue;
+      const n = draftsOf(k).length;
+      btn.classList.toggle('has-draft', n > 0);
+      btn.title = n ? `${KINDS[k].title} — 쓰고 있는 초안 ${n}개` : KINDS[k].title;
+    }
   }
 
   /** 구매의 `구독` 메뉴 — 구독 줄이 있는 초안이면 켜진 색, 읽는 중에는 잠근다. 갈래 줄을 다시 그리지 않고 단추만 고친다(초안·구독 줄·바쁨이 바뀔 때). */
@@ -1119,6 +1216,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     st.kind = kind;
     // 비교작성 탭에서 갈래를 바꿔도 사이드패널이 다음에 열릴 갈래는 건드리지 않는다.
     if (!st.compareTab) chrome.storage.local.set({ [KIND_KEY]: kind });
+    // 비교작성 탭 — 탭 이름과 주소도 고른 갈래를 따른다(새로 고쳐도 그 갈래, 사이드패널의 비교작성 단추도 이 탭을 찾는다).
+    else {
+      document.title = `공문 비교작성 — ${KINDS[kind].label}`;
+      try { window.history.replaceState(null, '', `?compare=${kind}`); } catch { /* 주소를 못 바꾸는 창(검사) */ }
+    }
     setStatus('');
     paintKinds();
     paintIntake();
@@ -1149,13 +1251,16 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.file.disabled = st.busy || st.capturing;
     el.capture.innerHTML = pickButton({ picking: pick.picking(PICK_KEY), disabled: st.busy || st.capturing });
     el.manual.disabled = st.busy;
-    el.manual.hidden = !!w;
+    // 비교작성 탭에서도 문서 없이 쓰기로 바로 시작한다(문서 넣기는 사이드패널 — sidepanel.css 가 넣는 곳의 나머지를 숨긴다). 자문 카드는 사이드패널에서 만든다.
+    el.manual.hidden = !!w || (!!st.compareTab && st.kind === 'consult');
     // 구독 품의 쓰기 — 구독 줄을 읽는 갈래(구매)에서 초안이 없을 때만.
     el.subStart.hidden = !!w || !SUB_KINDS.has(st.kind);
     el.subStart.disabled = st.busy;
     paintSubMenu();
     el.startOpinions.hidden = !!w || !!st.compareTab || !CONSULT_KINDS.includes(st.kind);
     el.startOpinions.disabled = st.busy || st.capturing;
+    // 초안 카드의 단추도 바쁨을 따른다.
+    paintDraftCards();
   }
 
   function readFile(file) {
@@ -1387,8 +1492,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       const what = [DOC_NAMES[rec.docType] || '문서', whoOf(kind, fresh), fresh.quoteDate].filter(Boolean).join(' · ');
       const touched = prev?.touched || [];
       if (kind === 'consult' && (st.work[kind] || null) !== prev) return;
-      st.work[kind] = {
-        ...(kind === 'consult' ? { ...prev, card: prev?.card || newCard(consultWorks()) } : {}),
+      const made = {
+        // 자문 밖의 갈래 — 다시 읽은 초안은 앞 초안의 카드 자리 그대로, 새 초안은 새 자리(초안 카드).
+        ...(kind === 'consult' ? { ...prev, card: prev?.card || newCard(consultWorks()) } : slotFor(kind, prev)),
         // 자문 카드의 과제는 고정이다 — 문서를 더 넣어 다시 읽어도 카드의 과제(목록에서 빠졌어도)를 둔다(projectFixed).
         draft: prev ? mergeDraft(prev.draft, fresh, touched) : fresh, notes, touched, project: kind === 'consult' && prev?.project ? prev.project : defaultProject(prev),
         title: prev?.title ?? null, body: prev?.body ?? null, files: all, text: allText, parts: rec.parts, cut,
@@ -1403,6 +1509,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         // 문서에 명시된 주제는 유지한다. 건에서 채운 주제만 파일을 고칠 때 갱신한다.
         ...(kind === 'consult' ? { autoSubject: !rec.subject?.trim() && !!(fresh.subject || prev?.autoSubject) } : {}),
       };
+      if (kind === 'consult') st.work[kind] = made;
+      else placeDraft(kind, made);
       consultBox.absorbRead(kind, st.work[kind], fresh.cases);
       saveWork();
       done = true;
@@ -1712,7 +1820,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   function manualWork() {
     return {
       // 새 자문은 기억해 둔 과제(마지막에 누른 과제 — 정해진 카드에서 누른 것도)로 시작해 바로 고정이다(projectFixed).
-      ...(st.kind === 'consult' ? { card: newCard(consultWorks()) } : {}),
+      ...(st.kind === 'consult' ? { card: newCard(consultWorks()) } : slotFor(st.kind)),
       draft: blankDraft(st.kind, { me: me() }), notes: [], touched: [], project: defaultProject(null), title: null, body: null, files: [],
       text: '', source: { label: '직접 입력', from: '', via: '', summary: '' },
     };
@@ -1809,6 +1917,156 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintDraft({ fold: true });
     paintIntake();
     (!el.readView.hidden && foldedNeeds(cur()) ? el.moreFields : el.fields).querySelector('input, textarea')?.focus();
+  }
+
+  /* ---------------------------------------------------------- 초안 카드(자문 밖의 갈래) */
+
+  /** 읽기·캡처·사유 쓰기·공문 작성이 도는 동안에는 초안 카드를 바꾸지 않는다 — 끝난 결과가 다른 카드에 앉지 않게. */
+  const draftsBusy = () => st.busy || st.capturing || st.reasonBusy || st.writing;
+  const BUSY_DRAFT = '진행 중인 작업이 끝난 뒤 초안 카드를 바꿔 주세요.';
+
+  /** 작업을 그 갈래의 고른 초안으로 둔다 — 고르고 있던 다른 초안은 카드로 돌려 두고, 열쇠가 같은 것은 갈아 끼운다. */
+  function placeDraft(kind, w) {
+    const key = draftKey(w, kind);
+    const was = st.work[kind];
+    const rest = [...(was && was !== w && draftKey(was, kind) !== key ? [was] : []), ...parkedOf(kind).filter((x) => x !== w && draftKey(x, kind) !== key)];
+    st.work[kind] = w;
+    if (rest.length) st.parked[kind] = rest;
+    else delete st.parked[kind];
+  }
+
+  /** 카드에 적을 것 — 무엇(그 갈래의 첫 칸: 품목 요지·교육명·출장지 …) · 과제 · 구독 줄 수 · 금액 · 읽은 문서. 만든 차례대로 서서 오가도 자리가 바뀌지 않는다. */
+  function draftCardsView() {
+    const k = st.kind;
+    if (k === 'consult' || !st.loaded) return null;
+    const list = draftsOf(k).slice().sort((a, b) => (a.no || 1) - (b.no || 1));
+    if (!list.length) return null;
+    const first = (FIELDS[k] || [])[0];
+    const money = (FIELDS[k] || []).find((f) => f.type === 'money');
+    return {
+      label: KINDS[k].label, busy: draftsBusy(), adding: !st.work[k],
+      cards: list.map((w) => {
+        const what = String(w.draft?.[first?.key] ?? '').trim();
+        const subs = SUB_KINDS.has(k) ? (w.draft?.subs || []).length : 0;
+        const amount = money ? moneyOf(w.draft?.[money.key]) : null;
+        const p = projectOf(w, k);
+        const read = w.source?.label && w.source.label !== '직접 입력' ? w.source.label : '';
+        return {
+          key: draftKey(w, k), title: what || `새 ${KINDS[k].label}`, active: w === st.work[k],
+          meta: [p ? p.alias || p.name : '', subs ? `구독 ${subs}줄` : '', amount != null ? won(amount) : '', read].filter(Boolean).join(' · '),
+        };
+      }),
+    };
+  }
+
+  const draftCards = createDraftCards({
+    box: $('gmDraftCards') || document.createElement('section'), escapeHtml,
+    select: (key) => chooseDraft(key), add: () => newDraft(), remove: (key) => removeDraft(key),
+  });
+
+  function paintDraftCards() {
+    draftCards.paint(draftCardsView());
+    paintKindDrafts();
+  }
+
+  /** 쓰던 초안에서 떠난다 — 쓰던 칸의 초점·에이전트 칸·상태 줄을 비운다. */
+  function leaveDraft() {
+    if (el.workspace.contains(document.activeElement)) document.activeElement.blur();
+    el.agentInput.value = '';
+    el.agentInput.style.height = '';
+    delete st.blocked[st.kind];
+    setStatus('');
+  }
+
+  /** 다른 초안 카드로 간다 — 쓰던 것은 카드로 남는다. 그 초안의 읽은 파일은 이때 보관함에서 읽는다. */
+  async function chooseDraft(key) {
+    const k = st.kind;
+    if (k === 'consult') return undefined;
+    if (draftsBusy()) return setStatus(BUSY_DRAFT);
+    const next = parkedOf(k).find((w) => draftKey(w, k) === key);
+    if (!next) return undefined;
+    await loadFiles(k, next);
+    if (st.kind !== k || !parkedOf(k).includes(next) || draftsBusy()) return undefined;
+    leaveDraft();
+    placeDraft(k, next);
+    st.view.workspaceOpen = true;
+    saveView();
+    renderFields();
+    paintDraft();
+    paintIntake();
+    paintTplPreview();
+    saveWork();
+    flushWork();
+    if (SUB_KINDS.has(k) && next.draft.subs?.length) syncSubShots(next);
+    return undefined;
+  }
+
+  /**
+   * `＋ 새 초안` — 쓰던 초안을 카드로 두고 넣는 곳을 다시 세운다(문서 넣기 · 문서 없이 쓰기 · 구독 품의 쓰기). 거기서 시작한 것이 새 카드가 된다
+   * (2026-12-24 사용자 지정: "구매구독이라면 이것도 카드를 두고 2개 이상 동시에 만들수도 있으면 좋겠어").
+   */
+  function newDraft() {
+    const k = st.kind;
+    if (k === 'consult' || !st.work[k]) return undefined;
+    if (draftsBusy()) return setStatus(BUSY_DRAFT);
+    if (draftsOf(k).length >= DRAFT_MAX) return setStatus(`초안은 ${DRAFT_MAX}개까지 둡니다 — 다 쓴 것을 삭제하세요.`);
+    leaveDraft();
+    st.parked[k] = [st.work[k], ...parkedOf(k)];
+    delete st.work[k];
+    st.view = { ...st.view, tab: 'draft', evidenceOpen: true, workspaceOpen: true };
+    saveView();
+    saveWork();
+    flushWork();
+    renderFields();
+    paintDraft();
+    paintIntake();
+    setStatus(st.compareTab ? `새 ${KINDS[k].label} 초안 — 문서 없이 쓰기로 시작하세요(문서는 사이드패널에서 넣습니다). 쓰던 초안은 위 카드에 있습니다.`
+      : `새 ${KINDS[k].label} 초안 — 문서를 넣거나 문서 없이 쓰기로 시작하세요. 쓰던 초안은 위 카드에 있습니다.`);
+    if (!el.manual.hidden) el.manual.focus();
+    return undefined;
+  }
+
+  /**
+   * 카드의 `삭제`(두 번 눌러 — gmdraftcards.js) — 그 초안과 읽은 파일·오린 견적서를 지운다(2026-12-24 사용자 지정: "작성하던 내용도 '정리' 삭제/취소?").
+   * 고르고 있던 것을 지웠으면 남은 카드 가운데 맨 앞의 것으로 간다(없으면 넣는 곳이 선다). 연 공문 창·전자결재의 문서는 건드리지 않는다 — 그것은 공문 이력의 삭제다.
+   */
+  async function removeDraft(key) {
+    const k = st.kind;
+    if (k === 'consult') return undefined;
+    if (draftsBusy()) return setStatus(BUSY_DRAFT);
+    const w = draftsOf(k).find((x) => draftKey(x, k) === key);
+    if (!w) return undefined;
+    const active = w === st.work[k];
+    const next = active ? parkedOf(k).slice().sort((a, b) => (a.no || 1) - (b.no || 1))[0] || null : null;
+    if (next) {
+      await loadFiles(k, next);
+      if (st.kind !== k || st.work[k] !== w || !parkedOf(k).includes(next) || draftsBusy()) return undefined;
+    }
+    if (active) {
+      leaveDraft();
+      delete st.work[k];
+      if (next) placeDraft(k, next);
+      else st.view = { ...st.view, tab: 'draft', evidenceOpen: true, workspaceOpen: true };
+      saveView();
+    } else {
+      const rest = parkedOf(k).filter((x) => x !== w);
+      if (rest.length) st.parked[k] = rest;
+      else delete st.parked[k];
+    }
+    dropDraftFiles(key);
+    writeResults.delete(key);
+    saveWork();
+    flushWork();
+    if (active) {
+      renderFields();
+      paintDraft();
+      paintTplPreview();
+    }
+    paintIntake();
+    setStatus(`${KINDS[k].label} 초안을 지웠습니다${next ? ' — 남은 초안으로 왔습니다' : ''}.`);
+    logEvent('gongmun', true, `${KINDS[k].title} 초안 삭제`);
+    if (next && SUB_KINDS.has(k) && next.draft.subs?.length) syncSubShots(next);
+    return undefined;
   }
 
   function consultBusy() {
@@ -2031,6 +2289,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   function resetWork() {
     if (st.kind === 'consult') return;
+    // 고른 초안만 비운다 — 카드로 둔 다른 초안은 그대로다. 읽은 파일도 그 자리에서 지운다(다음 초안이 그 자리를 물려받지 않게).
+    if (cur()) dropDraftFiles(draftKey(cur(), st.kind));
     delete st.work[st.kind];
     delete st.blocked[st.kind];
     st.view = { ...st.view, tab: 'draft', evidenceOpen: true, workspaceOpen: true };
@@ -2159,9 +2419,13 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.reset.hidden = !show || st.kind === 'consult';
     if (!show) paintCards();
     // 비교작성 탭에 초안이 없으면(아직 안 읽었거나 사이드패널에서 비움) 어디서 넣는지 말한다.
-    if (st.compareTab && (!show || el.status.textContent === NO_DRAFT_TAB)) setStatus(show ? '' : NO_DRAFT_TAB);
+    if (st.compareTab && (!show || [NO_DRAFT_TAB, NO_CARD_TAB].includes(el.status.textContent))) setStatus(show ? '' : st.kind === 'consult' ? NO_CARD_TAB : NO_DRAFT_TAB);
     if (!show) {
       el.doc.classList.add('hidden');
+      // 초안이 없는 갈래 — 앞 갈래(앞 초안)의 한도 알림·비교견적서 안내가 남지 않게 걷는다(2026-12-24 사용자 지정: "교육으로 갔으면 … 아직 내용은 구매에 머물러 있는거 같음").
+      el.limit.classList.add('hidden');
+      el.compareQuote.classList.add('hidden');
+      paintDraftCards();
       subBox.paint();
       paintCases(null);
       paintView();
@@ -2773,6 +3037,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     consultBox.update(costs);
     mailBox.update();
     paintCards();
+    paintDraftCards();
   }
 
   /**
@@ -2924,6 +3189,24 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       if (isOutside() && cur()) paintLive();
       else paintFeeSum();
     }
+  }
+
+  /** 패널이 남긴 공문 기록(공문 작성이 연 창의 문서번호) 가운데 읽어 둔 공문 이력에 아직 없는 것 — 카드의 `상신 미확인`. 완료 표시한 카드는 보지 않는다. */
+  const unconfirmedDocs = () => consultWorks().filter((w) => !w.card.done)
+    .flatMap((w) => [w.card.docs, ...Object.values(w.partialDocs || {})]).flatMap((d) => [d?.before, d?.after])
+    .filter((r) => r?.by === 'panel' && r.docNo && !histDoc(r.docNo));
+  const UNCONFIRMED_WAIT_MS = 60 * 1000;
+  let unconfirmedAt = 0;
+  /**
+   * `상신 미확인`을 확인한다(2026-12-24 사용자 지정: "여기 상신 미확인으로 되어 있는데.. 확인을 어떻게 시켜주냐?") — 임시저장·상신은 공문 창에서 사람이 하니 패널은 공문 이력
+   * (기안함)을 다시 읽어야 안다. 공문 창에서 일을 보고 패널로 돌아올 때(창이 다시 앞에 설 때 — wire) 미확인 기록이 있으면 공문 이력을 다시 읽는다. 읽으면 카드의 칩이 임시보관·
+   * 결재중·결재 완료·반려로 바뀐다(paintHist → paintCards). 1분에 한 번까지만 — 손으로는 공문 이력 칸의 새로고침이 같은 일을 한다.
+   */
+  function checkUnconfirmed() {
+    if (!st.loaded || st.compareTab || st.hist.busy || el.root.classList.contains('hidden')) return;
+    if (Date.now() - unconfirmedAt < UNCONFIRMED_WAIT_MS || !unconfirmedDocs().length) return;
+    unconfirmedAt = Date.now();
+    loadHist({ force: true });
   }
 
   /** 접힌 줄의 형편 — 읽는 중이면 어느 함을 읽는지, 읽었으면 갈래의 건수와 기간. */
@@ -3133,6 +3416,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   function seedOrder(from, { doc = null, project = '' } = {}) {
     const base = from || { draft: blankDraft('purchase', { me: me() }), project };
     st.work.order = {
+      ...slotFor('order', st.work.order),
       draft: orderFromPurchase(base.draft, { me: me(), doc }), notes: [], touched: [], project: base.project || '', title: null, body: null,
       files: base.files || [], text: base.text || '', parts: base.parts || [], cut: base.cut || null,
       source: from ? { ...(base.source || {}) } : { label: '직접 입력', from: '', via: '', summary: '' },
@@ -3212,6 +3496,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       else attach.push({ label, files: [f.name], original: true });
     }
     st.work.order = {
+      ...slotFor('order', st.work.order),
       draft: { ...res.draft, attach: attach.length ? attach : res.draft.attach }, notes: [...(res.notes || [])], touched: [], project: res.project || st.work.purchase?.project || '',
       title: null, body: null, files, text: res.doc?.text || '', parts: [], cut: null,
       source: { label: '선행 품의', from: `${row.id} · ${row.title}${files.length ? ` · ${files.map((f) => f.name).join(', ')}` : ''}`, via: 'eclass', summary: res.doc?.summary || '' },
@@ -4105,7 +4390,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       paintWrite();
       return;
     }
+    // 작성 결과는 초안 카드마다 둔다 — 비운 뒤에도 방금 쓴 공문 창은 공문 보기로 연다.
+    const tab = st.lastTab;
     resetWork();
+    if (st.lastTab == null && tab != null) st.lastTab = tab;
     paintWrite();
     setStatus(st.lastTab != null ? '완료 — 작성 칸을 비웠습니다. 쓴 공문은 공문 보기로 엽니다.' : '완료 — 작성 칸을 비웠습니다.');
   }
@@ -4579,6 +4867,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   /* ---------------------------------------------------------- 탭 */
 
   function wire() {
+    // 공문 창에서 임시저장·상신하고 돌아오면 상신 미확인인 카드를 공문 이력으로 확인한다(checkUnconfirmed).
+    const back = () => { if (!document.hidden) checkUnconfirmed(); };
+    window.addEventListener('focus', back);
+    document.addEventListener('visibilitychange', back);
     window.addEventListener('pagehide', () => {
       // 창이 사라지면 잠금이나 저장소 읽기 뒤의 콜백은 실행되지 않을 수 있다.
       if (Object.keys(presetEdits).length) chrome.storage.local.set({ [PRESET_KEY]: st.preset });
@@ -4727,6 +5019,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       for (const k of KIND_ORDER) {
         const w = kept[k];
         if (k !== 'consult' && w?.draft && typeof w.draft === 'object' && !st.work[k]) st.work[k] = restoreWork(k, w);
+        // 카드로 둔 다른 초안들(초안 카드) — 읽은 파일은 그 카드로 갈 때 읽는다(chooseDraft).
+        if (k !== 'consult' && !parkedOf(k).length) {
+          const others = savedParked(kept, k, st.work[k]).map((x) => restoreWork(k, x));
+          if (others.length) st.parked[k] = others;
+        }
       }
       st.loaded = true;
       await Promise.all(KIND_ORDER.map(k => loadFiles(k, st.work[k])));
