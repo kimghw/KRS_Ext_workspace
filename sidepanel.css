@@ -1812,6 +1812,41 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .gongmun .gm-budget.short b { color: inherit; }
 .gongmun .gm-budget.hint { opacity: .75; font-style: italic; }
 
+/* 구독 칸(구매 갈래 — gmSubs, gmsubbox.js · 2026-12-23) — 접히는 머리(구독 · 합계) 아래 요금표 줄·환율·구독 줄. 줄마다 칸 네 줄(서비스사·플랜 / 기간·시작일·인원 / 사용자·직급 / 요금)과 금액. */
+.gongmun .gm-subs { margin: 10px 0 0; border-radius: 10px; background: var(--surface-soft); font-size: 12px; }
+.gongmun .gm-subs-fold > summary { gap: 8px; min-height: 36px; padding: 0 10px; font-size: 12px; }
+.gongmun .gm-subs-fold > summary::after { flex: none; }
+.gongmun .gm-subs-title { color: var(--fg); font-size: 13px; font-weight: 600; }
+.gongmun .gm-subs-hint { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gongmun .gm-subs-total { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gongmun .gm-subs-body { display: flex; flex-direction: column; gap: 8px; padding: 0 10px 10px; }
+.gongmun .gm-subs-book, .gongmun .gm-subs-read { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 0; color: var(--muted); }
+.gongmun .gm-subs-book b, .gongmun .gm-subs-read b { color: var(--fg); font-weight: 600; }
+.gongmun .gm-subs-book button { margin-left: auto; }
+.gongmun .gm-subs-read { padding: 7px 9px; border: 1px solid color-mix(in srgb, var(--pick) 30%, var(--line)); border-radius: 8px; background: var(--pick-soft); }
+.gongmun .gm-subs-read-acts { display: inline-flex; gap: 6px; margin-left: auto; }
+.gongmun .gm-subs-rate { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted); }
+.gongmun .gm-subs-rate input { width: 96px; min-height: 32px; padding: 5px 9px; border: 1px solid transparent; border-radius: 8px; background: var(--surface); font: inherit; font-size: 13px; color: var(--fg); text-align: right; font-variant-numeric: tabular-nums; }
+.gongmun .gm-subs-rate small { flex-basis: 100%; opacity: .8; }
+.gongmun .gm-subs-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.gongmun .gm-subs-list:empty { display: none; }
+.gongmun .gm-sub { display: flex; flex-direction: column; gap: 6px; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.gongmun .gm-sub-row { display: flex; gap: 6px; min-width: 0; }
+.gongmun .gm-sub-field { display: flex; flex: 1 1 0; flex-direction: column; gap: 3px; min-width: 0; color: var(--muted); font-size: 11px; }
+.gongmun .gm-sub-field.narrow { flex: 0 1 68px; }
+.gongmun .gm-sub-field.wide { flex: 1.1 1 0; }
+.gongmun .gm-sub-field input, .gongmun .gm-sub-field select {
+  width: 100%; min-width: 0; min-height: 32px; padding: 5px 8px; border: 1px solid transparent; border-radius: 8px;
+  background: var(--surface-soft); font: inherit; font-size: 13px; color: var(--fg);
+}
+.gongmun .gm-sub-field input:focus-visible, .gongmun .gm-sub-field select:focus-visible, .gongmun .gm-subs-rate input:focus-visible { border-color: var(--pick); outline: none; }
+.gongmun .gm-sub-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+.gongmun .gm-sub-foot button { flex: none; white-space: nowrap; }
+.gongmun .gm-sub-amount { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.gongmun .gm-sub-amount b { color: var(--fg); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gongmun .gm-subs .gm-miss { opacity: .75; font-style: italic; }
+.gongmun .gm-subs-add { align-self: flex-start; }
+
 .gongmun .gm-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 12px; }
 .gongmun .gm-fields:empty { display: none; }
 .gongmun .gm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

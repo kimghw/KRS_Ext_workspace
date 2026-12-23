@@ -29,7 +29,7 @@ import {
   templateOf, templateKey, afterAttach, templatesOf, normalizeTemplates, pickTemplate, addTemplate, editTemplate, removeTemplate, MAX_TEMPLATES, normalizePreset, normalizeProjects, normalizeRndExtra, sameProject, fromRecord, blankDraft, summaryOf,
   overLimit, approvalLine, lineText, compose, needs, attachName, whoOf, DOC_NAMES, won, moneyOf, docNoCandidates, ROLE_LABEL,
   mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, projectRefs, moreLead,
-  docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_KEY, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase,
+  docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_KEY, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase, subscribeAuto,
   consultAuto, pricedConsult, refreshConsultOverview, varsFor, casesOf, draftForRecord, tableHtml, isTableLine, cellsOf, consultDetail, CONSULT_DETAIL,
   josa, hasBatchim,
 } from './src/gongmun.js';
@@ -68,6 +68,8 @@ import { addrsOf, consultMailAssignments, expertOf, mailOf, MAILTRACK_KEY, sameA
 import { memoSuggest } from './src/memo.js';
 import { idbBackend } from './src/evidence.js';
 import { fetchAcct, fiscalYearOf } from './src/eacct.js';
+import { createSubBox } from './gmsubbox.js';
+import { plansFromLines } from './src/gmsubscribe.js';
 
 const FILE_LIMIT = 10 * 1024 * 1024;
 /**
@@ -107,6 +109,8 @@ const SAY_KEEP = 600;
  * 2026-10-17 까지는 ['purchase', 'edu', 'trip'] 을 손으로 적어 레시피에 목적을 더하면 빠뜨리기 쉬웠다(Codex 검토). 작성 내용 탭 안의 과제 목록(paintProjList)은 그 밖의 갈래 몫으로 남겨 둔다.
  */
 const PICK_FIRST = KIND_ORDER.filter((k) => KINDS[k].project);
+/** 구독 칸이 서는 갈래 — 레시피 purpose.yaml 에 요금표(subscription)가 있는 것(구매, 2026-12-23). */
+const SUB_KINDS = new Set(KIND_ORDER.filter((k) => RECIPE.purposes[k].subscription));
 /** 갈래 단추에 결재 중인 품의 수를 붙이는 갈래(2026-12-14 사용자 지정: "자문탭에는 진행 중인 자문건 수를 넣어줘") — paintKindCounts. */
 const COUNT_KINDS = ['consult'].filter((k) => KINDS[k]);
 
@@ -132,6 +136,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     root: $('gongmun'), kinds: $('gmKinds'), projBar: $('gmProjBar'), pick: $('gmPick'), projLabel: $('gmProjLabel'),
     intake: $('gmIntake'), evidenceCount: $('gmEvidenceCount'), evidenceToggle: $('gmEvidenceToggle'), evidenceBody: $('gmEvidenceBody'), file: $('gmFile'), dropLead: $('gmDropLead'), capture: $('gmCapture'),
     manual: $('gmManual'), startOpinions: $('gmStartOpinions'), status: $('gmStatus'),
+    // 구독(구매 갈래 — 2026-12-23): 넣는 곳의 구독 품의 쓰기 단추와 작성 내용 탭의 구독 칸(안은 gmsubbox.js 가 그린다).
+    subStart: $('gmSubStart'), subs: $('gmSubs'),
     // 읽은 내용 탭(readView) — 읽은 칸(moreFields — 펼쳐 두는 칸이 아닌 것)·품목·오린 견적서. 비교작성이면 고른 탭 오른쪽에 나란히 선다.
     draft: $('gmDraft'), readView: $('gmReadView'), moreFields: $('gmMoreFields'), compare: $('gmCompare'),
     agent: $('gmAgent'), agentInput: $('gmAgentInput'), agentGo: $('gmAgentGo'), agentLog: $('gmAgentLog'),
@@ -218,6 +224,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   };
 
   const cur = () => st.work[st.kind] || null;
+  // 구독 칸(구매 갈래 — gmsubbox.js, 2026-12-23 사용자 지정: "구매에 구독을 넣고 … 서비스사, 플랜종류, 기간, 사용자, 직급 이렇게 넣으면 알아서 계산"). 구독 줄을 고치면 onSubsChange 가 다시 셈한다.
+  const subBox = createSubBox({ box: el.subs, escapeHtml, work: () => (SUB_KINDS.has(st.kind) ? cur() : null), me, today, onChange: (w) => onSubsChange(w) });
   const cardId = () => cur()?.card?.id || '';
   const consultWorks = () => st.work.consult ? [st.work.consult, ...st.consultOthers] : [];
   const deletedCards = new Set();
@@ -1040,6 +1048,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.capture.innerHTML = pickButton({ picking: pick.picking(PICK_KEY), disabled: st.busy || st.capturing });
     el.manual.disabled = st.busy;
     el.manual.hidden = !!w;
+    // 구독 품의 쓰기 — 구독 줄을 읽는 갈래(구매)에서 초안이 없을 때만.
+    el.subStart.hidden = !!w || !SUB_KINDS.has(st.kind);
+    el.subStart.disabled = st.busy;
     el.startOpinions.hidden = !!w || !!st.compareTab || !CONSULT_KINDS.includes(st.kind);
     el.startOpinions.disabled = st.busy || st.capturing;
   }
@@ -1278,6 +1289,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         draft: prev ? mergeDraft(prev.draft, fresh, touched) : fresh, notes, touched, project: kind === 'consult' && prev?.project ? prev.project : defaultProject(prev),
         title: prev?.title ?? null, body: prev?.body ?? null, files: all, text: allText, parts: rec.parts, cut,
         source: { label: what, from: all.length ? filesLine(all) : '붙여 넣은 글', via: got.via, summary: rec.summary },
+        // 구독 — 읽은 문서의 요금(구독 줄 가운데 요금이 적힌 것)은 요금표 후보다. 구독 칸에서 요금표를 바꾸거나 더한다(gmsubbox.js, 2026-12-23).
+        ...(SUB_KINDS.has(kind) ? { readPlans: plansFromLines(rec.subs) } : {}),
         // 자문위원·자문 파일 탭의 원본(src/consult.js)은 다시 읽어도 잇는다 — 새로 읽은 자문 건 줄의 사람만 얹는다(absorbRead).
         ...(prev?.consult ? { consult: prev.consult } : {}),
         // 에이전트와 주고받은 말도 잇는다 — 문서를 더 넣은 뒤의 말이 앞의 말에 이어진다.
@@ -1464,7 +1477,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   function agentScreen() {
     const seen = (node) => (node && !node.hidden && !node.classList.contains('hidden') ? node.textContent.replace(/\s+/g, ' ').trim() : '');
     const line = seen(el.line);
-    return [seen(el.need), seen(el.limit), seen(el.budget), seen(el.feeSum), line ? `결재선: ${line}` : ''];
+    // 구독 칸이 서는 갈래(구매)면 요금표도 보인다 — "Claude Max 12개월 ○○○ 책임" 처럼 말하면 구독 줄(subs)에 그 요금으로 적는다(2026-12-23).
+    return [seen(el.need), seen(el.limit), seen(el.budget), seen(el.feeSum), line ? `결재선: ${line}` : '', SUB_KINDS.has(st.kind) ? subBox.hint() : ''];
   }
 
   function growAgent() {
@@ -1513,6 +1527,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       const done = applyAgent(kind, w.draft, got.data, { touched: w.touched || [], skip: w.consult?.edited ? ['cases'] : [] });
       w.draft = done.draft;
       w.touched = [...new Set([...(w.touched || []), ...done.changed])];
+      // 구독 줄·환율을 고쳤으면 품목 표·합계·품목 요지·구매처를 구독 줄로 다시 셈한다(구독 칸에서 손으로 고칠 때와 같다 — 에이전트가 이번에 직접 적은 칸은 touched 라 둔다).
+      if (SUB_KINDS.has(kind) && (done.changed.includes('subs') || done.changed.includes('fxRate'))) w.draft = subscribeAuto(w.draft, { touched: w.touched }).draft;
       // 공문의 제목·본문 — 직접 고친 글과 같은 자리(w.title·w.body)에 둔다. 칸이 정해진 폼의 본문은 미리보기라 받지 않는다.
       const dw = docWork() || w;
       const fixed = fieldForm(tplOf().form);
@@ -1570,6 +1586,28 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       draft: blankDraft(st.kind, { me: me() }), notes: [], touched: [], project: defaultProject(null), title: null, body: null, files: [],
       text: '', source: { label: '직접 입력', from: '', via: '', summary: '' },
     };
+  }
+
+  /**
+   * 구독 칸(구매 갈래 — gmsubbox.js)에서 구독 줄·환율을 고쳤다 — 품목 표·합계·품목 요지·구매처·요약을 구독 줄로 다시 셈하고(src/gongmun.js subscribeAuto — 사용자가 고친 칸은 둔다)
+   * 바뀐 칸·품목 표·한도·결재선·공문을 다시 그린다. 요금표만 바꿨을 때(셈이 그대로)도 초안은 남긴다.
+   */
+  function onSubsChange(w) {
+    const got = subscribeAuto(w.draft, { touched: w.touched || [] });
+    w.draft = got.draft;
+    saveWork();
+    if (w !== cur()) return;
+    for (const key of got.changed) syncField(key);
+    paintItems(w);
+    paintLive();
+  }
+
+  /** 구독 품의로 쓴다 — 빈 초안을 세우고(문서 없이 쓰기) 구독 칸을 펴 첫 줄을 세운다. */
+  function startSubscribe() {
+    if (!SUB_KINDS.has(st.kind)) return;
+    if (!cur()) startManual();
+    selectView('draft');
+    subBox.start();
   }
 
   /** 문서 없이 쓴다 — Claude 가 없거나 문서가 없을 때. */
@@ -1906,6 +1944,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (st.compareTab && (!show || el.status.textContent === NO_DRAFT_TAB)) setStatus(show ? '' : NO_DRAFT_TAB);
     if (!show) {
       el.doc.classList.add('hidden');
+      subBox.paint();
       paintCases(null);
       paintView();
       paintCut();
@@ -1915,12 +1954,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       return;
     }
     paintSource();
-    // 품목 표 — 레시피 reads 에 items 가 있는 갈래(구매)의 초안에만 있다. 갈래 이름이 아니라 칸으로 본다(새 목적이 품목 표를 두면 그대로 보인다).
-    const items = Array.isArray(w.draft.items) ? w.draft.items : [];
-    el.items.innerHTML = items.map((it) => {
-      const meta = [it.spec, it.qty != null ? `${it.qty.toLocaleString('ko-KR')}${it.unit || ''}` : '', won(it.amount)].filter(Boolean).join(' · ');
-      return `<li><span class="gm-item-name">${escapeHtml(it.name)}</span>${meta ? `<span class="gm-item-meta">${escapeHtml(meta)}</span>` : ''}</li>`;
-    }).join('');
+    paintItems(w);
+    subBox.paint();
     if (fold) {
       st.blocked[st.kind] = false;   // 새 초안 — 한도에 걸려 있으면 paintLive 가 다시 읽은 내용 탭으로 간다
       if (foldedNeeds(w)) showRead();
@@ -1931,6 +1966,15 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintProjects();
     paintAgent();
     paintLive();
+  }
+
+  /** 품목 표 — 레시피 reads 에 items 가 있는 갈래(구매)의 초안에만 있다. 갈래 이름이 아니라 칸으로 본다(새 목적이 품목 표를 두면 그대로 보인다). 구독 줄을 고치면 다시 그린다(onSubsChange). */
+  function paintItems(w) {
+    const items = Array.isArray(w?.draft.items) ? w.draft.items : [];
+    el.items.innerHTML = items.map((it) => {
+      const meta = [it.spec, it.qty != null ? `${it.qty.toLocaleString('ko-KR')}${it.unit || ''}` : '', won(it.amount)].filter(Boolean).join(' · ');
+      return `<li><span class="gm-item-name">${escapeHtml(it.name)}</span>${meta ? `<span class="gm-item-meta">${escapeHtml(meta)}</span>` : ''}</li>`;
+    }).join('');
   }
 
   /**
@@ -2417,8 +2461,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.limit.classList.toggle('hidden', !blocked);
     el.limit.classList.toggle('warn', !lim.over);
     // 합계 칸은 읽은 내용 탭에 있다 — 새로 한도에 걸리면 그 탭을 열고(비교작성이면 오른쪽에 있다) 한도 알림이 있는 참고 문서도 편다.
+    // 구독 줄로 셈하는 초안은 탭을 옮기지 않는다 — 합계는 구독 칸(작성 내용 탭)에서 정해지고, 못 셈한 까닭(환율 없음 …)도 거기 적힌다. 한도 알림만 편다.
     if (blocked && !st.blocked[st.kind]) {
-      showRead();
+      if (!(SUB_KINDS.has(st.kind) && w.draft.subs?.length)) showRead();
       revealEvidence();
     }
     st.blocked[st.kind] = blocked;
@@ -4277,6 +4322,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.agentInput.addEventListener('input', growAgent);
     el.capture.addEventListener('click', onCaptureClick);
     el.manual.addEventListener('click', startManual);
+    el.subStart.addEventListener('click', startSubscribe);
     el.startOpinions.addEventListener('click', () => {
       startManual();
       selectView('works');
@@ -4389,6 +4435,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       await pullCut();   // 비교작성 탭 — 사이드패널이 건넨 오린 견적서
     }
     await loadBook();
+    // 구독 장부(요금표·환율·사용자 직급)는 기다리지 않는다 — 읽히면 구독 칸이 제 몫만 다시 그린다.
+    subBox.load();
     paintKinds();
     paintIntake();
     renderFields();

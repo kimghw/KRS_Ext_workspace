@@ -3616,6 +3616,121 @@ export const ACTIONS = {
               "example": 89909,
               "min": 0
             },
+            "subs": {
+              "type": "list",
+              "desc": "구독 줄. 문서가 구독 서비스(월·연 단위로 요금을 내는 소프트웨어·AI 서비스)의 견적서·요금제 화면일 때만 적습니다 — 견적서면 사려는 플랜마다, 요금제 화면이면 요금이 적힌 플랜마다 한 줄입니다(무료 플랜은 뺍니다). 구독 문서가 아니면 null 입니다.",
+              "read": "구독 줄. 문서가 구독 서비스(월·연 단위로 요금을 내는 소프트웨어·AI 서비스)의 견적서·요금제 화면일 때만 적습니다 — 견적서면 사려는 플랜마다, 요금제 화면이면 요금이 적힌 플랜마다 한 줄입니다(무료 플랜은 뺍니다). 구독 문서가 아니면 null 입니다.",
+              "max": 30,
+              "item": {
+                "service": {
+                  "type": "string",
+                  "required": true,
+                  "desc": "서비스 이름",
+                  "read": "서비스 이름",
+                  "example": "Claude",
+                  "max": 60
+                },
+                "provider": {
+                  "type": "string",
+                  "desc": "서비스사 — 그 서비스를 파는 회사",
+                  "read": "서비스사 — 그 서비스를 파는 회사",
+                  "example": "Anthropic",
+                  "max": 60
+                },
+                "plan": {
+                  "type": "string",
+                  "required": true,
+                  "desc": "플랜(요금제) 이름 — 문서에 적힌 그대로",
+                  "read": "플랜(요금제) 이름 — 문서에 적힌 그대로",
+                  "example": "Max",
+                  "max": 60
+                },
+                "price": {
+                  "type": "number",
+                  "desc": "요금 — 결제 주기(cycle) 한 번에 한 사람이 내는 금액. 통화 기호·쉼표 없이 수만 적습니다(소수 가능)",
+                  "read": "요금 — 결제 주기(cycle) 한 번에 한 사람이 내는 금액. 통화 기호·쉼표 없이 수만 적습니다(소수 가능)",
+                  "example": 110,
+                  "min": 0
+                },
+                "currency": {
+                  "type": "enum",
+                  "desc": "요금의 화폐",
+                  "read": "요금의 화폐",
+                  "example": "USD",
+                  "values": [
+                    "KRW",
+                    "USD",
+                    "EUR",
+                    "JPY",
+                    "CNY",
+                    "GBP"
+                  ]
+                },
+                "cycle": {
+                  "type": "enum",
+                  "desc": "결제 주기 — month(매월)·year(연 단위 선불)",
+                  "read": "결제 주기 — month(매월)·year(연 단위 선불)",
+                  "example": "month",
+                  "values": [
+                    "month",
+                    "year"
+                  ]
+                },
+                "vat": {
+                  "type": "enum",
+                  "desc": "요금에 부가세가 들었는가 — included(부가세 포함)·excluded(부가세 별도). 문서에 적혀 있을 때만 적습니다",
+                  "read": "요금에 부가세가 들었는가 — included(부가세 포함)·excluded(부가세 별도). 문서에 적혀 있을 때만 적습니다",
+                  "example": "included",
+                  "values": [
+                    "included",
+                    "excluded"
+                  ]
+                },
+                "months": {
+                  "type": "number",
+                  "desc": "구독 기간(개월 수) — 문서에 적혀 있을 때만",
+                  "read": "구독 기간(개월 수) — 문서에 적혀 있을 때만",
+                  "example": 12,
+                  "min": 0,
+                  "max": 120
+                },
+                "start": {
+                  "type": "date",
+                  "desc": "구독 시작일 — 문서에 적혀 있을 때만",
+                  "read": "구독 시작일 — 문서에 적혀 있을 때만",
+                  "example": "2027-01-01"
+                },
+                "seats": {
+                  "type": "number",
+                  "desc": "인원(계정 수) — 문서에 적혀 있을 때만",
+                  "read": "인원(계정 수) — 문서에 적혀 있을 때만",
+                  "example": 1,
+                  "min": 0,
+                  "max": 999
+                },
+                "user": {
+                  "type": "string",
+                  "desc": "사용자 이름 — 문서에 적혀 있을 때만",
+                  "read": "사용자 이름 — 문서에 적혀 있을 때만",
+                  "example": "홍길동",
+                  "max": 100
+                },
+                "rank": {
+                  "type": "string",
+                  "desc": "사용자의 직급 — 문서에 적혀 있을 때만",
+                  "read": "사용자의 직급 — 문서에 적혀 있을 때만",
+                  "example": "책임연구원",
+                  "max": 40
+                }
+              }
+            },
+            "fxRate": {
+              "type": "number",
+              "desc": "적용 환율(외화 1단위의 원화 금액) — 문서에 적혀 있을 때만",
+              "read": "적용 환율(외화 1단위의 원화 금액) — 문서에 적혀 있을 때만",
+              "example": 1450,
+              "min": 0
+            },
             "currency": {
               "type": "enum",
               "label": "화폐",

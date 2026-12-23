@@ -2305,6 +2305,78 @@ console.log('공문 탭 — 화면 탭·접힘 저장 복원');
   });
 }
 
+console.log('공문 탭 — 구매: 구독 품의(2026-12-23 사용자 지정: "구매에 구독을 넣고 구매 공문 작성할 수 있도록 … 서비스사, 플랜종류, 기간, 사용자, 직급 이렇게 넣으면 알아서 계산")');
+{
+  const { window, store, wired } = await boot({ mode: 'gongmun', myName: '김거화' });
+  const doc = window.document;
+  const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+  const fire = (node, type) => node.dispatchEvent(new window.Event(type, { bubbles: true }));
+  const pick = (sel, value) => { const node = doc.querySelector(sel); node.value = value; fire(node, 'change'); };
+  const type = (sel, value) => { const node = doc.querySelector(sel); node.value = value; fire(node, 'input'); fire(node, 'change'); };
+  await settle();
+  t('구독 품의 쓰기 단추는 구매 갈래의 넣는 곳에만 선다', () => {
+    assert.ok(wired.get('gmSubStart')?.has('click'));
+    for (const type of ['input', 'change', 'click']) assert.ok(wired.get('gmSubs')?.has(type), `gmSubs 에 ${type}`);
+    assert.ok(!doc.getElementById('gmSubStart').hidden);
+    assert.ok(doc.getElementById('gmSubs').classList.contains('hidden'), '초안이 없으면 구독 칸은 숨는다');
+    doc.querySelector('#gmKinds [data-kind="edu"]').click();
+    assert.ok(doc.getElementById('gmSubStart').hidden, '교육 갈래에는 없다');
+    doc.querySelector('#gmKinds [data-kind="purchase"]').click();
+    assert.ok(!doc.getElementById('gmSubStart').hidden);
+  });
+  doc.getElementById('gmSubStart').click();
+  await settle();
+  t('누르면 빈 초안이 서고 작성 내용 탭의 구독 칸이 펴져 첫 줄이 내 이름으로 선다', () => {
+    assert.ok(doc.getElementById('gmSubStart').hidden);
+    assert.equal(doc.getElementById('gmViewDraft').getAttribute('aria-selected'), 'true');
+    assert.ok(!doc.getElementById('gmDraft').hidden);
+    assert.ok(!doc.getElementById('gmSubs').classList.contains('hidden'));
+    assert.ok(doc.querySelector('#gmSubs details').open);
+    assert.equal(doc.querySelector('#gmSubs [data-i="0"] [data-k="user"]').value, '김거화');
+    assert.match(doc.querySelector('#gmSubs .gm-subs-book').textContent, /기본.*9건/);
+  });
+  pick('#gmSubs [data-i="0"] [data-k="servicePick"]', 'ChatGPT');
+  type('#gmSubs [data-i="0"] [data-k="months"]', '6');
+  type('#gmSubs [data-i="0"] [data-k="rank"]', '책임연구원');
+  await settle();
+  t('서비스사·플랜·기간·직급을 넣으면 품목 표·합계·품목 요지·구매처와 공문 제목·본문이 셈한 값으로 선다', () => {
+    assert.equal(doc.querySelector('#gmSubs [data-total]').textContent, '합계 954,000원');
+    assert.equal(doc.querySelector('#gongmun [data-key="total"]').value, '954,000');
+    assert.equal(doc.querySelector('#gongmun [data-key="gist"]').value, 'ChatGPT Pro 100 구독');
+    assert.equal(doc.querySelector('#gongmun [data-key="vendor"]').value, 'OpenAI');
+    assert.match(doc.getElementById('gmItems').textContent, /ChatGPT Pro 100 구독.*사용자 김거화 책임연구원 · 6개월 · 월 159,000원 · 부가세 포함.*954,000원/);
+    assert.equal(doc.getElementById('gmTitle').value, 'ChatGPT Pro 100 구독 구매 품의');
+    assert.match(doc.getElementById('gmBody').value, /구매품 : ChatGPT Pro 100 구독[\s\S]*구매금액 : 954,000원 \(VAT 포함\)[\s\S]*구매처 : OpenAI/);
+    assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'), '500만원 미만이라 한도에 걸리지 않는다');
+  });
+  doc.querySelector('#gmSubs [data-act="sub-add"]').click();
+  pick('#gmSubs [data-i="1"] [data-k="servicePick"]', 'Claude');
+  pick('#gmSubs [data-i="1"] [data-k="planPick"]', 'Max\u0001month');
+  type('#gmSubs [data-i="1"] [data-k="months"]', '12');
+  await settle();
+  t('외화 플랜을 더하면 환율을 적을 때까지 합계를 셈하지 못해 한도 알림이 선다', () => {
+    assert.ok(doc.querySelector('#gmSubs [data-sub="rate"]'));
+    assert.equal(doc.querySelector('#gongmun [data-key="total"]').value, '');
+    assert.ok(!doc.getElementById('gmLimit').classList.contains('hidden'));
+    assert.match(doc.querySelector('#gmSubs [data-i="1"] [data-amount]').textContent, /환율 없음\(USD\)/);
+    assert.equal(doc.getElementById('gmViewDraft').getAttribute('aria-selected'), 'true', '구독 줄을 적는 중에는 읽은 내용 탭으로 옮기지 않는다 — 환율 칸이 작성 내용 탭에 있다');
+  });
+  type('#gmSubs [data-sub="rate"]', '1450');
+  await ta('환율을 적으면 두 줄을 함께 셈하고, 초안의 구독 줄·환율과 마지막 환율이 저장된다', async () => {
+    await settle(480);
+    assert.equal(doc.querySelector('#gmSubs [data-total]').textContent, '합계 2,868,000원');
+    assert.equal(doc.querySelector('#gongmun [data-key="total"]').value, '2,868,000');
+    assert.equal(doc.getElementById('gmTitle').value, 'ChatGPT Pro 100·Claude Max 구독 구매 품의');
+    assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'));
+    const kept = store.gongmunDraft.purchase.draft;
+    assert.deepEqual(kept.subs.map((l) => `${l.service} ${l.plan} ${l.months} ${l.user} ${l.rank}`), ['ChatGPT Pro 100 6 김거화 책임연구원', 'Claude Max 12  ']);
+    assert.equal(kept.fxRate, 1450);
+    assert.equal(kept.items.length, 2);
+    assert.equal(store.gongmunSubPlans.rate, 1450);
+    assert.deepEqual(store.gongmunSubPlans.people, { 김거화: '책임연구원' });
+  });
+}
+
 console.log('공문 탭 — 읽은 파일이 남지 않은 초안은 첨부 없이 쓰지 않는다(2026-10-27 사용자 지정: "교육내용의 경우 첨부파일이 작성이 안되네. 공문에 실제 올라가지도 않고")');
 {
   const { blankDraft } = await import('../src/gongmun.js');

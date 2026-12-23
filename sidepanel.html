@@ -257,6 +257,8 @@
             <div class="gm-intake-actions">
               <span id="gmCapture" class="gm-capture" role="group" aria-label="웹페이지 캡처"></span>
               <button type="button" id="gmManual" class="ghost small gm-manual">문서 없이 쓰기</button>
+              <!-- 구독 품의(구매 갈래 — 2026-12-23 사용자 지정: "구매에 구독을 넣고 구매 공문 작성할 수 있도록") — 문서 없이 쓰기처럼 빈 초안을 세우고 작성 내용의 구독 칸(gmSubs)을 편다. -->
+              <button type="button" id="gmSubStart" class="ghost small gm-manual" title="서비스사·플랜·기간·사용자·직급을 넣으면 금액을 셈해 구매 품의를 씁니다" hidden>구독 품의 쓰기</button>
               <button type="button" id="gmStartOpinions" class="small primary" hidden>자문 파일로 시작</button>
             </div>
             <p class="cli-help" hidden><span>Claude 가 연결되지 않아 문서를 읽을 수 없습니다.</span><button type="button" class="small cli-guide-copy" title="이 PC 의 Claude Code·Codex 같은 코딩 에이전트에 붙여 넣으면 로컬 Claude CLI 를 연결해 줍니다. 확장 폴더 경로와 확장 ID 가 함께 들어갑니다.">연결 지침 복사</button></p>
@@ -300,6 +302,9 @@
                  넣어야지?") — 한 건 = 자문위원 × 보고서, 머리에 건수·전체 예산(건별 합). 보기만 한다(gongmunpanel.js paintCases). 표(cases)가 있는 초안에만 선다. -->
             <section id="gmWorkFees" class="gmc-fees" aria-label="건별 자문료" hidden></section>
             <div id="gmCases" class="gm-cases hidden" role="region" aria-label="자문 건"></div>
+            <!-- 구독 칸(구매 갈래 — 2026-12-23 사용자 지정: "서비스사, 플랜종류, 기간, 사용자, 직급 이렇게 넣으면 알아서 계산") — 줄마다 요금표에서 서비스사·플랜을 고르고 기간·사용자·직급을
+                 적으면 품목 표·합계·품목 요지·구매처를 셈한다(gmsubbox.js · src/gmsubscribe.js). 요금표는 기본(레시피 purchase/purpose.yaml 의 subscription)이고 읽은 문서의 요금으로 바꾸거나 더한다. -->
+            <section id="gmSubs" class="gm-subs hidden" aria-label="구독"></section>
             <div id="gmFields" class="gm-fields"></div>
             <!-- 외부활동의 사례비 누계(2026-10-11 사용자 지정: "지금까지 받은 금액 … 추가로 받는 금액 … 합계를 여기서") — 지금까지 받은 금액(eclass 에서 읽은 올해
                  외부강의등 신고서의 당해 연도 사례금 누적 합계) + 이번 사례비(읽은 칸의 사례비) = 합계. 이력은 아래 공문 이력 칸(gmHistBox, src/gmlist.js). -->

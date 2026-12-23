@@ -1417,7 +1417,8 @@ console.log('레시피 — 칸마다 읽는 법과 틀의 자리(인라인 프�
   });
   t('에이전트의 답 — 답(reply)은 꼭 있고, 모르는 칸의 줄은 빼며, 고칠 것이 없으면 set 은 null', () => {
     const got = structure('gongmunAgent.purchase', { set: [{ key: 'total', value: '264000' }, { key: 'nope', value: 'x' }], reply: '합계를 넣었습니다' });
-    assert.deepEqual(got.data, { set: [{ key: 'total', value: '264000' }], clear: null, items: null, title: null, body: null, reply: '합계를 넣었습니다' });
+    // 목록 칸은 reads 의 차례다 — 품목 표(items)와 구독 줄(subs, 2026-12-23).
+    assert.deepEqual(got.data, { set: [{ key: 'total', value: '264000' }], clear: null, items: null, subs: null, title: null, body: null, reply: '합계를 넣었습니다' });
     assert.deepEqual(got.notes, ['고칠 칸 중 1줄은 받을 수 없어 뺐습니다']);
     assert.deepEqual(structure('gongmunAgent.outside', { reply: '답' }).data, { set: null, clear: null, title: null, body: null, reply: '답' });
     assert.throws(() => structure('gongmunAgent.purchase', { set: [] }), InputError);

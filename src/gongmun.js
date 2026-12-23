@@ -21,6 +21,7 @@ import { RECIPE } from './gmrecipe.js';
 import { currentYear, fileLog, noteLogs, logLines, periodText, yearLabel, supportRefs, MAX_PROJECTS as RND_MAX_PROJECTS } from './rnd.js';
 import { orderBudgetOf, acctRowFor, soleOrderRow } from './eacct.js';
 import { feeSummary, isWritten, WRITTEN, WRITTEN_FEE } from './consultfee.js';
+import { subLinesOf, isBuying, sumSubs } from './gmsubscribe.js';
 
 /* ------------------------------------------------------------ 저장소 키 */
 
@@ -982,11 +983,22 @@ const FILL = {
       name: it.name || '', spec: it.spec || '', qty: it.qty ?? null, unit: it.unit || '', unitPrice: it.unitPrice ?? null, amount: it.amount ?? null,
     }));
     d.quoteDate = r.quoteDate || '';
+    // 구독(2026-12-23) — 읽은 구독 줄 가운데 살 줄(기간·사용자·인원이 적힌 것)만 초안에 든다. 요금만 적힌 줄(요금제 화면)은 패널이 요금표 후보로 든다.
+    const read = subLinesOf(r.subs);
+    d.subs = read.filter(isBuying);
+    d.fxRate = Number.isFinite(r.fxRate) && r.fxRate > 0 ? r.fxRate : null;
     const { total, note } = totalOf(r);
     d.total = total;
-    if (note) notes.push(note);
     d.gist = d.gist.trim() || gistOf(d.items);
     d.summary = summaryOf(d.gist);
+    if (d.subs.length && !d.items.length) {
+      // 품목 표 없이 구독 줄만 읽혔으면 구독 줄로 셈한다(문서의 합계가 있으면 그것이 이긴다).
+      const got = subscribeAuto(d, { touched: ['total', 'gist', 'vendor'].filter((k) => !blank(r[k])) });
+      Object.assign(d, got.draft);
+      notes.push(...got.notes);
+    } else if (!d.subs.length && !d.items.length && read.length && total == null) {
+      notes.push(`구독 요금 ${read.length}건을 읽었습니다 — 작성 내용의 구독 칸에서 요금표로 쓰고 플랜·기간·사용자를 넣으면 셈합니다`);
+    } else if (note) notes.push(note);
   },
   edu(d, r, notes) {
     if (d.fee == null && Number.isFinite(r.supply) && Number.isFinite(r.vat)) d.fee = r.supply + r.vat;
@@ -1023,6 +1035,33 @@ const FILL = {
     if (Number.isFinite(d.total) && d.total >= ORDER_COMPARE_QUOTE) notes.push('구매 총액 500만원 이상 — 비교견적서(업체 2곳 이상)도 첨부하세요');
   },
 };
+
+/**
+ * 구독 품의(구매 갈래 — 2026-12-23 사용자 지정: "서비스사, 플랜종류, 기간, 사용자, 직급 이렇게 넣으면 알아서 계산")의 셈하는 칸 — 초안의 구독 줄(subs)과
+ * 환율(fxRate)로 품목 표·합계·품목 요지·구매처·요약을 채운다(셈은 src/gmsubscribe.js sumSubs). outsideAuto·orderAuto 와 같은 꼴이다.
+ * 품목 표는 늘 구독 줄을 따라가고(구독 줄이 품목의 원본이다), 합계·품목 요지·구매처·요약은 사용자가 고친 칸(touched)이면 둔다. 셈한 금액은 원화라 화폐는 KRW 가 된다.
+ * 구독 줄이 하나도 없으면(다 지움) 품목 표·합계와 손대지 않은 품목 요지·구매처를 비운다 — 구독 칸에서 줄을 고칠 때만 부른다(패널 onSubsChange·문서 읽기 FILL.purchase).
+ * @param {{touched?: string[]}} [opts]
+ * @returns {{draft: object, changed: string[], notes: string[]}}
+ */
+export function subscribeAuto(draft = {}, { touched = [] } = {}) {
+  const out = { ...draft };
+  const changed = [];
+  const equal = (a, b) => (Array.isArray(a) || Array.isArray(b) ? JSON.stringify(a ?? []) === JSON.stringify(b ?? []) : sameValue(a, b));
+  const put = (key, value, keep = true) => {
+    if ((keep && touched.includes(key)) || equal(out[key], value)) return;
+    out[key] = value;
+    changed.push(key);
+  };
+  const got = sumSubs(out.subs, out.fxRate);
+  put('items', got.items, false);
+  put('total', got.total);
+  put('gist', got.gist);
+  put('vendor', got.vendor);
+  put('summary', summaryOf(out.gist));
+  if (got.total != null) put('currency', 'KRW', false);
+  return { draft: out, changed, notes: got.notes };
+}
 
 /** 구매요청서에 비교견적서(업체 2곳 이상)가 드는 구매 총액(원) — 2026-10-17 계약. 막지 않고 알리기만 한다. */
 const ORDER_COMPARE_QUOTE = 5_000_000;

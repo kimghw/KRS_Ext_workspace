@@ -20,6 +20,28 @@ reading:
   rules:
     # 2026-10-08 사용자 지정: "공문에는 견적서 랑,, 강의 내용도 첨부파일로"
     - 구매라도 강의(온라인 강의·교육 상품)를 사는 화면이면 parts 에서 강의 소개·커리큘럼·수업 목록이 든 장은 content 입니다 — 오린 견적서와 함께 강의 내용으로 첨부합니다. 가격·결제 칸만 있는 장은 order 입니다.
+    # 2026-12-23 사용자 지정: "구매에 구독을 넣고 … 견적서 넣어주면 알아서 필요한건 추출" — 구독 줄(reads 의 subs)
+    - 구독 서비스의 요금제 화면(여러 플랜의 요금을 나란히 보인 화면)은 무엇을 살지 정해지지 않은 요금표입니다 — gist·total·items 는 null 로 두고 subs 에 요금이 적힌 플랜마다 한 줄씩 적습니다. 살 플랜·기간·금액이 적힌 구독 견적서면 items·total 도 문서대로 적고 subs 에도 적습니다.
+
+# 구독(2026-12-23 사용자 지정: "구매에 구독을 넣고 구매 공문 작성할 수 있도록 … 서비스사, 플랜종류, 기간, 사용자, 직급 이렇게 넣으면 알아서 계산 …
+# 'LLM 서비스 구독 플랜.pdf' 여기있는 서비스를 기본으로 … 담에 새로운 견적서 넣으면 그걸로 대체 할 수도 있게") — 작성 내용 탭의 구독 칸(gmsubbox.js)이 고르는 기본 요금표다.
+# 줄의 키는 아래 reads 의 subs 와 같다(service·provider·plan·price·currency·cycle·vat). 셈은 src/gmsubscribe.js — 요금 × 기간(연 결제는 12개월 단위) × 인원,
+# 외화는 초안의 환율(fxRate)을 곱하고, vat 가 excluded 면 vat_rate 를 더한다. vat 를 적지 않은 줄은 요금 그대로 셈하고 부가세를 확인하라고 알린다.
+# 요금표는 사용자가 문서(견적서·요금제 화면)를 읽혀 바꾸거나 더할 수 있다 — 바꾼 것은 브라우저 저장소(gongmunSubPlans)에 남고 '기본 요금표로' 가 여기로 되돌린다.
+# 아래 요금은 사용자가 준 PDF(각 서비스의 요금제 화면 캡처, 2026-12-23)에 적힌 그대로다 — PDF 에 부가세 표시가 없는 것(Claude·Google AI)은 vat 를 적지 않았다.
+subscription:
+  source: LLM 서비스 구독 플랜.pdf (2026-12-23)
+  vat_rate: 0.1
+  plans:
+    - { service: Claude, provider: Anthropic, plan: Pro, price: 22, currency: USD, cycle: month }       # 월별 결제 시 $22
+    - { service: Claude, provider: Anthropic, plan: Pro, price: 220, currency: USD, cycle: year }       # 연간 구독 선불 $220(월 $18.34)
+    - { service: Claude, provider: Anthropic, plan: Max, price: 110, currency: USD, cycle: month }
+    - { service: Claude, provider: Anthropic, plan: Ultra, price: 220, currency: USD, cycle: month }
+    - { service: ChatGPT, provider: OpenAI, plan: Pro 100, price: 159000, currency: KRW, cycle: month, vat: included }
+    - { service: ChatGPT, provider: OpenAI, plan: Pro 200, price: 299000, currency: KRW, cycle: month, vat: included }
+    - { service: Google AI, provider: Google, plan: Plus, price: 7500, currency: KRW, cycle: month }
+    - { service: Google AI, provider: Google, plan: Pro, price: 29000, currency: KRW, cycle: month }
+    - { service: Google AI, provider: Google, plan: Ultra, price: 119000, currency: KRW, cycle: month }  # 화면에 "최저가" 로 적힌 요금
 
 # 견적서 오리기(2026-10-08 사용자 지정: "데이터를 넣어주면 견적서 부분을 추출 … 가격부분과 주변 내용을 캡쳐") — 넣은 그림이 견적서 양식이 아니라
 # 쇼핑몰 화면 캡처이면 가격과 그 둘레만 오려(src/quotecut.js) 견적서 한 장으로 첨부하고, 오려 낸 화면 장들은 첨부에서 뺀다.
@@ -148,3 +170,38 @@ reads:
     type: money
     read: 부가세 합계 — 문서에 따로 적혀 있을 때만
     example: 89909
+
+  # 구독 줄(2026-12-23) — 작성 내용 탭의 구독 칸(gmsubbox.js)이 이 줄들로 품목 표·합계·품목 요지·구매처를 셈한다(src/gongmun.js subscribeAuto).
+  # 문서를 읽으면: 기간·사용자·인원이 적힌 줄은 살 줄로 초안에 들고, 요금만 적힌 줄(요금제 화면)은 요금표 후보가 된다(구독 칸의 '요금표 바꾸기'·'요금표에 더하기').
+  - key: subs
+    type: list
+    max: 30
+    read: >-
+      구독 줄. 문서가 구독 서비스(월·연 단위로 요금을 내는 소프트웨어·AI 서비스)의 견적서·요금제 화면일 때만 적습니다 — 견적서면 사려는 플랜마다,
+      요금제 화면이면 요금이 적힌 플랜마다 한 줄입니다(무료 플랜은 뺍니다). 구독 문서가 아니면 null 입니다.
+    item:
+      - { key: service, required: true, max: 60, read: 서비스 이름, example: Claude }
+      - { key: provider, max: 60, read: 서비스사 — 그 서비스를 파는 회사, example: Anthropic }
+      - { key: plan, required: true, max: 60, read: 플랜(요금제) 이름 — 문서에 적힌 그대로, example: Max }
+      - key: price
+        type: number
+        read: 요금 — 결제 주기(cycle) 한 번에 한 사람이 내는 금액. 통화 기호·쉼표 없이 수만 적습니다(소수 가능)
+        example: 110
+      - { key: currency, type: choice, options: [KRW, USD, EUR, JPY, CNY, GBP], read: 요금의 화폐, example: USD }
+      - { key: cycle, type: choice, options: [month, year], read: 결제 주기 — month(매월)·year(연 단위 선불), example: month }
+      - key: vat
+        type: choice
+        options: [included, excluded]
+        read: 요금에 부가세가 들었는가 — included(부가세 포함)·excluded(부가세 별도). 문서에 적혀 있을 때만 적습니다
+        example: included
+      - { key: months, type: number, max: 120, read: 구독 기간(개월 수) — 문서에 적혀 있을 때만, example: 12 }
+      - { key: start, type: date, read: 구독 시작일 — 문서에 적혀 있을 때만, example: 2027-01-01 }
+      - { key: seats, type: number, max: 999, read: 인원(계정 수) — 문서에 적혀 있을 때만, example: 1 }
+      - { key: user, max: 100, read: 사용자 이름 — 문서에 적혀 있을 때만, example: 홍길동 }
+      - { key: rank, max: 40, read: 사용자의 직급 — 문서에 적혀 있을 때만, example: 책임연구원 }
+
+  # 환율 — 외화 요금(USD …)의 구독 줄을 원화로 셈할 때 곱한다. 사람이 구독 칸에 적고, 마지막에 적은 값은 브라우저 저장소에 남는다.
+  - key: fxRate
+    type: number
+    read: 적용 환율(외화 1단위의 원화 금액) — 문서에 적혀 있을 때만
+    example: 1450

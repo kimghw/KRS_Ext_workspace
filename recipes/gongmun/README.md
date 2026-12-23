@@ -63,6 +63,9 @@ node test/gongmun.test.mjs && node --test "actions/test/*.test.mjs" && node test
 `from: auto` 칸(코드가 다른 칸으로 셈하는 것)과 `reads` 의 값을 초안에 옮기는 일은 YAML 로 생기지 않는다 — `src/gongmun.js` 의 `FILL[목적]` 에 작은 함수를 더한다(구매의 품목 표·외부활동의 누적·구매의뢰의 500만원 비교견적서 알림이 그렇다).
 저절로 채우는 칸(외부활동 `outsideAuto`, 구매의뢰 `orderAuto` — 수요시기 오늘+14·특기사항·계정과목명·첨부 안내문구)과 다른 갈래의 초안에서 옮겨 오는 것(구매 → 구매의뢰 `orderFromPurchase`)도 거기 둔다.
 견적서 오리기는 `purpose.yaml` 에 `quote_crop` 을 두면 된다.
+구독 칸(2026-12-23 — 서비스사·플랜·기간·사용자·직급으로 금액을 셈하는 칸, `gmsubbox.js`)은 `purpose.yaml` 에 `subscription`(요금표 `plans` — 줄마다 service·provider·plan·price·currency·cycle·vat, 부가세율 `vat_rate`, 출처 `source`)이
+있는 갈래에 선다 — 지금은 구매. 구독 줄과 환율은 그 갈래의 `reads` 의 `subs`(목록)·`fxRate` 라 문서 읽기·초안·실행 모드 관문이 같은 꼴을 본다. 셈은 `src/gmsubscribe.js`, 초안에 얹는 것은 `src/gongmun.js subscribeAuto`.
+요금표의 꼴은 생성기가 아니라 `test/gmsubscribe.test.mjs` 가 본다(레시피의 줄이 한 줄도 빠지지 않고 드는지).
 
 ## 새 양식(폼) 더하기 — 구매요청서 `KR_Purchase_Order` 가 이 차례로 들어왔다(2026-10-17 — 유닛 `purchase-order`, 그 폼만의 목적 `order` 구매의뢰)
 

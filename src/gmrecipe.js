@@ -420,6 +420,86 @@ export const RECIPE = {
       "document_setting": "연구품의",
       "limit": 5000000,
       "account": "연구활동비(연구실운용비)",
+      "subscription": {
+        "source": "LLM 서비스 구독 플랜.pdf (2026-12-23)",
+        "vat_rate": 0.1,
+        "plans": [
+          {
+            "service": "Claude",
+            "provider": "Anthropic",
+            "plan": "Pro",
+            "price": 22,
+            "currency": "USD",
+            "cycle": "month"
+          },
+          {
+            "service": "Claude",
+            "provider": "Anthropic",
+            "plan": "Pro",
+            "price": 220,
+            "currency": "USD",
+            "cycle": "year"
+          },
+          {
+            "service": "Claude",
+            "provider": "Anthropic",
+            "plan": "Max",
+            "price": 110,
+            "currency": "USD",
+            "cycle": "month"
+          },
+          {
+            "service": "Claude",
+            "provider": "Anthropic",
+            "plan": "Ultra",
+            "price": 220,
+            "currency": "USD",
+            "cycle": "month"
+          },
+          {
+            "service": "ChatGPT",
+            "provider": "OpenAI",
+            "plan": "Pro 100",
+            "price": 159000,
+            "currency": "KRW",
+            "cycle": "month",
+            "vat": "included"
+          },
+          {
+            "service": "ChatGPT",
+            "provider": "OpenAI",
+            "plan": "Pro 200",
+            "price": 299000,
+            "currency": "KRW",
+            "cycle": "month",
+            "vat": "included"
+          },
+          {
+            "service": "Google AI",
+            "provider": "Google",
+            "plan": "Plus",
+            "price": 7500,
+            "currency": "KRW",
+            "cycle": "month"
+          },
+          {
+            "service": "Google AI",
+            "provider": "Google",
+            "plan": "Pro",
+            "price": 29000,
+            "currency": "KRW",
+            "cycle": "month"
+          },
+          {
+            "service": "Google AI",
+            "provider": "Google",
+            "plan": "Ultra",
+            "price": 119000,
+            "currency": "KRW",
+            "cycle": "month"
+          }
+        ]
+      },
       "fields": [
         {
           "key": "gist",
@@ -545,12 +625,119 @@ export const RECIPE = {
           "type": "money",
           "read": "부가세 합계 — 문서에 따로 적혀 있을 때만",
           "example": 89909
+        },
+        {
+          "key": "subs",
+          "type": "list",
+          "max": 30,
+          "read": "구독 줄. 문서가 구독 서비스(월·연 단위로 요금을 내는 소프트웨어·AI 서비스)의 견적서·요금제 화면일 때만 적습니다 — 견적서면 사려는 플랜마다, 요금제 화면이면 요금이 적힌 플랜마다 한 줄입니다(무료 플랜은 뺍니다). 구독 문서가 아니면 null 입니다.",
+          "item": [
+            {
+              "key": "service",
+              "required": true,
+              "max": 60,
+              "read": "서비스 이름",
+              "example": "Claude"
+            },
+            {
+              "key": "provider",
+              "max": 60,
+              "read": "서비스사 — 그 서비스를 파는 회사",
+              "example": "Anthropic"
+            },
+            {
+              "key": "plan",
+              "required": true,
+              "max": 60,
+              "read": "플랜(요금제) 이름 — 문서에 적힌 그대로",
+              "example": "Max"
+            },
+            {
+              "key": "price",
+              "type": "number",
+              "read": "요금 — 결제 주기(cycle) 한 번에 한 사람이 내는 금액. 통화 기호·쉼표 없이 수만 적습니다(소수 가능)",
+              "example": 110
+            },
+            {
+              "key": "currency",
+              "type": "choice",
+              "options": [
+                "KRW",
+                "USD",
+                "EUR",
+                "JPY",
+                "CNY",
+                "GBP"
+              ],
+              "read": "요금의 화폐",
+              "example": "USD"
+            },
+            {
+              "key": "cycle",
+              "type": "choice",
+              "options": [
+                "month",
+                "year"
+              ],
+              "read": "결제 주기 — month(매월)·year(연 단위 선불)",
+              "example": "month"
+            },
+            {
+              "key": "vat",
+              "type": "choice",
+              "options": [
+                "included",
+                "excluded"
+              ],
+              "read": "요금에 부가세가 들었는가 — included(부가세 포함)·excluded(부가세 별도). 문서에 적혀 있을 때만 적습니다",
+              "example": "included"
+            },
+            {
+              "key": "months",
+              "type": "number",
+              "max": 120,
+              "read": "구독 기간(개월 수) — 문서에 적혀 있을 때만",
+              "example": 12
+            },
+            {
+              "key": "start",
+              "type": "date",
+              "read": "구독 시작일 — 문서에 적혀 있을 때만",
+              "example": "2027-01-01"
+            },
+            {
+              "key": "seats",
+              "type": "number",
+              "max": 999,
+              "read": "인원(계정 수) — 문서에 적혀 있을 때만",
+              "example": 1
+            },
+            {
+              "key": "user",
+              "max": 100,
+              "read": "사용자 이름 — 문서에 적혀 있을 때만",
+              "example": "홍길동"
+            },
+            {
+              "key": "rank",
+              "max": 40,
+              "read": "사용자의 직급 — 문서에 적혀 있을 때만",
+              "example": "책임연구원"
+            }
+          ]
+        },
+        {
+          "key": "fxRate",
+          "type": "number",
+          "read": "적용 환율(외화 1단위의 원화 금액) — 문서에 적혀 있을 때만",
+          "example": 1450
         }
       ],
       "reading": {
         "docs": "견적서·거래명세서·쇼핑몰 주문 화면",
         "rules": [
-          "구매라도 강의(온라인 강의·교육 상품)를 사는 화면이면 parts 에서 강의 소개·커리큘럼·수업 목록이 든 장은 content 입니다 — 오린 견적서와 함께 강의 내용으로 첨부합니다. 가격·결제 칸만 있는 장은 order 입니다."
+          "구매라도 강의(온라인 강의·교육 상품)를 사는 화면이면 parts 에서 강의 소개·커리큘럼·수업 목록이 든 장은 content 입니다 — 오린 견적서와 함께 강의 내용으로 첨부합니다. 가격·결제 칸만 있는 장은 order 입니다.",
+          "구독 서비스의 요금제 화면(여러 플랜의 요금을 나란히 보인 화면)은 무엇을 살지 정해지지 않은 요금표입니다 — gist·total·items 는 null 로 두고 subs 에 요금이 적힌 플랜마다 한 줄씩 적습니다. 살 플랜·기간·금액이 적힌 구독 견적서면 items·total 도 문서대로 적고 subs 에도 적습니다."
         ]
       },
       "quote_crop": {
@@ -2711,6 +2898,94 @@ export const RECIPE = {
           "desc": "부가세 합계 — 문서에 따로 적혀 있을 때만. 예: 89909",
           "min": 0
         },
+        "subs": {
+          "type": "list",
+          "desc": "구독 줄. 문서가 구독 서비스(월·연 단위로 요금을 내는 소프트웨어·AI 서비스)의 견적서·요금제 화면일 때만 적습니다 — 견적서면 사려는 플랜마다, 요금제 화면이면 요금이 적힌 플랜마다 한 줄입니다(무료 플랜은 뺍니다). 구독 문서가 아니면 null 입니다.",
+          "max": 30,
+          "item": {
+            "service": {
+              "type": "string",
+              "desc": "서비스 이름. 예: Claude",
+              "required": true,
+              "max": 60
+            },
+            "provider": {
+              "type": "string",
+              "desc": "서비스사 — 그 서비스를 파는 회사. 예: Anthropic",
+              "max": 60
+            },
+            "plan": {
+              "type": "string",
+              "desc": "플랜(요금제) 이름 — 문서에 적힌 그대로. 예: Max",
+              "required": true,
+              "max": 60
+            },
+            "price": {
+              "type": "number",
+              "desc": "요금 — 결제 주기(cycle) 한 번에 한 사람이 내는 금액. 통화 기호·쉼표 없이 수만 적습니다(소수 가능). 예: 110",
+              "min": 0
+            },
+            "currency": {
+              "type": "enum",
+              "desc": "요금의 화폐. 예: USD",
+              "values": [
+                "KRW",
+                "USD",
+                "EUR",
+                "JPY",
+                "CNY",
+                "GBP"
+              ]
+            },
+            "cycle": {
+              "type": "enum",
+              "desc": "결제 주기 — month(매월)·year(연 단위 선불). 예: month",
+              "values": [
+                "month",
+                "year"
+              ]
+            },
+            "vat": {
+              "type": "enum",
+              "desc": "요금에 부가세가 들었는가 — included(부가세 포함)·excluded(부가세 별도). 문서에 적혀 있을 때만 적습니다. 예: included",
+              "values": [
+                "included",
+                "excluded"
+              ]
+            },
+            "months": {
+              "type": "number",
+              "desc": "구독 기간(개월 수) — 문서에 적혀 있을 때만. 예: 12",
+              "min": 0,
+              "max": 120
+            },
+            "start": {
+              "type": "date",
+              "desc": "구독 시작일 — 문서에 적혀 있을 때만. 예: 2027-01-01"
+            },
+            "seats": {
+              "type": "number",
+              "desc": "인원(계정 수) — 문서에 적혀 있을 때만. 예: 1",
+              "min": 0,
+              "max": 999
+            },
+            "user": {
+              "type": "string",
+              "desc": "사용자 이름 — 문서에 적혀 있을 때만. 예: 홍길동",
+              "max": 100
+            },
+            "rank": {
+              "type": "string",
+              "desc": "사용자의 직급 — 문서에 적혀 있을 때만. 예: 책임연구원",
+              "max": 40
+            }
+          }
+        },
+        "fxRate": {
+          "type": "number",
+          "desc": "적용 환율(외화 1단위의 원화 금액) — 문서에 적혀 있을 때만. 예: 1450",
+          "min": 0
+        },
         "quoteArea": {
           "type": "list",
           "desc": "견적서로 오릴 칸. 가격과 그 둘레가 함께 든 칸을 그림마다 한 줄, 그림의 % 로 적습니다 — 이 칸을 오려 공문의 견적서로 첨부합니다. 첨부한 문서에 견적서·거래명세서 양식이 있거나, 가격이 든 것이 PDF 이거나, 글만 붙여 넣었으면 null 입니다. 오리는 때: 첨부한 그림이 견적서·거래명세서 양식이 아니라 쇼핑몰 상품·장바구니·주문 화면처럼 가격이 화면 일부에만 있는 캡처일 때. 오린 칸에 꼭 들어갈 것: 상품명·모델·옵션·수량·단가·할인·배송비·합계·판매자. 넣지 않을 것: 추천 상품·광고·리뷰·상품 상세 설명·메뉴. 가격 글자가 잘리지 않게 넉넉히 잡습니다. 그 칸이 두 장에 걸쳐 있으면 장마다 한 줄씩 위에서 아래 차례로 적습니다.",
@@ -2804,7 +3079,8 @@ export const RECIPE = {
         "금액은 쉼표·통화 기호 없이 숫자만 적습니다. 날짜는 YYYY-MM-DD 입니다.",
         "첨부한 파일이 여러 개면 같은 건의 문서들입니다(견적서 여러 쪽, 견적서와 교육 내용 캡처 등). 값은 모두를 함께 보고 채우고, parts 에 파일마다 무슨 문서인지 적습니다.",
         "품의에 넣을 문서가 아닌 화면(결재 화면·이 프로그램의 화면·메일 목록 등)이면 docType 은 unknown 이고 나머지 값은 null 이며, summary 에 무슨 화면인지 적습니다.",
-        "구매라도 강의(온라인 강의·교육 상품)를 사는 화면이면 parts 에서 강의 소개·커리큘럼·수업 목록이 든 장은 content 입니다 — 오린 견적서와 함께 강의 내용으로 첨부합니다. 가격·결제 칸만 있는 장은 order 입니다."
+        "구매라도 강의(온라인 강의·교육 상품)를 사는 화면이면 parts 에서 강의 소개·커리큘럼·수업 목록이 든 장은 content 입니다 — 오린 견적서와 함께 강의 내용으로 첨부합니다. 가격·결제 칸만 있는 장은 order 입니다.",
+        "구독 서비스의 요금제 화면(여러 플랜의 요금을 나란히 보인 화면)은 무엇을 살지 정해지지 않은 요금표입니다 — gist·total·items 는 null 로 두고 subs 에 요금이 적힌 플랜마다 한 줄씩 적습니다. 살 플랜·기간·금액이 적힌 구독 견적서면 items·total 도 문서대로 적고 subs 에도 적습니다."
       ]
     },
     "gongmunReason.purchase": {
@@ -2876,7 +3152,8 @@ export const RECIPE = {
                 "account",
                 "quoteDate",
                 "supply",
-                "vat"
+                "vat",
+                "fxRate"
               ]
             },
             "value": {
@@ -2900,7 +3177,8 @@ export const RECIPE = {
             "account",
             "quoteDate",
             "supply",
-            "vat"
+            "vat",
+            "fxRate"
           ]
         },
         "items": {
@@ -2938,6 +3216,89 @@ export const RECIPE = {
               "type": "number",
               "desc": "그 줄의 금액 — 문서에 적힌 그대로. 예: 890000",
               "min": 0
+            }
+          }
+        },
+        "subs": {
+          "type": "list",
+          "desc": "구독 줄. 문서가 구독 서비스(월·연 단위로 요금을 내는 소프트웨어·AI 서비스)의 견적서·요금제 화면일 때만 적습니다 — 견적서면 사려는 플랜마다, 요금제 화면이면 요금이 적힌 플랜마다 한 줄입니다(무료 플랜은 뺍니다). 구독 문서가 아니면 null 입니다. 고칠 때만 표 전체를 다시 적고, 그대로 두면 null 입니다.",
+          "max": 30,
+          "item": {
+            "service": {
+              "type": "string",
+              "desc": "서비스 이름. 예: Claude",
+              "required": true,
+              "max": 60
+            },
+            "provider": {
+              "type": "string",
+              "desc": "서비스사 — 그 서비스를 파는 회사. 예: Anthropic",
+              "max": 60
+            },
+            "plan": {
+              "type": "string",
+              "desc": "플랜(요금제) 이름 — 문서에 적힌 그대로. 예: Max",
+              "required": true,
+              "max": 60
+            },
+            "price": {
+              "type": "number",
+              "desc": "요금 — 결제 주기(cycle) 한 번에 한 사람이 내는 금액. 통화 기호·쉼표 없이 수만 적습니다(소수 가능). 예: 110",
+              "min": 0
+            },
+            "currency": {
+              "type": "enum",
+              "desc": "요금의 화폐. 예: USD",
+              "values": [
+                "KRW",
+                "USD",
+                "EUR",
+                "JPY",
+                "CNY",
+                "GBP"
+              ]
+            },
+            "cycle": {
+              "type": "enum",
+              "desc": "결제 주기 — month(매월)·year(연 단위 선불). 예: month",
+              "values": [
+                "month",
+                "year"
+              ]
+            },
+            "vat": {
+              "type": "enum",
+              "desc": "요금에 부가세가 들었는가 — included(부가세 포함)·excluded(부가세 별도). 문서에 적혀 있을 때만 적습니다. 예: included",
+              "values": [
+                "included",
+                "excluded"
+              ]
+            },
+            "months": {
+              "type": "number",
+              "desc": "구독 기간(개월 수) — 문서에 적혀 있을 때만. 예: 12",
+              "min": 0,
+              "max": 120
+            },
+            "start": {
+              "type": "date",
+              "desc": "구독 시작일 — 문서에 적혀 있을 때만. 예: 2027-01-01"
+            },
+            "seats": {
+              "type": "number",
+              "desc": "인원(계정 수) — 문서에 적혀 있을 때만. 예: 1",
+              "min": 0,
+              "max": 999
+            },
+            "user": {
+              "type": "string",
+              "desc": "사용자 이름 — 문서에 적혀 있을 때만. 예: 홍길동",
+              "max": 100
+            },
+            "rank": {
+              "type": "string",
+              "desc": "사용자의 직급 — 문서에 적혀 있을 때만. 예: 책임연구원",
+              "max": 40
             }
           }
         },
@@ -2979,7 +3340,8 @@ export const RECIPE = {
         "칸 account(구매계정 — 글): 비워 두면 과제·공문 설정의 값이 들어갑니다 — 사용자가 이 칸을 짚어 말했을 때만 고칩니다.",
         "칸 quoteDate(quoteDate — 날짜 YYYY-MM-DD): 견적일·발행일·주문일. 쇼핑몰 화면이면 주문일이고, 주문 전 장바구니·상품 화면이면 null 입니다. 예: 2026-10-01",
         "칸 supply(supply — 금액(원) — 숫자만): 공급가액 합계(부가세를 뺀 금액) — 문서에 따로 적혀 있을 때만. 예: 899091",
-        "칸 vat(vat — 금액(원) — 숫자만): 부가세 합계 — 문서에 따로 적혀 있을 때만. 예: 89909"
+        "칸 vat(vat — 금액(원) — 숫자만): 부가세 합계 — 문서에 따로 적혀 있을 때만. 예: 89909",
+        "칸 fxRate(fxRate — 수): 적용 환율(외화 1단위의 원화 금액) — 문서에 적혀 있을 때만. 예: 1450"
       ]
     },
     "gongmun.edu": {
