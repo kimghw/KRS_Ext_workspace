@@ -2422,6 +2422,21 @@ console.log('공문 탭 — 구매: 구독 품의(2026-12-23 사용자 지정: "
     assert.deepEqual(store.gongmunSubPlans.people, { 김거화: '책임연구원' });
     assert.equal(doc.querySelector('#gmKinds [data-gm-sub]').getAttribute('aria-pressed'), 'true', '구독 줄이 있는 초안이면 구독 메뉴가 켜진다');
   });
+  // 2026-12-23 사용자 지정: "사용자를 넣으면 기안자랑 사용자가 같지 않으면 참조로 사용자를 넣어줘"
+  const refsOf = () => doc.querySelector('#gmLine .gm-refs')?.textContent || '';
+  t('구독 사용자가 기안자뿐이면 결재선에 참조자가 없다', () => assert.equal(refsOf(), ''));
+  type('#gmSubs [data-i="1"] [data-k="user"]', '윤세웅');
+  await settle();
+  t('구독 줄에 기안자가 아닌 사용자를 적으면 결재선의 참조자로 선다 — 문서설정의 참조자 칸에도 구독 사용자라고 보인다', () => {
+    assert.match(refsOf(), /^참조자? ?윤세웅$|윤세웅$/);
+    assert.match(doc.getElementById('gmLineRefs').textContent, /윤세웅\(구독 사용자\)/);
+  });
+  type('#gmSubs [data-i="1"] [data-k="user"]', '김거화');
+  await settle();
+  t('사용자를 기안자로 바꾸면 참조에서 빠진다', () => {
+    assert.equal(refsOf(), '');
+    assert.doesNotMatch(doc.getElementById('gmLineRefs').textContent, /윤세웅/);
+  });
 }
 
 console.log('공문 탭 — 구매: 초안이 이미 있어도 구독 메뉴로 구독 칸에 간다(2026-12-23 사용자 지정: "근데 구매 누르면 구독이라는 메뉴가 안나오냐")');

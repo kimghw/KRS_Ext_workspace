@@ -8,7 +8,7 @@ import {
   DEFAULT_PLANS, VAT_RATE, lineOf, subLinesOf, newLine, isBuying, planOf, plansOf, mergePlans, normalizeSubBook, catalogOf, servicesOf, plansFromLines,
   priceText, planName, periodText, lineCost, itemOfLine, sumSubs, foreignOf, numOf, moneyText, lineMoney, subTotals, billText,
 } from '../src/gmsubscribe.js';
-import { blankDraft, fromRecord, subscribeAuto, compose, draftForRecord, overLimit, mergeDraft, applyAgent } from '../src/gongmun.js';
+import { blankDraft, fromRecord, subscribeAuto, compose, draftForRecord, overLimit, mergeDraft, applyAgent, subUserRefs, lineRefs, approvalLine, writePlan } from '../src/gongmun.js';
 import { RECIPE } from '../src/gmrecipe.js';
 import { structure, structureOf } from '../src/input.js';
 import { ACTIONS } from '../actions/spec.js';
@@ -275,6 +275,34 @@ t('에이전트가 구독 줄·환율을 고치면(관문을 지난 답) 초안�
   const got = subscribeAuto(done.draft, { touched: done.changed }).draft;
   assert.deepEqual([got.total, got.gist, got.vendor, got.items[0].qty], [1914000, 'Claude Max 구독', 'Anthropic', 12]);
 });
+
+// 2026-12-23 사용자 지정: "사용자를 넣으면 기안자랑 사용자가 같지 않으면 참조로 사용자를 넣어줘"
+console.log('결재선 — 구독 사용자');
+{
+  const sub = (user, more = {}) => newLine(plan('ChatGPT', 'Pro 100'), { user, ...more });
+  const project = { name: '차단기 과제', lead: '박기도', refs: {}, support: [{ name: '조주희', role: '행정', ref: true }] };
+  const preset = { dept: '수소전기추진연구팀', head: '노길태' };
+  t('구독 줄의 사용자가 기안자와 다르면 참조자로 선다 — 과제의 참조자 뒤에, 같은 사람은 한 번', () => {
+    const draft = { subs: [sub('윤세웅'), sub('김거화'), sub('윤 세웅'), sub('이몽룡'), sub('')] };
+    assert.deepEqual(subUserRefs('purchase', draft, '김거화'), ['윤세웅', '이몽룡'], '기안자 본인과 빈 사용자는 빠진다');
+    assert.deepEqual(lineRefs(project, 'purchase', draft, '김거화'), ['조주희', '윤세웅', '이몽룡']);
+    assert.deepEqual(approvalLine({ me: '김거화', preset, project, kind: 'purchase', draft }).refs, ['조주희', '윤세웅', '이몽룡']);
+    assert.deepEqual(approvalLine({ me: '김거화', preset, project: null, kind: 'purchase', draft }).refs, ['윤세웅', '이몽룡'], '과제를 고르기 전에도 선다');
+  });
+  t('사용자가 기안자뿐이거나 구독 줄이 없으면 과제의 참조자 그대로 — 결재선에 이미 선 사람과 과제의 참조자는 다시 넣지 않는다', () => {
+    assert.deepEqual(approvalLine({ me: '김거화', preset, project, kind: 'purchase', draft: { subs: [sub('김거화')] } }).refs, ['조주희']);
+    assert.deepEqual(approvalLine({ me: '김거화', preset, project, kind: 'purchase', draft: {} }).refs, ['조주희']);
+    assert.deepEqual(approvalLine({ me: '김거화', preset, project, kind: 'purchase', draft: { subs: [sub('박기도'), sub('노길태'), sub('조주희')] } }).refs, ['조주희'], '합의자·결재자·과제 참조자인 사용자');
+    assert.deepEqual(subUserRefs('edu', { subs: [sub('윤세웅')] }, '김거화'), [], '구독 줄이 없는 갈래');
+  });
+  t('공문 작성 계획의 참조자에도 든다 — 기록이 참조자를 주면 그것을 쓴다', () => {
+    const draft = { ...blankDraft('purchase', { me: '김거화' }), gist: 'ChatGPT Pro 100 구독', total: 1908000, subs: [sub('윤세웅')] };
+    const ctx = { me: '김거화', preset, project, today: '2026-12-23' };
+    assert.deepEqual(writePlan('purchase', { title: '구독 구매 품의', body: '본문', draft }, ctx).line.refs, ['조주희', '윤세웅']);
+    assert.deepEqual(writePlan('purchase', { title: '구독 구매 품의', body: '본문', draft, refs: lineRefs(project, 'purchase', draft, '김거화') }, ctx).line.refs, ['조주희', '윤세웅']);
+    assert.deepEqual(writePlan('purchase', { title: '구독 구매 품의', body: '본문', draft, refs: [] }, ctx).line.refs, []);
+  });
+}
 
 console.log('실행 모드 관문');
 t('구독 줄이 든 구매 초안이 행위 명세의 초안 칸을 그대로 지난다 — 화면만의 표시(custom)와 덜 적은 줄은 기록에 들지 않는다', () => {

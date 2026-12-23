@@ -1464,7 +1464,8 @@ const same = (a, b) => !!a && !!b && String(a).replace(/\s/g, '') === String(b).
  *
  * 결재는 부서장(팀장)부터 위임전결의 전결권자까지 아래에서 위로 선다 — 마지막 결재자가 전결이다(delegationOf, 2026-10-08 사용자 지정
  * "위임전결도 같이 입력"). 갈래(kind)를 주지 않으면 부서장 전결이다. 공문 설정에 이름이 없는 직책은 missing 에 남는다 — 화면이 채우라고 보인다.
- * 참조자는 고른 과제의 사람(projectRefs — R&D 탭 행정지원에서 참조로 고른 사람과 과제 YAML 의 공문.참조자에 이 갈래로 적힌 사람)이다.
+ * 참조자는 고른 과제의 사람(projectRefs — R&D 탭 행정지원에서 참조로 고른 사람과 과제 YAML 의 공문.참조자에 이 갈래로 적힌 사람)과, 구독 줄의 사용자 가운데
+ * 기안자가 아닌 사람(subUserRefs — 2026-12-23)이다(lineRefs).
  * 결재선에 이미 선 사람은 참조에서 뺀다. lead·refs 를 주면(공문 기록의 과제 책임자·참조자 칸 — actions/spec/gongmun) 과제의 것 대신 그것을 쓴다.
  * @param {{kind?: string, draft?: object, rank?: string, lead?: string|null, refs?: string[]|null}} [opts] rank 는 이 공문에서 고른 전결권자(비면 규정대로)
  * @returns {{steps: {role:string, name:string, why?:string}[], refs: string[], notes: string[], missing: string[], delegation: object|null}}
@@ -1488,7 +1489,7 @@ export function approvalLine({ me = '', preset = {}, project = null, kind = '', 
     if (name) steps.push({ role: '결재', name, why: RANK_WHY[r] || r });
     else missing.push(r);
   }
-  const refs = !picks ? [] : Array.isArray(refsIn) ? namesOf(refsIn) : projectRefs(project, kind);
+  const refs = !picks ? [] : Array.isArray(refsIn) ? namesOf(refsIn) : lineRefs(project, kind, draft, me);
   return { steps, refs: refs.filter((n) => !steps.some((s) => same(s.name, n))), notes, missing, delegation };
 }
 
@@ -1504,6 +1505,23 @@ export function projectRefs(project, kind = '') {
   if (!keys.length) return [];
   const hit = Object.entries(map).find(([k]) => keys.includes(keyOf(k)));
   return namesOf([...supportRefs(project), ...(hit ? namesOf(hit[1]) : [])]);
+}
+
+/**
+ * 구독 줄의 사용자 가운데 기안자가 아닌 사람 — 참조자로 선다(2026-12-23 사용자 지정: "사용자를 넣으면 기안자랑 사용자가 같지 않으면 참조로 사용자를 넣어줘").
+ * 구독 줄이 있는 갈래(레시피 purpose.yaml 의 subscription — 구매)에서만. 처음 나온 차례, 같은 이름은 한 번(공백은 보지 않는다).
+ */
+export function subUserRefs(kind, draft, me = '') {
+  if (!RECIPE.purposes[kind]?.subscription) return [];
+  const out = [];
+  for (const l of subLinesOf(draft?.subs)) if (l.user && !same(l.user, me) && !out.some((n) => same(n, l.user))) out.push(l.user);
+  return namesOf(out);
+}
+
+/** 이 공문의 참조자 — 과제의 참조자(projectRefs) 뒤에 구독 줄의 사용자(subUserRefs). 같은 사람은 한 번. 결재선에 이미 선 사람은 approvalLine 이 뺀다. */
+export function lineRefs(project, kind, draft = {}, me = '') {
+  const own = projectRefs(project, kind);
+  return namesOf([...own, ...subUserRefs(kind, draft, me).filter((n) => !own.some((o) => same(o, n)))]);
 }
 
 /* ------------------------------------------------------------ 위임전결 */

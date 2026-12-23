@@ -28,7 +28,7 @@ import {
   KIND_KEY, PRESET_KEY, PROJECTS_KEY, TEMPLATES_KEY, DRAFT_KEY, RND_EXTRA_KEY,
   templateOf, templateKey, afterAttach, templatesOf, normalizeTemplates, pickTemplate, addTemplate, editTemplate, removeTemplate, MAX_TEMPLATES, normalizePreset, normalizeProjects, normalizeRndExtra, sameProject, fromRecord, blankDraft, summaryOf,
   overLimit, approvalLine, lineText, compose, needs, attachName, whoOf, DOC_NAMES, won, moneyOf, docNoCandidates, ROLE_LABEL,
-  mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, nextYearProject, projectRefs, moreLead, compareQuote, COMPARE_PART,
+  mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, nextYearProject, projectRefs, moreLead, compareQuote, COMPARE_PART, lineRefs, subUserRefs,
   docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_KEY, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase, subscribeAuto,
   consultAuto, pricedConsult, refreshConsultOverview, varsFor, casesOf, draftForRecord, tableHtml, isTableLine, cellsOf, consultDetail, CONSULT_DETAIL,
   josa, hasBatchim,
@@ -3570,14 +3570,16 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (!on) return;
     const p = projectOf(w);
     const lead = String(p?.lead || '').trim();
-    const refs = p ? projectRefs(p, st.kind) : [];
+    // 참조자 — 과제의 참조자와, 구독 줄의 사용자 가운데 기안자가 아닌 사람(2026-12-23 — 그렇다고 적는다). 결재선과 공문 기록이 같은 것을 쓴다(lineRefs).
+    const subUsers = w ? subUserRefs(st.kind, w.draft, me()) : [];
+    const refs = lineRefs(p, st.kind, w?.draft, me()).map((n) => (subUsers.includes(n) && !(p ? projectRefs(p, st.kind) : []).includes(n) ? `${n}(구독 사용자)` : n));
     const self = !!lead && lead.replace(/\s/g, '') === String(me() || '').replace(/\s/g, '');
     const out = (node, value, empty) => {
       node.textContent = value || empty;
       node.classList.toggle('empty', !value);
     };
     out(el.lead, lead && (self ? `${lead} (본인 — 합의 없음)` : lead), p ? '없음 — 합의자가 빕니다' : '과제를 고르세요');
-    out(el.refs, refs.join(', '), p ? '없음' : '과제를 고르세요');
+    out(el.refs, refs.join(', '), p || refs.length ? '없음' : '과제를 고르세요');
     el.lineGo.hidden = !p?.rnd;
     el.lineWhy.textContent = !p ? '' : p.rnd ? `${p.alias || p.name} 과제의 공문마다 같은 사람이 들어갑니다 — 책임자는 과제 정보, 참조자는 참여인력에서 고칩니다.`
       : '공문 설정의 과제입니다 — 책임자는 공문 설정의 과제 줄에서 고치고, 참조자는 R&D 탭에 과제를 두어야 적을 수 있습니다.';
@@ -3883,7 +3885,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 기록 — 행위 gongmun.<갈래> 의 관문(실행 모드)을 지나 짓는다. 어긋나면(제목이 99자를 넘음·초안 칸이 틀림·공문 설정이 없음 …) 상태줄에 적고 멈춘다.
     const id = `gongmun.${kind}`;
     // 합의자(과제 책임자)·참조자 — 문서설정의 두 칸이 보인 그대로(고른 과제에 과제마다 적은 것을 얹은 것). 과제를 고르지 않는 갈래(외부활동)에는 없는 칸이다.
-    const line = usesProject(kind) ? { lead: String(p?.lead || '').trim() || null, refs: p ? projectRefs(p, kind) : [] } : {};
+    const line = usesProject(kind) ? { lead: String(p?.lead || '').trim() || null, refs: lineRefs(p, kind, w.draft, me()) } : {};
     let record;
     try {
       ({ record } = actions.build(id, {
