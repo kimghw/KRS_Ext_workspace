@@ -115,8 +115,8 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     showMissing(missingCards);
     const info = [];
     if (receivedCards.length) info.push('자문 '+receivedCards.length+'건 받음 · 진행중에서 확인');
-    const conflict = conflicts.some(c=>c.key.startsWith('card:'));
-    if (conflict) info.push('양쪽에서 수정한 자문은 설정 › Plus에서 선택하세요.');
+    const conflict = conflicts.some(c=>c.key.startsWith('card:') || c.key.startsWith('template:'));
+    if (conflict) info.push('양쪽에서 수정한 자문·메일 템플릿은 설정 › Plus에서 선택하세요.');
     const noCards = options.full && !pushed && !missingCards.length && !info.length;
     if (noCards) info.push('새 자문이 없습니다. 작성한 PC에서 설정 › Plus › 지금 개인 동기화를 눌러 주세요.');
     if (newCardsFirst) info.push('나머지 내역은 이어서 확인합니다.');
@@ -289,7 +289,7 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     if (area !== 'local' || stopped) return;
     if (changes[ON] && enabled !== changes[ON].newValue) activate(changes[ON].newValue);
     if (changes[CLOUD_ON] && clouded !== changes[CLOUD_ON].newValue) activateCloud(changes[CLOUD_ON].newValue);
-    const edited = changes.mailtrackBook || changes.gongmunDraft;
+    const edited = changes.mailtrackBook || changes.gongmunDraft || changes.gongmunMail || changes.gongmunMailTemplates;
     if (enabled && clouded && !busy && !edited && changes[CLOUD_CHECKPOINT]) {
       const {oldValue,newValue} = changes[CLOUD_CHECKPOINT];
       const added = Object.keys(newValue?.base || {}).filter(k=>k.startsWith('card:') && !oldValue?.base?.[k]);
@@ -300,7 +300,7 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
       // 한 저장소에서 받은 것을 다른 저장소에도 넘긴다.
       if (changes[CLOUD_CHECKPOINT]) schedule();
       else dirty = true;
-    } else if (edited || changes.gongmunMail || changes.myName) { dirty = true; schedule(); }
+    } else if (edited || changes.myName) { dirty = true; schedule(); }
   }
   const toggle = (box,key,current,apply) => async () => {
     const value = box.checked;

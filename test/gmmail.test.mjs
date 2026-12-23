@@ -1862,4 +1862,78 @@ await ta('위원별로 같은 원문에서 호칭·자문료·문건 표를 채�
   await box.flush();
 });
 
+await ta('개인 동기화는 열린 메일의 공통 틀과 기본값 복원을 즉시 반영하고 카드별 수신자·발송 기록은 유지한다', async () => {
+  doc.body.innerHTML = block;
+  const saved = { [MAIL_KEY]: { consult: { to: 'saved@example.org', cc: 'cc@example.org',
+    sent: [{ at: 10, to: ['sent@example.org'], subject: '보낸 메일' }] } } };
+  const box = createMailBox({ doc, current: () => ({ kind: 'consult', draft: DRAFT, ctx: CTX }),
+    storage: { get: async () => structuredClone(saved), set: async v => Object.assign(saved, structuredClone(v)) } });
+  await settle();
+  const before = structuredClone(box.state.all);
+  const template = { subject: '다른 PC의 {자문주제요약}', body: '{기안자}입니다.\n새 공통 안내' };
+  box.applySynced(undefined, { consult: template });
+  assert.equal($('gmMailSubject').value, '다른 PC의 ' + DRAFT.subject);
+  assert.match($('gmMailBody').value, /김거화입니다\.\n새 공통 안내/);
+  assert.equal($('gmMailTo').value, 'saved@example.org');
+  assert.equal($('gmMailCc').value, 'cc@example.org');
+  assert.deepEqual(box.state.all, before);
+  $('gmMailTplOpen').click();
+  assert.equal($('gmMailTplBody').value, template.body);
+  $('gmMailTplCancel').click();
+  box.applySynced(undefined, {});
+  assert.equal($('gmMailSubject').value, composeMail('consult', DRAFT, CTX).subject);
+  assert.deepEqual(box.state.templates, {});
+  assert.deepEqual(box.state.all, before);
+});
+
+await ta('다른 PC의 틀이 와도 저장 대기 중인 메일과 템플릿 편집 원문을 보존하고 취소 뒤 최신 틀을 연다', async () => {
+  doc.body.innerHTML = block;
+  const saved = {};
+  const box = createMailBox({ doc, current: () => ({ kind: 'consult', draft: DRAFT, ctx: CTX }),
+    storage: { get: async () => ({}), set: async v => Object.assign(saved, structuredClone(v)) } });
+  await settle();
+  type($('gmMailSubject'), '아직 저장 전인 제목');
+  const template = { subject: '다른 PC의 제목', body: '다른 PC의 공통 안내' };
+  box.applySynced({ consult: { subject: null, body: null } }, { consult: template });
+  assert.equal($('gmMailSubject').value, '아직 저장 전인 제목');
+  await box.flush();
+  assert.equal(saved[MAIL_KEY].consult.subject, '아직 저장 전인 제목');
+  $('gmMailTplOpen').click();
+  type($('gmMailTplSubject'), '편집 중인 틀 제목');
+  type($('gmMailTplBody'), '편집 중인 틀 본문');
+  const next = { subject: '새로 받은 제목', body: '새로 받은 본문' };
+  box.applySynced(undefined, { consult: next });
+  assert.equal($('gmMailTplSubject').value, '편집 중인 틀 제목');
+  assert.equal($('gmMailTplBody').value, '편집 중인 틀 본문');
+  $('gmMailTplCancel').click();
+  $('gmMailTplOpen').click();
+  assert.equal($('gmMailTplSubject').value, next.subject);
+  assert.equal($('gmMailTplBody').value, next.body);
+  $('gmMailTplCancel').click();
+  assert.equal($('gmMailSubject').value, '아직 저장 전인 제목');
+});
+
+await ta('Outlook 작업 중 받은 공통 틀은 작업이 끝난 뒤 적용한다', async () => {
+  doc.body.innerHTML = block;
+  let finish;
+  const runs = [];
+  const box = createMailBox({ doc,
+    current: () => ({ kind: 'consult', draft: { ...DRAFT, cases: [{ name: '김위원', email: 'kim@example.org' }] }, ctx: CTX }),
+    storage: { get: async () => ({}), set: async () => {} },
+    actions: { build: (action, { input }) => ({ record: { action, input, hash: 'h' } }),
+      run: async record => { runs.push(record); return new Promise(resolve => { finish = resolve; }); } } });
+  await settle();
+  const before = box.state.composed.subject;
+  $('gmMailDraft').click();
+  await settle();
+  assert.equal(box.state.sending, true);
+  box.applySynced(undefined, { consult: { subject: '새 공통 제목', body: '새 공통 본문' } });
+  assert.equal(box.state.composed.subject, before);
+  assert.equal(runs[0].input.subject, before);
+  finish({ ok: true, draftId: 'test-draft' });
+  await settle();
+  assert.equal(box.state.sending, false);
+  assert.equal($('gmMailSubject').value, '새 공통 제목');
+});
+
 console.log(`\n통과 ${pass}건`);

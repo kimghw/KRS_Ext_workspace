@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createPersonalFiles } from '../src/personalfiles.js';
-import { syncPersonal } from '../src/personalsync.js';
+import { CHECKPOINT, CLOUD_CHECKPOINT, syncPersonal } from '../src/personalsync.js';
 import { normalizeBook } from '../mailtrack/model.js';
 import { projectSources } from '../src/consultshare.js';
 import { newCard, restoreCardRounds, savedConsults } from '../gmconsultcards.js';
@@ -198,4 +198,138 @@ test('전송 중 편집된 자료를 발행하지 않고, 복원 도중 다른 �
     }
   }}}),/변경/);
   assert.deepEqual(await b.files.read('mail','one'),newest);
+});
+
+const template = text => ({ subject: text + ' · {자문주제요약}', body: text + '\n{자문위원명} {자문위원직급}님\n{검토요청문건표}' });
+
+for (const stateKey of [CHECKPOINT, CLOUD_CHECKPOINT]) {
+  test(`${stateKey} — 자문 카드가 없어도 공통 메일 틀을 받고, 단독 수정과 기본값 복원이 전파된다`, async () => {
+    const send = host(), a = profile(send), b = profile(send), empty = profile(send);
+    const run = (p, options = {}) => p.run({ stateKey, full: false, ...options });
+    const localOld = template('이 PC에만 보관한 이전 문구');
+    a.state.gongmunMailTemplates = { consult: template('첫 요청'), 'consult:to:old@example.org': template('원본 PC의 이전 문구') };
+    b.state.gongmunMailTemplates = { 'consult:group': localOld };
+    assert.equal((await run(a)).pushed, 1);
+    assert.equal((await run(b)).pulled, 1);
+    assert.deepEqual(b.state.gongmunMailTemplates, { consult: template('첫 요청'), 'consult:group': localOld });
+    assert.equal(b.state.gongmunDraft.consult, undefined);
+    assert.equal(b.state.gongmunMail, undefined);
+
+    // 처음 쓰는 프로필의 빈 설정은 원격 템플릿을 기본값으로 덮지 않는다.
+    empty.state.gongmunMailTemplates = {};
+    const first = await run(empty);
+    assert.deepEqual([first.pushed, first.pulled, first.conflicts.length], [0, 1, 0]);
+    assert.deepEqual(empty.state.gongmunMailTemplates, { consult: template('첫 요청') });
+    b.state.gongmunMailTemplates.consult = template('수정된 요청');
+    assert.equal((await run(b)).pushed, 1);
+    assert.equal((await run(a)).pulled, 1);
+    assert.deepEqual(a.state.gongmunMailTemplates.consult, template('수정된 요청'));
+
+    delete a.state.gongmunMailTemplates.consult;
+    assert.equal((await run(a)).pushed, 1);
+    assert.equal((await run(b)).pulled, 1);
+    assert.deepEqual(b.state.gongmunMailTemplates, { 'consult:group': localOld });
+    const fresh = profile(send);
+    await run(fresh);
+    assert.equal(fresh.state.gongmunMailTemplates?.consult, undefined);
+    for (const p of [a, b, fresh]) {
+      const settled = await run(p);
+      assert.deepEqual([settled.pushed, settled.pulled, settled.conflicts.length], [0, 0, 0]);
+    }
+    const otherKey = stateKey === CHECKPOINT ? CLOUD_CHECKPOINT : CHECKPOINT;
+    assert.equal(a.state[otherKey], undefined, '다른 저장소의 기준점은 만들지 않는다');
+  });
+}
+
+test('공통 메일 틀 변경과 다른 PC의 자문·수신처 수정은 독립적으로 합쳐진다', async () => {
+  const send = host(), a = profile(send), b = profile(send);
+  a.state.gongmunDraft.consult = { ...card, hasFiles: false };
+  a.state.gongmunMail = { consult: { split: true, cc: 'first@example.org' } };
+  a.state.gongmunMailTemplates = { consult: template('처음') };
+  await a.run(); await b.run();
+  a.state.gongmunMailTemplates.consult = template('새 본문');
+  b.state.gongmunDraft.consult.draft.subject = '다른 PC에서 바꾼 자문';
+  b.state.gongmunMail.consult.cc = 'second@example.org';
+  await a.run();
+  const result = await b.run();
+  assert.deepEqual([result.pushed, result.pulled, result.conflicts.length], [1, 1, 0]);
+  await a.run();
+  for (const p of [a, b]) {
+    assert.deepEqual(p.state.gongmunMailTemplates.consult, template('새 본문'));
+    assert.equal(p.state.gongmunDraft.consult.draft.subject, '다른 PC에서 바꾼 자문');
+    assert.deepEqual(p.state.gongmunMail.consult, { split: true, cc: 'second@example.org' });
+  }
+});
+
+test('공통 메일 틀을 양쪽에서 고치면 선택을 기다리고, 선택 후 다시 바뀐 원격 사본은 덮지 않는다', async () => {
+  const send = host(), a = profile(send), b = profile(send);
+  a.state.gongmunMailTemplates = { consult: template('처음') };
+  await a.run(); await b.run();
+  a.state.gongmunMailTemplates.consult = template('A');
+  b.state.gongmunMailTemplates.consult = template('B');
+  await a.run();
+  const [conflict] = (await b.run()).conflicts;
+  assert.equal(conflict.key, 'template:consult');
+  assert.match(conflict.title, /자문.*메일.*템플릿/);
+  assert.deepEqual(b.state.gongmunMailTemplates.consult, template('B'));
+  a.state.gongmunMailTemplates.consult = template('A2');
+  await a.run();
+  const stale = await b.run({ resolve: { ...conflict, choice: 'local' } });
+  assert.equal(stale.conflicts.length, 1);
+  assert.deepEqual(b.state.gongmunMailTemplates.consult, template('B'));
+  await b.run({ resolve: { ...stale.conflicts[0], choice: 'remote' } });
+  assert.deepEqual(b.state.gongmunMailTemplates.consult, template('A2'));
+  assert.equal((await a.run()).pushed, 0);
+});
+
+test('기본값 복원과 다른 PC의 템플릿 수정이 겹쳐도 지우지 않고 로컬 선택을 적용한다', async () => {
+  const send = host(), a = profile(send), b = profile(send);
+  a.state.gongmunMailTemplates = { consult: template('처음') };
+  await a.run(); await b.run();
+  delete a.state.gongmunMailTemplates.consult;
+  b.state.gongmunMailTemplates.consult = template('계속 쓸 본문');
+  await a.run();
+  const [conflict] = (await b.run()).conflicts;
+  assert.equal(conflict.key, 'template:consult');
+  assert.deepEqual(b.state.gongmunMailTemplates.consult, template('계속 쓸 본문'));
+  const result = await b.run({ resolve: { ...conflict, choice: 'local' } });
+  assert.equal(result.conflicts.length, 0);
+  await a.run();
+  assert.deepEqual(a.state.gongmunMailTemplates.consult, template('계속 쓸 본문'));
+});
+
+test('최초 연결 때 양쪽에 다른 템플릿이 있으면 자동으로 덮지 않는다', async () => {
+  const send = host(), a = profile(send), b = profile(send);
+  a.state.gongmunMailTemplates = { consult: template('원격 기존 문구') };
+  b.state.gongmunMailTemplates = { consult: template('로컬 기존 문구') };
+  await a.run();
+  const result = await b.run();
+  assert.equal(result.conflicts[0].key, 'template:consult');
+  assert.equal(result.pushed, 0);
+  assert.equal(result.pulled, 0);
+  assert.deepEqual(b.state.gongmunMailTemplates.consult, template('로컬 기존 문구'));
+});
+
+test('템플릿 전송·수신 중 편집은 발행과 반영을 중단하고, 저장 실패 시 기존 글을 보존한다', async () => {
+  const send = host(), a = profile(send), b = profile(send);
+  a.state.gongmunMailTemplates = { consult: template('처음') };
+  await assert.rejects(a.run({ send: async message => {
+    if (message.op === 'put') a.state.gongmunMailTemplates.consult = template('전송 중 수정');
+    return send(message);
+  } }), { code: 'BUSY' });
+  assert.equal((await send({ op: 'head' })).rev, 0);
+  await a.run();
+  await assert.rejects(b.run({ send: async message => {
+    if (message.op === 'get') b.state.gongmunMailTemplates = { consult: template('수신 중 수정') };
+    return send(message);
+  } }), { code: 'BUSY' });
+  assert.deepEqual(b.state.gongmunMailTemplates.consult, template('수신 중 수정'));
+  assert.equal(b.state[CHECKPOINT], undefined);
+
+  delete b.state.gongmunMailTemplates;
+  await assert.rejects(b.run({ storage: { ...b.storage, set: async () => { throw new Error('QUOTA'); } } }), /QUOTA/);
+  assert.equal(b.state.gongmunMailTemplates, undefined);
+  assert.equal(b.state[CHECKPOINT], undefined);
+  await b.run();
+  assert.deepEqual(b.state.gongmunMailTemplates.consult, template('전송 중 수정'));
 });

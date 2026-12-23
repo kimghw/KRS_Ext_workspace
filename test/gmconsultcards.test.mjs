@@ -209,6 +209,28 @@ test('개인 동기화 — 공문을 아직 열지 않았거나 다른 갈래에
   assert.deepEqual(view.state.work.consult.files, []);
 });
 
+test('개인 동기화 — 자문 변경 없이 받은 공통 메일 틀과 기본값 복원도 열린 메일에 반영한다', async t => {
+  const { open, store, save } = fixture(t);
+  store.gongmunMail.consult.subject = null;
+  const view = await open();
+  await save();
+  await view.click('#gmViewMail');
+  const selected = view.selected();
+  const template = { subject: '공통 {자문주제요약}', body: '다른 PC에서 작성한 안내' };
+  view.changed({ gongmunMailTemplates: { newValue: { consult: template } }, personalCloudState: { newValue: { rev: 2 } } });
+  assert.equal(view.$('#gmMailSubject').value, '공통 기존 주제');
+  assert.match(view.$('#gmMailBody').value, /다른 PC에서 작성한 안내/);
+  assert.equal(view.$('#gmMailTo').value, 'old@example.org');
+  assert.equal(view.selected(), selected);
+  await view.click('#gmMailTplOpen');
+  assert.equal(view.$('#gmMailTplBody').value, template.body);
+  await view.click('#gmMailTplCancel');
+  view.changed({ gongmunMailTemplates: { newValue: {} }, personalSyncState: { newValue: { rev: 3 } } });
+  assert.doesNotMatch(view.$('#gmMailSubject').value, /^공통 /);
+  assert.doesNotMatch(view.$('#gmMailBody').value, /다른 PC에서 작성한 안내/);
+  assert.equal(view.$('#gmMailTo').value, 'old@example.org');
+});
+
 test('개인 동기화 — 저장 대기 중인 메일과 비교작성 내용은 덮지 않는다', async t => {
   const { open, store, save } = fixture(t);
   const view = await open();

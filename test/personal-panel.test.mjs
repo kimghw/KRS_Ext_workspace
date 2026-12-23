@@ -155,3 +155,40 @@ test('한 번 연 포트로 조각을 이어 보내고 브리지 연결이 끊�
   end();
   await assert.rejects(second,/브리지/);
 });
+
+test('공통 메일 템플릿만 저장해도 자동으로 두 저장소를 맞추고 받은 변경을 다음 저장소에 넘긴다', async t=>{
+  const { window } = new JSDOM(fs.readFileSync(new URL('../sidepanel.html',import.meta.url),'utf8'),{pretendToBeVisual:true});
+  const $ = id => window.document.getElementById(id);
+  let changed, time = 0, refreshed = 0;
+  const calls = [];
+  const api = {storage:{local:{get:async()=>({personalSyncOn:true,personalCloudOn:true})},
+    onChanged:{addListener(fn){changed=fn;},removeListener(){}}}};
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  const ui = await wirePersonalSync({$,api,now:()=>time,refresh:()=>{refreshed++;},
+    run:async()=>{calls.push('local');return empty;},runCloud:async()=>{calls.push('cloud');return empty;}});
+  t.after(()=>{ui.stop();window.close();});
+  const tick = async ms=>{time+=ms;t.mock.timers.tick(ms);await new Promise(resolve=>setImmediate(resolve));};
+  await tick(1200);
+  assert.deepEqual(calls,['local','cloud'],'동기화를 켜 둔 패널은 수동 확인 없이 시작한다');
+  calls.length=0;
+  time+=60000;
+  changed({gongmunMailTemplates:{newValue:{consult:{subject:'새 틀',body:'새 본문'}}}},'local');
+  await tick(2500);
+  assert.deepEqual(calls,['local','cloud'],'메일 카드 변경 없이도 1분 간격 업로드 대상이다');
+  calls.length=0;
+  changed({gongmunMailTemplates:{newValue:{}},personalCloudState:{newValue:{rev:2}}},'local');
+  await tick(2500);
+  assert.equal(refreshed,1);
+  assert.deepEqual(calls,['local'],'OneDrive에서 받은 템플릿 복원도 로컬 저장소에 넘긴다');
+  calls.length=0;
+  changed({gongmunMailTemplates:{newValue:{}},personalSyncState:{newValue:{rev:3}}},'local');
+  await tick(60000);
+  assert.equal(refreshed,2);
+  assert.deepEqual(calls,['local','cloud'],'로컬 저장소에서 받은 템플릿도 OneDrive에 넘긴다');
+  calls.length=0;
+  for (let minute=1;minute<=5;minute++) {
+    await tick(60000);
+    assert.equal(calls.filter(store=>store==='cloud').length,minute===5 ? 1 : 0,
+      '로컬 편집이나 수동 확인 없이도 다른 PC의 변경을 5분마다 확인한다');
+  }
+});

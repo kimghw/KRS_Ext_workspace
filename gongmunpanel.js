@@ -53,7 +53,7 @@ import { readSlots } from './src/pagecap.js';
 import { dropReady, parseDrop, grabDropped } from './src/mailgrab.js';
 import { cutBoxes, cutDrop, cutName, cutQuote, CUT_PAD, PAD_STEP, MAX_PAD } from './src/quotecut.js';
 import { createWebPick, pickButton } from './webpick.js';
-import { createMailBox, MAIL_KEY } from './gmmailbox.js';
+import { createMailBox, MAIL_KEY, MAIL_TEMPLATES_KEY } from './gmmailbox.js';
 import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
 import { addedName, cardTitle, createConsultCards, docStateLabel, newCard, restoreCardRounds, savedConsults, STAGE_LABEL } from './gmconsultcards.js';
 import { addExpertsWork, mailFilesOf } from './src/consult.js';
@@ -640,11 +640,16 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       paintHist();
       paintFeeSum();
     }
-    if (area !== 'local' || !changes[DRAFT_KEY]) return;
+    if (area !== 'local') return;
+    const syncedMail = changes[DRAFT_KEY]?.newValue?.by === 'personalSync' || changes.personalSyncState || changes.personalCloudState;
+    if (changes[MAIL_TEMPLATES_KEY] || syncedMail && changes[MAIL_KEY]) {
+      mailBox.applySynced(syncedMail && changes[MAIL_KEY] ? changes[MAIL_KEY].newValue ?? {} : undefined,
+        changes[MAIL_TEMPLATES_KEY] ? changes[MAIL_TEMPLATES_KEY].newValue ?? {} : undefined);
+    }
+    if (!changes[DRAFT_KEY]) return;
     const kept = changes[DRAFT_KEY].newValue;
     if (!kept || typeof kept !== 'object' || kept.by === INSTANCE) return;
     const personal = kept.by === 'personalSync';
-    if (personal && changes[MAIL_KEY]) mailBox.applySynced(changes[MAIL_KEY].newValue);
     if (!st.loaded) return;
     const before = cardId();
     let repaint = false;

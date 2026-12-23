@@ -471,8 +471,14 @@ export function createMailBox({
     prepared.then((result) => finish(result), (error) => finish([], error));
   }
 
+  let syncedTemplates;
   /** 갈래·카드·초안·과제가 바뀌었다 — 틀이 있는 갈래면 다시 채운다(탭을 세우고 숨기는 것은 gongmunpanel.js). */
   function update() {
+    // 이미 확인하고 발송 중인 메일은 끝까지 같은 틀을 쓴다. 편집기의 미저장 원문은 loadTemplate을 부르지 않아 보존된다.
+    if (syncedTemplates !== undefined && !st.sending && !st.savingTemplate) {
+      st.templates = syncedTemplates;
+      syncedTemplates = undefined;
+    }
     const cur = current() || {};
     const t = mailOf(cur.kind);
     const key = keyOf(cur);
@@ -1127,17 +1133,9 @@ export function createMailBox({
       .map(([k, v]) => [k, normalizeSlot(v)]));
   }
 
-  // 저장된 제목·발송 내역은 공문 탭을 처음 열기 전부터 메모리에 있다. 개인 동기화 때 함께 교체한다.
-  function applySynced(all) {
-    if (!st.loaded) return loaded.then(() => { applySynced(all); update(); });
-    const next = readSlots(all);
-    if (st.key && !personalSyncReady() && st.all[st.key]) next[st.key] = st.all[st.key];
-    st.all = next;
-  }
-
-  const loaded = Promise.resolve(storage?.get?.([MAIL_KEY, MAIL_TEMPLATES_KEY])).then((got) => {
-    st.all = readSlots(got?.[MAIL_KEY]);
-    for (const [key, value] of Object.entries(got?.[MAIL_TEMPLATES_KEY] || {})) {
+  function readTemplates(all) {
+    const templates = {};
+    for (const [key, value] of Object.entries(all || {})) {
       const kind = previousKey(key) ? 'consult' : key;
       if (!mailOf(kind) || mailTemplateProblem(kind, value)) continue;
       const t = { subject: value.subject, body: value.body };
@@ -1145,8 +1143,26 @@ export function createMailBox({
         if (value.omitReplyBy) t.omitReplyBy = true;
         else t.body = mailOf(kind).body;
       }
-      st.templates[key] = t;
+      templates[key] = t;
     }
+    return templates;
+  }
+
+  // 카드와 공통 틀은 따로 바뀔 수 있다. undefined는 유지, 빈 객체는 기본값 복원이다.
+  function applySynced(all, templates) {
+    if (!st.loaded) return loaded.then(() => applySynced(all, templates));
+    if (all !== undefined) {
+      const next = readSlots(all);
+      if (st.key && !personalSyncReady() && st.all[st.key]) next[st.key] = st.all[st.key];
+      st.all = next;
+    }
+    if (templates !== undefined) syncedTemplates = readTemplates(templates);
+    update();
+  }
+
+  const loaded = Promise.resolve(storage?.get?.([MAIL_KEY, MAIL_TEMPLATES_KEY])).then((got) => {
+    st.all = readSlots(got?.[MAIL_KEY]);
+    st.templates = readTemplates(got?.[MAIL_TEMPLATES_KEY]);
     // 구버전의 ‘위원별 발송 공통 템플릿’은 개인별 문구와 달리 모든 위원에게 쓰던 원문이다.
     // 한 번만 옮겨야 다음 저장이나 기본값 복원 뒤에 예전 글이 다시 나타나지 않는다.
     const shared = st.templates[OLD_COMMON];

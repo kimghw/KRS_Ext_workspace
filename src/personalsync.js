@@ -3,10 +3,11 @@
 import { cardTitle, savedConsults } from '../gmconsultcards.js';
 import { BOOK_VERSION, normalizeBook } from '../mailtrack/model.js';
 import { createChunks, fingerprint } from './personalchunks.js';
+import { MAIL_KINDS, mailTemplateProblem } from './gmmail.js';
 
 export const CHECKPOINT = 'personalSyncState';
 export const CLOUD_CHECKPOINT = 'personalCloudState';
-const DATA_KEYS = ['myName','mailtrackBook','gongmunDraft','gongmunMail'];
+const DATA_KEYS = ['myName','mailtrackBook','gongmunDraft','gongmunMail','gongmunMailTemplates'];
 export const LOCAL_KEYS = [...DATA_KEYS,CHECKPOINT];
 const changed = () => Object.assign(new Error('동기화 중 변경이 있어 잠시 뒤 다시 시도합니다.'), {code:'BUSY'});
 const damaged = () => new Error('개인 동기화 항목이 손상되었습니다. 원본을 확인하세요.');
@@ -55,6 +56,54 @@ function checkValue(key,value) {
   if (kind === 'card') {
     if (savedConsults({consult:value?.work})[0]?.card.id !== id || !value.work.card) throw damaged();
   } else if (value?.id !== id || 'downloads' in value) throw damaged();
+}
+
+// 공통 메일 틀은 카드가 없어도 이어 쓴다. 목록 안에 원문을 두어 구버전도 보존하며,
+// 기본값으로 되돌린 것은 null로 남겨 다른 PC의 옛 틀이 다시 살아나지 않게 한다.
+async function syncTemplates(local, remote, before, resolve, restoreCard) {
+  const values = {...remote.mailTemplates}, base = {...before.templates};
+  const result = {values,base,patch:{},pushed:0,pulled:0,conflicts:[]};
+  if (restoreCard) return result;
+  if (remote.mailTemplates != null && (typeof remote.mailTemplates !== 'object' || Array.isArray(remote.mailTemplates))) throw damaged();
+  const mine = local.gongmunMailTemplates || {};
+  let incoming;
+  for (const kind of MAIL_KINDS) {
+    const old = base[kind], hasLocal = Object.hasOwn(mine,kind), hasRemote = Object.hasOwn(values,kind);
+    if (!hasLocal && !hasRemote && !old) continue;
+    if (old && !hasRemote) throw damaged();
+    const clean = value => {
+      if (value === null) return null;
+      if (mailTemplateProblem(kind,value)) throw damaged();
+      // 기본 본문에서 회신 기한만 뺀 표시(gmmailbox.js omitReplyBy)도 함께 넘겨야 받는 쪽이 새 기본 본문으로 되돌리지 않는다.
+      return {subject:value.subject,body:value.body,...(value.omitReplyBy ? {omitReplyBy:true} : {})};
+    };
+    const value = clean(mine[kind] ?? null), other = hasRemote ? clean(values[kind]) : null;
+    const here = await fingerprint(value), there = hasRemote ? await fingerprint(other) : null;
+    if (here === there) { base[kind] = {tag:here}; continue; }
+    let upload = !hasRemote || old?.tag === there;
+    if (hasRemote && (hasLocal || old) && old?.tag !== here && old?.tag !== there) {
+      const key = 'template:'+kind;
+      const match = resolve?.key === key && resolve.here === here && resolve.there === there;
+      if (!match || !['local','remote'].includes(resolve.choice)) {
+        result.conflicts.push({key,here,there,title:(kind === 'consult' ? '자문' : kind)+' 메일 템플릿'});
+        continue;
+      }
+      upload = resolve.choice === 'local';
+    }
+    if (upload) {
+      values[kind] = value;
+      base[kind] = {tag:here};
+      result.pushed++;
+    } else {
+      incoming ||= {...mine};
+      if (other === null) delete incoming[kind];
+      else incoming[kind] = other;
+      base[kind] = {tag:there};
+      result.pulled++;
+    }
+  }
+  if (incoming) result.patch.gongmunMailTemplates = incoming;
+  return result;
 }
 
 // 장부가 그대로여도 IndexedDB만 비워질 수 있다. 완료 처리된 메일과 추적에서 뗀
@@ -107,7 +156,7 @@ function patchFor(local, incoming, independent) {
 
 // 원본에 남은 다운로드, 진행 중인 Outlook 조회, 다른 공문은 이 프로필의 것을 유지한다.
 // 수신 파일부터 반영하고 두 장부와 기준점을 한 번에 쓴다. 실패 시 이미 쓴 보관함도 되돌린다.
-async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey}) {
+async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey,templatePatch}) {
   const undo = [];
   try {
     for (const key of incoming.keys()) {
@@ -121,7 +170,7 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,
     }
     const patch = patchFor(local,incoming,stateKey === CLOUD_CHECKPOINT);
     await guard();
-    await storage.set({...patch, [stateKey]:checkpoint});
+    await storage.set({...patch,...templatePatch, [stateKey]:checkpoint});
   } catch (err) {
     const failed = [];
     for (const {kind,id,previous,key} of undo.reverse()) {
@@ -168,11 +217,14 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   const remote = await chunks.load(root);
   const identity = await identify(local,remote);
   const rows = {...remote.rows}, next = {...base};
-  const entries = cardRecords(local), incoming = new Map(), conflicts = [], merged = new Set();
+  const entries = cardRecords(local), incoming = new Map(), merged = new Set();
   const newKeys = cloud && preferNewCards && !publishing && !restoreCard && !restore && !resolve
     ? Object.keys(rows).filter(key=>key.startsWith('card:') && !entries.has(key) && !base[key]) : [];
   const cardsOnly = publishing || newKeys.length > 0;
   if (!cardsOnly) addMailRecords(entries,local);
+  // 새 카드만 주고받는 차례에는 공통 틀도 손대지 않는다 — 원격 사본과 기준점을 그대로 넘긴다.
+  const templates = await syncTemplates(local,remote,before,resolve,restoreCard || cardsOnly);
+  const conflicts = [...templates.conflicts];
   const guard = async () => {
     const now = await storage.get(keys);
     // 새 카드만 주고받을 때도 본인·계정은 다시 확인하되 메일 자동 조회로 전송을 취소하지 않는다.
@@ -182,7 +234,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   const missingCards = [], receivedCards = [];
   const agreed = (kind,tag,meta,value) => ({tag,meta,...(merge && kind === 'mail' ? {value} : {}),
     ...(cloud && kind === 'card' ? {title:cardTitle(value.work)} : {})});
-  let pushed = 0, skipped = 0, retry = false;
+  let pushed = templates.pushed, skipped = 0, retry = false;
   async function receive(key,tag,value) {
     const [kind] = split(key);
     checkValue(key,value);
@@ -287,19 +339,21 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   let head = {rev,root};
   if (pushed || (!cardsOnly && !restoreCard && root && identity.account && !remote.account)) {
     if (!ready()) throw changed();
-    head = await chunks.commit(rev, {...remote,...identity,rows},guard);
-  } else if (incoming.size && (await send({op:'head'})).rev !== rev) throw changed();
+    head = await chunks.commit(rev, {...remote,...identity,rows,
+      ...(Object.keys(templates.values).length ? {mailTemplates:templates.values} : {})},guard);
+  } else if ((incoming.size || templates.pulled) && (await send({op:'head'})).rev !== rev) throw changed();
 
-  const result = {rev:head.rev, pushed, pulled:incoming.size, skipped, conflicts, missingCards, receivedCards};
+  const result = {rev:head.rev, pushed, pulled:incoming.size+templates.pulled, skipped, conflicts, missingCards, receivedCards};
   if (cloud) result.cardCount = Object.keys(rows).filter(key=>key.startsWith('card:')).length;
   if (newKeys.length) result.newCardsFirst = true;
   if (retry) result.retry = true;
   if (publishing && !pushed) return result;
   const received = new Set(before.received || []);
   for (const key of incoming.keys()) if (!base[key] && !merged.has(key)) received.add(key);
-  const checkpoint = {rev:head.rev, root:head.root, base:next, received:[...received]};
-  if (incoming.size || await fingerprint(before) !== await fingerprint(checkpoint)) {
-    await apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey});
+  const checkpoint = {rev:head.rev, root:head.root, base:next, received:[...received],
+    ...(Object.keys(templates.base).length ? {templates:templates.base} : {})};
+  if (incoming.size || templates.pulled || await fingerprint(before) !== await fingerprint(checkpoint)) {
+    await apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,stateKey,templatePatch:templates.patch});
   }
   return result;
 }
