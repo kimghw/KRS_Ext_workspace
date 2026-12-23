@@ -903,7 +903,7 @@ button.danger:hover { filter: brightness(1.08); }
 .attend .at-leaves-err { color: var(--danger); font-size: 11px; }
 
 /* 기념일 지원(휴가의 기념일 갈래) — 칸들 아래의 신청 현황·하는 법·붙일 파일. */
-.attend .at-wfa { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; background: var(--surface-soft); font-size: 12px; color: var(--muted); }
+.attend .at-wfa { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; background: var(--surface-soft); font-size: 12px; color: var(--muted); }
 .attend .at-wfa-head { display: flex; align-items: center; gap: 8px; }
 .attend .at-wfa-head strong { color: var(--fg); font-size: 13px; }
 .attend .at-wfa-head a { color: var(--pick); text-decoration: none; }

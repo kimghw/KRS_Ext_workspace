@@ -121,11 +121,12 @@ function chunkText(text, max = TEXT_ROOM) {
  *   changed?: (what: {files: boolean}) => void, read?: ((src: {files: object[], text: string}) => Promise<object[]>)|null,
  *   openBlob?: (blob: Blob, name: string) => unknown, today?: () => string }} [deps]
  *   tab 은 지금 보이는 작성 카드의 탭 이름(접혀 있으면 '') — 붙여넣기를 어느 탭이 받을지 정한다.
+ *   started 는 의견서 문항을 만들기 시작했다는 알림 — attachmentIssue 가 달라졌으니 메일 칸을 다시 그린다.
  *   changed 는 모형을 고쳐 초안의 cases 를 다시 썼다는 알림 — 패널이 고친 칸 표시(touched)·첨부 목록(files 가 true 일 때)·저장·다시 그리기를 한다.
  *   read 는 Claude 로 읽기(문서 읽기 작업 — 그 답의 cases 줄들). 없거나 던지면 붙여 넣은 글만 규칙으로 읽는다.
  */
 export function createConsultBox({
-  doc = document, current = () => null, tab = () => '', changed = () => {}, read = null, askOpinion = null, askLocation = null, today = () => '',
+  doc = document, current = () => null, tab = () => '', changed = () => {}, started = () => {}, read = null, askOpinion = null, askLocation = null, today = () => '',
   askAnswer = null, askSplit = null, toPdf = null, pdfText = null, drawCover = null,
   openBlob = async (blob, name) => {
     const url = URL.createObjectURL(blob);
@@ -145,7 +146,7 @@ export function createConsultBox({
   const panelOf = (t) => (t === 'experts' ? el.experts : el.works);
   const isOn = (kind) => CONSULT_KINDS.includes(kind);
   const work = (c = current()) => c && isOn(c.kind) && c.work ? c.work : null;
-  const opinions = createOpinionBox({ panel: el.works, current: work, save: commit, ask: askOpinion, askLocation, askAnswer, download: openBlob, open: (key) => openFile(key) });
+  const opinions = createOpinionBox({ panel: el.works, current: work, save: commit, started, ask: askOpinion, askLocation, askAnswer, download: openBlob, open: (key) => openFile(key) });
   const splitting = () => st.split?.phase === 'busy' || st.split?.phase === 'build';
   const isBusy = () => st.busy.experts || st.busy.works || opinions.isBusy() || splitting();
   const attachmentIssue = () => st.busy.works ? '자문 파일을 준비하고 있습니다.' : opinions.attachmentIssue();

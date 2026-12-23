@@ -175,8 +175,8 @@
 .mail .mt-summary-pending, .mail .mt-pending { color: color-mix(in srgb, var(--unknown) 65%, var(--fg)); }
 /* 보안 인증 필요 — 메일 보안이 붙잡은 회신은 카드가 아니라 받은 회신 맨 위의 알림 한 줄(2026-12-16 사용자 지정). 머리·목록의 "보안 인증 필요 n" 도 같은 색. */
 .mail .mt-summary-held, .mail .mt-held-count { color: color-mix(in srgb, var(--unknown) 65%, var(--fg)); }
-.mail .mt-held { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 9px 12px; border: 1px dashed color-mix(in srgb, var(--unknown) 60%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--unknown) 12%, var(--surface)); }
-.mail .mt-held-text { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; font-size: 13px; }
+.mail .mt-held { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 10px; padding: 9px 12px; border: 1px dashed color-mix(in srgb, var(--unknown) 60%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--unknown) 12%, var(--surface)); }
+.mail .mt-held-text { display: flex; flex: 1 1 220px; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; font-size: 13px; }
 .mail .mt-held-text strong { font-weight: 650; }
 .mail .mt-held-who { color: var(--fg); overflow-wrap: anywhere; }
 .mail .mt-held-hint { flex-basis: 100%; color: var(--muted); font-size: 12px; }

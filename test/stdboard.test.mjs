@@ -324,6 +324,27 @@ test('표준명을 못 읽은 파일은 적는 칸이 서고, 적고 올리기�
   assert.match(doc.getElementById('gmStdList').textContent, /PDF·ZIP 만 올립니다/);
 });
 
+test('적던 표준번호는 목록을 다시 그려도 굳지 않는다 — 다른 파일이 들어오거나 표준명 없이 올리기를 눌러도 번호 칸이 남아 고칠 수 있다', async () => {
+  const { doc, box, runs } = boxWith();
+  await box.take([pdfFile('scan.pdf')]);
+  const fix = (k) => doc.querySelector(`#gmStdList [data-fix="${k}"]`);
+  const head = () => doc.querySelector('#gmStdList .gm-std-sum').textContent;
+  fix('designation').value = 'IEC';
+  await box.take([pdfFile('IECTR63282_2024_EN.pdf')]);   // 다른 파일을 넣으면 목록을 다시 그린다
+  await box.idle();
+  assert.deepEqual([fix('designation')?.value, head()], ['IEC', 'scan.pdf'], '적는 중인 번호는 아직 이름이 아니다');
+  fix('designation').value = 'IEC 9999';
+  doc.querySelector('#gmStdList [data-go]').click();
+  assert.match(doc.getElementById('gmStdList').textContent, /표준번호와 표준명을 적어야 올립니다/);
+  assert.equal(fix('designation')?.value, 'IEC 9999');
+  fix('designation').value = 'IEC 99999-1:2026';
+  fix('title').value = 'Example standard for testing';
+  doc.querySelector('#gmStdList [data-go]').click();
+  await box.idle();
+  assert.deepEqual(runs.map((r) => r.post.designation), ['IEC TR 63282:2024', 'IEC 99999-1:2026']);
+  assert.equal(fix('designation'), null, '올린 줄에는 칸이 없다');
+});
+
 test('이미 있음·실패는 줄에 적고 실패는 다시 — 끌어 놓기는 공문 탭 전체(참고 문서)로 번지지 않는다', async () => {
   let n = 0;
   const { doc, box } = boxWith({ upload: async () => { n++; if (n === 1) return { ok: false, status: 'exists', id: '7017', url: stdPostUrl('7017'), subject: 'IEC TR 63282:2024 - LVDC systems', note: '이미 있음' }; throw new Error('사이트가 파일을 받지 않았습니다.'); } });

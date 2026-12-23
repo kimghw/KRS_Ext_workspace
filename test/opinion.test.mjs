@@ -493,7 +493,8 @@ test('문항을 만드는 동안 칸 머리 아래 띠가 단계와 흐른 시�
   let answer;
   const asked = new Promise(ok => { answer = ok; });
   let release;
-  const box = createConsultBox({ doc, current: () => ({ kind: 'consult', work }), askOpinion: () => {
+  const told = [];   // 만들기 시작했다는 알림 — 그때 벌써 메일을 막는 까닭이 있어야 메일 탭이 바로 잠긴다
+  const box = createConsultBox({ doc, current: () => ({ kind: 'consult', work }), started: () => told.push(box.attachmentIssue()), askOpinion: () => {
     answer();
     return new Promise(ok => { release = ok; });
   } });
@@ -502,6 +503,7 @@ test('문항을 만드는 동안 칸 머리 아래 띠가 단계와 흐른 시�
   const row = () => $(`.gmc-works li[data-work="${id}"]`);
   assert.equal($('.gmo-progress'), null);
   row().querySelector('[data-act="opinion"]').click();
+  assert.deepEqual(told, ['자문의견서 문항을 준비하고 있습니다.']);
   await asked;
   await t.waitFor(() => assert.match($('.gmo-progress .gmo-step').textContent, /^\[자문2\] Claude가 파일 2개를 읽고 문항을 만들고 있습니다$/));
   assert.match($('.gmo-progress [data-op-elapsed]').textContent, /^\d+초$/);

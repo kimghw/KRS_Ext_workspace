@@ -40,7 +40,7 @@ import { SEARCH_KEY, AGENT_KIND, DIRS, DIR_LABEL, DIR_BOXES, DIR_TITLE, CUSTOM, 
 import { showTab } from './src/gmwrite.js';
 import { RECIPE } from './src/gmrecipe.js';
 import { createDispatcher } from './actions/dispatch.js';
-import { jumpsOf, paintJumps, flashFocus } from './src/jump.js';
+import { problemsOf, jumpsOf, paintJumps, flashFocus } from './src/jump.js';
 import { resolvePreset } from './actions/preset.js';
 import { ActionError } from './actions/gate.js';
 import { registerGongmun } from './actions/runners/gongmun.js';
@@ -491,6 +491,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     current: () => ({ kind: st.kind, cardId: cardId(), work: cur() }),
     tab: () => (st.view.workspaceOpen && !st.compareTab ? st.view.tab : ''),
     changed: onConsultChanged,
+    started: () => mailBox.update(),   // 문항을 만드는 동안 메일 탭도 까닭을 말하고 잠긴다(끝나면 changed 가 다시 그린다)
     askOpinion: (input, files) => {
       const { apiKey, cli } = ai();
       return askClaude('consultOpinion', input, { files, apiKey, useNative: cli });
@@ -3461,8 +3462,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     try {
       ({ record } = actions.build(id, { input: { id: row.id, form: row.form || RESEARCH_FORM, title: row.title || '' }, preset: await presetFor(id) }));
     } catch (err) {
-      setStatus(`선행 품의를 읽을 수 없습니다 — ${err instanceof ActionError ? err.problems.join(' · ') : err.message}`, 'error');
-      paintJumps(el.status, jumpsOf(err, err instanceof ActionError && actions.has(err.action) ? actions.entry(err.action) : null, JUMPS));
+      const entry = err instanceof ActionError && actions.has(err.action) ? actions.entry(err.action) : null;
+      setStatus(`선행 품의를 읽을 수 없습니다 — ${problemsOf(err, entry, JUMPS).join(' · ')}`, 'error');
+      paintJumps(el.status, jumpsOf(err, entry, JUMPS));
       return;
     }
     st.busy = true;
@@ -4248,8 +4250,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     } catch (err) {
       if (abort.signal.aborted) return writeCancelled(abort);
       // 어디가 비었는지 아는 것(관문의 missing)은 그 자리로 가는 단추를 두 상태 줄(탭 위 · 단추 아래)의 끝에 세운다 — 내 이름·공문 설정·초안의 칸.
-      return writeFail(`공문을 쓸 수 없습니다 — ${err instanceof ActionError ? err.problems.join(' · ') : err.message}`,
-        jumpsOf(err, err instanceof ActionError && actions.has(err.action) ? actions.entry(err.action) : null, JUMPS));
+      const entry = err instanceof ActionError && actions.has(err.action) ? actions.entry(err.action) : null;
+      return writeFail(`공문을 쓸 수 없습니다 — ${problemsOf(err, entry, JUMPS).join(' · ')}`, jumpsOf(err, entry, JUMPS));
     }
     const head = `공문 작성 · ${KINDS[kind].title} · ${record.input.title}`;
     try {
@@ -4390,12 +4392,12 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       paintWrite();
       return;
     }
-    // 작성 결과는 초안 카드마다 둔다 — 비운 뒤에도 방금 쓴 공문 창은 공문 보기로 연다.
+    // 작성 결과는 초안 카드마다 둔다 — 비운 뒤에도 방금 쓴 공문 창은 그대로다. 다른 초안이 남아 작성 칸이 보이면 공문 보기로도 연다.
     const tab = st.lastTab;
     resetWork();
     if (st.lastTab == null && tab != null) st.lastTab = tab;
     paintWrite();
-    setStatus(st.lastTab != null ? '완료 — 작성 칸을 비웠습니다. 쓴 공문은 공문 보기로 엽니다.' : '완료 — 작성 칸을 비웠습니다.');
+    setStatus(st.lastTab != null ? '완료 — 작성 칸을 비웠습니다. 쓴 공문 창은 그대로 열려 있습니다.' : '완료 — 작성 칸을 비웠습니다.');
   }
 
   /** '공문 보기' — 작성한 공문 창을 앞으로. 닫았으면 그렇다고 말하고 단추를 잠근다. */

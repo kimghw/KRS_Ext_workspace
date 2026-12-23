@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
-import { missingOf, labelOf, jumpsOf, paintJumps, flashFocus } from '../src/jump.js';
+import { missingOf, labelOf, problemsOf, jumpsOf, paintJumps, flashFocus } from '../src/jump.js';
 
 const require = createRequire(process.env.JSDOM_BASE || import.meta.url);
 const { JSDOM } = require('jsdom');
@@ -32,6 +32,14 @@ t('칸의 label, 없으면 desc 의 첫 마디, 안쪽 칸·목록 줄의 칸도
   assert.equal(labelOf(ENTRY, 'preset', 'me'), '기안자');
   assert.equal(labelOf(ENTRY, 'preset', 'setup'), '공문 설정');
   assert.equal(labelOf(null, 'preset', 'me'), 'me');
+});
+
+t('막은 까닭은 안쪽 이름 대신 칸 이름으로 — 패널이 준 이름이 먼저, 이름을 모르는 칸과 다른 까닭은 그대로', () => {
+  const e = Object.assign(new Error('x'), { problems: ['me 가 없습니다', 'title 가 비어 있습니다', 'draft.total 가 없습니다', 'nowhere 가 없습니다', '사전설정 setup 가 채워지지 않았습니다', '첨부가 너무 큽니다'], missing: [
+    { where: 'preset', key: 'me', why: 'missing' }, { where: 'input', key: 'title', why: 'empty' }, { where: 'input', key: 'draft.total', why: 'missing' }, { where: 'input', key: 'nowhere', why: 'missing' }] });
+  assert.deepEqual(problemsOf(e, ENTRY, { preset: { me: { label: '내 이름', go: () => {} } } }),
+    ['내 이름 칸이 비어 있습니다', '제목 칸이 비어 있습니다', '합계 (VAT 포함, 원) 칸이 비어 있습니다', 'nowhere 가 없습니다', '사전설정 setup 가 채워지지 않았습니다', '첨부가 너무 큽니다']);
+  assert.deepEqual(problemsOf(new Error('끊겼습니다'), null), ['끊겼습니다']);
 });
 
 console.log('단추 목록');

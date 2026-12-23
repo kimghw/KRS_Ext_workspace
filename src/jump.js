@@ -4,6 +4,7 @@
 // 패널만 안다(내 이름은 설정 → 일반의 내 이름 칸, 공문 설정은 공문 탭의 공문 설정 칸, 폼의 칸은 그 칸) — 패널이 표(table)로 주면 여기서 둘을 맞춰
 // 상태줄 끝에 단추를 세운다. 누르면 그 자리로 옮기고 잠깐 윤곽선을 켠다(flashFocus).
 //
+//   problemsOf(err, entry, table) 관문 오류 → 까닭 글의 목록 — "me 가 없습니다" 의 안쪽 이름을 칸 이름으로   (순수)
 //   jumpsOf(err, entry, table)   관문 오류 → [{ where, key, why, label, go }]   (순수 — DOM 없음)
 //   paintJumps(statusEl, jumps)  상태줄 끝에 단추를 세운다(없으면 걷는다)
 //   flashFocus(node)             그 자리로 옮기고 초점을 두며 윤곽선을 잠깐 켠다
@@ -38,6 +39,23 @@ export function labelOf(entry, where, key) {
 }
 
 const asGo = (v) => (typeof v === 'function' ? { go: v } : v && typeof v.go === 'function' ? v : null);
+
+/**
+ * 관문이 막은 까닭을 사람 말로 — 빈 칸은 안쪽 이름("me 가 없습니다") 대신 칸 이름으로("내 이름 칸이 비어 있습니다"). 이름을 모르는 칸과 다른 까닭은 그대로 둔다.
+ * @returns {string[]}
+ */
+export function problemsOf(err, entry, table = {}) {
+  const names = new Map(missingOf(err).map((m) => {
+    const key = String(m?.key || '');
+    const where = m?.where === 'preset' ? 'preset' : 'input';
+    return [key, asGo(table[where]?.[key])?.label || labelOf(entry, where, key)];
+  }));
+  return (Array.isArray(err?.problems) ? err.problems : [err?.message || String(err)]).map((p) => {
+    const key = /^(\S+) 가 (?:없습니다|비어 있습니다)$/.exec(p)?.[1];
+    const name = names.get(key);
+    return name && name !== key ? `${name} 칸이 비어 있습니다` : p;
+  });
+}
 
 /**
  * 관문 오류를 단추 목록으로. 같은 자리는 한 번만(차례는 오류의 차례), 갈 곳을 모르는 것은 뺀다.

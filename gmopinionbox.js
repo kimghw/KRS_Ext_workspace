@@ -94,7 +94,7 @@ function editor(form, area, documentCount) {
 }
 
 /** 작업을 바꾼 뒤 도착한 답은 버린다. 건을 추가하면 새 건만 채워 나머지 건에서 편집한 문항은 유지한다. */
-export function createOpinionBox({ panel, current, save, ask, askLocation, askAnswer, download, open = () => {} }) {
+export function createOpinionBox({ panel, current, save, started = () => {}, ask, askLocation, askAnswer, download, open = () => {} }) {
   const clock = opinionClock(panel);
   let owner, host, shape, message = '', error = false, busy = null;
   let selected = 0, selectedId = '', area = 0, editing = false, bodies = true;
@@ -608,6 +608,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, askAn
         message = '';
         ticking(task);
         if (!one) cancelBuild();
+        started();
         const todo = one ? [one] : jobs.filter(j => !j.opinion);
         const mode = one ? (one.files.length ? 'redo' : 'manual') : act;
         for (const [i, job] of todo.entries()) {

@@ -49,7 +49,7 @@ export function createStdBox({
   const $ = (id) => doc.getElementById(id);
   const box = $('gmStdBox');
   const el = { state: $('gmStdState'), file: $('gmStdFile'), intake: $('gmStdIntake'), writer: $('gmStdWriter'), list: $('gmStdList'), open: $('gmStdOpen'), clear: $('gmStdClear') };
-  // rows: 넣은 파일마다 { key, name, size, from, bytes, designation, title, category, state, stage, note, id, url } · writer: 'dept'|'me' · running: 올리는 중인가
+  // rows: 넣은 파일마다 { key, name, size, from, bytes, designation, askNo(번호를 적어야 하나), title, category, state, stage, note, id, url } · writer: 'dept'|'me' · running: 올리는 중인가
   const st = { rows: [], writer: 'dept', running: false, seq: 0 };
 
   function paintState() {
@@ -71,15 +71,16 @@ export function createStdBox({
 
   function rowHtml(r) {
     const [label, cls] = STATE[r.state] || ['', ''];
-    const head = r.designation ? `${r.designation}${r.title ? ` - ${r.title}` : ''}` : r.name;
-    const cat = r.designation ? `<span class="gm-std-cat">${esc(STD_CATEGORY_LABEL[r.category] || '기타')}</span>` : '';
+    const known = r.designation && !(r.askNo && r.state === 'need');   // 적는 중인 번호는 아직 이름이 아니다
+    const head = known ? `${r.designation}${r.title ? ` - ${r.title}` : ''}` : r.name;
+    const cat = known ? `<span class="gm-std-cat">${esc(STD_CATEGORY_LABEL[r.category] || '기타')}</span>` : '';
     const link = r.url && r.id ? ` <a href="${esc(r.url)}" data-open="${esc(r.url)}">#${esc(r.id)}</a>` : '';
     const stage = r.state === 'run' && r.stage ? ` — ${esc(r.stage)}` : '';
     const note = r.note ? `<span class="gm-std-note">${esc(r.note)}</span>` : '';
     const sub = `${esc(r.name)} · ${sizeText(r.size)}${r.from ? ` · ${esc(r.from)}` : ''}`;
     let more = '';
     if (r.state === 'need') {
-      more = `<div class="gm-std-fix">${r.designation ? '' : `<input type="text" data-fix="designation" placeholder="표준번호 (예: IEC TS 63336:2024)" value="${esc(r.designation)}" />`}`
+      more = `<div class="gm-std-fix">${!r.askNo ? '' : `<input type="text" data-fix="designation" placeholder="표준번호 (예: IEC TS 63336:2024)" value="${esc(r.designation)}" />`}`
         + `<input type="text" data-fix="title" placeholder="표준명 (영문)" value="${esc(r.title)}" /><button type="button" class="primary small" data-go="${r.key}">올리기</button></div>`;
     } else if (r.state === 'fail' && r.bytes) {
       more = `<div class="gm-std-fix"><button type="button" class="ghost small" data-go="${r.key}">다시</button></div>`;
@@ -138,6 +139,7 @@ export function createStdBox({
       r.note = `PDF 를 읽지 못해 파일 이름으로만 — ${messageOf(err)}`;
     }
     Object.assign(r, stdFromPdf({ name: r.name, ...cover }));
+    r.askNo = !r.designation;   // 번호를 읽지 못한 줄에는 번호 칸이 끝까지 선다 — 적던 글이 줄에 옮겨져도 사라지지 않게
     r.state = r.designation && r.title ? 'wait' : 'need';
   }
 
@@ -227,7 +229,7 @@ export function createStdBox({
     if (r.state === 'need') {
       const li = go.closest('[data-key]');
       const val = (k) => (li.querySelector(`[data-fix="${k}"]`)?.value ?? r[k] ?? '').trim();
-      r.designation = val('designation') || r.designation;
+      r.designation = val('designation');
       r.title = val('title');
       if (!r.designation || !r.title) {
         r.note = '표준번호와 표준명을 적어야 올립니다';
