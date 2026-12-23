@@ -27,6 +27,9 @@ export const TASK_TUNE = Object.freeze({
   mailReceipt: Object.freeze({ inputMax: 20_000, timeoutMs: 120_000 }),
   // 회신 한 통의 수락·거부(mailtrack/judge.js 가 입력을 2만 자 안으로 자른다 — 답은 판정 코드뿐이라 짧다).
   mailReply: Object.freeze({ inputMax: 20_000, timeoutMs: 90_000 }),
+  // 구독 요금 조사(2026-12-23) — 로컬 CLI 다리가 웹 도구(WebSearch·WebFetch)로 공식 요금 페이지를 찾아 읽는다(native/host.mjs 의 WEB_TASKS).
+  // 검색하고 페이지를 여는 차례가 여럿이라 몇 분 걸린다. 입력은 서비스 이름과 주소 힌트뿐이다(src/llm.js 의 subPlansInput).
+  subPlans: Object.freeze({ effort: 'medium', inputMax: 1000, timeoutMs: 240_000, timeoutFilesMs: 240_000 }),
 });
 
 /**

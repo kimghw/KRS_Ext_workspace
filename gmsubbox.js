@@ -6,12 +6,22 @@
 // 줄의 금액과 합계를 셈해 보이고, 초안의 구독 줄(draft.subs)·환율(draft.fxRate)을 고친 뒤 onChange 를 부른다 — 패널이 품목 표·합계·품목 요지·구매처를 다시 셈한다
 // (src/gongmun.js subscribeAuto). 셈은 src/gmsubscribe.js 다.
 // 요금표는 기본(레시피 purchase/purpose.yaml 의 subscription — 사용자가 준 PDF)이고, 문서를 읽혀 얻은 요금(작업의 readPlans)으로 바꾸거나 더하면 브라우저 저장소
-// (SUB_BOOK_KEY)에 남는다. 마지막에 적은 환율과 사용자 → 직급도 거기 남아 다음 줄에 저절로 든다. 어디에도 보내지 않는다.
+// (SUB_BOOK_KEY)에 남는다. 마지막에 적은 환율과 사용자 → 직급도 거기 남아 다음 줄에 저절로 든다.
+//
+// 요금제 가져오기(2026-12-23 사용자 지정: "사용자가 예로 spark 하면,, 없는 경우 에이전트가 조사해서 리스트 갖어오고 플랜도 캡쳐해서 갖어와서 첨부로 넣어줘야지 …
+// 기본적으로 플랜에 대한 캡쳐를 가지고 있어야지" · "사용자가 주던가" · "url 이나 로컬 경로를 줘도 받아서 처리할 수 있어야지") — 가져오기 칸에 적은 글의 갈래대로:
+//   서비스 이름   에이전트가 웹에서 공식 요금제를 조사해 요금표에 더하고, 그 요금제 화면을 찍어 온다(로컬 Claude CLI 가 있어야 한다)
+//   웹 주소       그 화면을 찍고 요금을 읽어 요금표에 더한다
+//   파일 경로     내 PC 의 그림·PDF 를 읽어(다리) 요금을 읽고 요금표에 더한다
+// 찍거나 받은 화면은 서비스마다의 요금제 화면(src/gmsubshots.js)으로 남아, 구독 줄에 그 서비스가 있으면 패널이 첨부(요금제 화면)에 넣는다. 조사·찍기·읽기는 패널이
+// 건넨 길(source)로 하고, 길이 없으면(검사·비교작성 탭) 가져오기 칸은 서지 않는다.
 
 import {
   SUB_BOOK_KEY, CURRENCIES, CYCLES, VATS, CYCLE_LABEL, MAX_LINES, DEFAULT_SOURCE,
   normalizeSubBook, catalogOf, servicesOf, mergePlans, lineOf, subLinesOf, newLine, lineCost, sumSubs, foreignOf, numOf, priceText, planName, samePlan,
+  plansOf, servicesIn, serviceKey,
 } from './src/gmsubscribe.js';
+import { shotType } from './src/gmsubshots.js';
 
 const CUSTOM = '__custom';
 const VAT_SHORT = { '': '모름', included: '포함', excluded: '별도' };
@@ -22,13 +32,23 @@ const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? 
  * @param {{box: HTMLElement, escapeHtml: (s: string) => string, work: () => object|null, me?: () => string, today?: () => string,
  *   onChange: (w: object) => void, storage?: {get: Function, set: Function}}} deps
  *   work 는 지금의 구매 작업(초안이 든 것 — 구매 갈래가 아니거나 초안이 없으면 null), onChange 는 구독 줄·환율을 고친 뒤 부른다.
+ * @param {object|null} [deps.shots] 요금제 화면 보관함(src/gmsubshots.js createShotStore) — 없으면 요금제 화면 줄이 서지 않는다
+ * @param {{kindOf: Function, allow?: Function, research?: Function, capture?: Function, local?: Function, read?: Function}|null} [deps.source] 요금제를 가져오는 길(패널이 건넨다):
+ *   kindOf(글) → 'name'|'url'|'path'|'' · allow() 사이트 접근 권한(누른 자리에서) · research(이름) → {service, provider, url, plans, note} ·
+ *   capture(주소) → {files, text, url} · local(경로) → 파일 · read(files, text) → 요금표 줄들. 없으면 가져오기 칸이 서지 않는다.
+ * @param {Function} [deps.onShots] 요금제 화면이 바뀐 뒤 부른다(패널이 첨부를 다시 맞춘다)
  */
-export function createSubBox({ box, escapeHtml, work, me = () => '', today = () => '', onChange, storage = null }) {
+export function createSubBox({ box, escapeHtml, work, me = () => '', today = () => '', onChange, storage = null, shots = null, source = null, onShots = () => {} }) {
   /** 저장소 — 따로 주지 않으면 확장의 것(부를 때 본다 — 검사는 패널을 만든 뒤에 갈아 끼우기도 한다). */
   const store = () => storage || globalThis.chrome?.storage?.local;
   let book = normalizeSubBook(null);
   /** 접힘 — null 이면 줄이 있을 때 편다(처음), 사용자가 접거나 펴면 그대로. */
   let open = null;
+  /** 가져오기 칸에 적던 글과 가져오는 중의 말 — 다시 그려도 남는다. */
+  let ask = '';
+  let fetching = { busy: false, text: '', tone: '' };
+  /** 서비스마다의 요금제 화면(열쇠 → {origin, at, n, url} 또는 null — 없음). 보관함을 읽어 채운다(refreshShots). */
+  const shotInfo = new Map();
 
   const lines = (w) => subLinesOf(w?.draft?.subs);
   const raw = (w) => (Array.isArray(w?.draft?.subs) ? w.draft.subs : []);
@@ -89,6 +109,8 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       + `${field('결제', `<select data-k="cycle">${CYCLES.map((c) => option(c, CYCLE_LABEL[c] || c, (l.cycle || 'month') === c)).join('')}</select>`, 'narrow')}`
       + `${field('부가세', `<select data-k="vat">${['', ...VATS].map((v) => option(v, VAT_SHORT[v] || v, l.vat === v)).join('')}</select>`, 'narrow')}</div>`
       + `<div class="gm-sub-foot"><span class="gm-sub-amount" data-amount>${amountHtml(l, rate)}</span>`
+      // 요금표에 없는 서비스 — 에이전트가 공식 요금제를 조사해 요금표와 이 줄에 넣고 요금제 화면도 찍어 온다.
+      + `${customService && l.service && source?.research ? `<button type="button" class="small" data-act="sub-research"${fetching.busy ? ' disabled' : ''} title="에이전트가 웹에서 ${escapeHtml(l.service)} 의 공식 요금제를 조사해 요금표에 더하고 요금제 화면을 찍어 첨부합니다">요금 조사</button>` : ''}`
       + `<button type="button" class="ghost small" data-act="sub-del" aria-label="구독 ${i + 1}번째 줄 지우기">삭제</button></div></li>`;
   }
 
@@ -116,6 +138,53 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       + '<button type="button" class="ghost small" data-act="sub-merge" title="같은 서비스·플랜은 읽은 요금으로 바꾸고 새 플랜은 더합니다">요금표에 더하기</button></span></p>';
   }
 
+  /** 요금제 화면 줄 — 구독 줄의 서비스마다 첨부할 화면이 있는지(기본·받은 것·없음). 받은 것은 버리고 기본으로 되돌릴 수 있다. */
+  function shotsHtml(w) {
+    if (!shots) return '';
+    const names = servicesIn(w.draft.subs);
+    if (!names.length) return '';
+    const chips = names.map((name) => {
+      const info = shotInfo.get(serviceKey(name));
+      if (info === undefined) return `<span class="gm-subs-shot">${escapeHtml(name)} …</span>`;
+      if (!info) return `<span class="gm-subs-shot none" title="첨부할 요금제 화면이 없습니다 — 아래 칸에 요금제 주소나 파일 경로를 주면 찍어서 첨부합니다">${escapeHtml(name)} 없음</span>`;
+      const what = [info.origin === 'default' ? '기본' : info.source || '받은 것', info.at, info.n > 1 ? `${info.n}장` : ''].filter(Boolean).join(' · ');
+      return `<span class="gm-subs-shot has" title="공문에 '요금제 화면'으로 첨부합니다${info.url ? ` — ${escapeHtml(info.url)}` : ''}">${escapeHtml(name)} <small>${escapeHtml(what)}</small>`
+        + `${info.origin === 'saved' ? `<button type="button" class="ghost small" data-act="shot-drop" data-service="${escapeHtml(name)}" title="받은 요금제 화면을 버립니다 — 기본 화면이 있으면 그것으로 돌아갑니다" aria-label="${escapeHtml(name)} 요금제 화면 버리기">×</button>` : ''}</span>`;
+    }).join('');
+    return `<p class="gm-subs-shots"><span class="gm-subs-shots-label">요금제 화면</span>${chips}</p>`;
+  }
+
+  /** 가져오기 칸 — 서비스 이름(조사)·요금제 주소(찍기)·파일 경로(읽기)를 한 칸에 받는다. 길(source)이 없으면 서지 않는다. */
+  function fetchHtml() {
+    if (!source) return '';
+    return `<div class="gm-subs-fetch"><input data-sub="ask" type="text" value="${escapeHtml(ask)}" placeholder="서비스 이름 · 요금제 주소(URL) · 파일 경로" autocomplete="off" spellcheck="false"${fetching.busy ? ' disabled' : ''}`
+      + ' title="요금표에 없는 서비스 이름을 적으면 에이전트가 요금제를 조사하고, 요금제 화면의 주소나 내 PC 의 캡처·PDF 경로를 주면 그것을 읽습니다. 화면은 공문에 요금제 화면으로 첨부합니다" aria-label="요금제 가져오기 — 서비스 이름·주소·파일 경로" />'
+      + `<button type="button" class="small" data-act="sub-fetch"${fetching.busy ? ' disabled' : ''}>${fetching.busy ? '가져오는 중…' : '가져오기'}</button></div>`
+      + `<p class="gm-subs-state${fetching.tone ? ` ${fetching.tone}` : ''}" role="status" aria-live="polite" data-state>${escapeHtml(fetching.text)}</p>`;
+  }
+
+  /** 가져오는 중의 말 — 칸을 다시 그리지 않고 그 줄만 고친다. */
+  function say(text, tone = '') {
+    fetching = { ...fetching, text, tone };
+    const node = box.querySelector('[data-state]');
+    if (node) { node.textContent = text; node.className = `gm-subs-state${tone ? ` ${tone}` : ''}`; }
+  }
+
+  let shotRun = 0;
+  /** 구독 줄의 서비스마다 요금제 화면이 있는지 보관함에서 읽어 그 줄만 다시 그린다. */
+  async function refreshShots() {
+    const w = work();
+    if (!shots || !w) return;
+    const run = ++shotRun;
+    for (const name of servicesIn(w.draft.subs)) {
+      const got = await Promise.resolve().then(() => shots.get(name)).catch(() => null);
+      shotInfo.set(serviceKey(name), got?.files?.length ? { origin: got.origin, at: got.at, n: got.files.length, url: got.url, source: got.source } : null);
+    }
+    if (run !== shotRun || work() !== w) return;
+    const slot = box.querySelector('[data-shots]');
+    if (slot) slot.innerHTML = shotsHtml(w);
+  }
+
   function rateHtml(list, rate) {
     const foreign = foreignOf(list);
     if (!foreign.length) return '';
@@ -138,13 +207,95 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
     const isOpen = open ?? (list.length > 0 || (Array.isArray(w.readPlans) && w.readPlans.length > 0));
     box.innerHTML = `<details class="gm-subs-fold"${isOpen ? ' open' : ''}>`
       + `<summary><span class="gm-subs-title">구독</span><span class="gm-subs-hint">서비스사·플랜·기간·사용자·직급으로 셈하기</span><b class="gm-subs-total" data-total>${escapeHtml(totalText(list, rate))}</b></summary>`
-      + `<div class="gm-subs-body">${bookHtml()}${readHtml(w)}<div data-rate>${rateHtml(list, rate)}</div>`
+      + `<div class="gm-subs-body">${bookHtml()}${readHtml(w)}${fetchHtml()}<div data-shots>${shotsHtml(w)}</div><div data-rate>${rateHtml(list, rate)}</div>`
       + `<ol class="gm-subs-list">${list.map((l, i) => lineHtml({ ...l, custom: raw(w)[i]?.custom }, i, rate)).join('')}</ol>`
       + `<button type="button" class="ghost small gm-subs-add" data-act="sub-add"${list.length >= MAX_LINES ? ' disabled' : ''}>＋ 구독 줄</button>`
       + `<datalist id="gmSubPeople">${Object.keys(book.people).map((n) => `<option value="${escapeHtml(n)}"></option>`).join('')}</datalist></div></details>`;
     if (at) {
       const node = at.sub ? box.querySelector(`[data-sub="${at.sub}"]`) : box.querySelector(`[data-i="${at.i}"] [data-k="${at.k}"]`);
       node?.focus();
+    }
+    refreshShots();
+  }
+
+  /**
+   * 요금제를 가져온다 — 글의 갈래대로 조사(서비스 이름)·찍기(주소)·읽기(파일 경로)하고, 얻은 요금은 요금표에 더하고 화면은 그 서비스의 요금제 화면으로 둔다.
+   * line 이 있으면(줄의 요금 조사) 그 줄을, 없으면 서비스를 아직 고르지 않은 첫 줄을 얻은 서비스의 첫 플랜으로 채운다.
+   */
+  async function fetchPlans(text, { line = null } = {}) {
+    const w = work();
+    const q = String(text ?? '').trim();
+    if (!source || !w || fetching.busy) return;
+    const kind = source.kindOf(q);
+    if (!kind) { say('서비스 이름이나 요금제 주소·파일 경로를 적어 주세요', 'error'); return; }
+    fetching = { busy: true, text: '', tone: '' };
+    paint();
+    let done = '';
+    try {
+      // 사이트 접근 권한은 누른 이 자리에서 — 조사가 끝난 뒤에는 브라우저가 물어 주지 않는다.
+      if (kind !== 'path' && source.allow && !(await source.allow())) throw new Error('웹페이지를 찍으려면 사이트 접근 권한이 필요합니다 — 다시 누르고 허용해 주세요.');
+      let plans = [];
+      let files = [];
+      let url = '';
+      let from = '';
+      const notes = [];
+      if (kind === 'name') {
+        if (!source.research) throw new Error('요금 조사는 로컬 Claude CLI 연결이 있어야 합니다 — 요금제 주소나 파일 경로를 주면 그것을 읽습니다.');
+        say(`${q} 의 요금제를 조사하는 중입니다… (1~3분)`);
+        const got = await source.research(q);
+        plans = plansOf((got?.plans || []).map((p) => ({ ...p, service: got.service || q, provider: got.provider || '' })));
+        if (got?.note) notes.push(got.note);
+        if (!plans.length) throw new Error(`${q} 의 요금을 찾지 못했습니다${got?.note ? ` — ${got.note}` : ''}`);
+        url = String(got.url || '');
+        from = '조사';
+        if (url && source.capture) {
+          say(`${plans[0].service} 의 요금제 화면을 찍는 중입니다…`);
+          try {
+            files = (await source.capture(url)).files || [];
+          } catch (e) {
+            notes.push(`요금제 화면은 찍지 못했습니다(${e.message}) — 주소나 캡처 파일을 주면 첨부합니다`);
+          }
+        }
+      } else {
+        let pageText = '';
+        if (kind === 'url') {
+          say('요금제 화면을 찍는 중입니다…');
+          const cap = await source.capture(q);
+          files = cap.files || [];
+          pageText = cap.text || '';
+          url = cap.url || q;
+          from = '웹페이지';
+        } else {
+          say('파일을 읽는 중입니다…');
+          files = [await source.local(q)];
+          from = '파일';
+        }
+        files = files.filter((x) => shotType(x));
+        if (!files.length) throw new Error('그림·PDF 만 읽습니다.');
+        say('요금을 읽는 중입니다…');
+        plans = plansOf(await source.read(files, pageText));
+        if (!plans.length) throw new Error('요금을 읽지 못했습니다 — 요금제(플랜 이름과 요금)가 보이는 화면인지 확인해 주세요.');
+      }
+      if (work() !== w) return;
+      const found = servicesOf(plans);
+      book = normalizeSubBook({ ...book, plans: mergePlans(catalog(), plans), source: `${from} · ${found.map((x) => x.service).join('·')}`.slice(0, 80), at: today() });
+      keep();
+      if (shots && files.length) for (const x of found) await shots.put(x.service, { files, url, source: from, at: today() });
+      // 채울 줄 — 조사를 누른 줄, 없으면 서비스를 아직 고르지 않은 첫 줄. 얻은 서비스의 첫 플랜으로(플랜은 바로 옆에서 바꾼다).
+      const list = raw(w);
+      const target = line != null && list[line] ? line : list.findIndex((x) => !String(x?.service || '').trim() && !String(x?.plan || '').trim());
+      const next = target >= 0 ? list.map((x, n) => (n === target ? priced({ ...x, custom: '' }, plans[0]) : x)) : list;
+      open = true;
+      ask = '';
+      commit(w, next, rateFor(w, next));
+      onShots(w);
+      done = [`요금표에 ${plans.length}건을 더했습니다 — ${found.map((x) => x.service).join('·')}`, files.length ? `요금제 화면 ${files.length}장을 받아 두었습니다` : '', ...notes].filter(Boolean).join(' · ');
+      fetching = { busy: false, text: done, tone: '' };
+    } catch (e) {
+      fetching = { busy: false, text: e?.message || String(e), tone: 'error' };
+    } finally {
+      if (fetching.busy) fetching = { busy: false, text: '', tone: '' };
+      paint();
     }
   }
 
@@ -174,6 +325,7 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
     const node = e.target instanceof Element ? e.target : null;
     const w = work();
     if (!node || !w) return;
+    if (node.dataset.sub === 'ask') { ask = node.value; return; }
     if (node.dataset.sub === 'rate') {
       const rate = numOf(node.value);
       w.draft = { ...w.draft, fxRate: rate > 0 ? rate : null };
@@ -195,6 +347,7 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
     const node = e.target instanceof Element ? e.target : null;
     const w = work();
     if (!node || !w) return;
+    if (node.dataset.sub === 'ask') return;
     if (node.dataset.sub === 'rate') {
       // 쉼표를 넣어 다시 보이고, 마지막 환율로 남긴다.
       const rate = numOf(node.value);
@@ -272,6 +425,9 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       const source = String(w.source?.label || w.source?.summary || '읽은 문서').slice(0, 80);
       book = normalizeSubBook({ ...book, plans: act === 'sub-replace' ? got : mergePlans(catalog(), got), source, at: today() });
       keep();
+      // 읽힌 문서(사용자가 넣은 요금제 캡처·견적서)는 그 서비스들의 요금제 화면으로도 남긴다 — 다음 구독 품의에 저절로 첨부된다("사용자가 주던가").
+      const given = (w.files || []).filter((x) => !x.sub && !x.original && shotType(x));
+      if (shots && given.length) Promise.all(servicesOf(got).map((x) => shots.put(x.service, { files: given, source: '읽은 문서', at: today() }))).then(() => refreshShots()).catch(() => {});
       w.readPlans = [];
       open = true;
       onChange(w);
@@ -280,16 +436,26 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       book = normalizeSubBook({ ...book, plans: [], source: '', at: '' });
       keep();
       paint();
+    } else if (act === 'sub-fetch') {
+      fetchPlans(ask);
+    } else if (act === 'sub-research') {
+      const i = +btn.closest('[data-i]').dataset.i;
+      fetchPlans(subLinesOf([list[i]])[0]?.service, { line: i });
+    } else if (act === 'shot-drop') {
+      Promise.resolve().then(() => shots?.remove(btn.dataset.service)).then(() => { shotInfo.delete(serviceKey(btn.dataset.service)); onShots(w); return refreshShots(); });
     }
   }
 
   box.addEventListener('input', onInput);
   box.addEventListener('change', onChangeEvent);
   box.addEventListener('click', onClick);
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target instanceof Element && e.target.dataset.sub === 'ask' && !e.isComposing) { e.preventDefault(); fetchPlans(ask); }
+  });
   box.addEventListener('toggle', (e) => { if (e.target instanceof Element && e.target.matches('details.gm-subs-fold')) open = e.target.open; }, true);
 
   return {
-    paint, load,
+    paint, load, fetchPlans,
     /** 구독 품의로 시작한다 — 칸을 펴고 줄이 없으면 첫 줄을 세운다. */
     start() {
       const w = work();

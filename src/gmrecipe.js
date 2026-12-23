@@ -498,6 +498,33 @@ export const RECIPE = {
             "currency": "KRW",
             "cycle": "month"
           }
+        ],
+        "captures": [
+          {
+            "service": "Claude",
+            "url": "https://claude.com/pricing",
+            "taken": "2026-12-23",
+            "files": [
+              "recipes/gongmun/research-form/forms/research_task/purposes/purchase/subscription/claude.png"
+            ]
+          },
+          {
+            "service": "ChatGPT",
+            "url": "https://chatgpt.com/pricing",
+            "taken": "2026-12-23",
+            "files": [
+              "recipes/gongmun/research-form/forms/research_task/purposes/purchase/subscription/chatgpt-pro-100.png",
+              "recipes/gongmun/research-form/forms/research_task/purposes/purchase/subscription/chatgpt-pro-200.png"
+            ]
+          },
+          {
+            "service": "Google AI",
+            "url": "https://one.google.com/about/google-ai-plans/",
+            "taken": "2026-12-23",
+            "files": [
+              "recipes/gongmun/research-form/forms/research_task/purposes/purchase/subscription/google-ai.png"
+            ]
+          }
         ]
       },
       "fields": [
@@ -850,7 +877,8 @@ export const RECIPE = {
           "order": "주문 내역",
           "course": "강의 내용",
           "content": "강의 내용",
-          "other": "참고 자료"
+          "other": "참고 자료",
+          "plan": "요금제 화면"
         },
         "who": "vendor"
       }

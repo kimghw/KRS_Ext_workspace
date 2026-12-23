@@ -6,6 +6,8 @@ import { createRequire } from 'node:module';
 
 import { createSubBox } from '../gmsubbox.js';
 import { SUB_BOOK_KEY, DEFAULT_PLANS, sumSubs } from '../src/gmsubscribe.js';
+import { createShotStore } from '../src/gmsubshots.js';
+import { sourceKind } from '../src/urlcap.js';
 import { blankDraft, subscribeAuto } from '../src/gongmun.js';
 
 const require = createRequire(process.env.JSDOM_BASE || import.meta.url);
@@ -16,7 +18,7 @@ const ta = async (name, fn) => { await fn(); pass++; console.log('  ok  ' + name
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** 구독 칸 하나를 세운다 — 패널이 하는 대로 onChange 에서 subscribeAuto 로 다시 셈한다. */
-async function boot({ saved = null, w = { draft: blankDraft('purchase', { me: '홍길동' }), touched: [], source: { label: '주문 화면 · Anthropic' } } } = {}) {
+async function boot({ saved = null, w = { draft: blankDraft('purchase', { me: '홍길동' }), touched: [], source: { label: '주문 화면 · Anthropic' } }, more = {} } = {}) {
   const dom = new JSDOM('<!doctype html><body><section id="gmSubs" class="gm-subs hidden"></section></body>');
   const { window } = dom;
   globalThis.document = window.document;
@@ -28,6 +30,7 @@ async function boot({ saved = null, w = { draft: blankDraft('purchase', { me: '�
   const sub = createSubBox({
     box, escapeHtml, work: () => state.w, me: () => '홍길동', today: () => '2026-12-23', storage,
     onChange: (work) => { state.changes++; work.draft = subscribeAuto(work.draft, { touched: work.touched }).draft; },
+    ...more,
   });
   await sub.load();
   const q = (sel) => box.querySelector(sel);
@@ -205,5 +208,132 @@ await ta('요금표를 바꿔도 쓰던 줄의 요금은 그대로다(줄이 요
   assert.equal(state.w.draft.subs[0].price, 110);
   assert.equal(state.w.draft.total, sumSubs(state.w.draft.subs, 1000).total);
 });
+
+console.log('요금제 가져오기(2026-12-23 사용자 지정: "없는 경우 에이전트가 조사해서 리스트 갖어오고 플랜도 캡쳐해서 … 첨부로" · "url 이나 로컬 경로를 줘도 받아서 처리")');
+{
+  const png = (name) => ({ name, type: 'image/png', size: 9, dataUrl: `data:image/png;base64,${name}` });
+  const memory = () => { const m = new Map(); return { get: async (k) => m.get(k), set: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } }; };
+  const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+  /** 가져오는 길의 흉내 — 무엇을 불렀는지 남긴다. */
+  const kit = (over = {}) => {
+    const calls = [];
+    const shots = createShotStore({ backend: memory(), load: async (p) => ({ type: 'image/png', size: 5, dataUrl: `data:image/png;base64,${p.split('/').pop()}` }) });
+    const source = {
+      kindOf: sourceKind,
+      allow: async () => { calls.push('allow'); return true; },
+      research: async (name) => { calls.push(`research:${name}`); return { service: 'Spark', provider: 'Spark Labs', url: 'https://spark.example/pricing', note: '개인용 요금 기준', plans: [{ plan: 'Pro', price: 20, currency: 'USD', cycle: 'month' }, { plan: 'Team', price: 300000, currency: 'KRW', cycle: 'year', vat: 'excluded' }] }; },
+      capture: async (url) => { calls.push(`capture:${url}`); return { files: [png('cap1.png'), png('cap2.png')], text: 'Pro $20', url }; },
+      local: async (p) => { calls.push(`local:${p}`); return png('plan.png'); },
+      read: async (files, text) => { calls.push(`read:${files.length}:${text}`); return [{ service: 'Notion', provider: 'Notion Labs', plan: 'Plus', price: 12, currency: 'USD', cycle: 'month' }]; },
+      ...over,
+    };
+    const shotted = [];
+    return { calls, shots, source, shotted, more: { shots, source, onShots: (w) => shotted.push(w) } };
+  };
+
+  await ta('가져오기 칸은 길이 있을 때만 서고, 구독 줄의 서비스마다 요금제 화면이 있는지 보인다', async () => {
+    const plain = await boot();
+    plain.sub.start();
+    assert.equal(plain.q('[data-sub="ask"]'), null, '길이 없으면(검사·비교작성 탭) 서지 않는다');
+    const k = kit();
+    const { sub, q, pick, box } = await boot({ more: k.more });
+    sub.start();
+    assert.ok(q('[data-sub="ask"]'));
+    assert.equal(q('.gm-subs-shots'), null, '서비스를 고르기 전에는 요금제 화면 줄이 없다');
+    pick('[data-i="0"] [data-k="servicePick"]', 'ChatGPT');
+    await settle();
+    assert.match(q('.gm-subs-shots').textContent, /요금제 화면.*ChatGPT.*기본 · 2026-12-23 · 2장/);
+    assert.equal(box.querySelector('[data-act="shot-drop"]'), null, '기본 화면에는 버리기가 없다');
+  });
+
+  await ta('서비스 이름 — 에이전트가 조사한 요금이 요금표에 들고, 요금제 화면을 찍어 그 서비스의 화면으로 두고, 빈 줄을 첫 플랜으로 채운다', async () => {
+    const k = kit();
+    const { sub, state, store, q } = await boot({ more: k.more });
+    sub.start();
+    await sub.fetchPlans(' spark ');
+    assert.deepEqual(k.calls, ['allow', 'research:spark', 'capture:https://spark.example/pricing']);
+    assert.deepEqual(store[SUB_BOOK_KEY].plans.filter((p) => p.service === 'Spark').map((p) => `${p.provider} ${p.plan} ${p.price} ${p.currency} ${p.cycle} ${p.vat}`), ['Spark Labs Pro 20 USD month ', 'Spark Labs Team 300000 KRW year excluded']);
+    assert.equal(store[SUB_BOOK_KEY].plans.length, DEFAULT_PLANS.length + 2, '기본 요금표에 더한다');
+    assert.deepEqual([state.w.draft.subs[0].service, state.w.draft.subs[0].provider, state.w.draft.subs[0].plan, state.w.draft.subs[0].price, state.w.draft.subs[0].user], ['Spark', 'Spark Labs', 'Pro', 20, '홍길동']);
+    const kept = await k.shots.get('spark');
+    assert.deepEqual([kept.origin, kept.source, kept.url, kept.at, kept.files.map((f) => f.name).join()], ['saved', '조사', 'https://spark.example/pricing', '2026-12-23', '요금제_Spark_2026-12-23_1.png,요금제_Spark_2026-12-23_2.png']);
+    assert.equal(k.shotted.length, 1, '패널에 알려 첨부를 다시 맞춘다');
+    assert.match(q('[data-state]').textContent, /요금표에 2건을 더했습니다 — Spark · 요금제 화면 2장을 받아 두었습니다 · 개인용 요금 기준/);
+    assert.deepEqual([...q('[data-i="0"] [data-k="servicePick"]').options].map((o) => o.textContent).slice(-2), ['Spark Labs · Spark', '직접 입력']);
+    await settle();
+    assert.match(q('.gm-subs-shots').textContent, /Spark.*조사 · 2026-12-23 · 2장/);
+    q('[data-act="shot-drop"]').click();
+    await settle();
+    assert.equal(await k.shots.get('Spark'), null, '받은 화면을 버리면(기본이 없는 서비스) 없음이 된다');
+    assert.match(q('.gm-subs-shots').textContent, /Spark 없음/);
+  });
+
+  await ta('요금표에 없는 서비스를 직접 적은 줄에는 요금 조사 단추가 서고, 누르면 그 줄이 조사한 서비스의 첫 플랜이 된다', async () => {
+    const k = kit();
+    const { sub, state, q, pick, type, box } = await boot({ more: k.more });
+    sub.start();
+    assert.equal(q('[data-act="sub-research"]'), null);
+    pick('[data-i="0"] [data-k="servicePick"]', '__custom');
+    type('[data-i="0"] [data-k="service"]', 'spark');
+    sub.paint();
+    q('[data-act="sub-research"]').click();
+    await settle(40);
+    assert.deepEqual(k.calls.slice(0, 2), ['allow', 'research:spark']);
+    assert.deepEqual([state.w.draft.subs[0].service, state.w.draft.subs[0].plan, state.w.draft.subs[0].price], ['Spark', 'Pro', 20]);
+    assert.equal(box.querySelector('[data-act="sub-research"]'), null, '요금표에 든 서비스가 됐다');
+  });
+
+  await ta('웹 주소 — 그 화면을 찍고 요금을 읽어 요금표에 더한다 · 파일 경로 — 다리가 읽은 파일로 같은 일을 한다', async () => {
+    const k = kit();
+    const { sub, state, store, q } = await boot({ more: k.more });
+    sub.start();
+    await sub.fetchPlans('notion.com/pricing');
+    assert.deepEqual(k.calls, ['allow', 'capture:notion.com/pricing', 'read:2:Pro $20']);
+    assert.ok(store[SUB_BOOK_KEY].plans.some((p) => p.service === 'Notion' && p.plan === 'Plus' && p.price === 12));
+    assert.deepEqual([(await k.shots.get('Notion')).source, (await k.shots.get('Notion')).files.length], ['웹페이지', 2]);
+    assert.equal(state.w.draft.subs[0].service, 'Notion');
+    k.calls.length = 0;
+    await sub.fetchPlans('"C:\\Users\\me\\요금제.png"');
+    assert.deepEqual(k.calls, ['local:"C:\\Users\\me\\요금제.png"', 'read:1:'], '파일은 사이트 권한을 묻지 않는다');
+    assert.deepEqual([(await k.shots.get('Notion')).source, (await k.shots.get('Notion')).files[0].dataUrl], ['파일', 'data:image/png;base64,plan.png']);
+    assert.match(q('[data-state]').textContent, /요금표에 1건을 더했습니다 — Notion · 요금제 화면 1장/);
+  });
+
+  await ta('못 가져오면 까닭을 적고 요금표·줄은 그대로다 — 권한 거절·요금 없음·화면만 못 찍음', async () => {
+    const denied = kit({ allow: async () => false });
+    const a = await boot({ more: denied.more });
+    a.sub.start();
+    await a.sub.fetchPlans('spark');
+    assert.match(a.q('[data-state]').textContent, /사이트 접근 권한이 필요합니다/);
+    assert.ok(a.q('[data-state]').classList.contains('error'));
+    assert.equal(a.store[SUB_BOOK_KEY], undefined);
+    const none = kit({ research: async () => ({ service: 'Spark', plans: [], note: '공식 요금 화면을 찾지 못했습니다' }) });
+    const b = await boot({ more: none.more });
+    b.sub.start();
+    await b.sub.fetchPlans('spark');
+    assert.match(b.q('[data-state]').textContent, /spark 의 요금을 찾지 못했습니다 — 공식 요금 화면을 찾지 못했습니다/);
+    assert.equal(b.state.w.draft.subs[0].service, '');
+    const noshot = kit({ capture: async () => { throw new Error('로그인 화면'); } });
+    const c = await boot({ more: noshot.more });
+    c.sub.start();
+    await c.sub.fetchPlans('spark');
+    assert.match(c.q('[data-state]').textContent, /요금표에 2건을 더했습니다 — Spark · 개인용 요금 기준 · 요금제 화면은 찍지 못했습니다\(로그인 화면\)/);
+    assert.equal(await noshot.shots.get('Spark'), null);
+    assert.equal(c.state.w.draft.subs[0].plan, 'Pro', '요금은 들어간다');
+    await c.sub.fetchPlans('   ');
+    assert.match(c.q('[data-state]').textContent, /서비스 이름이나 요금제 주소·파일 경로를 적어 주세요/);
+  });
+
+  await ta('읽은 문서의 요금을 요금표로 쓰면 그 문서가 그 서비스들의 요금제 화면으로도 남는다(사용자가 준 캡처)', async () => {
+    const k = kit();
+    const w = read();
+    w.files = [png('사용자캡처.png'), { ...png('요금제_Claude_2026-12-23.png'), sub: 'claude' }, { name: '메일.eml', type: 'message/rfc822', dataUrl: 'data:x', original: true }];
+    const { click } = await boot({ w, more: k.more });
+    click('[data-act="sub-merge"]');
+    await settle();
+    const kept = await k.shots.get('Claude');
+    assert.deepEqual([kept.origin, kept.source, kept.files.length, kept.files[0].dataUrl], ['saved', '읽은 문서', 1, 'data:image/png;base64,사용자캡처.png']);
+  });
+}
 
 console.log(`\n${pass}개 통과`);

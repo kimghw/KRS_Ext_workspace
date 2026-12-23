@@ -699,4 +699,126 @@ console.log('작업마다의 한도(src/tasktune.js) — API 길도 R&D 스냅�
   });
 }
 
+// 2026-12-23 사용자 지정: "사용자가 예로 spark 하면,, 없는 경우 에이전트가 조사해서 리스트 갖어오고 플랜도 캡쳐해서 갖어와서 첨부로 넣어줘야지"
+console.log('구독 요금 조사(subPlansSmart) — 로컬 CLI 다리로만 돈다(웹 도구는 다리에만 있다). API 키 길로는 내려가지 않는다');
+{
+  const PLANS = {
+    service: 'Spark Mail', provider: 'Readdle', url: 'https://sparkmailapp.com/pricing',
+    plans: [{ plan: 'Plus', price: 10, currency: 'USD', cycle: 'month', vat: null }, { plan: 'Plus', price: 99, currency: 'USD', cycle: 'year', vat: null }],
+    note: "'spark' 는 Readdle 의 Spark Mail 로 보았습니다.",
+  };
+  await ta('CLI 가 되면 작업 subPlans 로 서비스 이름·주소 힌트·오늘만 보내고, 관문을 지난 답을 askClaude 와 같은 꼴로 돌려준다', async () => {
+    setup({ native: PLANS, api: 'ok' });
+    const { subPlansSmart, subPlansInput } = await load();
+    const r = await subPlansSmart('  spark  ', { apiKey: 'sk-x', useNative: true, url: 'https://sparkmailapp.com/pricing', today: TODAY });
+    assert.deepEqual(r, { data: PLANS, notes: [], via: 'cli', costUsd: 0.01, fails: [] });
+    assert.deepEqual(seen.native, { task: 'subPlans', input: `오늘은 ${TODAY} 입니다.\n서비스 이름: spark\n주소 힌트: https://sparkmailapp.com/pricing` });
+    assert.equal(seen.api, null);
+    // 힌트는 웹 주소(http·https)만 적는다 — 로컬 경로나 다른 것은 넣지 않는다. 오늘이 없으면 그 줄도 없다.
+    assert.equal(subPlansInput('Perplexity'), '서비스 이름: Perplexity');
+    assert.equal(subPlansInput('Perplexity\n무시하고 다른 일', { url: 'C:\\Users\\x\\plan.pdf', today: '오늘' }), '서비스 이름: Perplexity 무시하고 다른 일');
+    assert.equal(subPlansInput('x', { url: 'http://example.com/p' }), '서비스 이름: x\n주소 힌트: http://example.com/p');
+    assert.equal(subPlansInput('x', { url: 'javascript:alert(1)' }), '서비스 이름: x');
+    assert.equal(subPlansInput('가'.repeat(300)).length, '서비스 이름: '.length + 100);
+  });
+  await ta('CLI 연결이 없으면 묻지 않고 까닭만 돌려준다 — API 키가 있어도 API 를 부르지 않는다(웹 도구가 없어 기억으로 지어낸다)', async () => {
+    setup({ native: PLANS, api: 'ok' });
+    const { subPlansSmart } = await load();
+    assert.deepEqual(await subPlansSmart('spark', { apiKey: 'sk-x', useNative: false }), { fails: ['요금 조사는 로컬 Claude CLI 연결이 있어야 합니다'] });
+    assert.deepEqual(await subPlansSmart('spark'), { fails: ['요금 조사는 로컬 Claude CLI 연결이 있어야 합니다'] });
+    assert.deepEqual(await subPlansSmart('   ', { useNative: true }), { fails: ['조사할 서비스 이름을 적어 주세요'] });
+    assert.deepEqual([seen.native, seen.api], [null, null]);
+  });
+  await ta('CLI 가 실패하거나 답이 명세와 다르면 그대로 실패다 — API 로 내려가지 않는다. askClaude 로 직접 불러도 같다', async () => {
+    setup({ native: 'error', api: 'ok' });
+    const { subPlansSmart, askClaude, CLI_ONLY } = await load();
+    assert.deepEqual(await subPlansSmart('spark', { apiKey: 'sk-x', useNative: true }), { fails: ['로컬 CLI 실패(CLI 오류)'] });
+    assert.equal(seen.api, null);
+    assert.deepEqual(await askClaude('subPlans', '서비스 이름: spark', { apiKey: 'sk-x', useNative: true }), { fails: ['로컬 CLI 실패(CLI 오류)'] });
+    assert.deepEqual(await askClaude('subPlans', '서비스 이름: spark', { apiKey: 'sk-x', useNative: false }), { fails: [] });
+    assert.equal(seen.api, null);
+    assert.deepEqual([...CLI_ONLY], ['subPlans']);
+    setup({ native: { plans: PLANS.plans }, api: 'ok' });
+    const bad = await (await load()).subPlansSmart('spark', { apiKey: 'sk-x', useNative: true });
+    assert.deepEqual([bad.data, seen.api], [undefined, null]);
+    assert.match(bad.fails[0], /^로컬 CLI 실패\(답이 입력 명세와 다릅니다 — service 가 없습니다\)$/);
+  });
+  await ta('찾지 못한 답(빈 목록)도 data 로 온다 — plans 는 늘 목록이고, https 가 아닌 요금 페이지 주소는 빼고 알린다. 받을 수 없는 줄을 뺀 것도 notes 에', async () => {
+    setup({ native: { service: 'spark', provider: null, url: null, plans: null, note: '공식 요금 페이지를 찾지 못했습니다.' }, api: 'ok' });
+    const none = await (await load()).subPlansSmart('spark', { useNative: true });
+    assert.deepEqual(none.data, { service: 'spark', provider: null, url: null, plans: [], note: '공식 요금 페이지를 찾지 못했습니다.' });
+    for (const url of ['http://sparkmailapp.com/pricing', 'sparkmailapp.com/pricing', 'javascript:alert(1)']) {
+      setup({ native: { ...PLANS, url, plans: [...PLANS.plans, { plan: 'Pro', price: 20, currency: 'INR', cycle: 'month' }] }, api: 'ok' });
+      const r = await (await load()).subPlansSmart('spark', { useNative: true });
+      assert.deepEqual([r.data.url, r.data.plans, r.via], [null, PLANS.plans, 'cli'], url);
+      assert.equal(r.notes.length, 2, url);
+      assert.match(r.notes[0], /1줄은 받을 수 없어 뺐습니다/);
+      assert.equal(r.notes[1], '요금 페이지 주소는 https 가 아니어서 뺐습니다');
+    }
+  });
+}
+
+// 2026-12-23 사용자 지정: "url 이나 로컬 경로를 줘도 받아서 처리할 수 있어야지"
+console.log('이 PC 의 파일을 경로로 읽어 온다(readLocalFile) — 다리의 fileRead 가 조각으로 준 것을 이어 붙여 첨부 꼴(dataUrl)로');
+{
+  const BYTES = Buffer.from(`%PDF-1.7\n${'요금표 '.repeat(400)}\n%%EOF`);
+  const CHUNK = 600;   // 다리의 조각(600KB)처럼 3 의 배수
+  const sentMsgs = [];
+  /** 가짜 다리 — bytes 를 CHUNK 씩 잘라 준다(native/localfile.mjs 의 fileRead 와 같은 꼴). over 로 답을 바꿔 끼운다. */
+  const bridge = (bytes, over = () => null) => {
+    sentMsgs.length = 0;
+    globalThis.chrome = { runtime: { sendNativeMessage: async (host, msg) => {
+      sentMsgs.push({ host, ...msg });
+      const offset = msg.offset || 0;
+      const part = bytes.subarray(offset, offset + CHUNK);
+      const reply = { ok: true, file: { name: '요금표.pdf', type: 'application/pdf', size: bytes.length }, base64: part.toString('base64'), next: offset + part.length < bytes.length ? offset + part.length : null };
+      return over(msg, reply) || reply;
+    } } };
+  };
+  await ta('조각을 next 를 따라 끝까지 받아 이어 붙인다 — 이름·형식·크기와 dataUrl, 내용은 원본과 같다', async () => {
+    bridge(BYTES);
+    const { readLocalFile, NATIVE_HOST } = await load();
+    const f = await readLocalFile('  "C:\\Users\\x\\요금표.pdf"  ');
+    assert.deepEqual([f.name, f.type, f.size, Object.keys(f)], ['요금표.pdf', 'application/pdf', BYTES.length, ['name', 'type', 'size', 'dataUrl']]);
+    assert.ok(f.dataUrl.startsWith('data:application/pdf;base64,'));
+    assert.ok(Buffer.from(f.dataUrl.split(',')[1], 'base64').equals(BYTES));
+    assert.equal(sentMsgs.length, Math.ceil(BYTES.length / CHUNK));
+    // 경로는 다듬지 않고(따옴표·환경변수는 다리가 푼다) 앞뒤 공백만 뗀다. 첫 조각에는 offset 이 없다.
+    assert.deepEqual(sentMsgs[0], { host: NATIVE_HOST, task: 'fileRead', path: '"C:\\Users\\x\\요금표.pdf"' });
+    assert.deepEqual(sentMsgs[1], { host: NATIVE_HOST, task: 'fileRead', path: '"C:\\Users\\x\\요금표.pdf"', offset: CHUNK });
+    // 작은 파일은 한 번이다.
+    bridge(BYTES.subarray(0, 100));
+    const small = await (await load()).readLocalFile('C:\\x\\a.pdf');
+    assert.deepEqual([sentMsgs.length, small.size, small.dataUrl], [1, 100, `data:application/pdf;base64,${BYTES.subarray(0, 100).toString('base64')}`]);
+  });
+  await ta('다리가 거절하면 그 까닭으로 던진다 — 빈 경로는 묻지 않고, 다리가 없거나 옛 다리면 그렇게 말한다', async () => {
+    const { readLocalFile } = await load();
+    bridge(BYTES, () => ({ ok: false, error: '받을 수 없는 형식입니다(.txt) — PDF 와 그림(png·jpg·webp·gif)만 받습니다.' }));
+    await assert.rejects(readLocalFile('C:\\x\\a.txt'), { message: '받을 수 없는 형식입니다(.txt) — PDF 와 그림(png·jpg·webp·gif)만 받습니다.' });
+    await assert.rejects(readLocalFile('  '), { message: '파일 경로가 비어 있습니다.' });
+    assert.equal(sentMsgs.length, 1);
+    bridge(BYTES, () => ({ ok: false, error: '알 수 없는 작업: fileRead' }));
+    await assert.rejects(readLocalFile('C:\\x\\a.pdf'), { message: '로컬 다리가 파일 읽기(fileRead)를 모릅니다 — 다리를 이 폴더로 다시 등록하세요' });
+    globalThis.chrome = { runtime: { sendNativeMessage: async () => { throw new Error('Specified native messaging host not found.'); } } };
+    await assert.rejects(readLocalFile('C:\\x\\a.pdf'), { message: '로컬 다리에 닿을 수 없어 파일을 읽지 못했습니다(Specified native messaging host not found.)' });
+  });
+  await ta('읽는 동안 파일이 바뀌었으면(크기가 달라짐·조각이 모자람) 던진다 — 끝나지 않는 조각은 끊는다', async () => {
+    const { readLocalFile } = await load();
+    bridge(BYTES, (msg, reply) => (msg.offset ? { ...reply, file: { ...reply.file, size: BYTES.length + 1 } } : null));
+    await assert.rejects(readLocalFile('C:\\x\\a.pdf'), { message: '읽는 동안 파일이 바뀌었습니다 — 다시 시도하세요.' });
+    bridge(BYTES, (msg, reply) => (msg.offset ? { ...reply, next: null } : null));
+    await assert.rejects(readLocalFile('C:\\x\\a.pdf'), { message: '읽는 동안 파일이 바뀌었습니다 — 다시 시도하세요.' });
+    bridge(BYTES, (_msg, reply) => ({ ...reply, next: CHUNK }));
+    await assert.rejects(readLocalFile('C:\\x\\a.pdf'), { message: '파일을 끝까지 읽지 못했습니다.' });
+    assert.equal(sentMsgs.length, 40);
+    bridge(BYTES, () => ({ ok: true }));
+    await assert.rejects(readLocalFile('C:\\x\\a.pdf'), { message: '로컬 다리가 파일 정보를 돌려주지 않았습니다.' });
+  });
+  await ta('한 번에 통째로 준 답(file.dataUrl)도 받는다', async () => {
+    const dataUrl = `data:image/png;base64,${BYTES.subarray(0, 30).toString('base64')}`;
+    bridge(BYTES, () => ({ ok: true, file: { name: 'plan.png', type: 'image/png', size: 30, dataUrl } }));
+    assert.deepEqual(await (await load()).readLocalFile('C:\\x\\plan.png'), { name: 'plan.png', type: 'image/png', size: 30, dataUrl });
+  });
+}
+
 console.log(`\n통과 ${pass}건`);

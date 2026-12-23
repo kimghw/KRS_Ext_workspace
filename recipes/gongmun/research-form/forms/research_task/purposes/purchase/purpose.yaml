@@ -42,6 +42,24 @@ subscription:
     - { service: Google AI, provider: Google, plan: Plus, price: 7500, currency: KRW, cycle: month }
     - { service: Google AI, provider: Google, plan: Pro, price: 29000, currency: KRW, cycle: month }
     - { service: Google AI, provider: Google, plan: Ultra, price: 119000, currency: KRW, cycle: month }  # 화면에 "최저가" 로 적힌 요금
+  # 요금제 화면(2026-12-23 사용자 지정: "기본적으로 플랜에 대한 캡쳐를 가지고 있어야지") — 서비스마다 요금의 증빙으로 첨부하는 요금제 화면 캡처와 그 화면의 주소.
+  # 구독 줄에 그 서비스가 있으면 화면이 첨부 목록의 '요금제 화면'(attach_rules.yaml parts 의 plan)에 넣는다. files 는 확장 폴더에서 본 경로이고 위 PDF 에서 꺼낸 그림 그대로다.
+  # 사용자가 새 캡처·URL·파일 경로를 주거나 에이전트가 조사해 오면 그것이 이 기본을 덮는다(브라우저에 남는다 — src/gmsubshots.js).
+  captures:
+    - service: Claude
+      url: https://claude.com/pricing
+      taken: 2026-12-23
+      files: [recipes/gongmun/research-form/forms/research_task/purposes/purchase/subscription/claude.png]
+    - service: ChatGPT
+      url: https://chatgpt.com/pricing
+      taken: 2026-12-23
+      files:
+        - recipes/gongmun/research-form/forms/research_task/purposes/purchase/subscription/chatgpt-pro-100.png
+        - recipes/gongmun/research-form/forms/research_task/purposes/purchase/subscription/chatgpt-pro-200.png
+    - service: Google AI
+      url: https://one.google.com/about/google-ai-plans/
+      taken: 2026-12-23
+      files: [recipes/gongmun/research-form/forms/research_task/purposes/purchase/subscription/google-ai.png]
 
 # 견적서 오리기(2026-10-08 사용자 지정: "데이터를 넣어주면 견적서 부분을 추출 … 가격부분과 주변 내용을 캡쳐") — 넣은 그림이 견적서 양식이 아니라
 # 쇼핑몰 화면 캡처이면 가격과 그 둘레만 오려(src/quotecut.js) 견적서 한 장으로 첨부하고, 오려 낸 화면 장들은 첨부에서 뺀다.

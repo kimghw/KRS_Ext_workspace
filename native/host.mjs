@@ -18,6 +18,7 @@ import { gitStatus, gitPull } from './gitsync.mjs';
 import * as helpChat from './helpchat.mjs';
 import { stash as stashFile, unstash as unstashGroup } from './mailstash.mjs';
 import { topdf as wordToPdf, stashRead as readStashed, officeCheck as checkOffice } from './topdf.mjs';
+import { fileRead as readLocal } from './localfile.mjs';
 
 // 2026-10-05 사용자 지정: "모두 opus 5.5로 변경해줘" — 그 전에는 빨리 답하는 claude-haiku-4-5 였다(2026-10-03).
 const MODEL = 'claude-opus-5-5';
@@ -50,10 +51,16 @@ const PRIVATE_TASKS = new Map([
   // 회신 한 통의 수락·거부(2026-12-18) — 회신 본문의 앞부분이 가므로 같은 길.
   ['mailReply', 'Claude CLI로 회신을 판정하지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.'],
 ]);
+// 웹에서 찾아 읽어야 답할 수 있는 작업 — **여기 적힌 것만** 웹 도구 둘(WebSearch·WebFetch)을 받는다(구독 요금 조사 — 2026-12-23 사용자 지정:
+// "사용자가 예로 spark 하면,, 없는 경우 에이전트가 조사해서 리스트 갖어오고"). 그 밖의 도구(파일·명령·하위 에이전트)와 사용자 설정(훅·MCP·스킬)은
+// 다른 작업처럼 싣지 않는다. 웹 없이 답하는 길(기억으로 요금을 지어내는 길)로는 내려가지 않는다 — 한 번 부르고, 안 되면 실패다(cliCall·runClaude).
+export const WEB_TASKS = new Set(['subPlans']);
+const WEB_TOOLS = 'WebSearch,WebFetch';
 const TASKS = Object.fromEntries(Object.keys(SPEC_TASKS).map((name) =>
   [name, { system: systemPrompt(name, { jsonOnly: true }), tune: tuneOf(name),
     // 검토 탭의 자료와 문답은 호출 기록과 느린 호출의 디버그 파일 양쪽에서 제외한다. 첨부는 계속 허용한다.
-    privateReview: name === 'consultLocation' || name === 'consultAnswer' }]));
+    privateReview: name === 'consultLocation' || name === 'consultAnswer',
+    ...(WEB_TASKS.has(name) ? { web: true } : {}) }]));
 
 /* ------------------------------------------------------------- 호출 기록 */
 
@@ -204,6 +211,26 @@ function stripFence(text) {
   return (m ? m[1] : t).trim();
 }
 
+/**
+ * 답의 글에서 JSON 을 꺼낸다. loose 는 웹 작업(WEB_TASKS)의 답이다 — 도구를 여러 차례 쓴 뒤의 마지막 답이라 JSON 앞뒤에 한두 마디가 붙기도 한다:
+ * 통째로 JSON 이 아니면 글 속의 마지막 코드 펜스, 그것도 아니면 첫 { 부터 마지막 } 까지를 본다. 그 밖의 작업은 전과 같다(통째로 JSON 이어야 한다).
+ */
+export function jsonOf(text, loose = false) {
+  const t = stripFence(text);
+  try {
+    return JSON.parse(t);
+  } catch (e) {
+    if (!loose) throw e;
+    for (const m of [...t.matchAll(/```(?:json)?\s*([\s\S]*?)\s*```/g)].reverse()) {
+      try { return JSON.parse(m[1]); } catch { /* 이 펜스는 JSON 이 아니다 */ }
+    }
+    const from = t.indexOf('{');
+    const to = t.lastIndexOf('}');
+    if (from < 0 || to <= from) throw e;
+    return JSON.parse(t.slice(from, to + 1));
+  }
+}
+
 /** 기록에 남길 사정을 붙인 오류. 확장에는 message 만 간다. */
 const fail = (message, detail) => Object.assign(new Error(message), { detail });
 
@@ -244,6 +271,18 @@ export function cliCall(task, input, files = [], { direct = false } = {}) {
   const tune = task.tune || DEFAULT_TUNE;
   // 기본 에이전트 프롬프트를 빼면 캐시 토큰이 38K -> 4K 로 줄고 지시도 잘 따른다
   const common = ['--model', MODEL, '--effort', tune.effort, '--system-prompt', task.system, '--exclude-dynamic-system-prompt-sections'];
+  if (task.web) {
+    // 웹 작업(WEB_TASKS)은 어떻게 불러도 이 인자뿐이다 — 웹 도구가 없는 인자는 만들지 않는다(direct 를 보지 않는다). 첨부도 받지 않는다.
+    // 바로 싣는 길과 같은 틀(사용자 설정·MCP·세션 기록 없음)에 내장 도구를 WebSearch·WebFetch 둘만 주고(--tools), 그 둘은 묻지 않고 쓰게 하며(--allowedTools),
+    // 그 밖에 물어야 하는 것은 모두 거절한다(--permission-prompts none — 물어볼 사람이 없다). 조사한 뒤의 마지막 답이 결과다(loose — spawnClaude 의 jsonOf).
+    const line = JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: input }] } });
+    return {
+      args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', ...common,
+        '--safe-mode', '--strict-mcp-config', '--no-session-persistence',
+        '--tools', WEB_TOOLS, '--allowedTools', WEB_TOOLS, '--permission-prompts', 'none'],
+      stdin: `${line}\n`, env: cliEnv(), limitMs: limitOf(tune), cleanup: () => {}, noDebug: task.privateReview, loose: true,
+    };
+  }
   if (direct) {
     const line = JSON.stringify({ type: 'user', message: { role: 'user', content: [...files.map(attachBlock), { type: 'text', text: input }] } });
     return {
@@ -299,6 +338,16 @@ export async function runClaude(task, input, files = [], { lean = false, call = 
   if ([...PRIVATE_TASKS.keys()].some((name) => task === TASKS[name])) {
     return call({ ...cliCall(task, input, [], { direct: true }), noDebug: true });
   }
+  // 웹 작업(WEB_TASKS)은 웹 도구를 준 한 번뿐이다 — 안 되면 실패다. 다시 부르는 길에는 웹이 없어 기억으로 답하게 된다.
+  if (task.web) {
+    try {
+      const { timing, ...r } = await call(cliCall(task, input));
+      return { ...r, cli: [{ path: 'web', ...timing }] };
+    } catch (e) {
+      e.detail = { ...e.detail, cli: [{ path: 'web', error: clip(e.message, 200), ...e.timing, ...(e.detail?.costUsd != null ? { costUsd: e.detail.costUsd } : {}) }] };
+      throw e;
+    }
+  }
   let first = null;
   // cli 는 claude 를 부른 차례마다의 시간이다(기록에 남긴다 — 느린 호출이 어디서 걸렸는지 본다). 빠른 길이 안 돼 다시 부르면 둘이다.
   const cli = [];
@@ -329,7 +378,7 @@ export async function runClaude(task, input, files = [], { lean = false, call = 
   }
 }
 
-export function spawnClaude({ args, stdin, env, limitMs, cleanup, noDebug = false }) {
+export function spawnClaude({ args, stdin, env, limitMs, cleanup, noDebug = false, loose = false }) {
   return new Promise((resolve, reject) => {
     // shell 을 쓰면 Windows 에서 인자가 이어붙기만 해서 공백 섞인 프롬프트가 깨진다.
     // claude 는 실제 실행 파일이므로 셸 없이 직접 띄운다.
@@ -454,7 +503,7 @@ export function spawnClaude({ args, stdin, env, limitMs, cleanup, noDebug = fals
       }
 
       try {
-        resolve({ data: JSON.parse(stripFence(env.result)), costUsd: env.total_cost_usd, timing: timing(env) });
+        resolve({ data: jsonOf(env.result, loose), costUsd: env.total_cost_usd, timing: timing(env) });
       } catch {
         reject(Object.assign(fail('모델이 JSON 을 돌려주지 않았습니다.',
           { raw: clip(env.result, 2000), costUsd: env.total_cost_usd }), { timing: timing(env, true) }));
@@ -494,10 +543,12 @@ async function extractText(input, files) {
  * 여기서는 받기·살펴보기·멈추기만). 요청과 멈추기는 남기고, 1.5초마다 오는 살펴보기는 남기지 않는다.
  *
  * @param {object} msg
- * @param {{ run?: Function, log?: Function, tail?: Function, text?: Function, git?: {status: Function, pull: Function}, help?: {ask: Function, job: Function, cancel: Function} }} [deps] 테스트가 갈아 끼운다
+ * fileRead 는 공문 탭 구독 칸이 경로로 받은 파일(PDF·그림)을 읽어 갈 때 부른다(native/localfile.mjs) — 첫 조각과 거절만 남긴다.
+ *
+ * @param {{ run?: Function, log?: Function, tail?: Function, text?: Function, git?: {status: Function, pull: Function}, help?: {ask: Function, job: Function, cancel: Function}, file?: Function }} [deps] 테스트가 갈아 끼운다
  */
 export async function handle(msg, { run = runClaude, log = writeLog, tail = tailLogs, text = extractText, git = { status: gitStatus, pull: gitPull }, help = helpChat,
-  stash = stashFile, unstash = unstashGroup, topdf = wordToPdf, readStash = readStashed, office = checkOffice } = {}) {
+  stash = stashFile, unstash = unstashGroup, topdf = wordToPdf, readStash = readStashed, office = checkOffice, file = readLocal } = {}) {
   // help: 이 다리가 Help Chat 을 아는가 — 다른 폴더(옛 사본)의 다리가 등록돼 있으면 없다.
   if (msg?.task === 'ping') return { ok: true, pong: true, help: true };
   if (msg?.task === 'helpJob') return help.job(msg);
@@ -531,6 +582,15 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
   if (msg?.task === 'stashRead') return readStash(msg);
   // 받은 첨부를 PDF 로 바꿀 LibreOffice 실행 환경이 있는가(native/setup-office.ps1) — 없으면 확장은 예전처럼 원본으로 미리 보고 ZIP 에 원본을 담는다(2026-12-20). 읽기만이라 남기지 않는다.
   if (msg?.task === 'officeCheck') return office(msg);
+  // 이 PC 의 파일 하나(PDF·그림, 10MB 까지)를 조각으로 읽어 보낸다 — 공문 탭 구독 칸에 요금 견적서·플랜 캡처를 경로로 줬을 때(native/localfile.mjs,
+  // 2026-12-23 "url 이나 로컬 경로를 줘도 받아서 처리할 수 있어야지"). 기록에는 경로·크기만 남기고 내용은 남기지 않는다 — 첫 조각과 거절만 적는다(조각마다 적으면 기록이 그것으로 찬다).
+  if (msg?.task === 'fileRead') {
+    const r = file(msg);
+    if (!r.ok || !Number(msg.offset)) {
+      log({ task: 'fileRead', ok: !!r.ok, path: clip(String(msg.path ?? ''), 300), ...(r.ok ? { size: r.file.size, type: r.file.type } : { error: r.error }) });
+    }
+    return r;
+  }
   if (msg?.task === 'gitStatus') return git.status();
   if (msg?.task === 'gitPull') {
     const started = Date.now();
@@ -570,7 +630,8 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
   }
 
   // 첨부(출장 증빙·공문 문서). 모양이 맞는 것만, 여섯 장까지. 기록에는 이름과 크기만 남긴다 — 영수증 그림을 기록 파일에 쌓지 않는다.
-  const files = (Array.isArray(msg.files) ? msg.files : [])
+  // 웹 작업(구독 요금 조사)은 첨부를 받지 않는다 — 서비스 이름과 주소 힌트만 간다.
+  const files = (task.web || !Array.isArray(msg.files) ? [] : msg.files)
     .filter((f) => f && typeof f.dataUrl === 'string' && /^data:[^;]+;base64,/.test(f.dataUrl)).slice(0, 6)
     .map((f) => ({ name: String(f.name || 'file'), type: String(f.type || ''), dataUrl: f.dataUrl }));
   const started = Date.now();

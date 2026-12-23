@@ -48,7 +48,7 @@ import { BOOK_KEY, normalizeBook, refsText, supportText, MAX_PROJECTS as RND_MAX
 import { SET_KEY as RND_SET_KEY } from './src/rnderp.js';
 import { budgetCheck, budgetText, budgetTitle, itemOf } from './src/gmbudget.js';
 import PLAN from './rerp/plan.js';
-import { askClaude, gongmunSmart, gongmunReasonSmart, gongmunAgentSmart } from './src/llm.js';
+import { askClaude, gongmunSmart, gongmunReasonSmart, gongmunAgentSmart, subPlansSmart, readLocalFile } from './src/llm.js';
 import { readSlots } from './src/pagecap.js';
 import { dropReady, parseDrop, grabDropped } from './src/mailgrab.js';
 import { cutBoxes, cutDrop, cutName, cutQuote, CUT_PAD, PAD_STEP, MAX_PAD } from './src/quotecut.js';
@@ -69,7 +69,9 @@ import { memoSuggest } from './src/memo.js';
 import { idbBackend } from './src/evidence.js';
 import { fetchAcct, fiscalYearOf } from './src/eacct.js';
 import { createSubBox } from './gmsubbox.js';
-import { plansFromLines } from './src/gmsubscribe.js';
+import { plansFromLines, servicesIn, serviceKey } from './src/gmsubscribe.js';
+import { createShotStore, SHOT_PART } from './src/gmsubshots.js';
+import { sourceKind, urlOf, captureUrl, allowSites } from './src/urlcap.js';
 
 const FILE_LIMIT = 10 * 1024 * 1024;
 /**
@@ -136,6 +138,10 @@ const formLabel = (id) => FORMS.find((f) => f.id === id)?.label || id;
  */
 export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '', flash = () => {}, webcap = {}, compareTab = '', actions: given = null, openSetting = null, suggest = memoSuggest,
   registerConsultMail, consultOpinions = null, acct = { get: (year, io) => fetchAcct(year, io) }, filesBackend = idbBackend({ name: FILES_DB, store: 'files' }),
+  // 구독 품의의 요금제 화면 보관함(src/gmsubshots.js — 기본은 확장 폴더의 그림, 받은 것은 IndexedDB). 검사는 갈아 끼운다.
+  subShots = createShotStore(),
+  // 구독 칸의 요금제 가져오기 길(조사·찍기·파일 읽기 — 아래 subSource 의 기본을 덮는다). 검사는 갈아 끼운다.
+  subSource: givenSource = null,
   // 자문 세부내역 PDF(2026-12-19 — 본문 표에서 뺀 위원 × 대상 보고서). 캔버스로 그리므로 검사는 갈아 끼운다.
   detailPdf = async (detail) => (await import('./src/consultdetail.js')).detailPdf(detail) }) {
   const el = {
@@ -231,7 +237,38 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   const cur = () => st.work[st.kind] || null;
   // 구독 칸(구매 갈래 — gmsubbox.js, 2026-12-23 사용자 지정: "구매에 구독을 넣고 … 서비스사, 플랜종류, 기간, 사용자, 직급 이렇게 넣으면 알아서 계산"). 구독 줄을 고치면 onSubsChange 가 다시 셈한다.
-  const subBox = createSubBox({ box: el.subs, escapeHtml, work: () => (SUB_KINDS.has(st.kind) ? cur() : null), me, today, onChange: (w) => onSubsChange(w) });
+  /**
+   * 구독 칸의 요금제 가져오기 길(gmsubbox.js fetchPlans — 2026-12-23 사용자 지정: "없는 경우 에이전트가 조사해서 리스트 갖어오고 플랜도 캡쳐해서 … 첨부로" · "url 이나
+   * 로컬 경로를 줘도 받아서 처리"): 서비스 이름은 에이전트가 웹에서 조사하고(src/llm.js subPlansSmart — 로컬 Claude CLI 만), 주소는 새 탭에 열어 통째로 찍고(src/urlcap.js),
+   * 내 PC 의 파일은 다리가 읽어 준다(readLocalFile). 찍거나 받은 화면의 요금은 구매 문서 읽기(gongmunSmart)가 읽는다 — 요금이 적힌 구독 줄이 요금표가 된다.
+   */
+  const subSource = {
+    kindOf: sourceKind,
+    allow: () => allowSites(),
+    research: async (name) => {
+      const { apiKey, cli } = ai();
+      const got = await subPlansSmart(name, { apiKey, useNative: cli });
+      if (!got.data) {
+        logEvent('gongmun', false, `구독 요금 조사 실패 · ${name} · ${(got.fails || []).join(' / ')}`);
+        throw new Error((got.fails || []).join(' · ') || '요금제를 조사하지 못했습니다');
+      }
+      logEvent('gongmun', true, `구독 요금 조사 · ${name} → ${got.data.service || name} ${got.data.plans?.length || 0}건${got.data.url ? ` · ${got.data.url}` : ''}`);
+      return got.data;
+    },
+    capture: (url) => captureUrl(urlOf(url) || url, { today: today() }),
+    local: (path) => readLocalFile(path),
+    read: async (files, text) => {
+      const { apiKey, cli } = ai();
+      const got = await gongmunSmart({ files: files.slice(0, MAX_FILES), text: String(text || '').slice(0, TEXT_ROOM) }, { kind: 'purchase', today: today() }, { apiKey, useNative: cli });
+      return plansFromLines(got.record.subs);
+    },
+    ...(givenSource || {}),
+  };
+  const subBox = createSubBox({
+    box: el.subs, escapeHtml, work: () => (SUB_KINDS.has(st.kind) ? cur() : null), me, today, onChange: (w) => onSubsChange(w),
+    // 비교작성 탭은 파일을 갖지 않는다 — 요금제 화면·가져오기는 사이드패널에서만.
+    ...(compareTab ? {} : { shots: subShots, source: subSource, onShots: (w) => syncSubShots(w) }),
+  });
   const cardId = () => cur()?.card?.id || '';
   const consultWorks = () => st.work.consult ? [st.work.consult, ...st.consultOthers] : [];
   const deletedCards = new Set();
@@ -1337,6 +1374,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       }
       paintIntake();
     }
+    // 읽기가 첨부의 종류(parts)를 다시 정했다 — 요금제 화면(구독)은 제 종류로 되돌린다.
+    if (done && SUB_KINDS.has(kind)) syncSubShots(st.work[kind]);
     // 과제를 이미 골랐고 사유가 비어 있으면 과제 내용으로 사유를 쓴다.
     if (done) writeReason(kind, { auto: true });
     return undefined;
@@ -1550,7 +1589,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       w.draft = done.draft;
       w.touched = [...new Set([...(w.touched || []), ...done.changed])];
       // 구독 줄·환율을 고쳤으면 품목 표·합계·품목 요지·구매처를 구독 줄로 다시 셈한다(구독 칸에서 손으로 고칠 때와 같다 — 에이전트가 이번에 직접 적은 칸은 touched 라 둔다).
-      if (SUB_KINDS.has(kind) && (done.changed.includes('subs') || done.changed.includes('fxRate'))) w.draft = subscribeAuto(w.draft, { touched: w.touched }).draft;
+      const subsChanged = SUB_KINDS.has(kind) && (done.changed.includes('subs') || done.changed.includes('fxRate'));
+      if (subsChanged) w.draft = subscribeAuto(w.draft, { touched: w.touched }).draft;
       // 공문의 제목·본문 — 직접 고친 글과 같은 자리(w.title·w.body)에 둔다. 칸이 정해진 폼의 본문은 미리보기라 받지 않는다.
       const dw = docWork() || w;
       const fixed = fieldForm(tplOf().form);
@@ -1563,6 +1603,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         for (const f of FIELDS[kind] || []) syncField(f.key);
         paintDraft();
       }
+      if (subsChanged) syncSubShots(w);
       const names = [...done.changed.map((key) => agentLabel(kind, key)), ...wrote];
       const notes = [
         done.bad.length ? `넣지 못한 칸: ${done.bad.join(' · ')}(값의 꼴이 맞지 않습니다)` : '',
@@ -1623,6 +1664,55 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintItems(w);
     paintLive();
     paintSubMenu();
+    syncSubShots(w);
+  }
+
+  let shotRun = 0;
+  /**
+   * 구독 줄의 서비스에 맞춰 요금제 화면을 첨부에 넣고 뺀다(2026-12-23 사용자 지정: "플랜도 캡쳐해서 갖어와서 첨부로 넣어줘야지 … 기본적으로 플랜에 대한 캡쳐를 가지고 있어야지").
+   * 서비스마다의 요금제 화면(src/gmsubshots.js — 받은 것이 있으면 그것, 없으면 확장에 든 기본)을 초안의 파일에 '첨부로만'(읽기에 보내지 않는다) 두고, 첨부 목록의
+   * '요금제 화면'(attach_rules.yaml parts 의 plan) 한 줄로 묶는다. 줄에서 빠진 서비스의 것은 뺀다. 사용자가 넣은 파일은 건드리지 않는다 — 같은 이름이 이미 있으면 그것을 쓴다.
+   * 구독 줄·요금제 화면이 바뀔 때와 문서를 읽은 뒤(읽기가 첨부 종류를 다시 정한다), 패널을 열 때 부른다. 비교작성 탭은 파일을 갖지 않으니 하지 않는다.
+   */
+  async function syncSubShots(w = cur()) {
+    const kind = KIND_ORDER.find((k) => SUB_KINDS.has(k) && st.work[k] === w);
+    if (!w || !kind || st.compareTab) return;
+    const run = ++shotRun;
+    await loadFiles(kind, w);
+    const got = [];
+    for (const service of servicesIn(w.draft.subs)) {
+      const shot = await subShots.get(service).catch(() => null);
+      if (shot?.files?.length) got.push({ key: serviceKey(service), files: shot.files });
+    }
+    if (run !== shotRun || st.work[kind] !== w) return;
+    const files = w.files || [];
+    const mine = files.filter((f) => !f.sub);
+    // 사용자가 넣은 것과 이름이나 내용이 같은 화면은 다시 넣지 않는다(방금 읽힌 캡처가 그 서비스의 요금제 화면이 된 경우 · 한 PDF 가 여러 서비스의 화면인 경우).
+    const taken = new Set(mine.map((f) => f.name));
+    const seen = new Set(mine.map((f) => f.dataUrl));
+    const next = [...mine];
+    for (const { key, files: shots } of got) {
+      for (const f of shots) {
+        if (taken.has(f.name) || seen.has(f.dataUrl)) continue;
+        taken.add(f.name);
+        seen.add(f.dataUrl);
+        next.push({ ...f, sub: key, attachOnly: true });
+      }
+    }
+    const subs = new Set(next.filter((f) => f.sub).map((f) => f.name));
+    const parts = [...(w.parts || []).filter((p) => p?.kind !== SHOT_PART && !subs.has(p?.file)), ...[...subs].map((file) => ({ file, kind: SHOT_PART }))];
+    const same = next.length === files.length && next.every((f, i) => f.name === files[i].name && f.sub === files[i].sub && f.dataUrl === files[i].dataUrl);
+    const attach = attachOf(kind, next, parts, w.cut);
+    if (same && JSON.stringify(parts) === JSON.stringify(w.parts || []) && JSON.stringify(attach) === JSON.stringify(w.draft.attach || [])) return;
+    if (!same) w.files = next;
+    w.parts = parts;
+    w.draft = { ...w.draft, attach };
+    saveWork();
+    if (kind !== st.kind) return;
+    // 구독 칸은 다시 그리지 않는다 — 적는 중인 칸의 초점을 뺏지 않게, 첨부 줄·공문·넣는 곳만.
+    paintSource();
+    paintLive();
+    paintIntake();
   }
 
   /**
@@ -4469,6 +4559,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     await loadBook();
     // 구독 장부(요금표·환율·사용자 직급)는 기다리지 않는다 — 읽히면 구독 칸이 제 몫만 다시 그린다.
     subBox.load();
+    for (const k of SUB_KINDS) if (st.work[k]?.draft?.subs?.length) syncSubShots(st.work[k]);
     paintKinds();
     paintIntake();
     renderFields();

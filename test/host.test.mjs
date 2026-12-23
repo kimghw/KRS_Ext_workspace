@@ -400,7 +400,7 @@ console.log('작업마다의 한도(src/tasktune.js) — R&D 스냅샷 뽑기·Y
   await ta('표에 없는 작업은 기본값 그대로 — low·16000·2만 자·60초/120초(이름이 객체의 내장 속성이어도)', async () => {
     assert.deepEqual(DEFAULT_TUNE, { effort: 'low', maxTokens: 16000, inputMax: 20_000, timeoutMs: 60_000, timeoutFilesMs: 120_000 });
     for (const name of ['search.room', 'attend', 'receipt', 'gongmun.edu', 'constructor', '__proto__']) assert.deepEqual(tuneOf(name), DEFAULT_TUNE, name);
-    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt', 'consultLocation', 'consultAnswer', 'consultSplit', 'mailAsk', 'mailReceipt', 'mailReply']);
+    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt', 'consultLocation', 'consultAnswer', 'consultSplit', 'mailAsk', 'mailReceipt', 'mailReply', 'subPlans']);
     assert.equal(tuneOf('consultOpinion').inputMax, 80_000);
     assert.deepEqual(tuneOf('consultAnswer'), tuneOf('consultLocation'));
     // stream 은 API 길(src/ai.js)만 본다 — 다리는 쓰지 않는다. 기본값에는 키가 없다(다른 작업의 본문에 stream 이 들지 않게).
@@ -451,6 +451,194 @@ console.log('작업마다의 한도(src/tasktune.js) — R&D 스냅샷 뽑기·Y
     });
     assert.deepEqual(seen, { input: '사업계획서', files: [pdf], opts: { lean: false } });
   });
+}
+
+// 2026-12-23 사용자 지정: "사용자가 예로 spark 하면,, 없는 경우 에이전트가 조사해서 리스트 갖어오고 플랜도 캡쳐해서 갖어와서 첨부로 넣어줘야지"
+console.log('구독 요금 조사(subPlans)만 웹 도구(WebSearch·WebFetch)를 받는다 — 다른 작업의 인자는 그대로이고, 웹 없이 답하는 길로 내려가지 않는다');
+{
+  const { runClaude, WEB_TASKS, jsonOf } = await import('../native/host.mjs');
+  const { TASKS: SPEC } = await import('../src/input.js');
+  const png = { name: '요금표.png', type: 'image/png', dataUrl: 'data:image/png;base64,AAAA' };
+  const flag = (call, name) => call.args[call.args.indexOf(name) + 1];
+  /** handle 이 run 에 넘기는 작업 객체(다리의 TASKS 항목). */
+  const taskOf = async (name) => {
+    let seen;
+    await handle({ task: name, input: 'x' }, { log: () => {}, run: async (task) => { seen = task; return { data: {} }; } });
+    return seen;
+  };
+  const web = await taskOf('subPlans');
+  const INPUT = '오늘은 2026-12-23 입니다.\n서비스 이름: spark';
+
+  await ta('웹 작업은 subPlans 하나뿐이다 — 다리의 작업 항목에 web 이 붙는 것도 그것뿐', async () => {
+    assert.deepEqual([...WEB_TASKS], ['subPlans']);
+    assert.equal(web.web, true);
+    for (const name of Object.keys(SPEC).filter((n) => n !== 'subPlans')) assert.equal('web' in await taskOf(name), false, name);
+  });
+  await ta('인자: 내장 도구는 WebSearch·WebFetch 둘만(--tools), 그 둘은 묻지 않고 쓰고(--allowedTools) 그 밖에 묻는 것은 거절한다 — 사용자 설정·MCP·세션 기록은 싣지 않는다', async () => {
+    const call = cliCall(web, INPUT);
+    assert.deepEqual(call.args, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+      '--model', 'claude-opus-5-5', '--effort', 'medium', '--system-prompt', web.system, '--exclude-dynamic-system-prompt-sections',
+      '--safe-mode', '--strict-mcp-config', '--no-session-persistence',
+      '--tools', 'WebSearch,WebFetch', '--allowedTools', 'WebSearch,WebFetch', '--permission-prompts', 'none']);
+    assert.ok(!call.args.some((a) => /^(Read|Bash|Write|Edit|Glob|Grep|Task)$/.test(a)) && !call.args.includes('--disallowedTools'), '다른 도구는 이름조차 없다');
+    assert.deepEqual(JSON.parse(call.stdin).message.content, [{ type: 'text', text: INPUT }]);
+    // 조사는 몇 분 걸린다(src/tasktune.js). 조사 뒤의 마지막 답에서 JSON 을 꺼낸다(loose).
+    assert.deepEqual([call.limitMs, call.loose, call.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC], [240_000, true, '1']);
+    assert.match(web.system, /공식 요금 페이지/);
+  });
+  await ta('웹 작업은 어떻게 불러도 같은 인자다 — 웹 도구가 없는 인자(다시 부르는 길·Read 로 읽히는 길)는 만들어지지 않고 첨부도 싣지 않는다', async () => {
+    const want = cliCall(web, INPUT).args;
+    for (const [files, opts] of [[[], { direct: true }], [[], { direct: false }], [[png], {}], [[png], { direct: true }]]) {
+      const call = cliCall(web, INPUT, files, opts);
+      assert.deepEqual(call.args, want);
+      assert.ok(!call.stdin.includes('AAAA') && !call.args.join(' ').includes('Read 도구'));
+    }
+  });
+  await ta('다른 작업의 인자는 한 글자도 바뀌지 않았다 — 바로 싣는 길은 --tools "" , 다시 부르는 길은 웹 도구를 막는다', async () => {
+    const plain = { system: '지시문' };
+    assert.deepEqual(cliCall(plain, '글', [], { direct: true }).args, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+      '--model', 'claude-opus-5-5', '--effort', 'low', '--system-prompt', '지시문', '--exclude-dynamic-system-prompt-sections',
+      '--safe-mode', '--strict-mcp-config', '--no-session-persistence', '--tools', '']);
+    assert.deepEqual(cliCall(plain, '글').args, ['-p', '글', '--output-format', 'json',
+      '--model', 'claude-opus-5-5', '--effort', 'low', '--system-prompt', '지시문', '--exclude-dynamic-system-prompt-sections',
+      '--disallowedTools', 'Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task']);
+    assert.equal('loose' in cliCall(plain, '글', [], { direct: true }), false);
+    // 명세의 다른 작업도 같다 — 웹 도구 이름은 막는 목록에만 나온다.
+    for (const name of ['search.room', 'receipt', 'diagnose', 'gongmun.purchase', 'gongmunAgent.purchase', 'mailAsk']) {
+      const t = await taskOf(name);
+      assert.equal(flag(cliCall(t, '글', [], { direct: true }), '--tools'), '', name);
+      const tool = cliCall(t, '글');
+      assert.ok(!tool.args.includes('--tools') && !tool.args.includes('--permission-prompts') && tool.args.indexOf('WebSearch') > tool.args.indexOf('--disallowedTools'), name);
+    }
+  });
+  await ta('한 번만 부른다 — 실패해도(다시 해 볼 만한 실패여도) 웹 없는 길로 다시 부르지 않고 그대로 실패다', async () => {
+    const calls = [];
+    const logged = [];
+    const run = (task, input, files, opts) => runClaude(task, input, files, { ...opts, call: async (c) => {
+      calls.push(c);
+      throw Object.assign(new Error('모델이 JSON 을 돌려주지 않았습니다.'), { detail: { costUsd: 0.2 }, timing: { ms: 5 } });
+    } });
+    const r = await handle({ task: 'subPlans', input: INPUT, files: [png] }, { log: (e) => logged.push(e), run });
+    assert.deepEqual(r, { ok: false, error: '모델이 JSON 을 돌려주지 않았습니다.' });
+    assert.equal(calls.length, 1);
+    assert.equal(flag(calls[0], '--tools'), 'WebSearch,WebFetch');
+    assert.deepEqual(logged.at(-1).cli, [{ path: 'web', error: '모델이 JSON 을 돌려주지 않았습니다.', ms: 5, costUsd: 0.2 }]);
+    assert.equal('files' in logged.at(-1), false, '첨부는 받지 않는다');
+  });
+  await ta('잘되면 답과 비용을 돌려주고 기록에 웹 길(web)의 시간이 남는다', async () => {
+    const data = { service: 'Spark Mail', provider: 'Readdle', url: 'https://sparkmailapp.com/pricing', plans: [{ plan: 'Plus', price: 10, currency: 'USD', cycle: 'month', vat: null }], note: null };
+    const logged = [];
+    const calls = [];
+    const run = (task, input, files, opts) => runClaude(task, input, files, { ...opts, call: async (c) => { calls.push(c); return { data, costUsd: 0.14, timing: { ms: 32000, turns: 3 } }; } });
+    const r = await handle({ task: 'subPlans', input: INPUT }, { log: (e) => logged.push(e), run });
+    assert.deepEqual(r, { ok: true, data, costUsd: 0.14 });
+    assert.deepEqual([calls.length, logged.at(-1).cli, logged.at(-1).input], [1, [{ path: 'web', ms: 32000, turns: 3 }], INPUT]);
+    // 입력은 서비스 이름과 주소 힌트뿐이다 — 1,000자에서 자른다.
+    await handle({ task: 'subPlans', input: 'ㄱ'.repeat(3000) }, { log: () => {}, run });
+    assert.equal(JSON.parse(calls.at(-1).stdin).message.content[0].text.length, 1000);
+  });
+  await ta('조사 뒤의 마지막 답에서 JSON 을 꺼낸다(loose) — 앞뒤에 붙은 말과 코드 펜스를 벗긴다. 다른 작업은 전처럼 통째로 JSON 이어야 한다', async () => {
+    const said = '플랜 2줄을 공식 페이지에서 확인했습니다.\n\n{"service":"Perplexity","plans":[{"plan":"Max","price":200}]}';
+    const want = { service: 'Perplexity', plans: [{ plan: 'Max', price: 200 }] };
+    assert.deepEqual(jsonOf(said, true), want);
+    assert.deepEqual(jsonOf('정리했습니다.\n```json\n{"service":"Perplexity","plans":[{"plan":"Max","price":200}]}\n```\n출처는 위와 같습니다.', true), want);
+    assert.deepEqual(jsonOf('```json\n{"a":1}\n```', true), { a: 1 });
+    assert.throws(() => jsonOf(said), SyntaxError);
+    assert.throws(() => jsonOf('요금을 찾지 못했습니다.', true), SyntaxError);
+    assert.deepEqual(jsonOf('```json\n{"a":1}\n```'), { a: 1 });
+  });
+}
+
+// 2026-12-23 사용자 지정: "url 이나 로컬 경로를 줘도 받아서 처리할 수 있어야지"
+console.log('이 PC 의 파일을 경로로 읽어 보낸다(fileRead — native/localfile.mjs) — PDF 와 그림만, 10MB 까지, 조각으로');
+{
+  const { fileRead, localPath, sniffType, FILE_CHUNK, FILE_MAX, FILE_TYPES } = await import('../native/localfile.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'krs-fileread-'));
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('그림 내용')]);
+  const PDF = Buffer.from('%PDF-1.7\n요금표 내용\n%%EOF');
+  const put = (name, bytes) => { const p = path.join(dir, name); fs.writeFileSync(p, bytes); return p; };
+  const pdf = put('LLM 서비스 구독 플랜.pdf', PDF);
+  const png = put('plan.PNG', PNG);
+
+  await ta('PDF·그림을 읽어 이름·형식·크기와 내용(base64)을 돌려준다 — 확장자는 대소문자를 가리지 않는다', async () => {
+    assert.deepEqual(fileRead({ path: pdf }), { ok: true, file: { name: 'LLM 서비스 구독 플랜.pdf', type: 'application/pdf', size: PDF.length }, base64: PDF.toString('base64'), next: null });
+    assert.deepEqual(fileRead({ path: png }), { ok: true, file: { name: 'plan.PNG', type: 'image/png', size: PNG.length }, base64: PNG.toString('base64'), next: null });
+    assert.deepEqual([FILE_CHUNK, FILE_MAX, Object.keys(FILE_TYPES)], [600 * 1024, 10 * 1024 * 1024, ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif']]);
+    assert.equal(FILE_CHUNK % 3, 0, '조각의 base64 를 그대로 이어 붙일 수 있다');
+  });
+  await ta('경로의 여러 꼴 — 따옴표로 싼 것("경로로 복사")·file:/// 주소·맨 앞의 %환경변수%·~ 를 받는다', async () => {
+    const at = { home: dir, env: { USERPROFILE: dir, KRS_EMPTY: '' } };
+    const name = path.basename(pdf);
+    const fileUrl = new URL(`file:///${pdf.replace(/\\/g, '/').replace(/^\//, '')}`).href;
+    for (const p of [`"${pdf}"`, `'${pdf}'`, `  ${pdf}  `, fileUrl, `%USERPROFILE%\\${name}`, `%userprofile%/${name}`, `~\\${name}`, `~/${name}`]) {
+      const r = fileRead({ path: p }, at);
+      assert.deepEqual([r.ok, r.file?.name, r.base64], [true, name, PDF.toString('base64')], p);
+    }
+    assert.equal(localPath(`"${pdf}"`), path.normalize(pdf));
+    // 절대 경로가 아니면 받지 않는다 — 다리가 어느 폴더에서 떴는지에 기대지 않는다.
+    for (const p of ['plan.pdf', '.\\plan.pdf', '..\\..\\plan.pdf', '%NOPE%\\plan.pdf', '~plan.pdf', 'file:///', 'https://example.com/plan.pdf', `"${pdf}`.slice(0, 1), 'C:plan.pdf']) {
+      assert.equal(localPath(p, at), '', p);
+    }
+    if (process.platform === 'win32') {
+      for (const p of ['\\Users\\x\\plan.pdf', '\\\\.\\pipe\\x.pdf', '\\\\?\\C:\\x\\plan.pdf']) assert.equal(localPath(p, at), '', p);
+      assert.equal(localPath('\\\\nas\\share\\plan.pdf', at), '\\\\nas\\share\\plan.pdf', '공유 폴더는 받는다');
+    }
+  });
+  await ta('큰 파일은 조각으로 — next 를 따라 끝까지 읽으면 원본과 같다', async () => {
+    const big = Buffer.concat([PDF, Buffer.alloc(5000, 7)]);
+    const p = put('big.pdf', big);
+    const parts = [];
+    for (let offset = 0, n = 0; offset != null && n < 50; n++) {
+      const r = fileRead({ path: p, offset }, { chunk: 1500 });
+      assert.deepEqual([r.ok, r.file], [true, { name: 'big.pdf', type: 'application/pdf', size: big.length }]);
+      parts.push(Buffer.from(r.base64, 'base64'));
+      offset = r.next;
+    }
+    assert.equal(parts.length, Math.ceil(big.length / 1500));
+    assert.ok(Buffer.concat(parts).equals(big));
+    assert.equal(Buffer.from(parts.map((b) => b.toString('base64')).join(''), 'base64').length, big.length, '조각의 base64 를 이어 붙여도 같다');
+    assert.deepEqual(fileRead({ path: p, offset: big.length }), { ok: false, error: '파일의 끝을 넘었습니다.' });
+  });
+  await ta('받지 않는 것은 까닭을 적어 거절한다 — 다른 형식·폴더·없는 파일·빈 파일·너무 큰 파일·내용이 PDF 나 그림이 아닌 파일', async () => {
+    const refused = (msg, opts) => { const r = fileRead(msg, opts); assert.equal(r.ok, false, JSON.stringify(msg)); assert.deepEqual(Object.keys(r), ['ok', 'error']); return r.error; };
+    assert.equal(refused({}), '파일 경로가 비어 있습니다.');
+    assert.equal(refused({ path: '   ' }), '파일 경로가 비어 있습니다.');
+    assert.equal(refused({ path: 'plan.pdf' }), '전체 경로를 적어 주세요(예: C:\\Users\\…\\요금표.pdf).');
+    assert.equal(refused({ path: put('secret.txt', '비밀') }), '받을 수 없는 형식입니다(.txt) — PDF 와 그림(png·jpg·webp·gif)만 받습니다.');
+    assert.equal(refused({ path: put('id_rsa', '비밀') }), '받을 수 없는 형식입니다(확장자 없음) — PDF 와 그림(png·jpg·webp·gif)만 받습니다.');
+    assert.equal(refused({ path: put('견적서.docx', 'PK') }), '받을 수 없는 형식입니다(.docx) — PDF 와 그림(png·jpg·webp·gif)만 받습니다.');
+    assert.equal(refused({ path: path.join(dir, '없는 파일.pdf') }), '파일을 찾지 못했습니다 — 경로를 확인하세요.');
+    fs.mkdirSync(path.join(dir, '폴더.pdf'));
+    assert.equal(refused({ path: path.join(dir, '폴더.pdf') }), '폴더입니다 — 파일의 경로를 적어 주세요.');
+    assert.equal(refused({ path: put('empty.pdf', '') }), '빈 파일입니다.');
+    assert.equal(refused({ path: pdf }, { max: 10 }), '파일이 너무 큽니다(0.0MB) — 0.0MB 까지 받습니다.');
+    assert.equal(refused({ path: put('huge.png', Buffer.concat([PNG, Buffer.alloc(2 * 1024 * 1024)])) }, { max: 1024 * 1024 }), '파일이 너무 큽니다(2.0MB) — 1MB 까지 받습니다.');
+    // 이름만 .pdf 인 글 파일(설정·키)은 읽지 않는다.
+    assert.equal(refused({ path: put('비밀.pdf', 'API_KEY=sk-ant-…') }), '파일 내용이 PDF 나 그림이 아닙니다(.pdf).');
+  });
+  await ta('형식은 확장자로 정하되 내용이 다른 형식이면 내용을 따른다(이름은 .jpg 인데 png) — 머리로 다섯 형식을 가린다', async () => {
+    assert.equal(fileRead({ path: put('screenshot.jpg', PNG) }).file.type, 'image/png');
+    assert.deepEqual([PNG, PDF, Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('GIF89a..'), Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 '), Buffer.from('\n\n%PDF-1.4'), Buffer.from('MZ\x90'), Buffer.alloc(0)].map(sniffType),
+      ['image/png', 'application/pdf', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', '', '']);
+  });
+  await ta('다리의 작업 fileRead — 기록에는 경로·크기·형식만 남고 내용은 남지 않는다. 다음 조각은 적지 않고 거절은 적는다', async () => {
+    const logged = [];
+    const log = (e) => logged.push(e);
+    const r = await handle({ task: 'fileRead', path: `"${pdf}"` }, { log });
+    assert.deepEqual(r, { ok: true, file: { name: path.basename(pdf), type: 'application/pdf', size: PDF.length }, base64: PDF.toString('base64'), next: null });
+    assert.deepEqual(logged, [{ task: 'fileRead', ok: true, path: `"${pdf}"`, size: PDF.length, type: 'application/pdf' }]);
+    assert.ok(!JSON.stringify(logged).includes(PDF.toString('base64')));
+    // 조각마다 적으면 기록이 그것으로 찬다 — 첫 조각만 적는다.
+    await handle({ task: 'fileRead', path: pdf, offset: 3 }, { log });
+    assert.equal(logged.length, 1);
+    const bad = await handle({ task: 'fileRead', path: path.join(dir, 'secret.txt') }, { log });
+    assert.deepEqual([bad.ok, logged.length, logged.at(-1).ok, logged.at(-1).error], [false, 2, false, bad.error]);
+    assert.deepEqual(await handle({ task: 'fileRead' }, { log }), { ok: false, error: '파일 경로가 비어 있습니다.' });
+    // 갈아 끼운 읽기에 메시지가 그대로 간다
+    assert.deepEqual(await handle({ task: 'fileRead', path: 'x', offset: 600 }, { log: () => {}, file: (m) => ({ ok: true, file: { name: 'x', type: 'image/png', size: 1 }, got: [m.path, m.offset] }) }),
+      { ok: true, file: { name: 'x', type: 'image/png', size: 1 }, got: ['x', 600] });
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 console.log('파일');

@@ -2431,6 +2431,47 @@ console.log('공문 탭 — 구매: 초안이 이미 있어도 구독 메뉴로 
   });
 }
 
+console.log('공문 탭 — 구매: 구독 줄의 서비스에 맞춰 요금제 화면이 첨부된다(2026-12-23 사용자 지정: "플랜도 캡쳐해서 갖어와서 첨부로 넣어줘야지 … 기본적으로 플랜에 대한 캡쳐를 가지고 있어야지")');
+{
+  const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+  // 확장 폴더의 요금제 그림(레시피 captures)만 읽힌다 — 그 밖의 네트워크는 막힌 그대로.
+  const fetchImpl = async (url) => {
+    if (!/^chrome-extension:\/\/test\/recipes\/.*\/subscription\/[a-z0-9-]+\.png$/.test(String(url))) throw new Error('offline');
+    const name = String(url).split('/').pop();
+    return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(`PNG:${name}`).buffer };
+  };
+  const { window, store } = await boot({ mode: 'gongmun', gongmunKind: 'purchase', myName: '김거화' }, { fetchImpl });
+  const doc = window.document;
+  const fire = (node, type) => node.dispatchEvent(new window.Event(type, { bubbles: true }));
+  const pick = (sel, value) => { const node = doc.querySelector(sel); node.value = value; fire(node, 'change'); };
+  await settle();
+  doc.querySelector('#gmKinds [data-gm-sub]').click();
+  await settle();
+  t('구독 칸에 요금제 가져오기 칸(서비스 이름·주소·파일 경로)이 선다', () => {
+    assert.ok(doc.querySelector('#gmSubs [data-sub="ask"]'));
+    assert.ok(doc.querySelector('#gmSubs [data-act="sub-fetch"]'));
+  });
+  pick('#gmSubs [data-i="0"] [data-k="servicePick"]', 'ChatGPT');
+  await ta('ChatGPT 줄이면 기본 요금제 화면 두 장이 요금제 화면으로 첨부되고 초안과 함께 저장된다', async () => {
+    await settle(520);
+    const attach = store.gongmunDraft.purchase.draft.attach;
+    assert.deepEqual(attach, [{ label: '요금제 화면', files: ['요금제_ChatGPT_2026-12-23_1.png', '요금제_ChatGPT_2026-12-23_2.png'] }]);
+    assert.match(doc.getElementById('gmSource').textContent, /첨부 · 요금제 화면 2장/);
+    assert.match(doc.querySelector('#gmSubs .gm-subs-shots').textContent, /ChatGPT.*기본 · 2026-12-23 · 2장/);
+    assert.match(doc.getElementById('gmBody').value, /요금제 화면/, '공문 본문의 첨부 줄에 든다');
+  });
+  pick('#gmSubs [data-i="0"] [data-k="servicePick"]', 'Claude');
+  await ta('서비스를 Claude 로 바꾸면 ChatGPT 화면은 빠지고 Claude 화면이 든다', async () => {
+    await settle(520);
+    assert.deepEqual(store.gongmunDraft.purchase.draft.attach, [{ label: '요금제 화면', files: ['요금제_Claude_2026-12-23.png'] }]);
+  });
+  doc.querySelector('#gmSubs [data-act="sub-del"]').click();
+  await ta('구독 줄을 지우면 요금제 화면도 첨부에서 빠진다', async () => {
+    await settle(520);
+    assert.ok(!(store.gongmunDraft.purchase.draft.attach || []).some((a) => a.label === '요금제 화면'));
+  });
+}
+
 console.log('공문 탭 — 읽은 파일이 남지 않은 초안은 첨부 없이 쓰지 않는다(2026-10-27 사용자 지정: "교육내용의 경우 첨부파일이 작성이 안되네. 공문에 실제 올라가지도 않고")');
 {
   const { blankDraft } = await import('../src/gongmun.js');

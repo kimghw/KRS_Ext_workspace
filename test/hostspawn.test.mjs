@@ -113,6 +113,29 @@ await ta('둘 다 안 됐으면 든 비용을 합쳐 실패에 적는다 — 시
   assert.deepEqual([n, hard.detail.cli], [1, [{ path: 'direct', error: 'CLI 응답이 60초 안에 오지 않았습니다.', ms: 60000 }]]);
 });
 
+// 2026-12-23 구독 요금 조사(subPlans) — 웹 도구를 여러 차례 쓴 뒤의 마지막 답이 결과다. 웹 없는 길로 다시 부르지 않는다.
+console.log('웹 작업(구독 요금 조사) — 도구를 쓴 차례가 여럿이어도 마지막 결과 줄의 답을 읽고, 안 되면 한 번으로 끝낸다');
+const RESEARCH = `
+  line({ type: 'system', subtype: 'init', tools: ['WebFetch', 'WebSearch'] });
+  line({ type: 'assistant', message: { content: [{ type: 'text', text: '{"service":"중간에 한 말"}' }, { type: 'tool_use', name: 'WebSearch', input: { query: 'spark pricing' } }] } });
+  line({ type: 'user', message: { content: [{ type: 'tool_result', content: '검색 결과 {"plans":"자료일 뿐"}' }] } });
+  line({ type: 'assistant', message: { content: [{ type: 'text', text: '마지막 답' }] } });
+  line(result('플랜 1줄을 공식 페이지에서 확인했습니다.\\n\\n{"service":"Spark Mail","plans":[{"plan":"Plus","price":10}]}', { num_turns: 3 }));`;
+await ta('조사 뒤 마지막 답의 앞에 말이 붙어도 JSON 을 꺼낸다(loose) — 중간 차례의 글·도구 결과는 답이 아니다', async () => {
+  const r = await spawnClaude(fake(RESEARCH, { loose: true }));
+  assert.deepEqual(r.data, { service: 'Spark Mail', plans: [{ plan: 'Plus', price: 10 }] });
+  assert.deepEqual([r.timing.turns, r.timing.events], [3, { 'system/init': 1, assistant: 2, user: 1, result: 1 }]);
+  // 다른 작업(loose 아님)은 전과 같다 — 통째로 JSON 이 아니면 실패다.
+  assert.equal((await failure(fake(RESEARCH))).message, '모델이 JSON 을 돌려주지 않았습니다.');
+});
+await ta('웹 작업은 실제로 띄워도 한 번뿐이다 — 실패하면(가짜 claude 가 낯선 인자에 죽는다) 다른 길로 다시 부르지 않고 웹 길의 실패만 남는다', async () => {
+  const e = await runClaude({ system: '지시문', web: true }, '서비스 이름: spark').catch((x) => x);
+  assert.match(e.message, /bad option/);
+  assert.deepEqual(e.detail.cli.map((c) => [c.path, typeof c.ms, typeof c.error]), [['web', 'number', 'string']]);
+  assert.equal('direct' in e.detail, false);
+  assert.deepEqual(tempLeft(), []);
+});
+
 console.log('남은 것 치우기');
 await ta('임시 폴더에 남은 CLI 디버그 임시 파일은 한 시간이 지난 것만 치운다 — 다른 파일은 건드리지 않는다', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'krs-bridge-temp-'));

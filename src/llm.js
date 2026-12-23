@@ -76,7 +76,58 @@ async function nativeTask(task, input, files = []) {
   return r;
 }
 
+/** 다리가 한 번에 보내는 조각 수의 한도 — 10MB 를 600KB 조각으로 나누면 18조각이다(native/localfile.mjs 의 FILE_MAX·FILE_CHUNK). */
+const FILE_PARTS_MAX = 40;
+
+/**
+ * 이 PC 의 파일 하나를 다리로 읽어 온다 — 공문 탭 구독 칸에 요금 견적서·플랜 캡처를 **경로로** 줬을 때(2026-12-23 사용자 지정:
+ * "url 이나 로컬 경로를 줘도 받아서 처리할 수 있어야지"). 확장은 디스크를 읽지 못한다. 다리(native/localfile.mjs 의 fileRead)가 받는 것은
+ * PDF 와 그림(png·jpg·jpeg·webp·gif), 10MB 까지다 — Windows 경로·따옴표로 싼 경로("경로로 복사")·file:/// 주소·맨 앞의 %USERPROFILE%·~ 를 받는다.
+ * 다리가 보내는 메시지는 1MB 까지라 조각으로 오고, 여기서 이어 붙여 다른 첨부와 같은 꼴(dataUrl)로 돌려준다.
+ * @param {string} path
+ * @returns {Promise<{name: string, type: string, size: number, dataUrl: string}>} 못 읽으면 까닭(한국어)을 담아 던진다
+ */
+export async function readLocalFile(path) {
+  const where = String(path ?? '').trim();
+  if (!where) throw new Error('파일 경로가 비어 있습니다.');
+  const send = async (offset) => {
+    let r;
+    try {
+      r = await chrome.runtime.sendNativeMessage(NATIVE_HOST, offset ? { task: 'fileRead', path: where, offset } : { task: 'fileRead', path: where });
+    } catch (err) {
+      throw new Error(`로컬 다리에 닿을 수 없어 파일을 읽지 못했습니다(${String(err?.message || err)})`);
+    }
+    if (r?.ok) return r;
+    // 옛 다리는 이 작업을 모른다("알 수 없는 작업: fileRead").
+    if (!r?.error || /알 수 없는 작업/.test(r.error)) throw new Error('로컬 다리가 파일 읽기(fileRead)를 모릅니다 — 다리를 이 폴더로 다시 등록하세요');
+    throw new Error(r.error);
+  };
+  const first = await send(0);
+  const { name, type, size } = first.file || {};
+  if (typeof name !== 'string' || typeof type !== 'string' || !Number.isFinite(size)) throw new Error('로컬 다리가 파일 정보를 돌려주지 않았습니다.');
+  // 한 번에 통째로 준 답(file.dataUrl)도 받는다.
+  if (typeof first.file.dataUrl === 'string') return { name, type, size, dataUrl: first.file.dataUrl };
+  const parts = [];
+  for (let r = first; ; r = await send(r.next)) {
+    if (typeof r.base64 !== 'string' || r.file?.size !== size) throw new Error('읽는 동안 파일이 바뀌었습니다 — 다시 시도하세요.');
+    parts.push(r.base64);
+    if (r.next == null) break;
+    if (!Number.isInteger(r.next) || r.next <= 0 || parts.length >= FILE_PARTS_MAX) throw new Error('파일을 끝까지 읽지 못했습니다.');
+  }
+  // 조각은 3 바이트의 배수라 base64 를 그대로 이어 붙일 수 있다(마지막 조각만 = 로 끝난다). 크기가 다르면 읽는 사이에 파일이 바뀐 것이다.
+  const base64 = parts.join('');
+  const bytes = (base64.length / 4) * 3 - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0);
+  if (bytes !== size) throw new Error('읽는 동안 파일이 바뀌었습니다 — 다시 시도하세요.');
+  return { name, type, size, dataUrl: `data:${type};base64,${base64}` };
+}
+
 const joined = (...parts) => parts.flat().filter(Boolean).join(', ');
+
+/**
+ * 로컬 CLI 다리로만 도는 작업 — 웹에서 찾아 읽어야 답할 수 있는 것(구독 요금 조사 subPlans — 다리의 WEB_TASKS). API 키 길(src/ai.js)에는 웹 도구가 없어
+ * 거기로 내려가면 기억으로 요금을 지어낸다. askClaude 는 이 작업을 API 로 보내지 않는다.
+ */
+export const CLI_ONLY = new Set(['subPlans']);
 
 /**
  * 첨부에서 글자를 먼저 뽑는 작업 — 출장 증빙(receipt)과 공문 문서(gongmun.<갈래>). 다리(native/host.mjs 의 TEXT_FIRST)와 같은 규칙이다.
@@ -120,7 +171,7 @@ export async function askClaude(task, input, { apiKey, useNative, kind, files = 
       fails.push(`로컬 CLI 실패(${err.message})`);
     }
   }
-  if (apiKey) {
+  if (apiKey && !CLI_ONLY.has(task)) {
     try {
       let call = { input, files, read: [], lean: false };
       if (textFirst(task) && files.length) call = await extractText(input, files, docText);
@@ -290,6 +341,55 @@ export async function gongmunAgentSmart(kind, input, opts = {}) {
   const got = await askClaude(`gongmunAgent.${kind}`, input, { ...opts, kind });
   if (!got.data) throw new Error(`에이전트가 답하지 못했습니다 — ${joined(got.fails) || 'Claude 연결(로컬 CLI 또는 API 키)이 필요합니다'}`);
   return { data: got.data, via: got.via, costUsd: got.costUsd, note: joined(got.notes) };
+}
+
+/** 웹 주소(http·https)면 다듬어 돌려주고 아니면 ''. onlyHttps 면 https 만. */
+function webUrl(v, { onlyHttps = false } = {}) {
+  const s = String(v ?? '').trim();
+  if (!s || s.length > 300 || /\s/.test(s)) return '';
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' || (!onlyHttps && u.protocol === 'http:') ? s : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 구독 요금 조사에 줄 글 — 오늘(지금 파는 요금을 찾게)·사용자가 적은 서비스 이름·있으면 주소 힌트. 그 밖의 것(초안·사용자 이름)은 넣지 않는다 — 웹으로 나가는 작업이다.
+ * @param {{url?: string, today?: string}} [ctx] url 은 사용자가 준 요금 페이지 주소(http·https 만 힌트로 적는다)
+ */
+export function subPlansInput(query, { url = '', today = '' } = {}) {
+  const name = String(query ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  const hint = webUrl(url);
+  return `${/^\d{4}-\d{2}-\d{2}$/.test(today) ? `오늘은 ${today} 입니다.\n` : ''}서비스 이름: ${name}${hint ? `\n주소 힌트: ${hint}` : ''}`;
+}
+
+/**
+ * 요금표(src/gmsubscribe.js)에 없는 구독 서비스의 플랜과 요금을 웹에서 조사한다(input.yaml 의 subPlans — 2026-12-23 사용자 지정:
+ * "사용자가 예로 spark 하면,, 없는 경우 에이전트가 조사해서 리스트 갖어오고 플랜도 캡쳐해서 갖어와서 첨부로 넣어줘야지").
+ * **로컬 CLI 다리로만 돈다** — 다리가 이 작업에만 웹 도구(WebSearch·WebFetch)를 주고(native/host.mjs 의 WEB_TASKS), API 키 길에는 웹 도구가 없어
+ * 부르지 않는다(apiKey 를 줘도 쓰지 않는다 — 기억으로 지어낸 요금이 품의에 들어가면 안 된다). 몇 분 걸린다(src/tasktune.js).
+ * 던지지 않고 askClaude 와 같은 꼴로 돌려준다 — data 가 없으면 fails 에 까닭이 있다. data.plans 가 빈 목록이면 찾지 못한 것이고 까닭은 data.note 다.
+ * 요금 페이지를 캡처해 첨부로 넣고 요금표에 더하는 것은 패널(gmsubbox.js)이 한다.
+ * @param {string} query 사용자가 적은 서비스 이름("spark")
+ * @param {{apiKey?: string, useNative?: boolean, url?: string, today?: string}} [opts] url 은 주소 힌트, today 는 YYYY-MM-DD
+ * @returns {Promise<{data?: {service: string, provider: string|null, url: string|null, plans: {plan: string, price: number, currency: string, cycle: string, vat: string|null}[], note: string|null},
+ *   notes?: string[], via?: 'cli', costUsd?: number, fails: string[]}>}
+ */
+export async function subPlansSmart(query, { useNative, url, today } = {}) {
+  if (!String(query ?? '').trim()) return { fails: ['조사할 서비스 이름을 적어 주세요'] };
+  if (!useNative) return { fails: ['요금 조사는 로컬 Claude CLI 연결이 있어야 합니다'] };
+  const got = await askClaude('subPlans', subPlansInput(query, { url, today }), { useNative: true, kind: 'purchase' });
+  if (!got.data) return { fails: got.fails };
+  const notes = [...got.notes];
+  const data = { ...got.data, plans: got.data.plans || [] };
+  // 캡처하러 열 주소다 — https 만 남긴다.
+  if (data.url && !webUrl(data.url, { onlyHttps: true })) {
+    data.url = null;
+    notes.push('요금 페이지 주소는 https 가 아니어서 뺐습니다');
+  }
+  return { ...got, data, notes };
 }
 
 /**

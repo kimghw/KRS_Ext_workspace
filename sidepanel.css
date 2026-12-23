@@ -1876,6 +1876,20 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .gongmun .gm-sub-amount b { color: var(--fg); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .gongmun .gm-subs .gm-miss { opacity: .75; font-style: italic; }
 .gongmun .gm-subs-add { align-self: flex-start; }
+/* 요금제 가져오기 칸(서비스 이름·주소·파일 경로 한 칸 + 가져오기)과 그 아래 한 줄의 말, 서비스마다의 요금제 화면 줄(기본·받은 것·없음) — 2026-12-23. */
+.gongmun .gm-subs-fetch { display: flex; gap: 6px; min-width: 0; }
+.gongmun .gm-subs-fetch input { flex: 1; min-width: 0; min-height: 32px; padding: 5px 9px; border: 1px solid transparent; border-radius: 8px; background: var(--surface); font: inherit; font-size: 13px; color: var(--fg); }
+.gongmun .gm-subs-fetch input:focus-visible { border-color: var(--pick); outline: none; }
+.gongmun .gm-subs-fetch button { flex: none; white-space: nowrap; }
+.gongmun .gm-subs-state { margin: -2px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.gongmun .gm-subs-state:empty { display: none; }
+.gongmun .gm-subs-state.error { color: var(--danger, #c62828); }
+.gongmun .gm-subs-shots { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0; color: var(--muted); }
+.gongmun .gm-subs-shots-label { color: var(--fg); font-weight: 600; }
+.gongmun .gm-subs-shot { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); }
+.gongmun .gm-subs-shot small { color: var(--muted); }
+.gongmun .gm-subs-shot.none { border-style: dashed; color: var(--muted); }
+.gongmun .gm-subs-shot button { min-height: 18px; padding: 0 4px; border: 0; background: none; color: var(--muted); }
 
 .gongmun .gm-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 12px; }
 .gongmun .gm-fields:empty { display: none; }

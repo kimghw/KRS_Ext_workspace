@@ -95,6 +95,26 @@ export function plansOf(list) {
 export const DEFAULT_PLANS = Object.freeze(plansOf(SPEC.plans));
 export const DEFAULT_SOURCE = String(SPEC.source || '').trim();
 
+/** 서비스 이름의 열쇠 — 요금표·요금제 화면에서 서비스를 가리는 이름(대소문자·공백을 가리지 않는다). */
+export const serviceKey = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** 구독 줄에 나온 서비스(이름이 있는 것) — 처음 나온 차례, 겹친 것은 한 번. 요금제 화면을 첨부할 서비스다. */
+export function servicesIn(lines) {
+  const seen = new Map();
+  for (const l of subLinesOf(lines)) if (l.service && !seen.has(serviceKey(l.service))) seen.set(serviceKey(l.service), l.service);
+  return [...seen.values()];
+}
+
+/**
+ * 기본 요금제 화면(레시피 subscription.captures) — 서비스마다 요금제 화면 캡처(확장 폴더의 그림 경로)와 그 화면의 주소·찍은 날.
+ * 그림을 읽고 받은 것(사용자가 준 것·조사해 온 것)과 견주는 일은 src/gmsubshots.js 가 한다.
+ */
+export const DEFAULT_SHOTS = Object.freeze((Array.isArray(SPEC.captures) ? SPEC.captures : [])
+  .map((c) => ({
+    service: String(c?.service ?? '').trim(), url: String(c?.url ?? '').trim(), taken: String(c?.taken ?? '').trim(),
+    files: (Array.isArray(c?.files) ? c.files : []).map((f) => String(f ?? '').trim()).filter(Boolean),
+  }))
+  .filter((c) => c.service && c.files.length));
+
 /** 요금표에 얹는다 — 같은 서비스·플랜·주기는 새 요금으로 바꾸고(그 자리에), 새 것은 뒤에 더한다. */
 export function mergePlans(base, add) {
   const out = plansOf(base);
