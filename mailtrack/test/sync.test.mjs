@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 import { createSync, describeError } from '../sync.js';
 import { askAutoDue, normalizeBook, sourceOf, templateKind } from '../model.js';
+import { consultPeople } from '../consult.js';
 
 let pass = 0;
 const ta = async (name, fn) => { await fn(); pass++; console.log('  ok  ' + name); };
@@ -810,6 +811,95 @@ await ta('refresh — 보낸 편지함 목록이 한도에 닿으면 찾은 것�
   assert.deepEqual([r.ok, r.sent], [true, 1]);
   assert.ok(r.warnings.includes('보낸 편지함에 메일이 많아 200통까지만 보고 내가 뒤에 보낸 회신을 찾았습니다 — 일부는 보이지 않을 수 있습니다'));
   assert.deepEqual([book.state.items[0].sentReplies.map((s) => s.id), book.state.items[0].sentScan], [['m1'], true]);
+});
+
+console.log('완료한 메일 다시 불러오기');
+await ta('restore — 보낸 메일·회신·더한 메일과 내가 뒤에 보낸 본문, 첨부·양식을 되살리고 추적 종료·위원 확인·송부 기록을 유지한다', async () => {
+  const { sync, book, vault, outlook } = await registered({ outlook: {
+    inbox: [INBOX[0]], sentMails: MINE, details: { s3: S3 }, metas: { ...R_METAS, s3: S3_META, m1: MINE[1] }, files: R_FILES, missing: R_MISSING,
+  } });
+  await sync.refresh();
+  await sync.addMail(['s1'], ['s3']);
+  await sync.review('s1', 'r1', 'accepted');
+  const address = 'kim@foo.com';
+  await book.update((b) => { b.items[0].consult = { assignments: [{ address, topics: ['자문'] }] }; });
+  const person = consultPeople((await sync.load()).items[0]).find((p) => p.address === address);
+  await sync.confirmConsult('s1', address, person.sign);
+  const before = await sync.saveConsultHandoff('s1', { address, stamp: person.sign, to: { id: 'admin' } });
+  await sync.complete('s1');
+  outlook.reset();
+  assert.deepEqual(await sync.files('s1'), []);
+  assert.deepEqual(await sync.bodies('s1'), []);
+  assert.equal(outlook.runs, 0, '완료한 뒤 보기만 해서는 다시 받지 않는다');
+
+  const [r, same] = await Promise.all([sync.restore('s1'), sync.restore('s1')]);
+  assert.equal(same, r);
+  assert.equal(outlook.runs, 1, '겹쳐 불러도 한 번만 받는다');
+  assert.deepEqual([r.bodies, r.files, r.missingBodies, r.missingFiles, r.links], [4, 2, 0, 0, 0], '원래 못 받았던 큰 첨부는 복구 대상에서 뺀다');
+  const it = (await sync.load()).items[0];
+  assert.deepEqual([it.closed, it.cleanedAt, !!it.restoredAt, !!it.restorePending], [true, undefined, true, false]);
+  assert.deepEqual(it.consult, before.consult);
+  const restored = consultPeople(it).find((p) => p.address === address);
+  assert.ok(restored.confirm && restored.handoff && !restored.handoffStale);
+  assert.equal(restored.stamp, person.stamp, '서류 판정의 지문도 유지한다');
+  assert.deepEqual(it.replies.map((x) => [x.id, x.review, x.bodyStored]), [['r1', 'accepted', true]]);
+  assert.equal(it.followups[0].bodyStored, true);
+  assert.deepEqual(it.templates, before.templates);
+  for (const m of [S1, R_METAS.r1, S3, MINE[1]]) assert.equal((await vault.getBody('s1', m.id)).content, m.body.content);
+  assert.deepEqual((await vault.getFile('s1', 's1', 'tpl')).bytes, TPL_BYTES);
+  assert.deepEqual((await vault.getFile('s1', 'r1', 'ra')).bytes, RA_BYTES);
+  assert.ok(!it.attachments[0].gone && !it.replies[0].attachments[0].gone);
+  await sync.complete('s1');
+  assert.ok(book.state.items[0].cleanedAt && !book.state.items[0].restoredAt);
+  assert.deepEqual(await vault.files('s1'), []);
+});
+await ta('restore — 일부 실패하면 성공한 파일은 두고 남은 것만 다시 받는다. 같은 이름의 다른 첨부나 직접 넣은 파일은 대신 쓰지 않는다', async () => {
+  const { sync, vault, outlook } = await registered({ outlook: { inbox: [INBOX[0]], metas: R_METAS, files: R_FILES } });
+  await sync.refresh();
+  await sync.putLinkFile('s1', 'r1', { url: 'https://files.example/doc', name: R_FILES[0].name, bytes: new Uint8Array([3]) });
+  await sync.complete('s1');
+  outlook.data.files = [...REG.files, { ...R_FILES[0], attachmentId: 'other', bytes: new Uint8Array([4, 4]) }];
+  const partial = await sync.restore('s1');
+  assert.deepEqual([partial.files, partial.missingFiles, partial.links, partial.item.restorePending], [1, 1, 1, true]);
+  assert.ok(partial.item.replies[0].attachments.find((a) => a.id === 'ra').gone);
+  assert.equal(await vault.getFile('s1', 'r1', 'ra'), null);
+  assert.equal((await vault.files('s1')).length, 1);
+  outlook.data.files = R_FILES;
+  outlook.reset();
+  const again = await sync.restore('s1');
+  assert.deepEqual(outlook.calls.find(([name]) => name === 'attachmentMeta')[1], ['r1']);
+  assert.deepEqual([again.bodies, again.files, again.missingFiles, !!again.item.restorePending], [0, 1, 0, false]);
+  assert.ok(again.item.replies[0].attachments.find((a) => a.link?.manual).gone);
+  assert.deepEqual((await vault.getFile('s1', 's1', 'tpl')).bytes, TPL_BYTES);
+  assert.deepEqual((await vault.getFile('s1', 'r1', 'ra')).bytes, RA_BYTES);
+});
+await ta('restore — 연결 실패·원본 없음은 완료 기록을 남기고, 다시 추적한 뒤에도 지웠던 파일을 불러올 수 있다', async () => {
+  const { sync, book, outlook } = await registered();
+  await assert.rejects(sync.restore('none'));
+  await assert.rejects(sync.restore('s1'));
+  await sync.complete('s1');
+  const cleaned = book.state.items[0];
+  outlook.data.fail = { attachmentMeta: toolError('offline', '꺼짐') };
+  await assert.rejects(sync.restore('s1'));
+  assert.deepEqual(book.state.items[0], cleaned);
+  outlook.data.fail = null;
+  outlook.data.metas = {};
+  const missing = await sync.restore('s1');
+  assert.deepEqual([missing.bodies, missing.files, missing.missingBodies, missing.missingFiles], [0, 0, 1, 1]);
+  assert.equal(missing.item.cleanedAt, cleaned.cleanedAt);
+  await sync.close('s1', false);
+  outlook.data.metas = REG.metas;
+  const got = await sync.restore('s1');
+  assert.deepEqual([got.item.closed, got.item.cleanedAt, got.files], [false, undefined, 1]);
+});
+await ta('restore — 완료한 건의 장부 저장에 실패하면 보이지 않는 본문·첨부를 남기지 않는다', async () => {
+  const { sync, book, vault } = await registered();
+  await sync.complete('s1');
+  book.update = async () => { throw new Error('저장 실패'); };
+  await assert.rejects(sync.restore('s1'), /저장 실패/);
+  assert.ok(book.state.items[0].cleanedAt);
+  assert.deepEqual(await vault.bodies('s1'), []);
+  assert.deepEqual(await vault.files('s1'), []);
 });
 
 console.log(`\n${pass} passed`);

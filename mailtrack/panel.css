@@ -532,8 +532,15 @@
 .mail .mt-row:has(.mt-item-tools) .mt-item { padding-bottom: 42px; }
 .mail .mt-row:has(.mt-item-tools) :is(.mt-item-meta, .mt-keys) { padding-right: 0; }
 .mail .mt-item-tools { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 20px); }
-.mail .mt-item-tools button:is(.mt-item-add, .mt-item-edit) { position: static; min-height: 24px; padding: 2px 8px; border: 1px solid transparent; border-radius: 7px; background: var(--surface); color: var(--pick); font-size: 12px; font-weight: 500; line-height: 18px; }
-.mail .mt-item-tools button:is(.mt-item-add, .mt-item-edit):hover { border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); background: var(--pick-soft); }
+.mail .mt-item-tools button:is(.mt-item-add, .mt-item-edit, .mt-item-restore, .mt-item-clean) { position: static; min-height: 24px; padding: 2px 8px; border: 1px solid transparent; border-radius: 7px; background: var(--surface); color: var(--pick); font-size: 12px; font-weight: 500; line-height: 18px; }
+.mail .mt-item-tools button:is(.mt-item-add, .mt-item-edit, .mt-item-restore, .mt-item-clean):hover { border-color: color-mix(in srgb, var(--pick) 35%, var(--line)); background: var(--pick-soft); }
+/* 일부만 완료한 묶음은 동작이 두 줄 이상이 될 수 있다. 단추가 위원 줄을 덮지 않도록 높이를 따로 잡는다. */
+.mail .mt-row:has(.mt-item-restore, .mt-item-clean) { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; box-shadow: var(--shadow); }
+.mail .mt-row:has(.mt-item-restore, .mt-item-clean) .mt-item { border: 0; padding-bottom: 4px; box-shadow: none; }
+.mail .mt-row:has(.mt-item-restore, .mt-item-clean) .mt-item-tools { position: static; margin: 0 10px 10px; }
+.mail .mt-item-tools button.mt-item-clean, .mail button#mtClean { color: var(--muted); }
+.mail button#mtRestore { color: var(--pick); }
+.mail .mt-item-tools button.mt-item-clean.armed, .mail button#mtClean.armed { background: var(--danger); color: #fff; }
 .mail .mt-title-row { display: flex; align-items: flex-start; gap: 8px; }
 .mail .mt-title-row .mt-title { flex: 1 1 auto; min-width: 0; }
 .mail .mt-title-tools { display: inline-flex; flex: none; gap: 4px; margin-top: -3px; }

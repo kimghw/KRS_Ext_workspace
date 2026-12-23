@@ -183,37 +183,71 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
    * 찾는 것(what — bodies·files)이 비어 있을 때만 던진다 — 빈 파일로 검사해 '미수신' 으로 적지 않게. 원 메일의 본문은 받았다는 표시가 장부에 없어 빼고 본다.
    */
   const filling = new Map();        // itemId → 도는 채우기
+  const restoring = new Map();      // 완료 후 사람이 누른 다시 불러오기
   const absent = new Set();         // Outlook 에서도 받지 못한 본문·첨부
   async function fillVault(itemId, what) {
+    if (restoring.has(itemId)) return restoring.get(itemId);
     try { await (filling.get(itemId) || startFill(itemId)); } catch (e) { if (e.gaps?.[what]) throw e.cause; }
   }
+  const fileKey = (id, attId) => `${id}\u0001${attId}`;
+  // 자동 채우기는 완료한 메일·지운 첨부·이미 못 찾은 것을 건너뛴다. 명시적 복구는 그 제한을 풀되
+  // 처음부터 받지 못한 큰 첨부, 링크와 직접 넣은 파일은 Outlook에서 찾지 않는다.
+  async function vaultPlan(it, restore = false) {
+    const bodies = new Set(arr(await vault.bodies(it.id)).map((b) => b.messageId));
+    const files = new Set(arr(await vault.files(it.id)).map((f) => fileKey(f.messageId, f.attachmentId)));
+    const gaps = new Map();
+    let links = 0;
+    for (const m of [it, ...it.replies, ...arr(it.followups), ...arr(it.sentReplies)]) {
+      const body = (restore || m === it || m.bodyStored) && !bodies.has(m.id) && (restore || !absent.has(m.id));
+      const atts = arr(m.attachments).filter((a) => {
+        const key = fileKey(m.id, a.id);
+        if (!a.stored || files.has(key) || !downloadable(a)) return false;
+        if (a.link || a.id.startsWith('link:')) {
+          if (a.gone) links++;
+          return false;
+        }
+        return restore || (!a.gone && !absent.has(key));
+      });
+      if (body || atts.length) gaps.set(m.id, { m, body, atts });
+    }
+    return { bodies, files, gaps, links, restore };
+  }
+
+  /** 같은 메일 안에서도 파일명이 겹칠 수 있어 복구할 때는 메일·첨부 ID가 모두 맞는 바이트만 쓴다. */
+  async function receiveGaps(itemId, { gaps, bodies, files, restore }) {
+    const errors = [];
+    if (!gaps.size) return errors;
+    await outlook.run(async (api) => {
+      const metas = ((await api.attachmentMeta([...gaps.keys()])) || []).filter(Boolean);
+      const ask = metas.filter((m) => gaps.get(m.id)?.atts.length);
+      const dl = ask.length ? (await api.downloadAll(ask.map((m) => m.id), { meta: ask })) || {} : {};
+      for (const [id, { m, body, atts }] of gaps) {
+        const meta = metas.find((x) => x.id === id);
+        if (body) {
+          const saved = await putBody(itemId, id, { subject: m.subject, from: toAddr(m.from || meta?.from), receivedAt: m.receivedAt || m.sentAt, body: meta?.body }, errors);
+          if (saved) { bodies.add(id); absent.delete(id); }
+          else absent.add(id);
+        }
+        const matched = restore ? { ...dl, files: arr(dl.files).filter((f) => f?.messageId === id && atts.some((a) => a.id === f.attachmentId)) } : dl;
+        for (const a of await putFiles(itemId, id, atts, matched, errors)) {
+          const key = fileKey(id, a.id);
+          if (a.stored) { files.add(key); absent.delete(key); }
+          else absent.add(key);
+        }
+      }
+    });
+    return errors;
+  }
+
   function startFill(itemId) {
     const run = (async () => {
       const it = last.items.find((x) => x.id === itemId);
       if (!it || it.cleanedAt) return;
-      const mails = [{ ...it, bodyStored: true }, ...it.replies, ...arr(it.followups), ...arr(it.sentReplies)];
-      const bodies = new Set(arr(await vault.bodies(itemId)).map((b) => b.messageId));
-      const files = new Set(arr(await vault.files(itemId)).map((f) => `${f.messageId}\u0001${f.attachmentId}`));
-      const gaps = new Map();
-      for (const m of mails) {
-        const body = m.bodyStored && !bodies.has(m.id) && !absent.has(m.id);
-        const atts = arr(m.attachments).filter((a) => a.stored && !a.gone && downloadable(a) && !a.id.startsWith('link:')
-          && !files.has(`${m.id}\u0001${a.id}`) && !absent.has(`${m.id}\u0001${a.id}`));
-        if (body || atts.length) gaps.set(m.id, { m, body, atts });
-      }
+      const plan = await vaultPlan(it);
+      const { gaps } = plan;
       if (!gaps.size) return;
-      const errors = [];
       const lacks = { bodies: [...gaps.values()].some((g) => g.body && g.m.id !== itemId), files: [...gaps.values()].some((g) => g.atts.length) };
-      await outlook.run(async (api) => {
-        const metas = ((await api.attachmentMeta([...gaps.keys()])) || []).filter(Boolean);
-        const ask = metas.filter((m) => gaps.get(m.id)?.atts.length);
-        const dl = ask.length ? (await api.downloadAll(ask.map((m) => m.id), { meta: ask })) || {} : {};
-        for (const [id, { m, body, atts }] of gaps) {
-          const meta = metas.find((x) => x.id === id);
-          if (body && !(await putBody(itemId, id, { subject: m.subject, from: toAddr(m.from || meta?.from), receivedAt: m.receivedAt || m.sentAt, body: meta?.body }, errors))) absent.add(id);
-          for (const a of await putFiles(itemId, id, atts, dl, errors)) if (!a.stored) absent.add(`${id}\u0001${a.id}`);
-        }
-      }).catch((cause) => { throw Object.assign(new Error('메일을 채우지 못했습니다'), { cause, gaps: lacks }); });
+      const errors = await receiveGaps(itemId, plan).catch((cause) => { throw Object.assign(new Error('메일을 채우지 못했습니다'), { cause, gaps: lacks }); });
       // 받는 사이 지우거나 완료한 항목의 것은 남기지 않는다.
       const now2 = last.items.find((x) => x.id === itemId);
       if (!now2 || now2.cleanedAt) await vault.removeItem(itemId);
@@ -221,6 +255,59 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     })().finally(() => filling.delete(itemId));
     filling.set(itemId, run);
     return run;
+  }
+
+  /** 완료한 항목의 원래 메일만 다시 받는다. 추적·수신·확인·송부 기록과 검사 지문(stored, missing)은 바꾸지 않는다. */
+  async function restoreItem(itemId) {
+    await running;
+    await linking;
+    await filling.get(itemId)?.catch(() => {});
+    const it = (await load()).items.find((x) => x.id === itemId);
+    if (!it) throw fail('notfound', '등록한 메일을 찾지 못했습니다');
+    if (!it.cleanedAt && !it.restorePending) throw fail('args', '완료할 때 지운 파일이 없습니다');
+    const plan = await vaultPlan(it, true);
+    const { bodies, files, gaps, links } = plan;
+    const before = { bodies: bodies.size, files: files.size };
+    const errors = await receiveGaps(itemId, plan);
+    const result = { bodies: bodies.size - before.bodies, files: files.size - before.files, missingBodies: 0, missingFiles: 0, links };
+    for (const [id, g] of gaps) {
+      if (g.body && !bodies.has(id)) result.missingBodies++;
+      result.missingFiles += g.atts.filter((a) => !files.has(fileKey(id, a.id))).length;
+    }
+    const pending = !!(result.missingBodies || result.missingFiles);
+    if (pending && !result.bodies && !result.files) {
+      if (errors.length) throw fail('storage', errors[0]);
+      return { ...result, item: it };
+    }
+    // 완료할 때는 받지 못했던 첨부에도 gone을 붙였다. 그런 줄은 다시 '서버에 저장' 등 원래 동작을 보인다.
+    const mark = (m) => {
+      if (!gaps.has(m.id) && !bodies.has(m.id)) return m; // 받는 사이 새로 이어진 회신
+      return {
+        ...m, bodyStored: bodies.has(m.id),
+        attachments: arr(m.attachments).map((a) => a.gone && (!a.stored || files.has(fileKey(m.id, a.id))) ? { ...a, gone: false } : a),
+      };
+    };
+    const item = await updateItem(itemId, (cur) => {
+      if (cur.cleanedAt !== it.cleanedAt || cur.restoredAt !== it.restoredAt) return cur;
+      return {
+        ...mark(cur), cleanedAt: undefined, restoredAt: isoTime(now()), restorePending: pending,
+        templates: cur.templates.map((t) => ({ ...t, stored: files.has(fileKey(itemId, t.attachmentId)) })),
+        replies: cur.replies.map(mark), followups: arr(cur.followups).map(mark), sentReplies: arr(cur.sentReplies).map(mark),
+      };
+    }).catch(async (e) => {
+      // 장부를 쓰지 못하면 '완료'로 보이는 빈 금고에 복구한 개인 서류만 남지 않게 한다.
+      // 재시도 전부터 남아 있던 자료나 다시 추적해 새로 받은 회신은 지우지 않는다.
+      if (it.closed && it.cleanedAt && !before.bodies && !before.files) {
+        const current = (await load()).items.find((x) => x.id === itemId);
+        if (!current || (current.closed && current.cleanedAt === it.cleanedAt)) await vault.removeItem(itemId);
+      }
+      throw e;
+    });
+    if (!item || item.cleanedAt) {
+      await vault.removeItem(itemId);
+      throw fail('changed', '다시 불러오는 중에 메일이 지워지거나 정리되었습니다');
+    }
+    return { ...result, item };
   }
 
   /**
@@ -807,6 +894,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
 
     /** 항목을 지운다 — 장부에서, 금고의 본문·첨부도. 금고 지우기가 실패해도 장부에서는 지운다(기록만 남긴다). → 장부 */
     async remove(itemId) {
+      await restoring.get(itemId)?.catch(() => {});
       await commit((b) => ({ ...b, items: b.items.filter((it) => it.id !== itemId) }));
       try { await vault.removeItem(itemId); } catch (e) { say(false, `메일 금고 지우기 실패 — ${explain(e).message}`, { itemId }); }
       return last;
@@ -1008,6 +1096,12 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     /** 다운로드 폴더에 저장한 것을 적어 둔다 — 완료할 때 지운다. → 고친 항목 | null */
     addDownload: (itemId, rec) => updateItem(itemId, (it) => ({ ...it, downloads: [...(it.downloads || []), rec] })),
 
+    /** 한 항목에서 겹쳐 누르면 같은 요청을 기다린다. 추적을 다시 켜는 close(itemId, false)와는 별개다. */
+    restore(itemId) {
+      if (!restoring.has(itemId)) restoring.set(itemId, restoreItem(itemId).finally(() => restoring.delete(itemId)));
+      return restoring.get(itemId);
+    },
+
     /**
      * 완료 — 금고의 본문·첨부를 지우고 추적을 끝낸다(2026-12-16 사용자 지정: "'완료' 하면 다운받고 생성한 모든 파일을 삭제"). 회신·서류 확인 기록은 남고 첨부는 gone 이 된다.
      * downloads 는 다운로드 폴더에서 지우지 못해 남은 기록. 먼저 닫아 갱신이 새로 받지 않게 하고, 금고를 못 지우면 되돌리고 던진다. → { item, bodies, files }
@@ -1015,6 +1109,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
     async complete(itemId, { downloads = [] } = {}) {
       await running;
       await linking;   // 사람이 누른 링크 받기가 끝난 뒤에 지운다(링크에서 받은 파일도 금고에 있다 — 함께 지운다)
+      await restoring.get(itemId)?.catch(() => {});
       const was = last.items.find((it) => it.id === itemId)?.closed === true;
       if (!await updateItem(itemId, (it) => ({ ...it, closed: true }))) throw fail('notfound', '등록한 메일을 찾지 못했습니다');
       let n;
@@ -1028,6 +1123,7 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
       const item = await updateItem(itemId, (it) => ({
         ...it, closed: true, cleanedAt: isoTime(now()), downloads, attachments: gone(it.attachments), templates: it.templates.map((t) => ({ ...t, stored: false })),
         replies: it.replies.map((r) => ({ ...r, bodyStored: false, attachments: gone(r.attachments) })),
+        ...(it.sentReplies ? { sentReplies: it.sentReplies.map((s) => ({ ...s, bodyStored: false })) } : {}),
         ...(it.followups ? { followups: it.followups.map((f) => { const { bodyStored: _b, ...rest } = f; return { ...rest, attachments: gone(f.attachments) }; }) } : {}),
       }));
       return { item, bodies: Number(n?.bodies) || 0, files: Number(n?.files) || 0 };

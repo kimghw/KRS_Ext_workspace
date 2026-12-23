@@ -495,6 +495,8 @@ export function normalizeItem(raw) {
     ...(o.fileScan === true ? { fileScan: true } : {}),
     // 완료해 파일을 지운 때와, 다운로드 폴더에 저장한 기록(완료할 때 지운다 — panel.js complete).
     ...(str(o.cleanedAt) ? { cleanedAt: str(o.cleanedAt) } : {}),
+    // 완료 뒤 명시적으로 다시 받은 메일. 추적 재개(closed)와 파일 복구는 독립적이다.
+    ...(!o.cleanedAt && str(o.restoredAt) ? { restoredAt: str(o.restoredAt), ...(o.restorePending === true ? { restorePending: true } : {}) } : {}),
     ...(downloadsOf(o.downloads).length ? { downloads: downloadsOf(o.downloads) } : {}),
     ...(Array.isArray(consult.assignments) ? { consult: {
       requestedAt: num(consult.requestedAt), assignments: assignmentsOf(consult.assignments, to.map((a) => a.address)),

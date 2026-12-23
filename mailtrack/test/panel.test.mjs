@@ -1666,6 +1666,127 @@ await ta('완료 — 두 번 눌러야 받은 파일·다운로드·자문 카�
   assert.ok(g('mtList').querySelector('.mt-batch').classList.contains('done'));
   p.hide();
 });
+await ta('다시 불러오기 — 완료 기록을 유지하고 열린 본문·첨부를 다시 표시한다. 파일 정리와 다시 추적은 따로 한다', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const g = (id) => window.document.getElementById(id);
+  const b = makeBook();
+  const it = restat(baseItem('S', '자문', at('2026-12-15'), {
+    expect: [exp('addr:kim@a.org', 'open', ['kim@a.org'])], attachments: [att('f1', '양식.docx', { stored: true, gone: true })],
+    consult: { requestedAt: 1, assignments: [{ address: 'kim@a.org', topics: ['문서 A'] }] },
+    closed: true, cleanedAt: at('2026-12-16'),
+  }));
+  b.items = [it];
+  b.settings.autoRefreshMin = 0;
+  const fs = fakeSync(b);
+  const pending = gate();
+  fs.bodies = async () => it.cleanedAt ? [] : [{ messageId: it.id, contentType: 'text', content: '다시 받은 본문' }];
+  fs.restore = async (id) => {
+    fs.calls.push(['restore', id]);
+    await pending.p;
+    delete it.cleanedAt;
+    it.restoredAt = at('2026-12-23');
+    delete it.attachments[0].gone;
+    return { item: it, bodies: 1, files: 1 };
+  };
+  let cardCalls = 0;
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, now: () => clock, consultHandoff: {},
+    clearConsultFiles: async () => { cardCalls++; return {}; } });
+  p.wire();
+  await p.show();
+  const listed = () => g('mtList').querySelector('.mt-item-restore[data-id="S"]');
+  assert.equal(listed().textContent, '다시 불러오기');
+  g('mtList').querySelector('.mt-item[data-id="S"]').click();
+  const restore = g('mtRestore');
+  assert.ok(!restore.classList.contains('hidden') && g('mtClean').classList.contains('hidden'));
+  assert.match(restore.title, /Outlook.*외부 링크/);
+  g('mtSentBody').click();
+  await until(() => g('mtSentText').textContent.includes('다시 불러오기'), '지웠던 본문');
+  restore.click();
+  restore.click();
+  assert.ok(restore.disabled && g('mtClose').disabled && g('mtRemove').disabled);
+  assert.match(restore.textContent, /불러오는 중/);
+  pending.open();
+  await until(() => !restore.disabled && restore.classList.contains('hidden'), '복구');
+  assert.deepEqual(callsOf(fs, 'restore'), [['restore', 'S']]);
+  assert.equal(callsOf(fs, 'close').length, 0);
+  assert.ok(it.closed && g('mtStatus').textContent.endsWith(' · 완료'));
+  assert.equal(g('mtClose').textContent, '다시 추적');
+  assert.equal(g('mtSentText').textContent, '다시 받은 본문');
+  assert.ok(g('mtSentAtts').querySelector('[data-act="dl"]') && !g('mtAllZip').classList.contains('hidden'));
+  assert.ok(!g('mtClean').classList.contains('hidden'));
+  g('mtBack').click();
+  assert.ok(!listed() && g('mtList').querySelector('.mt-item-clean[data-id="S"]'));
+  assert.equal(g('mtList').querySelector('.mt-item-handoff'), null, '회신 파일이 없으면 송부하지 않는다');
+  assert.equal(g('mtList').querySelector('.mt-badge').textContent, '완료');
+  g('mtList').querySelector('.mt-item[data-id="S"]').click();
+  g('mtClean').click();
+  assert.equal(callsOf(fs, 'complete').length, 0);
+  g('mtClean').click();
+  await until(() => !restore.disabled && !restore.classList.contains('hidden'), '다시 정리');
+  assert.equal(callsOf(fs, 'complete').length, 1);
+  assert.equal(cardCalls, 0, '공문 카드의 파일은 다시 지우지 않는다');
+  g('mtClose').click();
+  await until(() => !it.closed && !g('mtClose').disabled, '다시 추적');
+  assert.ok(!restore.classList.contains('hidden'), '다시 추적한 뒤에도 복구할 수 있다');
+  assert.equal(callsOf(fs, 'restore').length, 1, '다시 추적만으로 파일을 받지 않는다');
+  p.hide();
+});
+
+await ta('다시 불러오기 — 혼합 묶음에서 정리한 것만 받는다. 실패와 누락을 알리고 재시도 시 받은 것은 건너뛴다', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const g = (id) => window.document.getElementById(id);
+  const b = makeBook();
+  b.items = ['A', 'B', 'C', 'D'].map((id) => {
+    const address = id.toLowerCase() + '@a.org';
+    return restat(baseItem(id, '자문', at('2026-12-15'), {
+      expect: [exp('addr:' + address, 'open', [address])],
+      consult: { requestedAt: 1, assignments: [{ address, topics: ['문서 A'] }], batch: 'b1' },
+      ...(id !== 'D' ? { closed: true, cleanedAt: at('2026-12-16') } : {}),
+    }));
+  });
+  b.settings.autoRefreshMin = 0;
+  const fs = fakeSync(b);
+  const pending = gate();
+  let retry = false;
+  fs.restore = async (id) => {
+    fs.calls.push(['restore', id]);
+    await pending.p;
+    if (!retry && id === 'A') throw new Error('원본을 찾을 수 없습니다');
+    const item = b.items.find((it) => it.id === id);
+    delete item.cleanedAt;
+    item.restoredAt = at('2026-12-23');
+    item.restorePending = !retry && id === 'B';
+    return { item, bodies: 1, files: 1, missingFiles: item.restorePending ? 1 : 0, links: id === 'C' ? 1 : 0 };
+  };
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, now: () => clock });
+  p.wire();
+  await p.show();
+  const button = () => g('mtList').querySelector('.mt-item-restore[data-batch="b1"]');
+  button().click();
+  assert.ok(button().disabled && g('mtList').querySelector('.mt-item-done').disabled && g('mtList').querySelector('.mt-item-remove').disabled);
+  g('mtList').querySelector('.mt-person-open[data-open="A"]').click();
+  assert.ok(g('mtRestore').disabled && g('mtClose').disabled && g('mtRemove').disabled);
+  g('mtBack').click();
+  assert.ok(button().disabled, '화면을 다시 그려도 진행 중인 받기를 중복 실행할 수 없다');
+  pending.open();
+  await until(() => button() && !button().disabled, '묶음 일부 복구');
+  assert.match(g('mtMsg').textContent, /첨부 2개를 다시 불러왔습니다.*첨부 1개를 받지 못했습니다.*1통 불러오기 실패.*외부 링크.*1개/);
+  assert.ok(g('mtMsg').classList.contains('error'));
+  retry = true;
+  button().click();
+  await until(() => !button(), '재시도');
+  assert.deepEqual(callsOf(fs, 'restore').map((c) => c[1]), ['A', 'B', 'C', 'A', 'B']);
+  assert.ok(!g('mtMsg').classList.contains('error'));
+  const done = g('mtList').querySelector('.mt-item-done');
+  done.click();
+  done.click();
+  await until(() => g('mtList').querySelector('.mt-item-clean'), '남은 메일 완료');
+  assert.deepEqual(callsOf(fs, 'complete').map((c) => c[1]), ['D'], '이미 복구한 완료 메일은 건드리지 않는다');
+  p.hide();
+});
+
 await ta('내려받은 기록은 항목에 남기고, 완료할 때 이 확장이 그때 받은 것만 다운로드 폴더에서 지운다', async () => {
   const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
   const { createMailPanel } = await import('../panel.js');
