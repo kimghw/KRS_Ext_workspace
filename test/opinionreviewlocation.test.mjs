@@ -93,6 +93,34 @@ test('원문 위치만 대조한 상태와 검증 실패, 전체 검증 뒤 근�
   assert.equal(button.disabled, false);
 });
 
+test('인용 없이 묻는 질문과 작성 중인 내용은 자문 건별로 분리하고 양식 교체 시 초기화한다', () => {
+  const { window, doc, q, sent, works, push } = fixture();
+  const input = q('[data-agent="input"]');
+  const send = q('[data-agent="send"]');
+  q('[data-agent="toggle"]').click();
+  assert.equal(doc.activeElement, input);
+  assert.equal(send.disabled, true);
+  input.value = '본문의 주요 쟁점은?';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  q('[data-case="w1"]').click();
+  assert.equal(input.value, '');
+  q('[data-case="w2"]').click();
+  assert.equal(input.value, '본문의 주요 쟁점은?');
+  send.click();
+  const request = sent.at(-1);
+  assert.equal(request.op, 'askQuestion');
+  assert.equal(request.id, 'w2');
+  assert.equal(request.citation.n, 0);
+  assert.equal(request.citation.question, undefined);
+  works[1].version = 'new';
+  push();
+  assert.equal(input.value, '');
+  assert.equal(input.disabled, false);
+  q('[data-agent="toggle"]').click();
+  assert.equal(q('#rv-chat').hidden, true);
+  window.close();
+});
+
 test('검토 위치와 질문 편집 중에는 해당 행의 예전 판정을 숨기고, 결과가 와도 커서를 유지한다', () => {
   const { window, doc, q, check, works, push } = fixture();
   const edit = (field, value) => {
@@ -104,6 +132,7 @@ test('검토 위치와 질문 편집 중에는 해당 행의 예전 판정을 �
     return el;
   };
   const loc = edit('location', '표 2');
+  loc.click();
   assert.equal(q('[data-result="7"]').dataset.state, 'pending');
   assert.equal(q('[data-act="suggest"]'), null);
   assert.equal(q('[data-result="8"]').dataset.state, 'review');
@@ -111,6 +140,7 @@ test('검토 위치와 질문 편집 중에는 해당 행의 예전 판정을 �
   push(); // 편집 전의 결과가 늦게 도착
   assert.equal(q('[data-act="suggest"]'), null);
   assert.equal(loc.value, '표 2');
+  assert.match(q('[data-agent="meta"]').textContent, /표 2$/);
   works[1].form.areas[1][1][1][0] = '표 2';
   check.rows[6] = { n: 7, state: 'matched', reason: '표 2를 찾았습니다.' };
   push();
@@ -118,6 +148,8 @@ test('검토 위치와 질문 편집 중에는 해당 행의 예전 판정을 �
   assert.equal(doc.activeElement, loc);
   assert.equal(loc.selectionStart, 1);
   edit('question', '변경된 표의 제목이 맞는가?');
+  push();
+  assert.equal(q('[data-agent="quote"]').textContent, '변경된 표의 제목이 맞는가?');
   assert.equal(q('[data-result="7"]').dataset.state, 'pending');
   assert.doesNotMatch(q('[data-result="7"]').textContent, /표 2를 찾았습니다/);
 });

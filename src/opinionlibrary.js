@@ -8,6 +8,12 @@ const time = value => Number.isFinite(value) && value >= 0 && value <= 8.64e15 ?
 const keyOf = question => question.slice(0, -1).trimEnd();
 const valid = question => question.length <= OPINION_LIMITS.question && /[?？]$/.test(question) && /[^?？\s]/.test(question);
 
+/** 편집 중인 문항도 저장 목록의 중복 판정과 같은 기준으로 찾는다. */
+export function libraryQuestionKey(value) {
+  const question = clean(value);
+  return valid(question) ? keyOf(question) : '';
+}
+
 function fields(input, question) {
   const area = clean(input.area);
   const { kind, reportType, n } = input;

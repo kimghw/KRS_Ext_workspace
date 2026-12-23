@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildZip } from '../src/zip.js';
 import { structure, systemPrompt } from '../src/input.js';
 import { tuneOf } from '../src/tasktune.js';
-import { OPINION_LIMITS, locationLimit, blankOpinion, draftOpinion, opinionBytes, sourcesOf, spreadNote, docTag, questionLabel } from '../src/opiniondraft.js';
+import { OPINION_GUIDANCE_LIMIT, OPINION_LIMITS, locationLimit, blankOpinion, draftOpinion, opinionBytes, sourcesOf, spreadNote, docTag, questionLabel } from '../src/opiniondraft.js';
 import { areasOf } from '../src/opinioncriteria.js';
 
 const work = { id: 'w1', report: '[자문4] 본문 - 2차 실증시험 결과보고서', topic: '실측값 검토' };
@@ -154,12 +154,15 @@ test('글자 층 없는 PDF는 골라 담은 원본만 첨부한다', async () =
 
 test('긴 문서는 앞·중간·끝을 남기고 병합된 짧은 문서도 읽는다', async () => {
   let body;
+  const guidance = '용어 "선급"을 일관되게 사용\n' + '가'.repeat(OPINION_GUIDANCE_LIMIT);
   const { warning } = await draftOpinion({
-    work, files: [file('a.txt'), file('b.txt')],
+    work, guidance, files: [file('a.txt'), file('b.txt')],
     sources: [source('a.txt', '머리' + '가'.repeat(80_000) + '중간' + '나'.repeat(80_000) + '결론'), source('b.txt', '별도 부록')],
     ask: async (input) => { body = input; return { data: answer() }; },
   });
   assert.ok(body.length <= tuneOf('consultOpinion').inputMax);
+  assert.equal(JSON.parse(body.split('\n')[0]).guidance, guidance.slice(0, OPINION_GUIDANCE_LIMIT));
+  assert.doesNotMatch(body.slice(body.indexOf('\n')), /용어 "선급"/);
   for (const text of ['머리', '중간', '결론', '별도 부록']) assert.ok(body.includes(text));
   assert.match(warning, /발췌/);
 });
@@ -289,6 +292,32 @@ test('자문 4의 두 시험보고서는 각 평가 영역을 공통 3개와 문
   }
   assert.deepEqual(questions(got.form).flatMap(([loc], i) => loc.includes('보고서 전체') ? [i + 1] : []), [21, 22, 23, 24]);
   valid(got.form, 2);
+});
+
+test('두 시험보고서에 작성 지시가 있으면 전용 공통 기준을 유지하면서 맞춤 문항을 요청한다', async () => {
+  const names = ['2차 폭발 실증시험 결과보고서.pdf', 'SOC별 안전성 시험분석 보고서(추가).pdf'];
+  const input = {
+    work, no: 4, files: names.map(name => file(name)), sources: names.map(n => source(n, '자료')),
+    pdf: async () => ({ pages: ['배터리 충전 상태에 따른 시험 목적과 적용 범위를 제시한다. 시험 결과와 한계를 정리한다.'], total: 1 }),
+    guidance: '목표와 결과의 연관성을 확인',
+  };
+  let meta;
+  const result = await draftOpinion({ ...input, ask: async text => {
+    meta = JSON.parse(text.split('\n')[0]);
+    return structure('consultOpinion', spread(answer()));
+  } });
+  assert.equal(meta.guidance, input.guidance);
+  assert.equal(meta.reportType, 'report');
+  assert.equal(result.reportType, 'report');
+  assert.equal(result.form.title, blankOpinion(work, 'auto', input).title);
+  assert.match(meta.criteria[3], /실증시험/);
+  assert.match(meta.criteria[4], /충전 상태/);
+  assert.equal(questions(result.form)[2][1], meta.criteria[2]);
+  assert.equal(questions(result.form)[3][1], answer().questions[3].question);
+  const failed = await draftOpinion({ ...input, ask: async () => ({ fails: ['연결 실패'] }) });
+  assert.equal(failed.generated, false);
+  assert.match(failed.warning, /작성 지시를 적용하지 못/);
+  assert.deepEqual(failed.form, blankOpinion(work, 'auto', input));
 });
 
 test('공통 평가에도 각 보고서의 실제 인쇄 번호를 따로 붙이고, 원문이 바뀌면 다시 찾는다', async () => {

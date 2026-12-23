@@ -123,7 +123,7 @@ function chunkText(text, max = TEXT_ROOM) {
  */
 export function createConsultBox({
   doc = document, current = () => null, tab = () => '', changed = () => {}, read = null, askOpinion = null, askLocation = null, today = () => '',
-  askSplit = null, toPdf = null, pdfText = null, drawCover = null,
+  askAnswer = null, askSplit = null, toPdf = null, pdfText = null, drawCover = null,
   openBlob = async (blob, name) => {
     const url = URL.createObjectURL(blob);
     setTimeout(() => URL.revokeObjectURL(url), 600_000);
@@ -142,7 +142,7 @@ export function createConsultBox({
   const panelOf = (t) => (t === 'experts' ? el.experts : el.works);
   const isOn = (kind) => CONSULT_KINDS.includes(kind);
   const work = (c = current()) => c && isOn(c.kind) && c.work ? c.work : null;
-  const opinions = createOpinionBox({ panel: el.works, current: work, save: commit, ask: askOpinion, askLocation, download: openBlob, open: (key) => openFile(key) });
+  const opinions = createOpinionBox({ panel: el.works, current: work, save: commit, ask: askOpinion, askLocation, askAnswer, download: openBlob, open: (key) => openFile(key) });
   const splitting = () => st.split?.phase === 'busy' || st.split?.phase === 'build';
   const isBusy = () => st.busy.experts || st.busy.works || opinions.isBusy() || splitting();
   const attachmentIssue = () => st.busy.works ? '자문 파일을 준비하고 있습니다.' : opinions.attachmentIssue();

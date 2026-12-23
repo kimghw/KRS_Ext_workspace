@@ -144,7 +144,7 @@ async function fromHtml(job, sources) {
 }
 
 /** 짝이 맞는 양식을 먼저 가져온다. 실패하면 원문을 보내지 않고 기본 문항과 안내를 남긴다. */
-export async function prepareOpinion(job, sources, { ask, mode = 'auto', reportType = 'auto', Parser = globalThis.DOMParser, progress, onSources } = {}) {
+export async function prepareOpinion(job, sources, { ask, mode = 'auto', reportType = 'auto', guidance, Parser = globalThis.DOMParser, progress, onSources } = {}) {
   const save = (form, origin, warning = '') => ({ key: job.key, form, origin, warning,
     ...(origin === 'Word 양식' || origin === '통합 양식' ? { importedAt: Date.now() } : { createdAt: Date.now() }) });
   const preset = warning => ({ ...save(blankOpinion(job.work, reportType, job), '기본 문항', warning),
@@ -160,7 +160,7 @@ export async function prepareOpinion(job, sources, { ask, mode = 'auto', reportT
   }
   if (mode === 'manual') return preset();
   const { form, warning, generated, reason, reportType: applied } = await draftOpinion({
-    work: job.work, no: job.no, files: job.files, sources, ask, reportType, responsePart: job.responsePart, progress, onSources });
+    work: job.work, no: job.no, files: job.files, sources, ask, reportType, guidance, responsePart: job.responsePart, progress, onSources });
   // 건 하나만 만들 때(건 줄의 아이콘)는 아직 문항이 없는 건도 redo 로 온다 — 기본 문항으로 덮지 않고 그대로 둔다.
   if (mode === 'redo' && !generated) throw new Error((job.opinion ? '본문을 다시 읽지 못해 기존 문항을 유지했습니다. ' : '본문을 읽지 못해 문항을 만들지 않았습니다. ') + reason);
   return { ...save(form, generated ? '본문 검토' : '기본 문항', warning), reportType: applied };

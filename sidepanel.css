@@ -2214,6 +2214,10 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmo-guidance { font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .gongmun .gmo-guidance summary { cursor: pointer; color: var(--pick); }
 .gongmun .gmo-guidance p { margin-top: 4px; }
+.gongmun .gmo-notes summary span { margin-left: 5px; color: var(--muted); }
+.gongmun .gmo-box .gmo-notes textarea { display: block; margin-block: 6px 3px; line-height: 1.5; resize: vertical; }
+.gongmun .gmo-notes .gmo-line { justify-content: space-between; font-variant-numeric: tabular-nums; }
+.gongmun .gmo-box .gmo-notes button { min-height: 24px; padding-block: 1px; font-size: 12px; }
 .gongmun .gmo-box .gmo-warn { color: color-mix(in srgb, var(--mine) 62%, var(--fg)); }
 .gongmun .gmo-line, .gongmun .gmo-pick { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .gongmun .gmo-line { flex-wrap: wrap; color: var(--muted); font-size: 12px; }

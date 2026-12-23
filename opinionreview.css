@@ -23,7 +23,9 @@ button.ghost:hover:not(:disabled) { background: var(--pick-soft); }
 button[hidden] { display: none; }
 :focus-visible { outline: 2px solid var(--pick); outline-offset: 2px; }
 
-.rv { max-width: 1180px; margin: 0 auto; padding: 22px 24px 40px; }
+.rv { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100dvh; }
+.rv-scroll { overflow: auto; scrollbar-gutter: stable; }
+.rv-page { max-width: 1180px; margin: 0 auto; padding: 22px 24px 24px; }
 .rv-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .rv-head small { color: var(--muted); font-size: 12px; font-weight: 600; }
 .rv-head h1 { margin: 2px 0 0; font-size: 20px; line-height: 1.3; font-weight: 650; letter-spacing: -.4px; }
@@ -119,11 +121,14 @@ button[hidden] { display: none; }
 .rv-save:active { cursor: grabbing; }
 #rv-save-hint { display: inline-block; margin-left: 6px; color: var(--muted); font-weight: 400; word-break: keep-all; }
 .rv-save-result:not(:empty) { margin-top: 4px; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
-[data-saved="yes"] :is(.rv-save,.rv-save-result:not(:empty)) { color: color-mix(in srgb, var(--done) 78%, var(--fg)); }
-[data-saved="yes"] .rv-save svg { fill: currentColor; }
+.rv-save[aria-pressed="true"], [data-saved="yes"] .rv-save-result:not(:empty) { color: color-mix(in srgb, var(--done) 78%, var(--fg)); }
+.rv-save[aria-pressed="true"] svg { fill: currentColor; }
 [data-saved="no"] .rv-save { color: var(--danger); }
 .rv-question { display: grid; grid-template-columns: clamp(130px, 24%, 188px) minmax(0, 1fr); gap: 4px 10px; align-items: center; }
-.rv-criterion { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.rv-criterion { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 0; background: transparent; font-size: 12px; text-align: left; }
+.rv-criterion:hover:not(:disabled), .rv-criterion[aria-pressed="true"] { background: var(--pick-soft); color: color-mix(in srgb, var(--pick) 75%, var(--fg)); }
+tr:has(.rv-criterion[aria-pressed="true"]) [data-f="question"]:not(.bad) { border-color: var(--pick); }
+.rv-result { cursor: pointer; }
 .rv-criterion b { flex: none; padding: 2px 5px; border-radius: 5px; font-size: 11px; color: var(--muted); background: var(--surface-soft); }
 .rv-criterion span { word-break: keep-all; overflow-wrap: anywhere; line-height: 1.4; }
 .rv-area th { padding: 12px 6px 4px; text-align: left; }
@@ -153,8 +158,36 @@ button[hidden] { display: none; }
 .rv-status.bad { color: var(--danger); }
 .rv-empty { margin: 0; color: var(--muted); }
 
+/* 검토 에이전트는 편집 영역과 높이를 나눠 쓴다. 긴 대화는 안쪽만 스크롤한다. */
+.rv-agent { --accent: color-mix(in srgb, var(--pick) 75%, var(--fg)); background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -4px 16px #00000008; }
+.rv-agent-inner { max-width: 1180px; margin: 0 auto; padding: 0 24px; font-size: 13px; overflow-wrap: anywhere; }
+.rv-agent [hidden] { display: none; }
+.rv-agent-head button { width: 100%; min-height: 46px; padding: 6px 0; color: var(--accent); font-weight: 650; background: transparent; white-space: nowrap; }
+.rv-agent-head button:hover:not(:disabled) { background: transparent; color: var(--pick); }
+.rv-agent-head svg { flex: none; }
+.rv-agent-head span { min-width: 0; margin-left: 6px; color: var(--muted); font-weight: 400; text-overflow: ellipsis; overflow: hidden; }
+.rv-agent-head strong { margin-left: auto; font-size: 12px; }
+.rv-agent-head button::after { content: ''; width: 7px; height: 7px; flex: none; margin: 4px 3px 0; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(-45deg); }
+.rv-agent-head [aria-expanded="true"]::after { transform: rotate(135deg); margin-block: 0 4px; }
+#rv-chat:not([hidden]) { display: grid; gap: 8px; padding-bottom: 14px; max-height: 44dvh; overflow-y: auto; }
+.rv-quote { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-left: 3px solid var(--pick); border-radius: 4px 9px 9px 4px; padding: 6px 10px; background: var(--pick-soft); }
+.rv-quote small { display: block; color: var(--accent); font-size: 12px; font-weight: 600; }
+.rv-quote button { min-height: 26px; padding: 1px 7px; font-size: 17px; background: transparent; color: var(--accent); }
+.rv-agent [data-agent="log"] { position: relative; min-height: min(4.8em, 12dvh); max-height: 24dvh; overflow-y: auto; overscroll-behavior: contain; line-height: 1.65; }
+.rv-agent p { white-space: pre-wrap; margin: 0 4px; }
+.rv-agent p + p { margin-top: 6px; }
+.rv-agent .rv-user { width: fit-content; max-width: 92%; margin-left: auto; background: var(--surface-soft); border-radius: 10px; padding: 5px 10px; }
+.rv-source-note, .rv-agent [role="status"] { color: var(--muted); font-size: 12px; }
+.rv-agent [role="status"]:empty { display: none; }
+.rv-agent [role="status"].bad { background: transparent; color: var(--danger); }
+.rv-compose { display: flex; gap: 8px; align-items: flex-end; }
+.rv-compose textarea { flex: 1; max-height: 12dvh; resize: none; }
+.rv-compose button { flex: none; min-height: 36px; background: var(--accent); color: var(--surface); font-weight: 600; }
+.rv-compose button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 87%, var(--fg)); }
+
 @media (max-width: 760px) {
-  .rv { padding: 16px 12px 32px; }
+  .rv-page { padding: 16px 12px; }
+  .rv-agent-inner { padding: 0 12px; }
   .gmo-library summary { padding: 8px 10px; gap: 8px; }
   .rv-meta { grid-template-columns: minmax(0, 1fr); }
   .rv-question { grid-template-columns: minmax(0, 1fr); }

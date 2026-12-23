@@ -1,5 +1,5 @@
 // 문항 검토 탭 안에서 저장 문항을 관리한다. 다른 자문 카드에서도 같은 목록을 쓴다.
-import { normalizeLibrary, upsertQuestion, removeQuestion } from './opinionlibrary.js';
+import { libraryQuestionKey, normalizeLibrary, upsertQuestion, removeQuestion } from './opinionlibrary.js';
 import { OPINION_LIMITS } from './opiniondraft.js';
 import { REPORT_TYPES } from './opinioncriteria.js';
 import { questionCount, questionRow } from './opinionstructure.js';
@@ -17,7 +17,7 @@ export function createQuestionLibrary({ review, requestSave, targets, apply }) {
   const root = doc.createElement('details');
   root.className = 'gmo-library';
   root.innerHTML = `<summary><strong>저장 문항 <span data-lib="count">0</span></strong>
-    <span>문항 번호를 여기에 끌어 놓으면 저장됩니다.</span></summary>
+    <span>번호를 누르면 저장되고 다시 누르면 해제됩니다. 여기로 끌어 놓아도 저장됩니다.</span></summary>
     <div class="gml-body">
       <div class="gmo-line"><input type="search" data-lib="search" placeholder="질문·영역·유형 검색" aria-label="저장 문항 검색">${button('add', '＋ 직접 추가')}</div>
       <div data-lib="editor" hidden></div>
@@ -30,6 +30,7 @@ export function createQuestionLibrary({ review, requestSave, targets, apply }) {
   notice.className = 'gml-notice';
   notice.setAttribute('aria-live', 'polite');
   let entries = [], active, target, previous, started = false, revision = 0;
+  const byQuestion = new Map();
   let serial = Promise.resolve(), timeout;
 
   function tell(message, ok = true) {
@@ -71,9 +72,28 @@ export function createQuestionLibrary({ review, requestSave, targets, apply }) {
     return normalizeLibrary(data);
   }
 
+  // 번호는 자문 건과 그룹 순서에 따라 바뀐다. 현재 칸의 질문으로 저장 여부를 표시한다.
+  function savedItem(handle) {
+    const field = handle.closest('tr')?.querySelector('[data-f="question"]');
+    return byQuestion.get(libraryQuestionKey(field?.value));
+  }
+
+  function sync(scope = review) {
+    for (const handle of scope.querySelectorAll('[data-act="saveQuestion"]')) {
+      const saved = !!savedItem(handle);
+      if (handle.getAttribute('aria-pressed') === String(saved)) continue;
+      handle.setAttribute('aria-pressed', String(saved));
+      handle.setAttribute('aria-label', handle.dataset.n + '번 문항 ' + (saved ? '저장 해제' : '저장'));
+      handle.title = saved ? '누르면 저장 목록에서만 해제됩니다.' : '누르거나 저장 문항으로 끌어 놓으면 저장됩니다.';
+    }
+  }
+
   function update(next) {
     revision++;
     entries = next;
+    byQuestion.clear();
+    for (const item of entries) byQuestion.set(libraryQuestionKey(item.question), item);
+    sync();
     render();
   }
 
@@ -82,6 +102,7 @@ export function createQuestionLibrary({ review, requestSave, targets, apply }) {
     async function write() {
       const items = await read();
       if (old && !items.some(x => x.id === old.id && x.updatedAt === old.updatedAt && x.question === old.question)) {
+        update(items);
         throw new Error('저장 문항이 바뀌었습니다. 목록에서 다시 선택해 주세요.');
       }
       const result = deleting ? { entries: removeQuestion(items, old.id) } : upsertQuestion(items, input, { id: old?.id });
@@ -100,6 +121,7 @@ export function createQuestionLibrary({ review, requestSave, targets, apply }) {
     if (!slot) return;
     resetDrag();
     if (root.parentElement !== slot) slot.append(root);
+    sync();
     if (started || !storage?.local) return;
     started = true;
     const before = revision;
@@ -120,6 +142,17 @@ export function createQuestionLibrary({ review, requestSave, targets, apply }) {
         list.scrollTop = row?.offsetTop || 0;
       }
       return tell(input.n + (duplicate ? '번은 이미 저장한 문항입니다.' : '번 문항을 저장했습니다.'));
+    } catch (err) {
+      return tell(err.message, false);
+    }
+  }
+
+  async function unsave(handle) {
+    const item = savedItem(handle);
+    if (!item) return tell('저장 문항이 바뀌었습니다. 목록에서 다시 선택해 주세요.', false);
+    try {
+      await change(null, item, true);
+      return tell(handle.dataset.n + '번 문항의 저장을 해제했습니다.');
     } catch (err) {
       return tell(err.message, false);
     }
@@ -288,5 +321,5 @@ export function createQuestionLibrary({ review, requestSave, targets, apply }) {
     }
   });
 
-  return { mount, save, resetDrag };
+  return { mount, save, unsave, sync, resetDrag };
 }

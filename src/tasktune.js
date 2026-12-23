@@ -19,6 +19,7 @@ export const TASK_TUNE = Object.freeze({
   consultOpinion: Object.freeze({ inputMax: 80_000, timeoutMs: 180_000, timeoutFilesMs: 180_000, stream: true }),
   consultReceipt: Object.freeze({ inputMax: 40_000, timeoutMs: 120_000 }),
   consultLocation: Object.freeze({ inputMax: 80_000, timeoutMs: 180_000, timeoutFilesMs: 180_000, stream: true }),
+  consultAnswer: Object.freeze({ inputMax: 80_000, timeoutMs: 180_000, timeoutFilesMs: 180_000, stream: true }),
   // 자문 파일 하나를 Part 로 나누고 표지 글을 쓴다(2026-12-22) — 쪽마다의 머리 줄과 앞 몇 쪽의 글(src/consultsplit.js splitInput 이 이 한도 안으로 맞춘다).
   consultSplit: Object.freeze({ inputMax: 80_000, timeoutMs: 240_000, timeoutFilesMs: 240_000, stream: true }),
   // 메일 탭의 일반 메일 — 보낸 메일 한 통에서 받을 것 제안, 받을 곳 한 곳의 회신으로 받을 것 확인(mailtrack/asks.js 가 입력을 2만 자 안으로 자른다).

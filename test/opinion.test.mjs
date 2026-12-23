@@ -7,7 +7,7 @@ import { buildZip, readZip } from '../src/zip.js';
 import { zipList } from '../src/officetext.js';
 import { opinionJobs, prepareOpinion, buildOpinionFiles, opinionPackage, formProblem, exportOpinion, openOpinionAttachment } from '../src/opinion.js';
 import { opinionWord } from '../src/opinionword.js';
-import { blankOpinion } from '../src/opiniondraft.js';
+import { blankOpinion, OPINION_GUIDANCE_LIMIT } from '../src/opiniondraft.js';
 import { createConsultBox } from '../gmconsultbox.js';
 
 const base = JSON.parse(await readFile(new URL('../recipes/gongmun/research-form/forms/research_task/purposes/consult/opinion/word.json', import.meta.url), 'utf8'));
@@ -20,6 +20,41 @@ function upload(entries) {
   addFiles(model, 'works', zipList(zip).map(f => ({ src: '검토.zip', path: f.name, size: f.size })));
   return { model, sources: [{ name: '검토.zip', consult: 'works', dataUrl: toURL(zip) }] };
 }
+
+test('참고 지식·작성 지시는 카드별로 입력하고 다시 열어 지울 수 있다', t => {
+  const { window } = new JSDOM('<div id="gmExperts"></div><div id="gmWorks"></div>');
+  t.after(() => window.close());
+  const card = () => {
+    const { model, sources } = upload([{ name: '보고서.txt', data: '제1장 목적' }]);
+    return { draft: {}, consult: model, files: sources };
+  };
+  const first = card(), second = card();
+  let work = first;
+  const doc = window.document;
+  const box = createConsultBox({ doc, current: () => ({ kind: 'consult', work }) });
+  const field = () => doc.querySelector('[data-op="guidance"]');
+  box.update();
+  const text = '판정에 쓰는 기준일을 명시\n\n용어 <A>를 우선 사용';
+  const original = field();
+  original.value = text;
+  original.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(field(), original);
+  assert.equal(field().maxLength, OPINION_GUIDANCE_LIMIT);
+  assert.match(doc.querySelector('[data-guidance-count]').textContent, /2개/);
+  assert.equal(first.consult.opinionGuidance, text);
+  assert.equal(first.consult.opinionDirty, undefined);
+  assert.doesNotMatch(JSON.stringify(first.draft), /판정에 쓰는/);
+  work = second;
+  box.update();
+  assert.equal(field().value, '');
+  work = { ...first, consult: normalizeConsult(JSON.parse(JSON.stringify(first.consult))) };
+  box.update();
+  assert.equal(field().value, text);
+  doc.querySelector('[data-op="clearGuidance"]').click();
+  assert.equal(field().value, '');
+  assert.equal(work.consult.opinionGuidance, undefined);
+  assert.equal(doc.activeElement, field());
+});
 
 test('유형은 건별로 적용하고 교체 취소·검증 실패 시 원래 의견서와 자동 첨부를 지킨다', async t => {
   const { model, sources } = upload([{ name: '첫째.txt', data: '제1장 배경' }, { name: '둘째.txt', data: '제1장 조사' }]);
@@ -93,7 +128,7 @@ test('패널에서 지침을 새로 만들 때만 규격 번호 질문을 간결
   t.after(() => window.close());
   t.mock.method(globalThis, 'fetch', async url => new Response(await readFile(url)));
   window.confirm = () => true;
-  const doc = window.document, prompts = [], checked = [];
+  const doc = window.document, prompts = [], checked = [], guidance = [], verification = [];
   const location = '표 1-5·표 1-9', concise = '지침의 적용 대상과 예외 사항을 명확하게 구분했는가?';
   const specific = 'SP 980의 예외 사항을 구분했는가?';
   const custom = ['야간 운항 의무를 구분했는가?', '차량 점검 기준이 명확한가?', '운항 중 보고 순서가 명확한가?', '승선 점검표의 용어가 일관되는가?'];
@@ -101,12 +136,14 @@ test('패널에서 지침을 새로 만들 때만 규격 번호 질문을 간결
     doc, current: () => ({ kind: 'consult', work }),
     askOpinion: async input => {
       prompts.push(JSON.parse(input.split('\n')[0]).criteria[4]);
+      guidance.push(JSON.parse(input.split('\n')[0]).guidance);
       const questions = Array.from({ length: 25 }, (_, i) => ({ location: '제1장', question: (i + 1) + '번째 기준이 명확한가?' }));
       questions[4] = { location, question: specific };
       custom.forEach((q, i) => { questions[9 + i * 5].question = q; });
       return { data: { kind: 'guide', scope: '제1장', questions } };
     },
     askLocation: async input => {
+      verification.push(input);
       const { rows } = JSON.parse(input.split('\n')[0]);
       checked.push(rows.find(r => r.n === 5)?.question);
       return { data: { checks: rows.map(({ n }) => ({ n, state: 'matched', reason: '원문과 일치합니다.' })) } };
@@ -126,6 +163,12 @@ test('패널에서 지침을 새로 만들 때만 규격 번호 질문을 간결
     assert.deepEqual([field('location').value, field('question').value], [location, concise]);
     assert.deepEqual(work.consult.works[0].opinion.form.areas.slice(1).map(([, rows]) => rows[4][1]), custom);
   };
+  const advise = value => {
+    op('guidance').value = value;
+    op('guidance').dispatchEvent(new window.Event('input', { bubbles: true }));
+  };
+  const initial = '검토 기준일은 12월 1일\n야간 운항 의무 중점 검토';
+  advise(initial);
   await generate('auto');
   field('question').value = specific;
   field('question').dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -133,7 +176,11 @@ test('패널에서 지침을 새로 만들 때만 규격 번호 질문을 간결
   op('verify').click();
   await settled();
   assert.deepEqual([field('location').value, field('question').value], [location, specific]);
+  advise('점검 기준일을 별도 확인');
   await generate('redo');
+  assert.deepEqual(guidance, [initial, '점검 기준일을 별도 확인']);
+  assert.doesNotMatch(verification.join('\n'), /기준일/);
+  assert.doesNotMatch(JSON.stringify(work.consult.works[0].opinion.form), /기준일/);
   assert.equal(prompts.length, 2);
   assert.deepEqual(checked, [concise, specific, specific, concise]);
 });

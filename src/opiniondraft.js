@@ -10,6 +10,7 @@ import { checkAnchor, printedPages, printedLocation, printedSpans } from './opin
 import { questionRow, standardLayout } from './opinionstructure.js';
 
 export const OPINION_LIMITS = Object.freeze({ title: 72, scope: 34, area: 22, location: 16, question: 61 });
+export const OPINION_GUIDANCE_LIMIT = 2000;
 export const locationLimit = count => count >= 2 ? 36 : OPINION_LIMITS.location;
 const INPUT_MAX = tuneOf('consultOpinion').inputMax;
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -301,10 +302,11 @@ export function spreadNote(rows, docs) {
 }
 
 // 공통 기준도 원문에서 위치를 찾아야 하므로 번호순으로 25개를 모두 넘긴다.
-function questionInput(work, docs, reportType, kind, responsePart) {
-  const criteria = areasOf(kind, responsePart).flatMap(([title, rows]) => rows.map(([cue, q], i) =>
+function questionInput(work, docs, reportType, areas, guidance) {
+  const criteria = areas.flatMap(([title, rows]) => rows.map(([cue, q], i) =>
     questionKind(docs.length, i + 1) === '맞춤' ? '[맞춤] ' + title + ' · ' + cue + ' (예시) ' + q : q));
-  const header = JSON.stringify({ reportType: explicit(reportType) ? reportType : 'auto', criteria }) + '\n\n';
+  // 사용자 지시는 생성 요청에만 넣는다. 원문에서 검토 위치를 찾거나 재검증할 때는 쓰지 않는다.
+  const header = JSON.stringify({ reportType: explicit(reportType) ? reportType : 'auto', criteria, ...(guidance && { guidance }) }) + '\n\n';
   return header + opinionInput(work, docs, INPUT_MAX - header.length);
 }
 
@@ -351,11 +353,11 @@ function addPrintedPages(form, docs, count) {
 
 // 영역마다 처음 네 문항은 지정한 기준을 유지하고 위치만 받는다.
 // 마지막 문항만 보고서에 따라 달라지며 잘리거나 중복된 질문은 같은 유형의 기본 질문으로 보완한다.
-function fromAnswer(work, { scope, questions }, kind, body, docs, notes, count, no, responsePart) {
+function fromAnswer(work, { scope, questions }, kind, body, docs, notes, count, no, { responsePart, paired, guided }) {
   if (!explicit(kind) || !clean(scope) || questions?.length !== 25) {
     throw new Error('응답에 검토 위치와 서로 다른 질문 25개가 필요합니다');
   }
-  const form = basic(work, body, kind, responsePart);
+  const form = paired ? pairedOpinion(work, docs, no) : basic(work, body, kind, responsePart);
   form.scope = short(clean(scope), OPINION_LIMITS.scope);
   const template = form.areas.flatMap(([, rows]) => rows);
   const fixed = new Set(template.map(r => r[1]));
@@ -370,14 +372,14 @@ function fromAnswer(work, { scope, questions }, kind, body, docs, notes, count, 
       missing.push(i + 1);
       return null;
     }
-    const fixedQuestion = !custom || (responsePart && kind === 'guide') || (count === 2 && i === 23);
+    const fixedQuestion = !custom || (!guided && responsePart && kind === 'guide') || (count === 2 && i === 23);
     const question = fixedQuestion || tooSpecific(q) ? template[i][1] : q;
     seen.add(q);
     return [loc, question];
   });
   if (!seen.size) throw new Error('평가 질문을 읽지 못했습니다');
   if (missing.length) {
-    markLocations(form, docs);
+    if (!paired) markLocations(form, docs);
     notes.push(missing.join('·') + '번은 기본 문항으로 보완했습니다. 검토 위치와 질문을 확인해 주세요.');
   }
   rows.forEach((row, i) => { if (row) form.areas[Math.floor(i / 5)][1][i % 5] = row; });
@@ -408,19 +410,22 @@ export async function opinionSources({ work = {}, no = 0, files = [], sources = 
 }
 
 /** 생성 직후의 위치 대조까지 같은 원문을 재사용한다. 원문과 첨부 바이트는 문항에 저장하지 않는다. */
-export async function draftOpinion({ work = {}, ask, reportType = 'auto', responsePart = false, progress = () => {}, onSources, ...args }) {
+export async function draftOpinion({ work = {}, ask, reportType = 'auto', responsePart = false, guidance = '', progress = () => {}, onSources, ...args }) {
+  guidance = guidance.slice(0, OPINION_GUIDANCE_LIMIT).trim();
   const material = await opinionSources({ ...args, work, progress });
   onSources?.(material);
   const { views, notes } = material;
   const docs = material.docs.filter(d => !d.unavailable);
-  if ((!explicit(reportType) || reportType === 'report') && isReportPair(material.docs) && docs.length === 2) {
-    // 이 두 시험보고서는 합의한 공통·개별 기준을 쓴다. 다른 건과 같이 실제 원문 검증을 거친 후 반영한다.
+  const paired = (!explicit(reportType) || reportType === 'report') && isReportPair(material.docs) && docs.length === 2;
+  if (paired && !guidance) {
+    // 별도 지시가 없으면 두 시험보고서는 합의한 공통·개별 기준을 그대로 쓴다.
     return { form: pairedOpinion(work, docs, args.no), reportType: 'report', generated: true, warning: notes.join(' · ') };
   }
   const excerpts = docs.map(d => ({ ...d }));
-  const inferred = reportTypeOf(work, reportType, docs[0]?.text, responsePart);
-  const selected = responsePart && !explicit(reportType) ? inferred : reportType;
-  const input = docs.length ? questionInput(work, excerpts, selected, inferred, responsePart) : '';
+  const inferred = paired ? 'report' : reportTypeOf(work, reportType, docs[0]?.text, responsePart);
+  const selected = paired || (responsePart && !explicit(reportType)) ? inferred : reportType;
+  const areas = paired ? pairedReportAreas(docs) : areasOf(inferred, responsePart);
+  const input = docs.length ? questionInput(work, excerpts, selected, areas, guidance) : '';
   const body = excerpts.map((d) => d.text).join('\n').trim();
   if (excerpts.some((doc) => doc.cut)) notes.push('분량이 길어 일부를 발췌했습니다');
   if (input && ask) {
@@ -429,16 +434,20 @@ export async function draftOpinion({ work = {}, ask, reportType = 'auto', respon
       const got = await ask(input, views);
       if (!got?.data) throw new Error(got?.fails?.[0] || 'Claude 연결이 없습니다');
       const kind = explicit(selected) ? selected : got.data.kind;
-      const form = fromAnswer(work, got.data, kind, body, docs, notes, material.docs.length, args.no, responsePart);
+      const form = fromAnswer(work, got.data, kind, body, docs, notes, material.docs.length, args.no,
+        { responsePart, paired, guided: !!guidance });
       return { form, reportType: kind, generated: true, warning: notes.join(' · ') };
     } catch (e) {
       notes.push(short(clean(e.message), 140));
     }
   }
-  const form = basic(work, body, inferred, responsePart);
-  markLocations(form, docs);
-  setReportScopes(form, material.docs.length, args.no);
-  addPrintedPages(form, docs, material.docs.length);
+  const form = paired ? pairedOpinion(work, docs, args.no) : basic(work, body, inferred, responsePart);
+  if (!paired) {
+    markLocations(form, docs);
+    setReportScopes(form, material.docs.length, args.no);
+    addPrintedPages(form, docs, material.docs.length);
+  }
+  if (guidance) notes.push('참고 지식·작성 지시를 적용하지 못했습니다.');
   const reason = notes.join(' · ');
   const warning = ['기본 문항입니다. 검토 위치와 질문을 원문에 맞게 확인해 주세요.', reason].filter(Boolean).join(' · ');
   return { form, reportType: inferred, generated: false, warning, reason };

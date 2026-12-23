@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeLibrary, removeQuestion, upsertQuestion } from '../src/opinionlibrary.js';
+import { libraryQuestionKey, normalizeLibrary, removeQuestion, upsertQuestion } from '../src/opinionlibrary.js';
 import { OPINION_LIMITS } from '../src/opiniondraft.js';
 
 const entry = {
@@ -12,6 +12,16 @@ const privateData = {
   location: '자문4-1 표 2', files: [{ name: '보고서.pdf' }], check: { reason: '원문' },
   answer: '개별 의견', signature: '서명', score: 3, work: { id: 'w' },
 };
+
+test('문항 번호의 저장 표시는 공백과 물음표 모양만 다른 중복은 묶고 미완성 질문은 제외한다', () => {
+  const key = libraryQuestionKey('검토 근거가 명확한가?');
+  assert.ok(key);
+  assert.equal(libraryQuestionKey(' 검토  근거가\n명확한가 ？ '), key);
+  assert.notEqual(libraryQuestionKey('검토 근거가 충분한가?'), key);
+  for (const value of [undefined, '검토 근거가 명확한가.', '??', '가'.repeat(OPINION_LIMITS.question) + '?']) {
+    assert.equal(libraryQuestionKey(value), '');
+  }
+});
 
 test('저장 목록은 유효한 문항과 분류만 남기며 중복·손상된 항목을 걸러낸다', () => {
   assert.deepEqual(normalizeLibrary(null), []);

@@ -4,12 +4,13 @@
 // 같은 문항을 고친다(2026-12-15 "이건 왼쪽 탭에서 수정검토할 수 있게 해줘,"). 문항의 주인은 늘 패널이다 — 탭은 보이고 고친 칸을 보낼 뿐.
 import { opinionJobs, prepareOpinion, exportOpinion, buildOpinionFiles } from './src/opinion.js';
 import { syncOpinionFiles } from './src/opinionfiles.js';
-import { OPINION_LIMITS, locationLimit, questionLabel } from './src/opiniondraft.js';
+import { OPINION_GUIDANCE_LIMIT, OPINION_LIMITS, locationLimit, questionLabel } from './src/opiniondraft.js';
 import { REPORT_TYPES, kindOf, questionMix } from './src/opinioncriteria.js';
 import { createLocationChecks } from './src/opinionchecks.js';
 import { opinionClock } from './src/opiniontime.js';
 import { AREA, changeStructure, questionCount, questionNumber, questionIndex, questionRow, structureSummary } from './src/opinionstructure.js';
 import { locationDisplay } from './src/opinionreview.js';
+import { answerOpinion, reviewCitation } from './src/opinionanswer.js';
 
 // 배분은 문항 수정 때마다 다시 세므로 최초 생성 당시의 배분 경고는 중복 표시하지 않는다.
 const warningOf = opinion => (opinion?.warning || '').replace(/(?: · )?문서별 문항이 공통 .*?검토 위치와 문항을 확인해 주세요\.$/, '');
@@ -58,7 +59,7 @@ function editor(form, area, documentCount) {
 }
 
 /** 작업을 바꾼 뒤 도착한 답은 버린다. 건을 추가하면 새 건만 채워 나머지 건에서 편집한 문항은 유지한다. */
-export function createOpinionBox({ panel, current, save, ask, askLocation, download, open = () => {} }) {
+export function createOpinionBox({ panel, current, save, ask, askLocation, askAnswer, download, open = () => {} }) {
   const clock = opinionClock(panel);
   let owner, host, shape, message = '', error = false, busy = null;
   let selected = 0, area = 0, editing = false, bodies = true;
@@ -304,6 +305,25 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     }, 1000);
   }
 
+  // 이 카드에 공통으로 쓰는 작성 메모다. 편집해도 이미 만든 문항과 배포용 첨부는 바꾸지 않는다.
+  function syncGuidance(value) {
+    const field = host.querySelector('[data-op="guidance"]');
+    if (field.value !== value) field.value = value;
+    const count = value.split('\n').filter(line => line.trim()).length;
+    host.querySelector('[data-guidance-count]').textContent = count ? `카드 공통 · ${count}개` : '카드 공통 · 선택';
+    host.querySelector('[data-guidance-length]').textContent = `${value.length} / ${OPINION_GUIDANCE_LIMIT}자`;
+    host.querySelector('[data-op="clearGuidance"]').hidden = !value;
+  }
+
+  function setGuidance(text) {
+    if (busy || !owner || current()?.consult !== owner) return;
+    const value = text.slice(0, OPINION_GUIDANCE_LIMIT);
+    if (value) owner.opinionGuidance = value;
+    else delete owner.opinionGuidance;
+    syncGuidance(value);
+    save();
+  }
+
   function draw(force) {
     const next = panel.querySelector('[data-opinions]');
     const model = current()?.consult;
@@ -334,6 +354,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     const sig = JSON.stringify(jobs.map(j => [j.work.id, j.key, j.opinion?.origin, j.opinion?.reportType, formVersion(j.opinion?.form), j.word?.key, j.html?.key]));
     if (!force && host === next && shape === sig) return;
     if (shape !== sig && !busy && !pendingBuild && !buildError) message = '';
+    const guidanceOpen = host?.querySelector('.gmo-notes')?.open ?? !ready;
     shape = sig;
     host = next;
     if (!jobs[selected]?.opinion) selected = Math.max(0, jobs.findIndex(j => j.opinion));
@@ -358,6 +379,13 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
         <p>예시 질문　지침의 적용 대상과 예외 사항을 명확하게 구분했는가?</p>
         <p>검토 위치는 보고서에 인쇄된 쪽수와 표·절 번호로 적습니다. 예를 들어 18쪽 표 6-7처럼 씁니다. 쪽수가 없으면 실제 표나 절 번호를 씁니다.</p>
         <p>같은 지침을 나눈 두 편을 함께 작성할 때 화재 탐지와 비상 대응 편은 3·6·17·19번을 적용 범위, 탐지 설비, 대응 방안, 훈련에 맞춥니다.</p>
+      </details>
+      <details class="gmo-guidance gmo-notes"${guidanceOpen ? ' open' : ''}>
+        <summary>참고 지식·작성 지시 <span data-guidance-count></span></summary>
+        <textarea data-op="guidance" rows="3" maxlength="${OPINION_GUIDANCE_LIMIT}" aria-label="참고 지식·작성 지시" aria-describedby="gmo-notes-help"
+          placeholder="한 줄에 한 가지씩 입력하세요.&#10;예) 선급 규정과 국제표준의 적용 범위를 비교해 주세요.&#10;실무자가 이해하기 쉬운 용어로 질문해 주세요."></textarea>
+        <div class="gmo-line"><span data-guidance-length></span><button type="button" class="small ghost" data-op="clearGuidance">모두 지우기</button></div>
+        <p id="gmo-notes-help">이 카드에 저장됩니다. Claude로 새로 작성할 때 검토 범위와 맞춤 문항에 참고합니다. 기존 양식 불러오기와 기본 문항에는 적용되지 않습니다.</p>
       </details>
       ${changed.map(j => `<div class="gmo-line"><span>자문${j.no} · 자료 또는 검토 범위 변경</span>
         <button type="button" class="small ghost" data-op="reuse" data-index="${j.no - 1}" title="기존 질문과 위치를 유지하고 변경된 본문을 Claude로 대조합니다.">기존 문항 유지·재검증</button></div>`).join('')}
@@ -396,12 +424,14 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
       <p role="status" class="gmc-status${error ? ' bad' : ''}">${esc(message)}</p>
       <button type="button" class="small" data-op="retry"${ready && buildError ? '' : ' hidden'}>첨부 다시 만들기</button>
     </fieldset>`;
+    syncGuidance(model.opinionGuidance || '');
     clock.show(host.querySelector('[data-opinion-time]'), active);
     paintCheck();
   }
 
   panel.addEventListener('input', e => {
     const t = e.target;
+    if (t.dataset?.op === 'guidance') return setGuidance(t.value);
     const field = t.dataset?.opField;
     if (!field || busy || current()?.consult !== owner) return;
     const form = owner.works[selected].opinion.form;
@@ -440,6 +470,11 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     const suggest = e.target.closest('button[data-suggest]');
     if (suggest) return applySuggestion(selected, Number(suggest.dataset.suggest), suggest.dataset.value);
     const act = e.target.closest('button[data-op]')?.dataset.op;
+    if (act === 'clearGuidance') {
+      setGuidance('');
+      host?.querySelector('[data-op="guidance"]')?.focus();
+      return;
+    }
     if (act === 'reuse' || act === 'one') return void run(act, Number(e.target.closest('button').dataset.index));
     if (act === 'redo') return void run('one', selected);
     if (act === 'verify') return verify(selected);
@@ -480,6 +515,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     if (reuse && (!one?.work.opinion?.form || one.opinion || !one.files.length)) return;
     if (act === 'one' && !one) return;
     const confirm = text => panel.ownerDocument.defaultView.confirm(text);
+    const guidance = owner.opinionGuidance?.trim();
     if (act === 'auto' || act === 'manual') {
       const replace = jobs.filter(j => !j.opinion && j.work.opinion?.form).map(j => j.no);
       if (replace.length && !confirm(`자문 ${replace.join('·')}번의 기존 문항과 직접 편집한 내용을 교체할까요?`)) return;
@@ -489,7 +525,8 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
       const how = one.files.length ? `Claude로 파일 ${one.files.length}개를 읽어 새 문항을 만듭니다.`
         : '본문이 없어 기본 문항으로 만듭니다.';
       const what = one.work.opinion ? '이 건의 기존 문항과 직접 편집한 내용을 기본 구성(5개 그룹, 25문항)으로 교체할까요?' : '기존 양식을 불러오지 않고 새로 작성할까요?';
-      if (!confirm(`[자문${one.no}] ${REPORT_TYPES[typeFor(one)]} · ${questionMix(one.files.length)}\n${how}\n${what}`)) return;
+      const note = guidance && one.files.length ? ' 이 카드의 참고 지식·작성 지시도 함께 보냅니다.' : '';
+      if (!confirm(`[자문${one.no}] ${REPORT_TYPES[typeFor(one)]} · ${questionMix(one.files.length)}\n${how}${note}\n${what}`)) return;
     }
     const sources = (w.files || []).filter(s => s.consult === 'works');
     // 건 하나만 만들 때는 그 건만 그대로면 된다 — Claude 가 읽는 동안 다른 건을 고쳐도 버리지 않는다.
@@ -526,7 +563,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
           const opinion = reuse
             ? { key: job.key, form: prior.form, origin: '기존 문항 유지', warning: '',
               createdAt: prior.createdAt, importedAt: prior.importedAt, ...(currentType(prior) && { reportType: prior.reportType }) }
-            : await prepareOpinion(job, sources, { ask, mode, reportType: typeFor(job), Parser: panel.ownerDocument.defaultView.DOMParser,
+            : await prepareOpinion(job, sources, { ask, mode, guidance, reportType: typeFor(job), Parser: panel.ownerDocument.defaultView.DOMParser,
               progress: step, onSources: data => { material = data; } });
           if (busy !== task) return;
           if (!active()) { message = '자문 건이 바뀌어 생성을 멈췄습니다.'; return; }
@@ -693,7 +730,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     const ok = here(w);
     const jobs = w.consult ? opinionJobs(w.consult) : [];
     return {
-      op: 'state', card: cardName(w), editable: ok && !busy,
+      op: 'state', card: cardName(w), editable: ok && !busy, hasGuidance: !!w.consult?.opinionGuidance?.trim(),
       why: !ok ? '사이드 패널에서 이 자문 카드를 열어 두어야 고칠 수 있습니다.' : busy ? (busy.step || '의견서를 준비하고 있습니다.') : '',
       message: note || (ok ? message : ''), bad: !!note || (ok && error), limits: OPINION_LIMITS,
       works: jobs.map((j, i) => ({
@@ -731,9 +768,38 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, downl
     else return false;
   }
 
+  // 답변은 요청한 탭에만 돌려준다. 문항 편집·검증·첨부 갱신과 독립적으로 진행한다.
+  async function answerReview(r, port, msg) {
+    const { id, requestId, version, citation } = msg;
+    const reply = data => {
+      if (r.ports.has(port)) port.postMessage({ op: 'questionAnswer', id, requestId, ...data });
+    };
+    function validate() {
+      if (!r.ports.has(port) || !here(r.w)) throw new Error('사이드 패널에서 같은 자문 카드를 열어 주세요.');
+      const job = opinionJobs(owner).find(j => j.work.id === id);
+      const form = job?.opinion?.form;
+      const current = form && reviewCitation({ ...job, form, reportType: job.opinion.reportType }, citation?.n);
+      if (!current || formVersion(form) !== version || Object.keys(current).some(k => current[k] !== citation[k])) {
+        throw new Error('검토 내용이 바뀌었습니다. 문항을 다시 확인해 주세요.');
+      }
+      return { job, current };
+    }
+    try {
+      const { job, current } = validate();
+      if (busy) throw new Error('의견서 준비가 끝난 뒤 다시 질문해 주세요.');
+      const check = current.n ? checks.state(job).rows.find(row => row.n === current.n) : null;
+      const result = await answerOpinion({ job, sources: checkOptions.sources(), citation: current, check,
+        message: msg.message, history: msg.history, ask: askAnswer, validate });
+      reply(result);
+    } catch (err) {
+      reply({ error: err.message || '답변을 받지 못했습니다. 다시 시도해 주세요.' });
+    }
+  }
+
   async function reviewMessage(r, port, msg) {
     const reply = note => port.postMessage(reviewState(r, note));
     if (msg?.op === 'hello') return reply();
+    if (msg?.op === 'askQuestion') return answerReview(r, port, msg);
     if (msg?.op === 'saveQuestion' || msg?.op === 'replaceQuestion') {
       if (!r.ports.has(port)) return;
       const { id, n } = msg;

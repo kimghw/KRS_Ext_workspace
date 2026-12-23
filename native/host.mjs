@@ -51,7 +51,9 @@ const PRIVATE_TASKS = new Map([
   ['mailReply', 'Claude CLI로 회신을 판정하지 못했습니다. 연결과 로그인 상태를 확인한 뒤 다시 시도하세요.'],
 ]);
 const TASKS = Object.fromEntries(Object.keys(SPEC_TASKS).map((name) =>
-  [name, { system: systemPrompt(name, { jsonOnly: true }), tune: tuneOf(name) }]));
+  [name, { system: systemPrompt(name, { jsonOnly: true }), tune: tuneOf(name),
+    // 검토 탭의 자료와 문답은 호출 기록과 느린 호출의 디버그 파일 양쪽에서 제외한다. 첨부는 계속 허용한다.
+    privateReview: name === 'consultLocation' || name === 'consultAnswer' }]));
 
 /* ------------------------------------------------------------- 호출 기록 */
 
@@ -249,24 +251,25 @@ export function cliCall(task, input, files = [], { direct = false } = {}) {
         // 그림을 보고 답만 하면 된다 — 사용자 설정(훅·MCP·스킬·플러그인)은 싣지 않고 도구도 주지 않는다.
         // 세션 기록도 남기지 않는다(영수증 그림이 기록 파일에 쌓이지 않게).
         '--safe-mode', '--strict-mcp-config', '--no-session-persistence', '--tools', ''],
-      stdin: `${line}\n`, env: cliEnv(), limitMs: limitOf(tune, files), cleanup: () => {},
+      stdin: `${line}\n`, env: cliEnv(), limitMs: limitOf(tune, files), cleanup: () => {}, noDebug: task.privateReview,
     };
   }
   const { paths, cleanup } = stageFiles(files);
   const prompt = paths.length ? `${input}\n\n첨부 파일(Read 도구로 열어서 보세요):\n${paths.map((p) => `- ${p}`).join('\n')}` : input;
-  // 아주 긴 프롬프트(rnd 작업)는 인자 대신 표준 입력으로 — -p 뒤에 글이 없으면 CLI 가 표준 입력을 프롬프트로 읽는다.
-  const viaStdin = prompt.length > ARG_PROMPT_MAX;
+  // 검토 자료와 아주 긴 프롬프트는 표준 입력으로 — -p 뒤에 글이 없으면 CLI 가 표준 입력을 프롬프트로 읽는다.
+  const viaStdin = task.privateReview || prompt.length > ARG_PROMPT_MAX;
   return {
     args: [
       '-p', ...(viaStdin ? [] : [prompt]),
       '--output-format', 'json',
       ...common,
+      ...(task.privateReview ? ['--no-session-persistence'] : []),
       // 첨부가 있을 때만 Read 를 열어 준다 — 그 파일을 보라는 뜻이다. 나머지 도구는 늘 막는다.
       '--disallowedTools', 'Bash', ...(paths.length ? [] : ['Read']), 'Write', 'Edit', 'Glob', 'Grep',
       'WebFetch', 'WebSearch', 'Task',
       ...(paths.length ? ['--allowedTools', 'Read'] : []),
     ],
-    stdin: viaStdin ? prompt : '', env: cliEnv(), limitMs: limitOf(tune, paths), cleanup,
+    stdin: viaStdin ? prompt : '', env: cliEnv(), limitMs: limitOf(tune, paths), cleanup, noDebug: task.privateReview,
   };
 }
 
@@ -571,8 +574,7 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
     .map((f) => ({ name: String(f.name || 'file'), type: String(f.type || ''), dataUrl: f.dataUrl }));
   const started = Date.now();
   // 자문 문항은 패널에서 본문을 먼저 추출하므로 호출 기록에 그 내용을 남기지 않는다.
-  const checkingLocation = msg.task === 'consultLocation';
-  const base = { task: msg.task, model: MODEL, input: msg.task === 'consultOpinion' || msg.task === 'consultSplit' || checkingLocation ? `자문 자료 ${input.length}자` : clip(input, 1500),
+  const base = task.privateReview ? null : { task: msg.task, model: MODEL, input: msg.task === 'consultOpinion' || msg.task === 'consultSplit' ? `자문 자료 ${input.length}자` : clip(input, 1500),
     ...(files.length ? { files: files.map((f) => `${f.name} (${f.type}, ${Math.round((f.dataUrl.length * 3) / 4 / 1024)}KB)`) } : {}) };
   // 증빙과 공문 문서는 글자를 먼저 뽑는다(TEXT_FIRST) — PDF 는 뽑은 글자만 보내고, 그림은 OCR 글자를 그림과 같이 보낸다. 뽑은 글자는
   // 기록에 남기지 않는다(어떻게 읽었는지 read 만 남긴다).
@@ -588,11 +590,11 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
   const how = { ...(textMs != null ? { textMs } : {}), ...(call.read.length ? { read: call.read } : {}) };
   try {
     const { data, costUsd, attach, cli } = await run(task, call.input, call.files, { lean: call.lean });
-    if (checkingLocation) log({ task: msg.task, ok: true, ms: Date.now() - started, costUsd });
+    if (task.privateReview) log({ task: msg.task, ok: true, ms: Date.now() - started, costUsd });
     else log({ ...base, ok: true, ms: Date.now() - started, costUsd, ...(attach ? { attach } : {}), ...how, ...(cli ? { cli } : {}), data });
     return { ok: true, data, costUsd };
   } catch (e) {
-    if (checkingLocation) log({ task: msg.task, ok: false, ms: Date.now() - started });
+    if (task.privateReview) log({ task: msg.task, ok: false, ms: Date.now() - started });
     else log({ ...base, ok: false, ms: Date.now() - started, error: e.message, ...how, ...e.detail });
     return { ok: false, error: e.message };
   }

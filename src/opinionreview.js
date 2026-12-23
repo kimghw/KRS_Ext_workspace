@@ -3,15 +3,17 @@
 // 고친 칸 하나씩을 보낸다. 건마다 제목·검토 범위·IMO 와 모든 평가 그룹과 문항을 한 화면에, 그 건의 문서(자문4-1·자문4-2 … — Claude 가 읽은 차례, 검토 위치의
 // 이름표와 같다 — 2026-12-15 "첫번째 문서는 자문4-1, 두번째는 자문4-2")를 눌러 연다.
 
-import { COMMON_ITEMS, REPORT_TYPES, questionMix } from './opinioncriteria.js';
-import { locationLimit, questionLabel } from './opiniondraft.js';
+import { REPORT_TYPES, questionMix } from './opinioncriteria.js';
+import { locationLimit } from './opiniondraft.js';
+import { reviewCitation } from './opinionanswer.js';
+import { createReviewAgent } from './opinionagent.js';
 import { opinionClock } from './opiniontime.js';
 import { createQuestionLibrary } from './opinionlibraryview.js';
 import { AREA, MAX_QUESTIONS, questionCount, questionNumber, questionRow, standardLayout, structureSummary } from './opinionstructure.js';
 export { QUESTION_DRAG_TYPE } from './opinionlibraryview.js';
 
 const manageLabel = active => active ? '이동·삭제 숨기기' : '순서 변경·삭제';
-const SAVE_HINT = '번호를 저장 문항으로 끌거나 누르면 저장됩니다.';
+const SAVE_HINT = '번호를 저장 문항으로 끌거나 누르면 저장됩니다. 다시 누르면 해제됩니다.';
 const CHECK_LABEL = { matched: '일치', review: '근거 부족', error: '위치 오류', pending: '미검증' };
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -58,6 +60,8 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
   const root = doc.getElementById('app') || doc.body.appendChild(doc.createElement('div'));
   root.id = 'app';
   root.className = 'rv';
+  root.innerHTML = '<div class="rv-scroll"><main class="rv-page"></main></div>';
+  const page = root.querySelector('.rv-page');
   const clock = opinionClock(root);
   let state = null, pick = '', shape = '', live = true, note = '';
   let receipt, receiptTimer, replacement, focusAfter;
@@ -85,6 +89,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
 
   const port = connect();
   port.onMessage.addListener((next) => {
+    if (next?.op === 'questionAnswer' && live) return agent.receive(next);
     if (next?.op === 'questionSource' && live) {
       return void library.save(next.input).then(result => saved({ id: next.id, n: next.n, ...result }));
     }
@@ -120,6 +125,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
 
   const current = () => state?.works.find((x) => x.id === pick) || null;
   const editable = () => live && !!state?.editable;
+  const agent = createReviewAgent({ root, current, editable, send });
   const versionOf = x => x.version ? { version: x.version } : {};
   const requestSave = (id, n) => send({ op: 'saveQuestion', id, n, ...versionOf(current()) });
   const library = createQuestionLibrary({
@@ -149,22 +155,21 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
     const type = w.reportType !== 'auto' && Object.hasOwn(REPORT_TYPES, w.reportType) && REPORT_TYPES[w.reportType];
     const standard = standardLayout(w.form);
     let common = 0, custom = 0;
-    for (const [a, [area, rows]] of w.form.areas.entries()) {
-      for (const [i, [location]] of rows.entries()) {
+    for (const [a, [, rows]] of w.form.areas.entries()) {
+      for (const i of rows.keys()) {
         const n = questionNumber(w.form, a, i);
-        const { kind, part } = questionLabel(w.files.length, n, location, w.form);
+        const { kind, criterion: detail } = reviewCitation(w, n);
         if (kind === '공통') common++;
         else custom++;
         const marker = markers?.[n - 1];
         if (!marker) continue;
-        const detail = w.files.length === 2 ? (part ? '자문' + w.no + '-' + part : kind === '공통' ? '두 문서' : area)
-          : !type || !standard ? area : kind === '공통' ? COMMON_ITEMS[a * 4 + i] : type;
         if (marker.dataset.kind === kind && marker.lastElementChild.textContent === detail) continue;
         marker.dataset.kind = kind;
         marker.firstElementChild.textContent = kind;
         marker.lastElementChild.textContent = detail;
-        marker.title = kind + ' · ' + detail;
-        marker.nextElementSibling.setAttribute('aria-label', n + '번 평가 문항 · ' + marker.title);
+        marker.title = n + '번 문항을 검토 에이전트에 인용';
+        marker.setAttribute('aria-label', marker.title + ' · ' + detail);
+        marker.nextElementSibling.setAttribute('aria-label', n + '번 평가 문항 · ' + kind + ' · ' + detail);
       }
     }
     const summary = '공통 ' + common + ' · 맞춤 ' + custom;
@@ -230,12 +235,12 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
       ${questions.map(([where, question], n) => {
         const no = questionNumber(form, a, n);
         const input = field('question', a, n, question, no + '번 평가 문항');
-        const cell = `<div class="rv-question"><span class="rv-criterion"><b></b><span></span></span>${input}</div>`;
+        const cell = `<div class="rv-question"><button type="button" class="rv-criterion" aria-pressed="false"><b></b><span></span></button>${input}</div>`;
         const save = `<button type="button" class="rv-save" data-act="saveQuestion" data-n="${no}" draggable="true"
           aria-label="${no}번 문항 저장" aria-describedby="rv-save-hint" title="${SAVE_HINT}">${no}
           <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
             <path d="M4 2.5h12V18l-6-4-6 4z"/></svg></button>`;
-        return `<tr><td class="rv-no">${save}</td><td>${field('location', a, n, where, no + '번 검토 위치')}</td>
+        return `<tr data-quote="${no}"><td class="rv-no">${save}</td><td>${field('location', a, n, where, no + '번 검토 위치')}</td>
           <td>${cell}${controls(form, a, n)}<div class="rv-save-result" aria-live="polite" aria-atomic="true" data-save-result="${no}"></div></td></tr>
           <tr hidden data-result="${no}"><td></td><td colspan="2"><div class="rv-result" id="rv-result-${no}"></div></td></tr>`;
       }).join('')}
@@ -321,7 +326,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
 
   function paint() {
     if (!state) {
-      root.innerHTML = `<p class="rv-status${note ? ' bad' : ''}" role="status">${esc(note || '사이드 패널에서 문항을 불러오는 중입니다.')}</p>`;
+      page.innerHTML = `<p class="rv-status${note ? ' bad' : ''}" role="status">${esc(note || '사이드 패널에서 문항을 불러오는 중입니다.')}</p>`;
       return;
     }
     doc.title = '문항 검토 — ' + state.card;
@@ -333,7 +338,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
     if (sig !== shape || !root.querySelector('.rv-head')) {
       clearReceipt();
       shape = sig;
-      root.innerHTML = `<header class="rv-head">
+      page.innerHTML = `<header class="rv-head">
           <div><small>자문의견서 문항 검토</small><h1>${esc(state.card)}</h1></div>
           <span class="rv-live" data-live></span>
         </header>
@@ -361,12 +366,20 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
       if (select) el?.select();
     }
     root.querySelector('[data-body]').disabled = !editable() || !!focusAfter;
+    agent.sync();
     const line = root.querySelector('[data-status]');
     line.textContent = status || '';
     line.classList.toggle('bad', bad);
     const badge = root.querySelector('[data-live]');
     badge.textContent = !live ? '연결 끊김' : state.editable ? '패널과 연결됨' : '고칠 수 없음';
     badge.className = 'rv-live' + (!live ? ' off' : state.editable ? '' : ' wait');
+  }
+
+  // 패널 응답보다 앞서 입력한 값도 검토 기준·인용과 일치시킨다.
+  function reflect(form, f, a, n, value) {
+    if (f === 'title' || f === 'scope' || f === 'imo') form[f] = value;
+    else if (f === 'area') form.areas[a][0] = value;
+    else form.areas[a][1][n][f === 'location' ? 0 : 1] = value;
   }
 
   /** 포커스가 있는 위치는 보정 전 값이 그대로일 때만 갱신하고 선택 범위를 복원한다. */
@@ -377,14 +390,17 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
       const v = valueOf(x.form, f, a == null ? null : Number(a), n == null ? null : Number(n));
       // 다른 창에서 수정할 때도 탭의 activeElement는 마지막 입력 칸으로 남는다.
       if (el === doc.activeElement && (f !== 'question' || doc.hasFocus())) {
-        if (!x.check || n == null || el.value === v) continue;
-        const row = x.check.rows?.find(r => r.n === questionNumber(x.form, Number(a), Number(n)));
+        if (f === 'imo' || el.value === v) continue;
+        const row = f === 'location' && x.check?.rows?.find(r => r.n === questionNumber(x.form, Number(a), Number(n)));
         if (f === 'location' && row?.state === 'matched' && row.previousLocation === el.value) {
           const { selectionStart, selectionEnd, selectionDirection } = el;
           el.value = v;
           el.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
           mark(el);
-        } else invalidate(x, Number(a), Number(n));
+        } else {
+          reflect(x.form, f, a, n, el.value);
+          if (n != null && x.check) invalidate(x, Number(a), Number(n));
+        }
         continue;
       }
       if (f === 'imo') el.checked = !!v;
@@ -403,6 +419,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
 
   function mark(el) {
     if (receipt && el.dataset.f === 'question' && el.closest('tr').contains(receipt)) clearReceipt();
+    if (el.dataset.f === 'question') library.sync(el.closest('tr'));
     const why = fieldProblem(el.dataset.f, el.value);
     el.classList.toggle('bad', !!why);
     if (why) el.title = why;
@@ -417,11 +434,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
     const a = el.dataset.a == null ? null : Number(el.dataset.a);
     const n = el.dataset.n == null ? null : Number(el.dataset.n);
     const value = f === 'imo' ? el.checked : el.value;
-    // 다음 상태가 오기 전에도 화면이 맞도록 받은 상태에도 넣어 둔다.
-    if (f === 'title' || f === 'scope') x.form[f] = value;
-    else if (f === 'imo') x.form.imo = value;
-    else if (f === 'area') x.form.areas[a][0] = value;
-    else x.form.areas[a][1][n][f === 'location' ? 0 : 1] = value;
+    reflect(x.form, f, a, n, value);
     if (f !== 'imo') mark(el);
     if (f === 'area') syncGroupNames(x.form);
     if (f === 'title' || f === 'location' || f === 'area' || (f === 'question' && !standardLayout(x.form))) syncLabels(x);
@@ -429,6 +442,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
       invalidate(x, a, n);
       syncCheck(x);
     }
+    agent.sync();
     send({ op: 'set', id: x.id, ...versionOf(x), field: f, area: a, num: n, value });
   }
 
@@ -477,6 +491,10 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
   });
   root.addEventListener('click', (e) => {
     const b = e.target.closest?.('button');
+    const row = e.target.closest?.('tr[data-quote], tr[data-result]');
+    if (row && editable() && !focusAfter && (!b || b.matches('.rv-criterion')) && !e.target.closest('.rv-order, .rv-no')) {
+      return agent.cite(Number(row.dataset.quote || row.dataset.result), !!b);
+    }
     if (!b || b.disabled) return;
     const x = current();
     if (b.dataset.case) {
@@ -494,7 +512,11 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
       root.querySelector('[data-body]').dataset.managing = String(managing);
       return;
     }
-    if (b.dataset.act === 'saveQuestion') return requestSave(x.id, Number(b.dataset.n));
+    if (b.dataset.act === 'saveQuestion') {
+      const n = Number(b.dataset.n);
+      if (b.getAttribute('aria-pressed') === 'true') return library.unsave(b).then(result => saved({ id: x.id, n, ...result }));
+      return requestSave(x.id, n);
+    }
     if (b.dataset.act === 'verify' && x.check && !x.check.busy) {
       b.disabled = true;
       return send({ op: 'verify', id: x.id });
@@ -509,7 +531,8 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
     if (b.dataset.act === 'word') return send({ op: 'word', id: x.id });
     if (b.dataset.act === 'redo') {
       const reportType = root.querySelector('[data-report-type]').value;
-      const how = x.files.length ? `Claude가 파일 ${x.files.length}개를 다시 읽어 문항을 만듭니다.` : '본문 없이 기본 문항을 만듭니다.';
+      const how = x.files.length ? `Claude가 파일 ${x.files.length}개를 다시 읽어 문항을 만듭니다.`
+        + (state.hasGuidance ? ' 이 카드의 참고 지식과 작성 지시도 함께 보냅니다.' : '') : '본문 없이 기본 문항을 만듭니다.';
       if (confirm(`[자문${x.no}] ${REPORT_TYPES[reportType]} · ${questionMix(x.files.length)}\n${how}\n직접 수정한 내용을 포함해 기존 문항을 기본 구성(5개 그룹, 25문항)으로 교체할까요?`)) {
         send({ op: 'redo', id: x.id, reportType });
       }

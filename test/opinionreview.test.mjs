@@ -10,6 +10,7 @@ import { zipList } from '../src/officetext.js';
 import { createConsultBox } from '../gmconsultbox.js';
 import { mountReview, fieldProblem, QUESTION_DRAG_TYPE } from '../src/opinionreview.js';
 import { COMMON_ITEMS, REPORT_TYPES } from '../src/opinioncriteria.js';
+import { structure } from '../src/input.js';
 
 const toURL = bytes => 'data:application/zip;base64,' + Buffer.from(bytes).toString('base64');
 // 편집 대기 시간 외에 실제 문서 압축과 한글 글꼴을 포함한 HTML 조립까지 기다린다.
@@ -227,6 +228,105 @@ test('칸마다 빈 칸·물음표를 본다', () => {
   assert.match(fieldProblem('question', '맞는가'), /물음표/);
   assert.match(fieldProblem('location', ' '), /비어/);
   assert.equal(fieldProblem('imo', false), '');
+});
+
+test('검토 에이전트는 지시를 반영해 만든 문항을 인용하고 저장 해제와 별개로 해당 건의 자료에만 답한다', async t => {
+  const fake = fakeChrome();
+  let store = {};
+  chrome.storage = { local: {
+    get: async () => structuredClone(store),
+    set: async values => { store = structuredClone(values); },
+  } };
+  const panel = new JSDOM('<div id="gmExperts"></div><div id="gmWorks"></div>').window;
+  const page = new JSDOM('<div id="app"></div>').window;
+  t.after(() => { delete globalThis.chrome; panel.close(); page.close(); });
+  const { model, sources } = upload([{ name: '보고서.txt', data: '제1장\n도입 배경은 현장 자료 부족이다.' },
+    { name: '별건.txt', data: '다른 건의 본문' }]);
+  const work = { draft: {}, consult: model, files: sources };
+  const $ = selector => panel.document.querySelector(selector);
+  const q = selector => page.document.querySelector(selector);
+  const calls = [], prompts = [];
+  const box = createConsultBox({ doc: panel.document, current: () => ({ kind: 'consult', work }),
+    askOpinion: async input => {
+      prompts.push(JSON.parse(input.split('\n')[0]));
+      const questions = Array.from({ length: 25 }, (_, i) => ({ location: '제1장', question: (i + 1) + '번째 기준을 충족했는가?' }));
+      return { data: { kind: 'analysis', scope: '제1장', questions } };
+    },
+    askAnswer: (input, files) => new Promise(resolve => {
+      calls.push({ input, files, request: JSON.parse(input.split('\n')[0]), resolve });
+    }),
+  });
+  box.update();
+  const notes = $('[data-op="guidance"]');
+  notes.value = '작성 지시 하나\n작성 지시 둘';
+  notes.dispatchEvent(new panel.Event('input', { bubbles: true }));
+  $('[data-act="opinion"]').click();
+  await t.waitFor(() => assert.ok($('.gmo-box:not([disabled]) [data-op="review"]')));
+  assert.equal(prompts[0].guidance, notes.value);
+  const before = structuredClone(work.consult.works[0].opinion.form);
+  $('[data-op="review"]').click();
+  await t.waitFor(() => assert.equal(fake.created.length, 1));
+  const { port } = mountReview({ doc: page.document, connect: fake.connect('opinion-review:' + fake.created[0].url.split('#')[1]) });
+  await t.waitFor(() => assert.ok(q('.rv-question')));
+  const agent = key => q(`[data-agent="${key}"]`);
+  const field = q('[data-f="question"]'), save = q('.rv-save');
+  const ask = () => agent('send').click();
+  field.focus();
+  field.click();
+  assert.equal(page.document.activeElement, field);
+  assert.equal(agent('quote').textContent, field.value);
+  assert.match(agent('meta').textContent, /1번.*추진 배경.*제1장/);
+  save.click();
+  await t.waitFor(() => assert.equal(save.getAttribute('aria-pressed'), 'true'));
+  save.click();
+  await t.waitFor(() => assert.deepEqual(store.gongmunOpinionLibrary, []));
+  assert.equal(save.getAttribute('aria-pressed'), 'false');
+  assert.equal(calls.length, 0);
+  ask();
+  ask();
+  await t.waitFor(() => assert.equal(calls.length, 1));
+  const first = calls[0];
+  assert.match(first.input, /현장 자료 부족/);
+  assert.doesNotMatch(first.input, /다른 건의 본문|작성 지시 하나/);
+  assert.deepEqual(first.files, []);
+  assert.equal(first.request.question, field.value);
+  assert.equal(first.request.message, '');
+  q('[data-quote="2"] .rv-criterion').click();
+  assert.equal(page.document.activeElement, agent('input'));
+  const answer = '제1장에 <b>도입 배경</b>이 명시되어 있습니다.';
+  first.resolve(structure('consultAnswer', { answer }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(agent('log').textContent, '');
+  q('[data-f="location"]').click();
+  assert.equal(agent('log').textContent, answer);
+  assert.equal(agent('log').querySelector('b'), null);
+  const input = agent('input');
+  input.value = '근거를 한 줄로 정리해 줘';
+  input.dispatchEvent(new page.Event('input', { bubbles: true }));
+  const enter = opts => input.dispatchEvent(new page.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...opts }));
+  assert.ok(enter({ isComposing: true }));
+  assert.ok(enter({ shiftKey: true }));
+  assert.equal(enter({}), false);
+  await t.waitFor(() => assert.equal(calls.length, 2));
+  assert.equal(calls[1].request.message, input.value);
+  assert.deepEqual(calls[1].request.history, [{ message: '', answer }]);
+  calls[1].resolve({ fails: ['실패'] });
+  await t.waitFor(() => assert.match(agent('status').textContent, /다시 시도/));
+  assert.equal(input.value, '근거를 한 줄로 정리해 줘');
+  assert.deepEqual(work.consult.works[0].opinion.form, before);
+  ask();
+  await t.waitFor(() => assert.equal(calls.length, 3));
+  field.value = '수정된 질문인가?';
+  field.dispatchEvent(new page.Event('input', { bubbles: true }));
+  calls[2].resolve({ data: { answer: '수정 전 답변' } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(agent('quote').textContent, field.value);
+  assert.equal(agent('log').textContent, '');
+  agent('clear').click();
+  assert.ok(q('.rv-quote').hidden);
+  assert.ok(agent('send').disabled);
+  await port.other.disconnect();
+  assert.ok(input.disabled);
 });
 
 test('두 문서의 검토 위치를 탭과 패널에서 편집하고 DOCX 메모 및 통합 HTML에 보존한다', async t => {

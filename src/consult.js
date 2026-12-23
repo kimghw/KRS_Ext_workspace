@@ -17,7 +17,7 @@
 
 import { consultReportTitle, moneyOf, taggedConsultCases } from './gongmun.js';
 import { gradeOf, gradeFee } from './consultfee.js';
-import { docTag } from './opiniondraft.js';
+import { docTag, OPINION_GUIDANCE_LIMIT } from './opiniondraft.js';
 
 const str = (v) => (v == null ? '' : String(v));
 const trim = (v) => str(v).trim();
@@ -88,6 +88,7 @@ export function normalizeConsult(x) {
     if (Number.isInteger(n) && n > seq) seq = n;
   }
   const model = { seq, edited: m.edited === true, hours: Number.isFinite(m.hours) && m.hours > 0 ? m.hours : null, experts, works, files };
+  if (typeof m.opinionGuidance === 'string' && m.opinionGuidance.trim()) model.opinionGuidance = m.opinionGuidance.slice(0, OPINION_GUIDANCE_LIMIT);
   if (m.opinionDirty) model.opinionDirty = true;
   // 이전 카드에서 양식에 건 번호를 지정했더라도 보고서나 자문료로 중복 집계하지 않는다.
   const misplaced = files.filter((f) => f.tab === 'works' && f.work && opinionFileKind(f.name));

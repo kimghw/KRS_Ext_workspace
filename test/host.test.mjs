@@ -355,15 +355,32 @@ console.log('무엇을 남기나 (가짜 claude)');
       assert.deepEqual(entries.map((e) => e.ok), [true, false], name);
     }
   });
-  await ta('검토 위치 대조의 본문과 판정 및 오류 상세는 호출 기록에 남기지 않는다', async () => {
-    const msg = { task: 'consultLocation', input: '테스트 자료 원문' };
-    const logs = [];
-    const opts = { log: entry => logs.push(entry), run: async () => ({ data: { checks: [{ reason: '대조 근거' }] } }) };
-    assert.ok((await handle(msg, opts)).ok);
-    opts.run = async () => { throw new Error('오류 원문'); };
-    assert.equal((await handle(msg, opts)).ok, false);
-    assert.deepEqual(logs.map(entry => entry.ok), [true, false]);
-    assert.doesNotMatch(JSON.stringify(logs), /원문|대조 근거/);
+  await ta('검토 위치 대조와 문항 답변의 본문·첨부·결과·오류 상세는 호출 기록에 남기지 않는다', async () => {
+    const files = [{ name: '비공개.png', type: 'image/png', dataUrl: 'data:image/png;base64,AAAA' }];
+    for (const [name, data] of Object.entries({
+      consultLocation: { checks: [{ reason: '대조 근거' }] },
+      consultAnswer: { answer: '검토 답변' },
+    })) {
+      const msg = { task: name, input: '테스트 자료 원문', files };
+      const logs = [];
+      let seen;
+      const opts = { log: entry => logs.push(entry), run: async (task, input, views) => {
+        seen = { task, input, views };
+        return { data };
+      } };
+      assert.deepEqual((await handle(msg, opts)).data, data, name);
+      assert.deepEqual(seen.views, files);
+      for (const direct of [true, false]) {
+        const call = cliCall(seen.task, seen.input, [], { direct });
+        assert.equal(call.noDebug, true);
+        assert.ok(call.args.includes('--no-session-persistence'));
+        assert.ok(call.stdin.includes(msg.input) && !call.args.join(' ').includes(msg.input));
+      }
+      opts.run = async () => { throw new Error('오류 원문'); };
+      assert.equal((await handle(msg, opts)).ok, false);
+      assert.deepEqual(logs.map(entry => entry.ok), [true, false]);
+      assert.doesNotMatch(JSON.stringify(logs), /원문|대조 근거|검토 답변|비공개|AAAA/);
+    }
   });
   await ta('빈 입력도 남긴다', async () => {
     const r = await handle({ task: 'search.room', input: '  ' }, { log, run: async () => assert.fail('부르면 안 됨') });
@@ -380,8 +397,9 @@ console.log('작업마다의 한도(src/tasktune.js) — R&D 스냅샷 뽑기·Y
   await ta('표에 없는 작업은 기본값 그대로 — low·16000·2만 자·60초/120초(이름이 객체의 내장 속성이어도)', async () => {
     assert.deepEqual(DEFAULT_TUNE, { effort: 'low', maxTokens: 16000, inputMax: 20_000, timeoutMs: 60_000, timeoutFilesMs: 120_000 });
     for (const name of ['search.room', 'attend', 'receipt', 'gongmun.edu', 'constructor', '__proto__']) assert.deepEqual(tuneOf(name), DEFAULT_TUNE, name);
-    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt', 'consultLocation', 'consultSplit', 'mailAsk', 'mailReceipt', 'mailReply']);
+    assert.deepEqual(Object.keys(TASK_TUNE), ['rnd.extract', 'rnd.revise', 'consultOpinion', 'consultReceipt', 'consultLocation', 'consultAnswer', 'consultSplit', 'mailAsk', 'mailReceipt', 'mailReply']);
     assert.equal(tuneOf('consultOpinion').inputMax, 80_000);
+    assert.deepEqual(tuneOf('consultAnswer'), tuneOf('consultLocation'));
     // stream 은 API 길(src/ai.js)만 본다 — 다리는 쓰지 않는다. 기본값에는 키가 없다(다른 작업의 본문에 stream 이 들지 않게).
     assert.deepEqual(tuneOf('rnd.revise'), { effort: 'medium', maxTokens: 32000, inputMax: 150_000, timeoutMs: 600_000, timeoutFilesMs: 600_000, stream: true });
     assert.equal('stream' in DEFAULT_TUNE, false);

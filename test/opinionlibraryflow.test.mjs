@@ -193,8 +193,11 @@ test('같은 검토 탭의 저장 문항에만 번호를 놓아 최신 질문을
   assert.doesNotMatch(JSON.stringify(saved), /표 4-1|둘째 지침/);
   drag(summary, 'drop', localDrag);
   assert.equal(sent.filter(m => m.op === 'saveQuestion').length, 1, '한 번 놓은 번호를 다시 쓰지 않는다');
-  save.click();
+  const repeat = new Map();
+  drag(save, 'dragstart', repeat);
+  assert.ok(drag(summary, 'drop', repeat));
   await wait(t, () => assert.match(q('[data-save-result="15"]').textContent, /이미/));
+  assert.equal(save.getAttribute('aria-pressed'), 'true', '이미 저장한 문항도 끌어 놓기로 해제하지 않는다');
   assert.deepEqual(data[key], [saved]);
   assert.equal(drag(summary, 'drop', new Map([['text/plain', question]])), false);
   const other = new Map();
@@ -207,6 +210,43 @@ test('같은 검토 탭의 저장 문항에만 번호를 놓아 최신 질문을
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(sent.filter(m => m.op === 'saveQuestion').length, 2);
   assert.deepEqual(data[key], [saved]);
+});
+
+test('번호로 저장하고 다시 눌러 해제한다. 문항을 고치거나 자문 건과 탭을 바꿔도 같은 질문의 표시가 함께 바뀐다', async t => {
+  const { q, work, data, review, lib } = await fixture(t);
+  const [first, second] = work.consult.works;
+  const save = '[data-act="saveQuestion"][data-n="13"]';
+  const another = '[data-act="saveQuestion"][data-n="15"]';
+  const pressed = (query, selector) => query(selector).getAttribute('aria-pressed');
+  const field = q(save).closest('tr').querySelector('[data-f="question"]');
+  change(field, question);
+  assert.equal(pressed(q, save), 'false');
+  q(save).click();
+  await wait(t, () => assert.equal(pressed(q, save), 'true'));
+  assert.equal(q(save).getAttribute('aria-label'), '13번 문항 저장 해제');
+  assert.match(q(save).title, /해제/);
+  assert.equal(data[key][0].question, question);
+  const other = await review();
+  await wait(t, () => assert.equal(pressed(other.q, save), 'true'));
+  q(`[data-case="${second.id}"]`).click();
+  assert.equal(pressed(q, save), 'false');
+  const duplicate = q(another).closest('tr').querySelector('[data-f="question"]');
+  const variant = question.replace(' ', '  ').replace('?', ' ？');
+  change(duplicate, variant);
+  assert.equal(pressed(q, another), 'true');
+  change(duplicate, '다른 질문인가?');
+  assert.equal(pressed(q, another), 'false');
+  change(duplicate, variant);
+  await wait(t, () => assert.equal(second.opinion.form.areas[2][1][4][1], variant));
+  const before = structuredClone([first.opinion.form, second.opinion.form]);
+  q(another).click();
+  await wait(t, () => assert.match(q('[data-save-result="15"]').textContent, /해제/));
+  assert.deepEqual(data[key], []);
+  assert.equal(lib('count').textContent, '0');
+  assert.equal(pressed(q, another), 'false');
+  assert.equal(q(another).getAttribute('aria-label'), '15번 문항 저장');
+  assert.equal(pressed(other.q, save), 'false');
+  assert.deepEqual([first.opinion.form, second.opinion.form], before);
 });
 
 test('검토 탭을 다시 열어 저장 문항을 검색·수정하고 적용하면 선택한 건의 질문만 바뀌며 삭제 후에도 적용 내역이 남는다', async t => {
@@ -228,6 +268,7 @@ test('검토 탭을 다시 열어 저장 문항을 검색·수정하고 적용�
   other('save').click();
   await wait(t, () => assert.equal(data[key][0].question, question));
   await wait(t, () => assert.ok(lib('list').textContent.includes(question), '다른 창의 편집을 반영한다'));
+  assert.equal(q('[data-act="saveQuestion"][data-n="13"]').getAttribute('aria-pressed'), 'false');
   assert.deepEqual(first.opinion.form, original);
   assert.deepEqual(second.opinion.form, expected);
   q(`[data-case="${second.id}"]`).click();
@@ -240,6 +281,7 @@ test('검토 탭을 다시 열어 저장 문항을 검색·수정하고 적용�
   lib('replace').click();
   expected.areas[2][1][4][1] = question;
   await wait(t, () => assert.equal(q('[data-f="question"][data-a="2"][data-n="4"]').value, question));
+  assert.equal(q('[data-act="saveQuestion"][data-n="15"]').getAttribute('aria-pressed'), 'true');
   await wait(t, () => assert.deepEqual(second.opinion.form, expected));
   assert.deepEqual(first.opinion.form, original);
   await wait(t, () => assert.equal(box.attachmentIssue(), ''));
@@ -253,6 +295,7 @@ test('검토 탭을 다시 열어 저장 문항을 검색·수정하고 적용�
   page.confirm = () => true;
   lib('delete').click();
   await wait(t, () => assert.deepEqual(data[key], []));
+  assert.equal(q('[data-act="saveQuestion"][data-n="15"]').getAttribute('aria-pressed'), 'false');
   assert.equal(other('edit'), null);
   assert.deepEqual(second.opinion.form, expected);
 });
@@ -352,10 +395,14 @@ test('직접 추가한 문항을 수정·적용하는 동안 탭이나 다른 �
 
 test('저장소 읽기에 실패하면 검토 탭에 실패를 알리고 다른 문항을 덮어쓰지 않는다', async t => {
   const { q, data, local } = await fixture(t);
-  q('[data-act="saveQuestion"][data-n="22"]').click();
+  const saved = q('[data-act="saveQuestion"][data-n="22"]');
+  saved.click();
   await wait(t, () => assert.equal(data[key]?.length, 1));
   const before = structuredClone(data);
   local.get = async () => { throw new Error('읽기 실패'); };
+  saved.click();
+  await wait(t, () => assert.equal(saved.closest('tr').dataset.saved, 'no'));
+  assert.equal(saved.getAttribute('aria-pressed'), 'true', '해제하지 못하면 저장 표시를 유지한다');
   const save = q('[data-act="saveQuestion"][data-n="23"]');
   save.click();
   await wait(t, () => assert.equal(save.closest('tr').dataset.saved, 'no'));
