@@ -9,14 +9,14 @@ function addedDeletions(next,previous) {
   const known = new Set(Array.isArray(previous) ? previous : []);
   return Array.isArray(next) ? next.filter(id=>!known.has(id)) : [];
 }
-// 워커에서 삭제를 먼저 반영했을 때도 예전 복원·충돌 단추가 남지 않게 한다.
+// 워커에서 삭제를 먼저 반영했을 때도 예전 복원 단추가 남지 않게 한다.
 function withoutDeleted(result,ids) {
   if (!ids.length) return result;
   const removed = new Set(ids.map(id=>'card:'+id));
   const keep = item=>!removed.has(item.key);
   const missingCards = (result.missingCards || []).filter(keep);
   const dropped = (result.missingCards?.length || 0)-missingCards.length;
-  return {...result,missingCards,skipped:Math.max(0,result.skipped-dropped),conflicts:result.conflicts.filter(keep)};
+  return {...result,missingCards,skipped:Math.max(0,result.skipped-dropped)};
 }
 let cloud;
 async function runCloudStore({api,...opts}) {
@@ -28,7 +28,7 @@ async function runCloudStore({api,...opts}) {
 }
 
 export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refresh = ()=>{}, runCloud = runCloudStore, now = Date.now}) {
-  const on = $('personalOn'), button = $('personalRun'), restore = $('personalRestore'), choices = $('personalConflicts');
+  const on = $('personalOn'), button = $('personalRun'), restore = $('personalRestore');
   const state = $('personalStatus'), login = $('personalCloudOpen');
   const cardCloud = $('gmCardCloud'), cardRun = $('gmCardCloudRun'), cardState = $('gmCardCloudStatus');
   const missing = $('gmCardCloudMissing'), cardList = $('gmCardCloudList');
@@ -50,13 +50,15 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     on.disabled = busy;
     button.disabled = !enabled || busy;
     restore.disabled = busy;
-    for (const btn of choices.querySelectorAll('button')) btn.disabled = busy;
     cardCloud.hidden = !enabled || doc.body.classList.contains('compare-tab');
     cardRun.disabled = cardCloud.hidden || busy;
     for (const btn of cardList.querySelectorAll('button')) btn.disabled = cardRun.disabled;
   }
   // OneDrive에만 있는 카드도 다시 내려받지 않고 지울 수 있다. 선택한 판이 바뀌면 다시 확인한다.
-  function showMissing(cards) {
+  function showMissing() {
+    const cards = last?.missingCards || [], skipped = last?.skipped || 0;
+    restore.hidden = !skipped;
+    restore.textContent = '빠진 '+skipped+'건 다시 받기';
     missing.hidden = !cards.length;
     if (missing.hidden) missing.open = false;
     $('gmCardCloudSummary').textContent = 'OneDrive에 보관된 자문 '+cards.length+'건';
@@ -85,11 +87,11 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     }
   }
   function showResult(options) {
-    const {missingCards=[],receivedCards=[],conflicts,cardCount,pushed,pulled,skipped,deletedCards=[]} = last;
-    showMissing(missingCards);
+    const {receivedCards=[],cardCount,pushed,pulled,skipped,deletedCards=[]} = last;
+    showMissing();
     const clock = new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
     const count = cardCount == null ? 'OneDrive' : 'OneDrive 자문 '+cardCount+'건';
-    const counts = options.deleteCard ? '' : pushed || pulled || skipped || conflicts.length
+    const counts = options.deleteCard ? '' : pushed || pulled || skipped
       ? '보냄 '+pushed+'건 · 받음 '+pulled+'건' : deletedCards.length ? '' : '변경 없음';
     const info = [count,clock,counts], cards = [count];
     if (options.full || pushed || pulled) cards.push(counts);
@@ -101,41 +103,8 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     }
     if (receivedCards.length) cards.push('자문 '+receivedCards.length+'건 받음 · 진행중에서 확인');
     if (skipped) info.push('보관 중 '+skipped+'건');
-    if (conflicts.length) {
-      info.push('여러 곳에서 수정한 '+conflicts.length+'건 선택 필요');
-      cards.push('수정본을 설정 › Plus에서 선택하세요.');
-    }
-    status(info.filter(Boolean).join(' · '),!!conflicts.length);
-    cardStatus(cards.filter(Boolean).join(' · '),!!conflicts.length,receivedCards.map(c=>c.title).join('\n'));
-    paintChoices();
-  }
-  function paintChoices() {
-    const skipped = last?.skipped || 0;
-    restore.hidden = !skipped;
-    restore.textContent = '빠진 '+skipped+'건 다시 받기';
-    choices.replaceChildren();
-    for (const conflict of last?.conflicts || []) {
-      const row = doc.createElement('div'), actions = doc.createElement('div');
-      row.textContent = conflict.title || '제목 없음';
-      actions.className = 'set-actions';
-      for (const [choice,label] of [['local','내 수정본 사용'],['remote','OneDrive 사본 사용']]) {
-        const btn = doc.createElement('button');
-        btn.type = 'button';
-        btn.textContent = label;
-        btn.className = 'ghost small';
-        btn.dataset.choice = choice;
-        btn.dataset.store = 'cloud';
-        btn.onclick = () => {
-          const target = choice === 'local' ? 'OneDrive 사본' : '내 수정본';
-          if (doc.defaultView.confirm(target+'과 관련 파일을 선택한 내용으로 교체할까요?')) {
-            start({resolve:{...conflict,choice},full:true});
-          }
-        };
-        actions.append(btn);
-      }
-      row.append(actions);
-      choices.append(row);
-    }
+    status(info.filter(Boolean).join(' · '));
+    cardStatus(cards.filter(Boolean).join(' · '),false,receivedCards.map(c=>c.title).join('\n'));
   }
   function schedule(delay=2500) {
     clearTimeout(timer);
@@ -183,10 +152,7 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
             receivedCards:[...pending.received,...(result.receivedCards || [])]};
           pending = null;
         }
-        // 한 건 처리 시 검사하지 않은 다른 항목의 선택은 유지한다.
-        last = single && last
-          ? {...result,conflicts:[...last.conflicts.filter(c=>c.key !== single.key),...result.conflicts]}
-          : result;
+        last = result;
         for (const id of result.deletedCards || []) confirmed.add(id);
         if (confirmed.size) {
           const deletedCards = [...confirmed];
@@ -230,8 +196,7 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     last = pending = null;
     confirmed.clear();
     login.hidden = true;
-    showMissing([]);
-    paintChoices();
+    showMissing();
     controls();
     cardStatus('OneDrive 확인 대기 중');
     status(enabled ? 'OneDrive 확인 대기 중' : '동기화 꺼짐 · 기존 자료는 유지됩니다.');
@@ -256,8 +221,7 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     if (deleted.length) {
       if (last) {
         last = withoutDeleted(last,deleted);
-        showMissing(last.missingCards);
-        paintChoices();
+        showMissing();
         controls();
       }
       if (checkpoint) for (const id of deleted) confirmed.add(id);

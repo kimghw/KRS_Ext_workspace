@@ -1,5 +1,5 @@
 // 패널이 닫혀 있거나 입력 중이어도 저장된 자문·메일·공통 틀을 OneDrive에 보낸다.
-// 원격에서 받기와 충돌 선택은 편집 상태를 확인할 수 있는 패널에 맡긴다.
+// OneDrive에서 받기와 메일 기록 병합은 편집 상태를 확인할 수 있는 패널에 맡긴다.
 import { MAIL_KINDS } from './gmmail.js';
 import { createCloudStore } from './personalcloud.js';
 import { createPersonalFiles, withoutMailFiles } from './personalfiles.js';

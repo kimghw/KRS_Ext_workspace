@@ -82,7 +82,7 @@ function checkValue(key,value) {
 
 // 공통 메일 틀은 카드가 없어도 이어 쓴다. 목록 안에 원문을 두어 구버전도 보존하며,
 // 기본값으로 되돌린 것은 null로 남겨 다른 PC의 옛 틀이 다시 살아나지 않게 한다.
-async function syncTemplates(local, remote, before, resolve, skip, publishOnly) {
+async function syncTemplates(local, remote, before, direction, skip, publishOnly) {
   const values = {...remote.mailTemplates}, base = {...before.templates};
   const result = {values,base,patch:{},pushed:0,pulled:0,conflicts:[]};
   if (skip) return result;
@@ -101,29 +101,23 @@ async function syncTemplates(local, remote, before, resolve, skip, publishOnly) 
     };
     const value = clean(mine[kind] ?? null), other = hasRemote ? clean(values[kind]) : null;
     const here = await fingerprint(value), there = hasRemote ? await fingerprint(other) : null;
-    // 워커는 저장만 한다. 패널이 아직 읽지 않은 판은 그 기준점까지 그대로 남겨 둔다.
-    if (publishOnly && hasRemote && old?.tag !== there) continue;
     if (here === there) { base[kind] = {tag:here}; continue; }
-    let upload = !hasRemote || old?.tag === there;
-    if (hasRemote && (hasLocal || old) && old?.tag !== here && old?.tag !== there) {
-      const key = 'template:'+kind;
-      const match = resolve?.key === key && resolve.here === here && resolve.there === there;
-      if (!match || !['local','remote'].includes(resolve.choice)) {
-        result.conflicts.push({key,here,there,title:(kind === 'consult' ? '자문' : kind)+' 메일 템플릿'});
-        continue;
-      }
-      upload = resolve.choice === 'local';
-    }
-    if (upload) {
+    const key = 'template:'+kind;
+    const choice = !hasLocal && !old ? 'remote' : direction(key,old,here,there);
+    if (choice === 'local') {
       values[kind] = value;
       base[kind] = {tag:here};
       result.pushed++;
-    } else {
+    } else if (choice === 'remote') {
+      // 수신할 템플릿과 그 기준점은 패널이 함께 바꾼다.
+      if (publishOnly) continue;
       incoming ||= {...mine};
       if (other === null) delete incoming[kind];
       else incoming[kind] = other;
       base[kind] = {tag:there};
       result.pulled++;
+    } else {
+      result.conflicts.push({key,here,there,title:(kind === 'consult' ? '자문' : kind)+' 메일 템플릿'});
     }
   }
   if (incoming) result.patch.gongmunMailTemplates = incoming;
@@ -223,7 +217,7 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,
 /** 같은 항목의 마지막으로 합의한 지문과 두 사본을 비교한다. OneDrive에서는 명시적인 카드 삭제를 먼저 반영한다.
  * merge(base,local,remote): 메일 기록이 양쪽에서 바뀌었을 때 묻지 않고 합친다. 합칠 때 견줄 마지막 기록도 기준점에 둔다.
  * fresh: 저장소가 비워졌으면(사용자가 폴더를 지움) 기준점을 버리고 처음부터 다시 올린다.
- * publishOnly: 서비스 워커가 원격에서 바뀌지 않은 항목만 올린다. 수신·병합은 패널이 맡는다.
+ * publishOnly: 서비스 워커가 이 PC에서 저장한 항목을 올린다. 수신·병합은 패널이 맡는다.
  * preferNewCards: 처음 보는 OneDrive 카드를 다른 자료보다 먼저 저장한다. 나머지는 패널이 이어서 맞춘다. */
 export async function syncPersonal({storage, files, send, ready = ()=>true, full = false, resolve, restore = false, progress,
   stateKey = CHECKPOINT, fresh = false, merge, restoreCard, deleteCard, publishOnly = false, preferNewCards = false}) {
@@ -258,7 +252,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   const rows = {...remote.rows}, next = {...base};
   const entries = cardRecords(local), incoming = new Map(), merged = new Set();
   const receivedKeys = new Set(before.received || []);
-  // 삭제한 카드의 사본은 새 카드 우선 수신·충돌 선택·복원·워커 전송 대상에서 모두 뺀다.
+  // 삭제한 카드의 사본은 새 카드 우선 수신·복원·워커 전송 대상에서 모두 뺀다.
   // 워커도 원격 목록과 기준점을 정리하고, 이 PC의 초안·메일 칸·파일 정리는 패널이 맡는다.
   const hereDeleted = deletedIds(cloud ? local[DELETED_CARDS] : undefined);
   const thereDeleted = deletedIds(cloud ? remote.deletedCards : undefined);
@@ -293,8 +287,20 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
     ? Object.keys(rows).filter(key=>key.startsWith('card:') && !entries.has(key) && !base[key]) : [];
   const cardsOnly = newKeys.length > 0;
   if (!cardsOnly) addMailRecords(entries,local);
+  // 서로 다른 두 사본을 항목별로 비교한다. OneDrive는 혼자 쓰므로 마지막 동기화 뒤
+  // 여기서 편집했으면 저장하고, 처음 연결했거나 여기서 그대로면 저장된 판을 받는다.
+  function direction(key,old,here,there) {
+    if (!there || old?.tag === there) return 'local';
+    if (old?.tag === here) return 'remote';
+    if (merge && key.startsWith('mail:')) return 'merge';
+    if (cloud) return old ? 'local' : 'remote';
+    // 예전 로컬 저장소에서만 양쪽 사본이 선택 당시와 같은지 확인한다.
+    if (resolve?.key === key && resolve.here === here && resolve.there === there &&
+        ['local','remote'].includes(resolve.choice)) return resolve.choice;
+    return 'conflict';
+  }
   // 새 카드만 주고받는 차례에는 공통 틀도 손대지 않는다 — 원격 사본과 기준점을 그대로 넘긴다.
-  const templates = await syncTemplates(local,remote,before,resolve,single || cardsOnly,publishOnly);
+  const templates = await syncTemplates(local,remote,before,direction,single || cardsOnly,publishOnly);
   const conflicts = [...templates.conflicts];
   const guard = async () => {
     const now = await storage.get(keys);
@@ -320,7 +326,6 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
     const value = entries.get(key), old = base[key], other = rows[key];
     if (!other && old) throw damaged();
     const there = other && await fingerprint(other);
-    if (publishOnly && other && old?.tag !== there) continue;
     const selected = restoreCard?.key === key;
     let received;
     if (!value && old && !restore && !selected) {
@@ -342,17 +347,20 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
       } else { skipped++; continue; }
     }
     if (single && !selected) continue;
-    let here, packed;
     if (value) {
       const meta = await fingerprint(value);
-      const sameLocal = !full && old?.meta === meta;
-      const unchanged = sameLocal && old.tag === there;
+      const sameLocal = old?.meta === meta;
+      const unchanged = !full && sameLocal && old.tag === there;
       // 워커는 발행만 한다. 패널은 초안이 그대로여도 이 PC의 자문 자료·의견서가 남아 있는지 확인한다.
       if (unchanged && (publishOnly || kind !== 'card' || !value.work.hasFiles)) continue;
-      // 새 판 번호가 초안에 함께 저장되므로 원격에서만 바뀌었으면 이전 파일을 다시 올리지 않고 받는다.
-      if (sameLocal && old.tag !== there && kind === 'card' && stamped(value.work)) {
-        await receive(key,there,await chunks.metadata(other));
-        continue;
+      if (other && old?.tag !== there) {
+        // 워커는 수신·메일 병합을 하지 않는다. 다른 항목을 올려도 읽지 않은 판의 기준점을 보존한다.
+        if (publishOnly && (kind !== 'card' || !old || sameLocal)) continue;
+        // 첫 연결 또는 판 번호까지 같은 초안은 오래된 로컬 파일을 올리지 않고 저장된 카드와 원본을 함께 받는다.
+        if (kind === 'card' && ((cloud && !old) || (sameLocal && stamped(value.work)))) {
+          await receive(key,there,await chunks.metadata(other));
+          continue;
+        }
       }
       const bundle = await files.read(kind,id);
       if (kind === 'card' && !consultFilesMatch(value.work,bundle)) {
@@ -364,7 +372,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
         continue;
       }
       if (unchanged) continue;
-      packed = await chunks.pack(value,bundle);
+      let packed = await chunks.pack(value,bundle);
       if (kind === 'mail' && !value.cleanedAt && other && old?.tag === there &&
           (!same(packed.files,other.files) || !same(packed.parts,other.parts))) {
         if (repairMail(value,bundle,await readMail(other))) {
@@ -373,10 +381,10 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
           incoming.set(key,value);
         }
       }
-      here = await fingerprint(packed);
+      const here = await fingerprint(packed);
       if (here === there) { next[key] = agreed(kind,here,meta,value); continue; }
-      let upload = !other || old?.tag === there;
-      if (!upload && old?.tag !== here && merge && kind === 'mail') {
+      const choice = direction(key,old,here,there);
+      if (choice === 'merge') {
         const both = merge(old?.value,value,await chunks.metadata(other));
         const theirs = await readMail(other), row = r => r.messageId + '\x01' + (r.attachmentId || '');
         for (const store of ['bodies','files']) {
@@ -392,24 +400,19 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
         if (tag !== there) pushed++;
         continue;
       }
-      if (!upload && old?.tag !== here) {
-        // 선택 창을 연 뒤 다시 바뀐 사본에는 앞선 결정을 적용하지 않는다.
-        const match = resolve?.key === key && resolve.here === here && resolve.there === there;
-        if (!match || !['local','remote'].includes(resolve.choice)) {
-          const title = kind === 'card' ? value.work.draft.subject || '자문 '+value.work.card.no : value.subject;
-          conflicts.push({key,here,there,title});
-          continue;
-        }
-        upload = resolve.choice === 'local';
+      if (choice === 'conflict') {
+        const title = kind === 'card' ? value.work.draft.subject || '자문 '+value.work.card.no : value.subject;
+        conflicts.push({key,here,there,title});
+        continue;
       }
-      if (upload) {
+      if (choice === 'local') {
         rows[key] = packed;
         next[key] = agreed(kind,here,meta,value);
         pushed++;
         continue;
       }
     }
-    await receive(key,there,received ?? await chunks.metadata(other));
+    if (!publishOnly) await receive(key,there,received ?? await chunks.metadata(other));
   }
 
   let head = {rev,root};

@@ -5,10 +5,9 @@ import fs from 'node:fs';
 import { wirePersonalSync } from '../src/personalpanel.js';
 import { CLOUD_CHECKPOINT, DELETED_CARDS } from '../src/personalsync.js';
 
-const empty = {rev:1,pulled:0,pushed:0,skipped:0,conflicts:[],missingCards:[],receivedCards:[]};
+const empty = {rev:1,pulled:0,pushed:0,skipped:0,missingCards:[],receivedCards:[]};
 const firstCard = {key:'card:consult:first',title:'<a>첫 자문</a>',tag:'first-version'};
 const secondCard = {key:'card:consult:second',title:'두 번째 보고서',tag:'second-version'};
-const conflict = {key:'card:consult:third',title:'작업 중인 자문',here:'mine',there:'other'};
 
 const settle = () => new Promise(resolve=>setImmediate(resolve));
 async function consultPanel(t, runCloud, saved={}, opts={}) {
@@ -33,11 +32,10 @@ async function consultPanel(t, runCloud, saved={}, opts={}) {
   return {$,window,cloud,store:api.storage.local};
 }
 
-test('OneDrive 스위치 하나로 한 번만 시작하고 충돌을 선택한 뒤 끌 수 있다', async t=>{
+test('OneDrive를 켜거나 지금 동기화할 때 수정본 선택이나 교체 확인 없이 결과를 보여 준다', async t=>{
   const saved = {};
-  const {$,window,cloud} = await consultPanel(t, opts=>({
-    ...empty,conflicts:opts.resolve ? [] : [{...conflict,title:'<a>제목</a>'}],
-  }),saved);
+  const {$,window,cloud} = await consultPanel(t, ()=>({...empty,pushed:1,pulled:1,cardCount:3}),saved);
+  window.confirm = t.mock.fn(()=>false);
   assert.equal($('personalCloudOn'),null);
   assert.equal($('personalCloudStatus'),null);
   assert.equal(cloud.length,0);
@@ -45,13 +43,18 @@ test('OneDrive 스위치 하나로 한 번만 시작하고 충돌을 선택한 �
   await settle();
   assert.deepEqual(saved,{personalOneDriveOn:true});
   assert.equal(cloud.length,1,'스위치 변경과 저장 알림이 겹쳐도 한 번만 맞춘다');
-  assert.equal($('personalConflicts').querySelector('a'),null);
-  assert.ok($('personalConflicts').textContent.includes('<a>제목</a>'));
-  window.confirm = ()=>true;
-  $('personalConflicts').querySelector('[data-store=cloud][data-choice=local]').click();
-  await settle();
-  assert.equal(cloud[1].resolve.choice,'local');
-  assert.equal($('personalConflicts').textContent,'');
+  function checkResult() {
+    assert.equal($('personalConflicts'),null);
+    assert.equal(window.confirm.mock.callCount(),0);
+    for (const id of ['personalStatus','gmCardCloudStatus']) {
+      assert.match($(id).textContent,/OneDrive 자문 3건.*보냄 1건 · 받음 1건/);
+      assert.doesNotMatch($(id).textContent,/수정본|사본|선택|Plus/);
+      assert.equal($(id).classList.contains('error'),false);
+    }
+  }
+  checkResult();
+  await $('gmCardCloudRun').onclick();
+  checkResult();
   $('personalOn').click();
   await settle();
   assert.deepEqual(saved,{personalOneDriveOn:false});
@@ -82,7 +85,7 @@ test('지금 동기화에서 고른 자문 한 건과 보존된 나머지 건을
   const {$,cloud} = await consultPanel(t, opts=>{
     if (opts.restore) return empty;
     if (opts.restoreCard) return {...empty,pulled:1,receivedCards:[secondCard],skipped:2,missingCards:[firstCard]};
-    return {...empty,skipped:3,missingCards:[firstCard,secondCard],conflicts:[conflict]};
+    return {...empty,skipped:3,missingCards:[firstCard,secondCard]};
   });
   const toggle = async ()=>{ $('personalOn').click(); await settle(); };
   const box = $('gmCardCloud'), missing = $('gmCardCloudMissing'), list = $('gmCardCloudList');
@@ -96,7 +99,7 @@ test('지금 동기화에서 고른 자문 한 건과 보존된 나머지 건을
   assert.equal(list.querySelector('a'),null);
   assert.ok(list.textContent.includes(firstCard.title));
   assert.match($('personalRestore').textContent,/3건/);
-  assert.match($('gmCardCloudStatus').textContent,/설정.*Plus/);
+  assert.match($('personalStatus').textContent,/보관 중 3건/);
   await $('gmCardCloudRun').onclick();
   assert.equal(cloud.at(-1).full,true);
   assert.match($('gmCardCloudStatus').textContent,/보냄 0건 · 받음 0건/);
@@ -117,7 +120,6 @@ test('지금 동기화에서 고른 자문 한 건과 보존된 나머지 건을
   assert.ok(list.textContent.includes(firstCard.title));
   assert.match($('gmCardCloudStatus').textContent,/자문 1건 받음.*진행중/);
   assert.equal($('gmCardCloudStatus').title,secondCard.title);
-  assert.ok($('personalConflicts').textContent.includes(conflict.title));
   assert.match($('personalRestore').textContent,/2건/);
   await $('personalRestore').onclick();
   assert.equal(cloud.at(-1).restore,true);
@@ -145,10 +147,10 @@ test('OneDrive에만 남은 카드는 삭제 확인을 받은 뒤에만 지정�
   assert.match($('gmCardCloudStatus').textContent,/OneDrive 자문 0건.*1건 삭제 반영/);
 });
 
-test('삭제한 자문만 복원·충돌 목록에서 빼고 워커가 먼저 처리해도 남은 수와 삭제 결과를 표시한다', async t=>{
+test('삭제한 자문만 복원 목록에서 빼고 워커가 먼저 처리해도 남은 수와 삭제 결과를 표시한다', async t=>{
   t.mock.timers.enable({apis:['setTimeout','setInterval']});
   const results = [
-    {...empty,cardCount:3,missingCards:[firstCard,secondCard],skipped:3,conflicts:[conflict]},
+    {...empty,cardCount:3,missingCards:[firstCard,secondCard],skipped:3},
     {...empty,cardCount:1,missingCards:[secondCard],skipped:2},
   ];
   const {$,store,cloud} = await consultPanel(t, ()=>results.shift(), {personalOneDriveOn:true}, {now:()=>0});
@@ -159,7 +161,6 @@ test('삭제한 자문만 복원·충돌 목록에서 빼고 워커가 먼저 �
   assert.equal(list.querySelectorAll('li').length,1);
   assert.equal(list.querySelector('span').textContent,secondCard.title);
   assert.match($('personalRestore').textContent,/2건/,'다른 자문과 메일의 복원은 유지');
-  assert.equal($('personalConflicts').textContent,'');
   await store.set({[CLOUD_CHECKPOINT]:{deletedCards:removed}});
   t.mock.timers.tick(2500);
   await settle();
