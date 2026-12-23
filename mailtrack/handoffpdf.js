@@ -59,7 +59,7 @@ async function documents(person, files, auto) {
     const digest = await digestOf(f.bytes);
     if (seen.has(digest)) continue;
     seen.add(digest);
-    chosen.push(f);
+    chosen.push({ ...f, digest });
   }
   // 의견서(배정 순서), 개인 서류(이력서·동의서·신분증·통장), 그 밖의 첨부 순.
   const topics = person.topics || [];
@@ -76,13 +76,27 @@ async function documents(person, files, auto) {
   return chosen.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ko', { numeric: true }));
 }
 
-// PDF와 그림은 buildPdf가 직접 읽는다. 문서는 로컬 다리에서 바꿔 원래 순서에 넣는다.
-async function convert(list, bundle) {
-  const parts = list.map(({ name, bytes }) => ({ name, bytes }));
-  const office = parts.filter(f => pdfKind(f.name) === 'office');
-  const word = f => !!bundle.toPdf && /\.(?:docx?|docm|rtf|odt)$/i.test(f.name);
+// 원본 지문이 같은 저장본만 쓴다. PDF로 이름을 바꾸기 전에 변환 대상을 한 번만 나눈다.
+async function convert(list, bundle, pdfByDigest) {
+  const parts = [], words = [], office = [];
+  for (const { name, bytes, digest } of list) {
+    const part = { name, bytes };
+    parts.push(part);
+    const kind = pdfKind(name);
+    if (kind === 'pdf') continue;
+    let saved;
+    try { saved = await pdfByDigest?.(digest); } catch { /* 저장본을 읽지 못하면 원본으로 진행 */ }
+    if (saved?.state === 'converted' && saved.pdf?.byteLength) {
+      part.name = name.replace(/\.[^.]+$/, '.pdf');
+      part.bytes = asBytes(saved.pdf);
+    } else if (kind === 'office') {
+      if (bundle.toPdf && /\.(?:docx?|docm|rtf|odt)$/i.test(name)) words.push(part);
+      else office.push(part);
+    }
+    // 저장본이 없는 그림은 buildPdf가 직접 읽는다.
+  }
   for (const useWord of [true, false]) {
-    const batch = office.filter(f => word(f) === useWord);
+    const batch = useWord ? words : office;
     const toPdf = useWord ? bundle.toPdf : bundle.officePdf;
     if (batch.length && !toPdf) throw new Error('문서 변환을 위해 로컬 다리와 LibreOffice 설치를 확인해 주세요.');
     for (let i = 0; i < batch.length; i += 20) {
@@ -101,11 +115,11 @@ async function convert(list, bundle) {
 }
 
 /** 위원의 서류 전체를 한 PDF로 병합한다. person은 consultPeople, files는 해당 메일의 sync.files 결과다. */
-export async function handoffPdf(person, files, bundle, { auto = false } = {}) {
+export async function handoffPdf(person, files, bundle, { auto = false, pdfByDigest } = {}) {
   if (!bundle?.buildPdf) throw new Error('자문 서류를 PDF로 합칠 수 없습니다. 패널 연결을 확인해 주세요.');
   const list = await documents(person, files || [], auto);
   if (!list.length) throw new Error('합칠 자문 서류가 없습니다.');
-  const parts = await convert(list, bundle);
+  const parts = await convert(list, bundle, pdfByDigest);
   const made = await bundle.buildPdf(parts, { title: '자문 서류' });
   if (!made?.bytes?.byteLength || made.pages === 0 ||
       (made.parts && (made.parts.length !== parts.length || made.parts.some(p => !p.pages)))) {

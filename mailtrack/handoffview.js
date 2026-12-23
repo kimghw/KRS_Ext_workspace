@@ -99,7 +99,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
         if (!p.confirm) continue;
         body().textContent = `${who} 위원의 서류를 PDF로 합치는 중…`;
         try {
-          m.bytes = await handoffPdf(p, files, bundle);
+          m.bytes = await handoffPdf(p, files, bundle, { pdfByDigest: sync.pdfByDigest });
         } catch (e) {
           // 기본 선택을 몰래 빼지 않는다. 오류를 보고 직접 해제해야 나머지를 보낼 수 있다.
           m.error = String(e?.message || e).slice(0, 200);

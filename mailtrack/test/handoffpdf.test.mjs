@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildZip, readZip } from '../../src/zip.js';
 import { handoffPdf, handoffZip, handoffZipSize, pdfName } from '../handoffpdf.js';
+import { digestOf } from '../pdfs.js';
 
 const bytes = text => new TextEncoder().encode(text);
 const read = data => new TextDecoder().decode(data);
@@ -35,6 +36,47 @@ test('한 위원의 수동 송부는 의견서와 개인 서류를 한 PDF로 �
     },
   });
   assert.equal(read(pdf), '화재|수소|Word 변환|한글 변환|이미지');
+});
+
+test('수동·자동 송부 모두 ZIP 안의 문서와 그림은 원본 지문으로 저장한 PDF를 쓰고 받은 PDF는 그대로 합친다', async () => {
+  const a = source('a', '서류.zip'), b = source('b', '신분증.PDF');
+  const files = [file(a, buildZip([
+    { name: '의견서.docx', data: '문서' }, { name: '통장 사본.jpg', data: '그림' },
+  ])), file(b, '신분증 원본')];
+  const person = { attachments: [a, b], topics: ['의견서'], rows: [row(a, '의견서.docx'), row(b), row(a, '통장 사본.jpg')] };
+  const saved = new Map([
+    [await digestOf(bytes('문서')), bytes('저장한 의견서')],
+    [await digestOf(bytes('그림')), bytes('저장한 그림')],
+  ]);
+  for (const auto of [false, true]) {
+    const reads = [];
+    const pdf = await handoffPdf(person, files, {
+      toPdf: assert.fail, officePdf: assert.fail,
+      buildPdf: async parts => {
+        assert.deepEqual(parts.map(p => p.name), ['의견서.pdf', '신분증.PDF', '통장 사본.pdf']);
+        return bundle.buildPdf(parts);
+      },
+    }, { auto, pdfByDigest: async digest => {
+      reads.push(digest);
+      return { state: 'converted', pdf: saved.get(digest) };
+    } });
+    assert.deepEqual(reads, [...saved.keys()]);
+    assert.equal(read(pdf), '저장한 의견서|신분증 원본|저장한 그림');
+  }
+});
+
+test('저장본이 없거나 읽을 수 없으면 Word 원본만 한 번 변환한다. 변환된 PDF를 다시 넘기지 않는다', async () => {
+  const a = source('a', '[자문1] 점검.docx');
+  for (const pdfByDigest of [async () => null, async () => ({ state: 'failed' }), async () => { throw new Error('읽기 실패'); }]) {
+    const pdf = await handoffPdf({ attachments: [a] }, [file(a, '원본')], {
+      ...bundle, officePdf: assert.fail,
+      toPdf: async items => {
+        assert.deepEqual(items.map(f => f.name), [a.name]);
+        return [bytes('변환한 의견서')];
+      },
+    }, { pdfByDigest });
+    assert.equal(read(pdf), '변환한 의견서');
+  }
 });
 
 test('자동 송부는 회신과 첨부의 두 ID로 고른다. 같은 ZIP의 다른 파일은 제외하고 여러 항목의 근거인 한 PDF는 한 번만 넣는다', async () => {

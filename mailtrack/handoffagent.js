@@ -124,7 +124,7 @@ export function createHandoffAgent({ handoff, sync, bundle, loadBook, storage, l
       if (!job.picked && plan.to?.id !== i.to.id) throw new Error('과제 행정담당자가 바뀌었거나 확인되지 않습니다.');
       if (!files.has(item.id)) files.set(item.id, await sync.files(item.id));
       checks.push({ entry, stamp: person.sign, origins: evidence(person) });
-      const bytes = await handoffPdf(person, files.get(item.id), bundle, { auto: true });
+      const bytes = await handoffPdf(person, files.get(item.id), bundle, { auto: true, pdfByDigest: sync.pdfByDigest });
       pdfs.push({ name: entry.name, bytes });
     }
     if (i.channel === 'teams' && handoffZipSize(pdfs) > TEAMS_ZIP_MAX) {

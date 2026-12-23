@@ -18,6 +18,7 @@ import { createConsultSend, consultSendLines, docsLine, projectLabel } from '../
 const BOOK = { rndBook: { projects: [
   { id: 'p1', name: '전기차 해상운송 화재예방', alias: 'SOC', support: [{ name: '박보조', role: '연구 보조' }, { name: '홍길동', role: '행정 담당' }] },
   { id: 'p2', name: '빈 과제', alias: '', support: [] },
+  { id: 'p3', name: '지원 과제', alias: '지원', support: [{ name: '박보조', role: '연구지원' }] },
 ] } };
 const CARD = { count: 1, name: '선적 전 점검 외 3건', project: '전기차 해상운송 화재예방', docs: { before: { at: '2026-12-10', docNo: 'D-1', by: 'user' }, after: { at: '2026-12-19', docNo: '', by: 'panel' } } };
 const make = ({ card = CARD, hits = [{ id: 'hgd', name: '홍길동', title: '선임', dept: '총무팀' }], suggestFail = null } = {}) => createConsultSend({
@@ -47,7 +48,8 @@ test('plan — 하나로 정하지 못하면 받는 사람 없이 까닭: 카드
   assert.match(await why({ card: { count: 2 } }), /자문 카드가 2장/);
   assert.match(await why({ card: { ...CARD, project: '없는 과제' } }), /R&D 탭에서 과제 '없는 과제' 를 찾지 못했습니다/);
   assert.match(await why({ card: { ...CARD, project: '' } }), /자문 카드에 과제가 없습니다/);
-  assert.match(await why({ card: { ...CARD, project: '빈 과제' } }), /행정지원이 없습니다/);
+  assert.match(await why({ card: { ...CARD, project: '빈 과제' } }), /R&D › 빈 과제 › 참여인력에 등록된 행정지원이 없습니다/);
+  assert.match(await why({ card: { ...CARD, project: '지원 과제' } }), /R&D › 지원 › 참여인력의 행정지원 1명.*맡은 일/);
   assert.match(await why({ hits: [{ id: 'a', name: '홍길동' }, { id: 'b', name: '홍길동' }] }), /같은 사람이 2명/);
   assert.match(await why({ hits: [] }), /사내에서 찾지 못했습니다/);
   assert.match(await why({ suggestFail: '로그인이 필요합니다' }), /사내 ID 를 찾지 못했습니다 — 로그인이 필요합니다/);

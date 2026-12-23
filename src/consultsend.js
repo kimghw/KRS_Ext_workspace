@@ -138,7 +138,13 @@ export function createConsultSend({ actions, cardOf, storage = (keys) => chrome.
       out.hits = hits.filter(h => h.id && squash(h.name) === squash(ref.name) && squash(h.dept) === squash(ref.dept));
       return out;
     }
-    if (!out.admin) { out.why = `과제 '${projectLabel(project)}' 에 행정지원이 없습니다. 이름 또는 ID로 찾아 주세요.`; return out; }
+    if (!out.admin) {
+      const path = `R&D › ${project.alias || project.name} › 참여인력`;
+      out.why = project.support.length
+        ? `${path}의 행정지원 ${project.support.length}명 중 행정담당자를 구분할 수 없습니다. 맡은 일을 확인하거나 이름 또는 ID로 찾아 주세요.`
+        : `${path}에 등록된 행정지원이 없습니다. 해당 과제에 담당자를 추가하거나 여기서 이름 또는 ID로 찾아 주세요.`;
+      return out;
+    }
     try {
       out.hits = await once(lookups, 'name:' + out.admin.name, () => suggest(out.admin.name));
     } catch (e) {
