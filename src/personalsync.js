@@ -15,20 +15,23 @@ const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 const list = v => Array.isArray(v) ? v : [];
 const mailItems = book => book?.v >= BOOK_VERSION ? list(book.items) : normalizeBook(book).items;
 
-function records(local) {
+function cardRecords(local) {
   const result = new Map();
   const cards = savedConsults(local.gongmunDraft || {});
   for (const work of cards) {
     const key = work.card.id;
     result.set('card:' + key, {work, slot:local.gongmunMail?.[key] ?? null});
   }
+  return result;
+}
+
+function addMailRecords(result, local) {
   for (const it of mailItems(local.mailtrackBook)) {
     if (!it?.id || typeof it.id !== 'string' || result.has('mail:' + it.id)) throw damaged();
     // downloads의 숫자는 해당 프로필에서만 의미가 있고 완료 시 실파일 삭제에 쓰인다.
     const { downloads, ...item } = it;
     result.set('mail:' + it.id, item);
   }
-  return result;
 }
 
 async function identify(local, remote) {
@@ -74,8 +77,8 @@ function repairMail(item, bundle, previous) {
 
 function patchFor(local, incoming, independent) {
   const patch = {};
-  const mails = new Map(mailItems(local.mailtrackBook).map(x=>[x.id,x]));
-  const known = new Set(mails.keys());
+  if (!incoming.size) return patch;
+  let mails;
   const cards = new Map(savedConsults(local.gongmunDraft || {}).map(x=>[x.card.id,x]));
   for (const [key,value] of incoming) {
     const [kind,id] = split(key);
@@ -85,11 +88,13 @@ function patchFor(local, incoming, independent) {
       if (value.slot) patch.gongmunMail[id] = value.slot;
       else delete patch.gongmunMail[id];
     } else {
+      mails ||= new Map(mailItems(local.mailtrackBook).map(x=>[x.id,x]));
+      const known = mails.has(id);
       const downloads = mails.get(id)?.downloads;
       mails.set(id, downloads ? {...value,downloads} : value);
       patch.mailtrackBook ||= {...local.mailtrackBook, v:BOOK_VERSION};
       // 받은 항목의 조회 시작점이 이 프로필의 최근 조회보다 앞설 수 있다. PC마다 따로 조회하는 저장소에서 이미 추적하던 것은 그대로 이어 간다.
-      if (!independent || !known.has(id)) patch.mailtrackBook.syncedUntil = '';
+      if (!independent || !known) patch.mailtrackBook.syncedUntil = '';
     }
   }
   if (patch.mailtrackBook) patch.mailtrackBook.items = [...mails.values()];
@@ -135,32 +140,49 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,
 
 /** 같은 항목의 마지막으로 합의한 지문과 두 사본을 비교한다. 삭제는 다른 프로필로 전파하지 않는다.
  * merge(base,local,remote): 메일 기록이 양쪽에서 바뀌었을 때 묻지 않고 합친다. 합칠 때 견줄 마지막 기록도 기준점에 둔다.
- * fresh: 저장소가 비워졌으면(사용자가 폴더를 지움) 기준점을 버리고 처음부터 다시 올린다. */
+ * fresh: 저장소가 비워졌으면(사용자가 폴더를 지움) 기준점을 버리고 처음부터 다시 올린다.
+ * publishCards: 서비스 워커가 아직 올리지 않은 새 카드만 보낸다. 패널의 편집 내용은 바꾸지 않는다.
+ * preferNewCards: 처음 보는 OneDrive 카드를 다른 자료보다 먼저 저장한다. 나머지는 패널이 이어서 맞춘다. */
 export async function syncPersonal({storage, files, send, ready = ()=>true, full = false, resolve, restore = false, progress,
-  stateKey = CHECKPOINT, fresh = false, merge, restoreCard}) {
+  stateKey = CHECKPOINT, fresh = false, merge, restoreCard, publishCards, preferNewCards = false}) {
   if (!ready()) throw changed();
+  const cloud = stateKey === CLOUD_CHECKPOINT;
+  const publishing = publishCards !== undefined;
   const keys = [...DATA_KEYS,stateKey];
+  if (publishing) {
+    if (!cloud || !Array.isArray(publishCards) || fresh || restoreCard || restore || resolve) throw changed();
+    keys.push('personalSyncOn','personalCloudOn');
+  }
   const local = await storage.get(keys);
-  const guard = async () => {
-    const now = await storage.get(keys);
-    if (!ready() || keys.some(k=>!same(now[k],local[k]))) throw changed();
-  };
+  if (publishing && (local.personalSyncOn !== true || local.personalCloudOn !== true)) throw changed();
   const {rev,root} = await send({op:'head'});
   const before = (!(fresh && !rev) && local[stateKey]) || {};
   const base = before.base || {};
   if (before.rev > rev || (before.root && before.rev === rev && before.root !== root)) {
     throw new Error('개인 저장소의 버전이 이전보다 오래되었습니다. 원본을 확인하세요.');
   }
-  const chunks = createChunks(send,progress);
+  const chunks = createChunks(publishing ? msg=>{
+    if (!ready()) throw changed();
+    return send(msg);
+  } : send,progress);
   const remote = await chunks.load(root);
   const identity = await identify(local,remote);
   const rows = {...remote.rows}, next = {...base};
-  const entries = records(local), incoming = new Map(), conflicts = [], merged = new Set();
-  const cloud = stateKey === CLOUD_CHECKPOINT;
+  const entries = cardRecords(local), incoming = new Map(), conflicts = [], merged = new Set();
+  const newKeys = cloud && preferNewCards && !publishing && !restoreCard && !restore && !resolve
+    ? Object.keys(rows).filter(key=>key.startsWith('card:') && !entries.has(key) && !base[key]) : [];
+  const cardsOnly = publishing || newKeys.length > 0;
+  if (!cardsOnly) addMailRecords(entries,local);
+  const guard = async () => {
+    const now = await storage.get(keys);
+    // 새 카드만 주고받을 때도 본인·계정은 다시 확인하되 메일 자동 조회로 전송을 취소하지 않는다.
+    if (cardsOnly && !same(await identify(now,remote),identity)) throw changed();
+    if (!ready() || keys.some(k=>!(cardsOnly && k === 'mailtrackBook') && !same(now[k],local[k]))) throw changed();
+  };
   const missingCards = [], receivedCards = [];
   const agreed = (kind,tag,meta,value) => ({tag,meta,...(merge && kind === 'mail' ? {value} : {}),
     ...(cloud && kind === 'card' ? {title:cardTitle(value.work)} : {})});
-  let pushed = 0, skipped = 0;
+  let pushed = 0, skipped = 0, retry = false;
   async function receive(key,tag,value) {
     const [kind] = split(key);
     checkValue(key,value);
@@ -173,7 +195,10 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   if (restoreCard && (!cloud || !restoreCard.key?.startsWith('card:') || !rows[restoreCard.key] ||
       entries.has(restoreCard.key) || await fingerprint(rows[restoreCard.key]) !== restoreCard.tag)) throw changed();
 
-  for (const key of new Set([...entries.keys(), ...Object.keys(rows)])) {
+  const targets = publishing
+    ? publishCards.map(id=>'card:'+id).filter(key=>entries.has(key) && !base[key] && !rows[key])
+    : newKeys.length ? newKeys : [...entries.keys(), ...Object.keys(rows)];
+  for (const key of new Set(targets)) {
     const [kind,id] = split(key);
     const value = entries.get(key), old = base[key], other = rows[key];
     if (!other && old) throw damaged();
@@ -205,6 +230,8 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
       if (!full && old?.meta === meta && old.tag === there) continue;
       const bundle = await files.read(kind,id);
       if (kind === 'card' && value.work.hasFiles && !bundle?.files?.length) {
+        // 초안 저장과 원본 파일 저장이 끝나는 순서는 일정하지 않다. 온전한 다른 카드는 먼저 보낸다.
+        if (publishing) { retry = true; continue; }
         if (!there || old?.meta !== meta) throw new Error('자문 원본 파일을 찾지 못해 동기화를 멈췄습니다.');
         // 이쪽에서 고친 내용은 없고 파일만 빠졌다. 원격 문항이 바뀌었으면 첨부와 같은 판의 문항을 쓴다.
         await receive(key,there,old.tag === there ? value : await chunks.metadata(other));
@@ -258,12 +285,16 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   }
 
   let head = {rev,root};
-  if (pushed || (!restoreCard && root && identity.account && !remote.account)) {
+  if (pushed || (!cardsOnly && !restoreCard && root && identity.account && !remote.account)) {
     if (!ready()) throw changed();
     head = await chunks.commit(rev, {...remote,...identity,rows},guard);
   } else if (incoming.size && (await send({op:'head'})).rev !== rev) throw changed();
 
   const result = {rev:head.rev, pushed, pulled:incoming.size, skipped, conflicts, missingCards, receivedCards};
+  if (cloud) result.cardCount = Object.keys(rows).filter(key=>key.startsWith('card:')).length;
+  if (newKeys.length) result.newCardsFirst = true;
+  if (retry) result.retry = true;
+  if (publishing && !pushed) return result;
   const received = new Set(before.received || []);
   for (const key of incoming.keys()) if (!base[key] && !merged.has(key)) received.add(key);
   const checkpoint = {rev:head.rev, root:head.root, base:next, received:[...received]};

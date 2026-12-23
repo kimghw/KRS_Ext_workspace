@@ -320,11 +320,13 @@ export function createConsultBox({
       + rateHtml(w, m)
       + `<div class="gmc-legend" data-legend role="group" aria-label="자문 건 — 누르면 모두에게 맡기거나 뗍니다"${m.works.length && m.experts.length ? '' : ' hidden'}>`
       + `<span class="gmc-legend-lead">모두에게</span>${m.works.map((x, i) => `<button type="button" class="gmc-pick gmc-all" data-act="all" data-work="${esc(x.id)}" aria-pressed="false">${i + 1}</button>`).join('')}</div>`
-      + `<ol class="gmc-list gmc-experts">${m.experts.map((e) => `<li class="gmc-item" data-expert="${esc(e.id)}"><div class="gmc-row">`
+      + `<ol class="gmc-list gmc-experts">${m.experts.map((e, i) => `<li class="gmc-item" data-expert="${esc(e.id)}"><div class="gmc-row">`
         + text('성명', 'name', e.name, ' class="gmc-name"') + text('소속', 'org', e.org) + text('직위', 'title', e.title, ' class="gmc-title"')
         + `<select data-f="grade" class="gmc-grade" aria-label="등급">${gradeOptions(e.grade)}</select>`
         + '<button type="button" class="icon gmc-del" data-act="del-expert" title="이 자문위원 지우기" aria-label="자문위원 지우기">×</button></div>'
-        + `<div class="gmc-row">${text('메일 주소', 'email', e.email, ' inputmode="email"')}<span class="gmc-picks" role="group" aria-label="맡을 자문 건">`
+        + `<div class="gmc-row gmc-contact">${text('메일 주소', 'email', e.email, ' inputmode="email"')}`
+        + `<label class="gmc-reply-by" title="날짜를 정하면 이 위원의 자문 요청 메일에 표시합니다">회신 기한<input type="date" data-f="replyBy" value="${esc(e.replyBy || '')}" aria-label="자문위원 ${i + 1} 회신 기한" /></label>`
+        + '<span class="gmc-picks" role="group" aria-label="맡을 자문 건">'
         + m.works.map((x, i) => { const on = e.works.includes(x.id); return `<button type="button" class="gmc-pick${on ? ' active' : ''}" data-act="pick" data-work="${esc(x.id)}" aria-pressed="${on}">${i + 1}</button>`; }).join('')
         + '</span></div></li>').join('')}</ol>`
       + '<p class="gmc-note" data-note="experts"></p>';

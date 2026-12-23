@@ -865,6 +865,34 @@ test('자문위원 탭 — 명단을 붙여 넣으면 Claude 가 읽어 줄로 �
   assert.ok(env.changes.length >= 6 && env.changes.slice(1).every((c) => c.files === false));
 });
 
+test('자문위원별 회신 기한은 명단 보완·재배정·다시 열기 후에도 그 위원에게만 남고 공문 표에는 들어가지 않는다', () => {
+  const cases = ['가', '나'].map(name => ({ name, report: '보고서' }));
+  const env = boot({ tab: 'experts', work: { draft: { cases }, files: [], touched: [] } });
+  const dates = view => view.$$('#gmExperts [data-f="replyBy"]');
+  const values = view => dates(view).map(input => input.value);
+  assert.deepEqual(values(env), ['', '']);
+  assert.ok(dates(env).every(input => input.type === 'date' && input.labels[0].textContent === '회신 기한'));
+  env.type(dates(env)[0], '2026-12-30');
+  env.type(dates(env)[1], '2027-01-04');
+  assert.equal(env.work.consult.edited, true);
+  assert.ok(env.work.draft.cases.every(row => !('replyBy' in row)));
+  env.box.absorbRead('consult', env.work, [{ name: '가', email: 'a@example.org' }, { name: '다' }]);
+  env.box.update();
+  env.$('#gmExperts [data-act="pick"]').click();
+  assert.deepEqual(values(env), ['2026-12-30', '2027-01-04', '']);
+  const again = boot({ tab: 'experts', work: structuredClone(env.work) });
+  assert.deepEqual(values(again), values(env));
+  again.$('#gmExperts [data-act="del-expert"]').click();
+  assert.deepEqual(values(again), ['2027-01-04', '']);
+  again.type(dates(again)[0], '');
+  assert.ok(again.work.consult.experts.every(e => !('replyBy' in e)));
+  const m = blankConsult();
+  const e = addExpert(m, { name: '라', replyBy: '2028-02-29' });
+  assert.equal(e.replyBy, '2028-02-29');
+  e.replyBy = '2027-02-29';
+  assert.equal(normalizeConsult(m).experts[0].replyBy, undefined);
+});
+
 test('자문 파일 탭 — 한 번에 올린 동일 ZIP은 이름이 달라도 한 번만 읽고 내용이 다른 같은 이름의 자료는 남긴다', async () => {
   const env = boot({ tab: 'works' });
   const zip = REPORTS_ZIP();

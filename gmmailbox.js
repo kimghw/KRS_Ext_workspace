@@ -34,7 +34,7 @@ import {
   mailOf, mailTemplateKeys, mailTemplateProblem, composeMail, mailBody, mailBodySource, opinionMailFiles, opinionWebUrl, addrsOf,
   consultMailAssignments, consultMailOpening, consultMailText, consultMailEditSource, consultMailDraftText, consultMailTemplateBody, consultMailValue, consultMailSubject,
   leftMarks, mailProblems, ccText, MAIL_FILE_MAX, MAIL_TOTAL_MAX, MAIL_FILES_TOKEN, MAIL_SUBMISSION_TOKEN, MAIL_RATE_TOKEN,
-  MAIL_NAME_TOKEN, MAIL_TITLE_TOKEN, MAIL_GREETING, MAIL_TABLE_TOKEN, ONE_TABLE_HEADING,
+  MAIL_NAME_TOKEN, MAIL_TITLE_TOKEN, MAIL_GREETING, MAIL_TABLE_TOKEN, MAIL_REPLY_BY_TOKEN, ONE_TABLE_HEADING,
 } from './src/gmmail.js';
 import { isOpinionWebFile } from './src/consult.js';
 import { prepareMailPdfs, separateMailWebFiles } from './src/consultattach.js';
@@ -57,6 +57,8 @@ const OLD_COMMON = 'consult:each';
 const OLD_GROUP = 'consult:group';
 const BEFORE_APPLY = 'consult:beforeApply';
 const previousKey = (key) => [OLD_COMMON, OLD_GROUP, BEFORE_APPLY].includes(key) || key.startsWith('consult:to:');
+// 구버전의 기본 본문과 똑같은 경우만 갱신한다. 자유 양식이나 카드에서 직접 고친 글은 그대로 둔다.
+const oldConsultBody = (body) => consultMailTemplateBody(body) === mailOf('consult').body.replace('회신 기한: ' + MAIL_REPLY_BY_TOKEN + '\n', '');
 // 위원별로 보내면 위원마다 한 줄이 남는다 — 자문위원 한도(src/consult.js MAX_EXPERTS 60)만큼. 화면에는 묶음을 한 줄로 해 SENT_LINES 줄까지.
 const SENT_MAX = 60;
 const SENT_LINES = 10;
@@ -193,7 +195,12 @@ export function createMailBox({
   };
   const selected = () => eachMode() ? picked() : null;
   const subjectFor = (p, c = st.composed) => consultMailSubject(c, p).trim();
-  const peopleSig = (c) => (c?.people || []).map((p) => [p.key, subjectFor(p, c), p.greeting, p.rate, p.count, p.table].join('\u0001')).join('\u0002');
+  const peopleSig = (c) => (c?.people || []).map((p) => [p.key, subjectFor(p, c), p.greeting, p.replyBy, p.rate, p.count, p.table].join('\u0001')).join('\u0002');
+  // 한 통으로 보낼 때도 받는 사람 칸에서 뺀 위원의 기한이 본문에 남지 않게 한다.
+  function recipients(c = st.composed) {
+    const to = new Set(lowerAll(addrsOf(el.to.value).list));
+    return c.people.filter(p => lowerAll(p.to).some(a => to.has(a)));
+  }
 
   let saving = 0;
   function persist() {
@@ -290,7 +297,7 @@ export function createMailBox({
   // 기본 인사는 편집 칸 밖에 그린다. 초안에는 위원 이름을 채우기 전의 원문을 남긴다.
   let groupOpening = '';
   function outgoing(p = null, c = st.composed) {
-    const text = consultMailText(c, p);
+    const text = consultMailText(c, p, p ? [p] : recipients(c));
     return mailBody(text, p ? p.table : c.table, tpl().bodyType, c.attachmentList, webInfo(), p ? ONE_TABLE_HEADING : undefined);
   }
   function showBody(node, message) {
@@ -305,7 +312,7 @@ export function createMailBox({
     const text = consultMailDraftText(c, p);
     const opening = each ? consultMailOpening(text) : { prefix: '', body: text };
     if (switched || doc.activeElement !== el.subject) el.subject.value = consultMailSubject(c, p);
-    if (switched || doc.activeElement !== el.body) el.body.value = consultMailValue(opening.body, p);
+    if (switched || doc.activeElement !== el.body) el.body.value = consultMailValue(opening.body, p, p ? [p] : recipients(c));
     groupOpening = opening.prefix;
     const table = each ? p?.table || '' : st.composed?.table || '';
     el.preview.hidden = false;
@@ -584,6 +591,7 @@ export function createMailBox({
     options.push([MAIL_FILES_TOKEN, '실제 메일 첨부파일을 용도별로 정리한 목록']);
     options.push([MAIL_SUBMISSION_TOKEN, '통합 HTML 첨부 여부에 따른 작성 및 회신 방법']);
     options.push([MAIL_RATE_TOKEN, '서면 자문의 공통 단가와 위원별 발송 시 각 위원의 실제 배정 건수 및 합계']);
+    options.push([MAIL_REPLY_BY_TOKEN, '자문위원 탭에서 정한 회신 기한입니다. 여러 위원에게 한 통으로 보내면 이름과 날짜를 함께 표시합니다.']);
     editor.vars.innerHTML = options
       .filter(([tok]) => tok !== '{자문주제목록}' && keys.includes(tok.slice(1, -1)))
       .map(([tok, desc]) => '<button type="button" class="gm-var" title="' + esc(desc) + '">' + esc(tok) + '</button>').join('');
@@ -597,13 +605,14 @@ export function createMailBox({
     const button = event.target.closest('button');
     if (!button) return;
     const token = button.textContent;
-    const block = token === MAIL_TABLE_TOKEN || token === MAIL_FILES_TOKEN;
+    const block = token === MAIL_TABLE_TOKEN || token === MAIL_FILES_TOKEN || token === MAIL_REPLY_BY_TOKEN;
     if (block) target = editor.body;
     if (block && target.value.includes(token)) {
       const at = target.value.indexOf(token);
       target.setSelectionRange(at, at + token.length);
       target.focus();
-      templateStatus('이미 넣은 ' + (token === MAIL_TABLE_TOKEN ? '검토요청 문건 표를' : '첨부파일 목록을') + ' 선택했습니다. 잘라내어 원하는 위치로 옮길 수 있습니다.');
+      const label = token === MAIL_TABLE_TOKEN ? '검토요청 문건 표를' : token === MAIL_REPLY_BY_TOKEN ? '회신 기한을' : '첨부파일 목록을';
+      templateStatus('이미 넣은 ' + label + ' 선택했습니다. 잘라내어 원하는 위치로 옮길 수 있습니다.');
       return;
     }
     const start = target.selectionStart;
@@ -632,6 +641,8 @@ export function createMailBox({
     const before = slot();
     const applied = withTemplate(before);
     const next = { ...st.templates };
+    // 사용자가 새 기본값에서 기한만 직접 뺀 경우에는 다음에 열어도 되살리지 않는다.
+    if (key === 'consult' && oldConsultBody(value.body)) value.omitReplyBy = true;
     if (value.subject === tpl().subject && value.body === templateBody(tpl().body)) delete next[key];
     else next[key] = value;
     const controls = editor.panel.querySelectorAll('input, textarea, button');
@@ -1034,7 +1045,7 @@ export function createMailBox({
     el.rendered.scrollTop = 0;
     refocus('data-pick', st.pick);
   });
-  el.to.addEventListener('input', () => { slot().to = el.to.value; disarm(); save(); paintState(); });
+  el.to.addEventListener('input', () => { slot().to = el.to.value; disarm(); save(); paintBody(); paintState(); });
   el.cc.addEventListener('input', () => { slot().cc = el.cc.value; disarm(); save(); paintState(); });
   // 메일 목록을 붙여 넣으면 주소만 뽑아 지금 칸의 주소 뒤에 잇는다(2026-12-14 사용자 지정: "메일 리스트는 복사해서 받는 사람에게 넣으면 자동으로 들어 가게 해주고,
   // 파싱하면 되니깐") — Outlook 주소 줄·엑셀 열·이름이 섞인 글 모두. 주소가 하나도 없는 글은 그대로 붙는다.
@@ -1049,6 +1060,7 @@ export function createMailBox({
     slot()[key] = input.value;
     disarm();
     save();
+    if (key === 'to') paintBody();
     paintState();
     const added = merged.length - before.length;
     setStatus(`붙여 넣은 글에서 메일 주소 ${found.length}개를 찾았습니다 — ${added ? `${added}명 더함` : '모두 이미 있음'}, ${label} ${merged.length}명`);
@@ -1066,10 +1078,10 @@ export function createMailBox({
     field.addEventListener('focus', () => {
       if (!st.composed) return;
       const raw = field === el.subject ? st.composed.subjectSource ?? st.composed.subject : consultMailDraftText(st.composed, selected()).slice(groupOpening.length);
-      if (raw !== field.value && (field === el.subject || raw.includes(MAIL_NAME_TOKEN) || raw.includes(MAIL_TITLE_TOKEN))) field.value = raw;
+      if (raw !== field.value && (field === el.subject || raw.includes(MAIL_NAME_TOKEN) || raw.includes(MAIL_TITLE_TOKEN) || raw.includes(MAIL_REPLY_BY_TOKEN))) field.value = raw;
     });
     field.addEventListener('blur', () => {
-      if (st.composed) field.value = field === el.subject ? consultMailSubject(st.composed, selected()) : consultMailValue(field.value, selected());
+      if (st.composed) field.value = field === el.subject ? consultMailSubject(st.composed, selected()) : consultMailValue(field.value, selected(), recipients());
     });
   }
   el.subject.addEventListener('input', () => {
@@ -1127,7 +1139,13 @@ export function createMailBox({
     st.all = readSlots(got?.[MAIL_KEY]);
     for (const [key, value] of Object.entries(got?.[MAIL_TEMPLATES_KEY] || {})) {
       const kind = previousKey(key) ? 'consult' : key;
-      if (mailOf(kind) && !mailTemplateProblem(kind, value)) st.templates[key] = { subject: value.subject, body: value.body };
+      if (!mailOf(kind) || mailTemplateProblem(kind, value)) continue;
+      const t = { subject: value.subject, body: value.body };
+      if ((key === 'consult' || key === OLD_COMMON) && oldConsultBody(t.body)) {
+        if (value.omitReplyBy) t.omitReplyBy = true;
+        else t.body = mailOf(kind).body;
+      }
+      st.templates[key] = t;
     }
     // 구버전의 ‘위원별 발송 공통 템플릿’은 개인별 문구와 달리 모든 위원에게 쓰던 원문이다.
     // 한 번만 옮겨야 다음 저장이나 기본값 복원 뒤에 예전 글이 다시 나타나지 않는다.

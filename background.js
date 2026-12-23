@@ -7,6 +7,10 @@ import { todayStr } from './src/parse.js';
 import { createEvidenceStore } from './src/evidence.js';
 import { intakeEvidence } from './src/intake.js';
 import { createLogbook } from './src/logbook.js';
+import { wirePersonalPublish } from './src/personalpublish.js';
+
+// 자문 카드를 저장하고 바로 패널을 닫아도, PC 사이 맞춤을 켜 둔 프로필은 새 카드를 보낸다.
+wirePersonalPublish();
 
 // 툴바 아이콘 클릭 시 사이드 패널이 열리도록 한다.
 chrome.sidePanel

@@ -7,6 +7,7 @@
 //   works   자문 건 — 올린 파일 하나, 또는 여러 파일을 병합한 한 건. 건마다 대상(보고서 이름 — 고치지 않으면 파일 이름을 따른다)·자문 내역·비용.
 //           파일 없이 손으로 더한 건(manual)도 있다(문서에서 읽은 보고서 이름, 회의 자문 등).
 //   experts 자문위원 — 성명·소속·직위·메일과 맡을 자문 건(works 의 id 들), 등급(grade — src/consultfee.js 의 S·AAA·AA·A, 2026-12-14 "자문 위원별로 선택할 수 있게 해줘").
+//           회신 기한(replyBy)은 이 카드의 위원별 요청 메일에만 쓴다. 공문용 자문 건 표에는 옮기지 않는다.
 //   hours   자문 시간 — 대면·온라인 자문에서 등급의 시간당 금액에 곱한다(비우면 1시간).
 //   files   올린 파일의 줄 — 탭(works·experts)·넣은 파일(src — 작업 한 벌의 files 에 든 이름, ZIP 이면 그 ZIP)·ZIP 안 경로(path)·이름·크기, 자문 파일이면 든 건(work).
 //           바이트는 여기 없다(작업 한 벌의 files — 읽은 문서와 같은 보관함).
@@ -18,6 +19,7 @@
 import { consultReportTitle, moneyOf, taggedConsultCases } from './gongmun.js';
 import { gradeOf, gradeFee } from './consultfee.js';
 import { docTag, limitOpinionGuidance } from './opiniondraft.js';
+import { isYmd } from './rnd.js';
 
 const str = (v) => (v == null ? '' : String(v));
 const trim = (v) => str(v).trim();
@@ -63,6 +65,12 @@ export const looksLikeForm = (name) => FORM_NAME.test(stem(name)) || /의견서|
 /** 빈 모형 — edited 는 사람이 두 탭에서 고쳤는가(고치기 전에는 화면이 초안의 자문 건 표를 그대로 비춘다 — gmconsultbox.js modelOf). */
 export const blankConsult = () => ({ seq: 0, edited: false, hours: null, experts: [], works: [], files: [] });
 
+export const replyByOf = (value) => isYmd(value) ? value : '';
+function savedReplyBy(value) {
+  const replyBy = replyByOf(value);
+  return replyBy ? { replyBy } : {};
+}
+
 // 카드 공통과 건별 지시는 각각 저장한다. 위원에게 전달되는 자문 건 표에는 싣지 않는다.
 function savedGuidance(text) {
   const opinionGuidance = limitOpinionGuidance(text);
@@ -81,6 +89,7 @@ export function normalizeConsult(x) {
   const ids = new Set(works.map((w) => w.id));
   const experts = list(m.experts).map((e) => ({
     id: trim(e.id), name: str(e.name), org: str(e.org), title: str(e.title), email: str(e.email), grade: gradeOf(e.grade)?.id || '',
+    ...savedReplyBy(e.replyBy),
     works: [...new Set((Array.isArray(e.works) ? e.works : []).map(String).filter((id) => ids.has(id)))],
   })).filter((e) => e.id);
   const files = list(m.files).map((f) => ({
@@ -379,7 +388,8 @@ const samePerson = (e, row) => !!norm(row.name) && norm(e.name) === norm(row.nam
 /** 자문위원 한 줄을 더한다 — 자문 건이 하나뿐이면 그것을 맡는 것으로 시작한다(여럿이면 사람이 고른다). */
 export function addExpert(m, row = {}) {
   if (m.experts.length >= MAX_EXPERTS) return null;
-  const e = { id: `e${++m.seq}`, name: trim(row.name), org: trim(row.org), title: trim(row.title), email: trim(row.email), grade: gradeOf(row.grade)?.id || '', works: m.works.length === 1 ? [m.works[0].id] : [] };
+  const e = { id: `e${++m.seq}`, name: trim(row.name), org: trim(row.org), title: trim(row.title), email: trim(row.email), grade: gradeOf(row.grade)?.id || '',
+    ...savedReplyBy(row.replyBy), works: m.works.length === 1 ? [m.works[0].id] : [] };
   m.experts.push(e);
   return e;
 }
@@ -394,6 +404,11 @@ export function setExpert(m, id, patch = {}) {
   if (!e) return false;
   for (const k of ['name', 'org', 'title', 'email']) if (k in patch) e[k] = str(patch[k]);
   if ('grade' in patch) e.grade = gradeOf(patch.grade)?.id || '';
+  if ('replyBy' in patch) {
+    const day = replyByOf(patch.replyBy);
+    if (day) e.replyBy = day;
+    else delete e.replyBy;
+  }
   return true;
 }
 

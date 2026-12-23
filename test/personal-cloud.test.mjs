@@ -11,6 +11,9 @@ import { wirePersonalSync } from '../src/personalpanel.js';
 import { CLOUD_CHECKPOINT, syncPersonal } from '../src/personalsync.js';
 import { projectSources } from '../src/consultshare.js';
 import SPX from '../rerp/spstore.js';
+import { wirePersonalPublish } from '../src/personalpublish.js';
+import { createConsultBox } from '../gmconsultbox.js';
+import { composeMail, consultMailText } from '../src/gmmail.js';
 
 const HOUR = 3600000;
 const err = (kind, message = kind) => Object.assign(new Error(message), { kind });
@@ -69,6 +72,83 @@ function pc({ site, sp }, ids = []) {
   return { state, files, storage, cloud, run };
 }
 const names = (site, dir) => [...site.files.keys()].filter(p => p.includes('/' + dir + '/')).map(p => p.split('/').pop());
+
+test('새 자문 카드의 위원별 회신 기한과 원본을 패널을 닫은 뒤에도 다른 PC에서 먼저 받아 쓴다', async () => {
+  const d = drive(), a = pc(d, ['source']), b = pc(d, ['local']);
+  Object.assign(a.state, { personalSyncOn: true, personalCloudOn: true });
+  const id = 'consult:new';
+  const work = { card:{id,no:2}, draft:{ subject:'설계 검토', method:'서면', from:'2026-12-24', to:'2026-12-25',
+    cases:['가','나','다'].map((name,i)=>({name,email:'p'+i+'@example.org',report:'설계 검토'})) }, hasFiles:true };
+  const { window } = new JSDOM(fs.readFileSync(new URL('../sidepanel.html', import.meta.url), 'utf8'));
+  const doc = window.document;
+  const box = createConsultBox({doc, current:()=>({kind:'consult',work}), tab:()=>'experts'});
+  box.update();
+  const inputs = doc.querySelectorAll('#gmExperts [data-f="replyBy"]');
+  assert.equal(inputs.length,3);
+  for (const [i,day] of ['2026-12-28','2027-01-04'].entries()) {
+    inputs[i].value = day;
+    inputs[i].dispatchEvent(new window.Event('input',{bubbles:true}));
+  }
+  const bundle = {kind:id, files:[{name:'설계.pdf',dataUrl:'data:application/pdf;base64,QUJD'}]};
+  await a.files.replace('card',id,bundle);
+  let save, fire;
+  wirePersonalPublish({
+    api:{runtime:{}, storage:{local:a.storage,onChanged:{addListener(fn){save=fn;}}}},
+    locks:{request:(_,f)=>f()}, timers:{setTimeout(fn){fire=fn;}, clearTimeout(){}, setInterval(){}, clearInterval(){}},
+    store:()=>a.cloud, sync:opts=>syncPersonal({...opts,files:a.files}),
+  });
+  a.state.gongmunDraft = {consult:structuredClone(work)};
+  save({gongmunDraft:{newValue:a.state.gongmunDraft}},'local');
+  window.close();
+  await fire();
+  assert.deepEqual(Object.keys(a.state[CLOUD_CHECKPOINT].base),['card:'+id], '메일은 보내지 않는다');
+  const local = {card:{id:'consult:here',no:2,name:'',done:false},draft:{subject:'다른 초안'},hasFiles:true};
+  b.state.gongmunDraft = {consult:local};
+  const writes = d.site.writes;
+  const result = await b.run({preferNewCards:true});
+  assert.equal(result.newCardsFirst,true);
+  assert.equal(result.cardCount,1);
+  assert.equal(d.site.writes,writes,'이 PC의 원본이 빠져 있어도 업로드 없이 새 카드부터 받는다');
+  assert.deepEqual(b.state.gongmunDraft.consult,local);
+  assert.deepEqual(b.state.mailtrackBook.items.map(x=>x.id),['local']);
+  assert.deepEqual(await b.files.read('card',id),bundle);
+  const [got] = b.state.gongmunDraft.consultOthers;
+  assert.equal(got.card.id,id);
+  const c = composeMail('consult',got.draft,{consult:got.consult,me:'작성자',preset:{dept:'검토팀'}});
+  const bodies = c.people.map(p=>consultMailText(c,p));
+  assert.match(bodies[0],/회신 기한.*2026\. 12\. 28\./);
+  assert.doesNotMatch(bodies[0],/2027|\{회신기한\}/);
+  assert.match(bodies[1],/회신 기한.*2027\. 1\. 4\./);
+  assert.doesNotMatch(bodies[1],/2026\. 12\. 28\./);
+  assert.doesNotMatch(bodies[2],/회신 기한|\{회신기한\}/);
+  assert.match(c.body,/가 2026\. 12\. 28\..*나 2027\. 1\. 4\./);
+});
+
+test('새 카드 전송은 양쪽 스위치·본인·원본을 확인하고 기존 원격 카드를 대체하지 않는다', async () => {
+  const d = drive(), a = pc(d), b = pc(d);
+  const id = 'consult:new', other = 'consult:ready';
+  a.state.gongmunDraft = {consult:{card:{id},draft:{subject:'원본 준비 중'},hasFiles:true},
+    consultOthers:[{card:{id:other},draft:{subject:'준비됨'}}]};
+  const send = () => a.run({publishCards:[id,other]});
+  a.state.personalSyncOn = true;
+  await assert.rejects(send(),{code:'BUSY'});
+  assert.equal(d.site.writes,0);
+  a.state.personalCloudOn = true;
+  const partial = await send();
+  assert.equal(partial.pushed,1);
+  assert.equal(partial.retry,true);
+  await a.files.replace('card',id,{kind:id,files:[{name:'원본'}]});
+  assert.equal((await send()).pushed,1);
+  Object.assign(b.state,{personalSyncOn:true,personalCloudOn:true,myName:'다른 사용자',
+    gongmunDraft:{consult:{card:{id},draft:{subject:'이미 다른 PC가 올린 카드'}}}});
+  await assert.rejects(b.run({publishCards:[id]}),/사용자 이름/);
+  b.state.myName = a.state.myName;
+  const writes = d.site.writes;
+  assert.equal((await b.run({publishCards:[id]})).pushed,0);
+  assert.equal(d.site.writes,writes);
+  assert.equal(b.state[CLOUD_CHECKPOINT],undefined);
+  assert.equal((await b.run()).conflicts[0].key,'card:'+id);
+});
 
 test('두 PC가 내 OneDrive의 공유하지 않은 폴더로 카드·메일·첨부를 주고받고, 바뀐 것이 없으면 창을 열지 않는다', async () => {
   const d = drive(), a = pc(d, ['one']), b = pc(d);

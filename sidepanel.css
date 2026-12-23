@@ -2153,6 +2153,11 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmc-row input[type="text"] { flex: 1 1 0; min-width: 0; min-height: 30px; margin: 0; padding: 4px 8px; font-size: 13px; }
 .gongmun .gmc-row input.gmc-name { flex: 0 0 78px; font-weight: 600; }
 .gongmun .gmc-row input.gmc-title { flex: 0 0 72px; }
+.gongmun .gmc-contact { flex-wrap: wrap; row-gap: 4px; }
+.gongmun .gmc-contact input[type="text"] { flex-basis: 160px; }
+.gongmun .gmc-reply-by { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.gongmun .gmc-reply-by input { min-width: 0; min-height: 30px; margin: 0; padding: 3px 6px; border: 1px solid transparent; border-radius: 10px; background: var(--surface-soft); color: var(--fg); font-size: 13px; font-variant-numeric: tabular-nums; }
+.gongmun .gmc-reply-by input:focus { border-color: var(--pick); }
 /* 자문위원의 등급(S·AAA·AA·A — 2026-12-14 "자문 위원별로 선택할 수 있게 해줘, 다만 서면은 건당 20이야") — 서면 자문이면 쓰이지 않으니 흐리게. 그 위의 자문료 줄(자문 시간 · 등급 기준). */
 .gongmun .gmc-row select.gmc-grade { flex: 0 0 64px; width: 64px; min-width: 0; min-height: 30px; margin: 0; padding: 2px 4px; font-size: 12.5px; font-weight: 600; }
 .gongmun .gmc-row select.gmc-grade.off { opacity: .5; }
@@ -2172,7 +2177,8 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmc-no { flex: none; width: 20px; height: 20px; border-radius: 6px; background: var(--pick-soft); color: var(--pick); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
 .gongmun .gmc-del { flex: none; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--faint); font-size: 16px; line-height: 1; }
 .gongmun .gmc-del:hover { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }
-.gongmun .gmc-picks { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 3px; max-width: 55%; }
+.gongmun .gmc-picks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; margin-left: auto; max-width: 100%; }
+.gongmun .gmc-picks:empty { display: none; }
 .gongmun .gmc-pick { min-width: 24px; min-height: 24px; padding: 0 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1; }
 .gongmun .gmc-pick:hover { border-color: var(--pick); color: var(--pick); }
 .gongmun .gmc-pick.active { border-color: var(--pick); background: var(--pick); color: #fff; }

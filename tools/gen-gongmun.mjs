@@ -152,7 +152,7 @@ function checkMail(at, mw, mail, files, outer, lists) {
   }
   for (const part of ['subject', 'body']) {
     // 메일 본문에서만 사용한다. 공문 첨부와 실제로 메일에 붙일 파일은 서로 다를 수 있다.
-    const keys = part === 'body' ? new Set([...outer, '첨부파일목록', ...(mail.submission ? ['제출안내', '서면자문료', '검토요청문건표'] : [])]) : outer;
+    const keys = part === 'body' ? new Set([...outer, '첨부파일목록', ...(mail.submission ? ['제출안내', '서면자문료', '검토요청문건표', '회신기한'] : [])]) : outer;
     for (const bad of templateProblems(mail[part] || '', keys, lists)) at(`${mw} ${part}`, bad);
   }
   if ('body_type' in mail && !MAIL_BODY_TYPES.has(mail.body_type)) at(mw, `body_type 은 ${[...MAIL_BODY_TYPES].join('·')} 가운데 하나여야 합니다`);

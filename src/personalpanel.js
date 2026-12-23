@@ -55,7 +55,7 @@ async function runCloudStore({api,...opts}) {
   cloud ||= createCloudStore({api});
   try {
     return await syncPersonal({...opts, storage:api.storage.local, files:withoutMailFiles(createPersonalFiles()), send:cloud.send,
-      stateKey:CLOUD_CHECKPOINT, merge:mergeMail});
+      stateKey:CLOUD_CHECKPOINT, merge:mergeMail, preferNewCards:true});
   } finally { await cloud.close(); }
 }
 
@@ -70,7 +70,7 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     cloud: {run:runCloud, state:$('personalCloudStatus'), name:'OneDrive', last:null},
   };
   let enabled = false, clouded = false, busy = false, stopped = false, timer, interval, queued = false;
-  let dirty = false, cloudAt = -Infinity;
+  let dirty = false, cloudAt = -Infinity, finishCloud = null;
   const status = (message, error=false, store=stores.local) => {
     store.state.textContent = message;
     store.state.classList.toggle('error',error);
@@ -111,16 +111,19 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
       cardList.append(row);
     }
   }
-  function showCardResult({missingCards=[],receivedCards=[],conflicts}, options, clock, counts) {
+  function showCardResult({missingCards=[],receivedCards=[],conflicts,cardCount,newCardsFirst,pushed}, options, clock, counts) {
     showMissing(missingCards);
     const info = [];
     if (receivedCards.length) info.push('자문 '+receivedCards.length+'건 받음 · 진행중에서 확인');
     const conflict = conflicts.some(c=>c.key.startsWith('card:'));
     if (conflict) info.push('양쪽에서 수정한 자문은 설정 › Plus에서 선택하세요.');
-    const noCards = options.full && !missingCards.length && !info.length;
-    if (options.full) info.unshift(counts);
-    else if (!info.length) info.push('OneDrive 확인',clock);
-    cardStatus(info.join(' · '), conflict, noCards ? '작업한 PC에서 먼저 동기화한 뒤 다시 확인하세요.' : receivedCards.map(c=>c.title).join('\n'));
+    const noCards = options.full && !pushed && !missingCards.length && !info.length;
+    if (noCards) info.push('새 자문이 없습니다. 작성한 PC에서 설정 › Plus › 지금 개인 동기화를 눌러 주세요.');
+    if (newCardsFirst) info.push('나머지 내역은 이어서 확인합니다.');
+    else if (options.full) info.unshift(counts);
+    else if (!info.length) info.push(clock+' 확인');
+    if (cardCount != null) info.unshift('OneDrive 자문 '+cardCount+'건');
+    cardStatus(info.join(' · '), conflict, receivedCards.map(c=>c.title).join('\n'));
   }
   function showResult(store, options) {
     const {skipped,conflicts,pushed,pulled} = store.last;
@@ -130,7 +133,8 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     if (pushed || pulled || options.full) info.push(counts);
     else if (!skipped && !conflicts.length) info.push('변경 없음');
     if (store === stores.cloud) {
-      info.unshift('OneDrive');
+      const count = store.last.cardCount;
+      info.unshift(count == null ? 'OneDrive' : 'OneDrive 자문 '+count+'건');
       showCardResult(store.last,options,clock,counts);
     }
     if (skipped) info.push('이 프로필에서 빠진 '+skipped+'건 보존');
@@ -189,6 +193,18 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
       const locks = globalThis.navigator?.locks;
       const result = await (locks ? locks.request(CHECKPOINT,task) : task());
       if (active()) {
+        if (store === stores.cloud && !options.restoreCard) {
+          if (finishCloud) {
+            result.pulled += finishCloud.received.length;
+            result.receivedCards = [...finishCloud.received,...(result.receivedCards || [])];
+          }
+          finishCloud = result.newCardsFirst ? {full:!!options.full,received:result.receivedCards} : null;
+        }
+        if (result.newCardsFirst) {
+          // 새 카드가 보이면 나머지 자료도 이어서 확인한다. 파일을 읽는 동안에는 다시 시도할 수 있다.
+          cloudAt = -Infinity;
+          schedule();
+        }
         // 한 건만 받으면 다른 카드의 충돌은 이번에 검사하지 않았다. Plus의 선택을 그대로 둔다.
         store.last = options.restoreCard && store.last
           ? {...result,conflicts:[...store.last.conflicts.filter(c=>c.key !== options.restoreCard.key),...result.conflicts]}
@@ -211,7 +227,9 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
         status(label+' 중단 · '+e.message,true,store);
         if (store === stores.cloud) {
           login.hidden = e.kind !== 'auth';
-          cardStatus(login.hidden ? 'OneDrive 확인 실패 · 설정 › Plus에서 확인하세요.' : '설정 › Plus에서 OneDrive에 로그인하세요.',true,e.message);
+          const kept = finishCloud ? '새 자문 '+finishCloud.received.length+'건 받음 · 나머지 동기화 중단 · ' : '';
+          cardStatus(kept+(login.hidden ? 'OneDrive 확인 실패 · 설정 › Plus에서 확인하세요.' : '설정 › Plus에서 OneDrive에 로그인하세요.'),true,e.message);
+          finishCloud = null;
         }
       }
     }
@@ -231,7 +249,7 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
           cloudAt = now();
         }
         login.hidden = true;
-        await attempt(stores.cloud,options);
+        await attempt(stores.cloud,finishCloud?.full && !Object.keys(options).length ? {full:true} : options);
       }
     } finally {
       busy = false;
@@ -247,6 +265,7 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
   function activateCloud(value, initial=false) {
     clouded = value === true;
     cloudAt = -Infinity;
+    finishCloud = null;
     login.hidden = true;
     controls();
     showMissing([]);
@@ -260,6 +279,7 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     clearInterval(interval);
     controls();
     reset(stores.local, enabled ? '' : '꺼짐 · 이 프로필과 개인 저장소의 기존 데이터는 유지됩니다.');
+    if (!enabled) finishCloud = null;
     if (!enabled) return;
     interval = setInterval(()=>{ if (!doc.hidden) start(); },60000);
     if (initial) schedule(1200);
@@ -270,6 +290,11 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     if (changes[ON] && enabled !== changes[ON].newValue) activate(changes[ON].newValue);
     if (changes[CLOUD_ON] && clouded !== changes[CLOUD_ON].newValue) activateCloud(changes[CLOUD_ON].newValue);
     const edited = changes.mailtrackBook || changes.gongmunDraft;
+    if (enabled && clouded && !busy && !edited && changes[CLOUD_CHECKPOINT]) {
+      const {oldValue,newValue} = changes[CLOUD_CHECKPOINT];
+      const added = Object.keys(newValue?.base || {}).filter(k=>k.startsWith('card:') && !oldValue?.base?.[k]);
+      if (added.length) cardStatus('새 자문 '+added.length+'건을 OneDrive에 저장했습니다.');
+    }
     if (edited && (changes[CHECKPOINT] || changes[CLOUD_CHECKPOINT])) {
       Promise.resolve(refresh()).catch(()=>status('동기화 완료 · 패널을 다시 열어 확인하세요.',true));
       // 한 저장소에서 받은 것을 다른 저장소에도 넘긴다.

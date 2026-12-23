@@ -124,6 +124,24 @@ test('선택한 자문을 받을 수 없을 때 재시도와 로그인 방법을
   assert.equal(local.length,0);
 });
 
+test('새 자문을 먼저 받은 결과는 다음 확인까지 합산하고, 더 받을 것이 없으면 원본 PC의 확인 방법을 안내한다', async t=>{
+  const results = [
+    {...empty,cardCount:4,pulled:1,receivedCards:[firstCard],newCardsFirst:true},
+    {...empty,cardCount:4,pulled:1},
+    {...empty,cardCount:4},
+  ];
+  const {$} = await consultPanel(t, ()=>results.shift(), {personalSyncOn:true,personalCloudOn:true});
+  const run = ()=>$('gmCardCloudRun').onclick();
+  const state = ()=>$('gmCardCloudStatus').textContent;
+  await run();
+  assert.match(state(),/OneDrive 자문 4건.*자문 1건 받음.*이어서/);
+  await run();
+  assert.match(state(),/받음 2건.*자문 1건 받음/);
+  assert.doesNotMatch(state(),/새 자문이 없습니다/);
+  await run();
+  assert.match(state(),/OneDrive 자문 4건.*작성한 PC.*지금 개인 동기화/);
+});
+
 test('한 번 연 포트로 조각을 이어 보내고 브리지 연결이 끊기면 대기를 해제한다',async()=>{
   let message, end, sent;
   const runtime={connectNative:()=>({onMessage:{addListener(fn){message=fn}},onDisconnect:{addListener(fn){end=fn}},
