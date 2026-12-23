@@ -37,3 +37,6 @@ gmail/out/
 
 # CDP 실측 스크립트(test/cdp/doctext.mjs)가 찍은 화면.
 test/cdp/out/
+
+# 작업 도구(Codex)가 돌면서 만들어 두는 임시 폴더 — 스크립트·중간 산출물·브라우저 프로필(캐시). 저장소와 상관없는 문서 작업도 여기 떨어진다.
+.codex-tmp/
