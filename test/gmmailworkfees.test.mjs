@@ -5,6 +5,7 @@ import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import { createMailBox, MAIL_KEY } from '../gmmailbox.js';
 import { composeMail, consultMailSubject, consultMailText } from '../src/gmmail.js';
+import { consultCosts } from '../src/consult.js';
 
 const draft = { subject: '', from: '2026-12-10', to: '2026-12-16', method: '서면', unit: 250000 };
 function context() {
@@ -20,6 +21,47 @@ function context() {
   ];
   return { me: '한담당', preset: { dept: '연구팀' }, consult: { edited: true, experts, works, files: [] } };
 }
+
+test('서면 2건씩 네 위원의 요청은 공통 산출표에서 각 40만원을 읽고 옛 비용 안내를 한 줄로 바꾼다', () => {
+  const ctx = context();
+  const works = [{ id: 'w1', topic: '도면' }, { id: 'w2', topic: '규격' }];
+  const experts = ['A', '', 'AA', 'AAA'].map((grade, i) => ({
+    name: '검토위원' + i, email: 'expert' + i + '@example.org', grade, works: ['w1', 'w2'],
+  }));
+  Object.assign(ctx.consult, { works, experts });
+  ctx.consultCosts = consultCosts(ctx.consult, draft);
+  assert.equal(ctx.consultCosts.total, 1600000);
+  const body = '3. 자문 방식 및 비용: 서면\n4. 비용: 각20만원 총 40만원\n별도 안내는 내일 드립니다.';
+  // 산출표를 받은 뒤에도 초안에 이전 등급 금액이 남아 있을 수 있다. 메일이 따로 재계산하지 않아야 한다.
+  const stale = { ...draft, method: '대면', fee: 2200000 };
+  for (const input of [{ template: { subject: '검토 요청', body } }, { edits: { body } }]) {
+    const c = composeMail('consult', stale, { ...ctx, ...input });
+    assert.match(c.body, /서면\(1건당 20만원\)\n별도 안내/);
+    assert.doesNotMatch(c.body, /4\. 비용|40만원|160만원|220만원/);
+    assert.equal(c.people.length, 4);
+    for (const person of c.people) {
+      const text = consultMailText(c, person);
+      assert.match(text, /3\. 자문 방식 및 비용: 서면\(1건당 20만원, 2건 : 40만원\)\n별도 안내/);
+      assert.equal(text.match(/40만원/g).length, 1);
+      assert.doesNotMatch(text, /4\. 비용|60만원|80만원|160만원|220만원/);
+    }
+  }
+});
+
+test('구형 서면 표와 고정 비용 문구도 배정에 따라 바꾸며 비용과 무관한 직접 쓴 문구는 남긴다', () => {
+  const cases = [
+    { name: '가', email: 'a@example.org', report: '규격', fee: 400000 },
+    { name: '가', email: 'a@example.org', report: '도면', fee: 400000 },
+    { name: '나', email: 'b@example.org', report: '도면', fee: 300000 },
+  ];
+  const custom = '4. 비용: 추가 출장비는 별도 협의합니다.';
+  const body = '3. 자문 방식: 서면(1건당 30만원, 2건 : 60만원)\n4) 자문료 : 각 30만 원, 총 60만 원\n' + custom;
+  const c = composeMail('consult', { ...draft, cases }, { edits: { body } });
+  assert.match(consultMailText(c, c.people[0]), /서면\(1건당 20만원, 2건 : 40만원\)/);
+  assert.match(consultMailText(c, c.people[1]), /서면\(1건 : 20만원\)/);
+  assert.ok(c.body.includes(custom));
+  assert.doesNotMatch(c.body, /30만|60만|4\) 자문료/);
+});
 
 test('방식이 섞인 자문은 각 위원에게 배정한 건의 시간·금액과 합계만 표시한다', () => {
   const c = composeMail('consult', draft, context());

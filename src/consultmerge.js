@@ -1,19 +1,22 @@
 // 공문을 쓸 때만 카드별 배정을 모은다. 명단과 발송 내역, 파일은 원래 카드에 그대로 둔다.
-import { caseFee, casesOf, consultAuto, consultSubject } from './gongmun.js';
-import { casesFrom } from './consult.js';
-import { isWritten, WRITTEN_FEE } from './consultfee.js';
+import { casesOf, consultAuto, consultSubject } from './gongmun.js';
+import { consultCosts } from './consult.js';
+import { feeSummary } from './consultfee.js';
 import { addrsOf, expertOf } from './gmmail.js';
 
 const identity = (e) => JSON.stringify([e.name, e.org, e.title, e.email].map(x => String(x || '').trim().toLowerCase()));
 const unique = (arr) => [...new Set(arr.filter(Boolean))];
 
 // 메일 장부의 order는 원본 위원 순번이다. 예전 카드에는 한 사람이 보고서마다 한 줄씩 들어 있다.
-export function sourcePeople(work, limits = {}, sources = work.files) {
+export function sourcePeople(work, limits = {}, sources = work.files, costs) {
   const { draft, consult, card } = work;
-  const cases = casesOf(draft.cases);
   const edited = consult?.edited && Array.isArray(consult.experts);
-  const experts = edited ? consult.experts : cases;
-  const calculate = edited && Array.isArray(consult.works);
+  const experts = edited ? consult.experts : casesOf(draft.cases);
+  // 아직 열지 않은 카드도 한 번만 계산하고, 선택할 때는 위원이 맡은 줄과 그 줄의 조건을 함께 옮긴다.
+  const model = edited && Array.isArray(consult.works) ? consult : null;
+  if (!costs || (model && experts.some(e => !costs.byExpert.has(e)))) {
+    costs = consultCosts(model, draft, sources, limits);
+  }
   const byName = new Map();
   experts.forEach((expert, index) => {
     const name = String(expert.name || '').trim();
@@ -21,28 +24,27 @@ export function sourcePeople(work, limits = {}, sources = work.files) {
     const id = identity(expert);
     if (!byName.has(id)) {
       const key = JSON.stringify([card.id, expert.id || id]);
-      byName.set(id, { key, expert, experts: [], index, rows: [], docs: { ...card.docs, ...work.partialDocs?.[key] } });
+      byName.set(id, { key, expert, experts: [], index, lines: [], docs: { ...card.docs, ...work.partialDocs?.[key] } });
     }
     const person = byName.get(id);
     person.experts.push(expert);
-    // 아직 열지 않은 라운드의 초안에는 이전 단가가 남을 수 있어 같은 배정표로 금액을 다시 센다.
-    if (calculate) person.rows.push(...casesFrom({ ...consult, experts: [expert] }, limits, {
-      method: draft.method || '', unit: draft.unit, sources,
-    }));
+    if (model) person.lines.push(...(costs.byExpert.get(expert)?.lines || []));
   });
-  if (!calculate) for (const row of cases) {
-    const p = byName.get(identity(row));
-    if (p) p.rows.push({ ...row, fee: isWritten(draft) ? WRITTEN_FEE : caseFee(row, draft.unit) });
+  if (!model) for (const line of costs.lines) {
+    byName.get(identity(line.row))?.lines.push(line);
   }
-  return [...byName.values()];
+  return [...byName.values()].map(p => {
+    const summary = model && p.experts.length === 1 ? costs.byExpert.get(p.expert) : feeSummary(p.lines);
+    return { ...p, rows: p.lines.map(line => line.row), total: summary.total };
+  });
 }
 
-export function mergeCandidates(works, limits, filesOf = w => w.files) {
+export function mergeCandidates(works, limits, filesOf = w => w.files, activeCosts) {
   const project = works[0]?.project;
   if (!String(project || '').trim()) return [];
   return works.filter(w => w.project === project)
     .sort((a, b) => a.card.no - b.card.no || a.card.id.localeCompare(b.card.id))
-    .map(work => ({ work, people: sourcePeople(work, limits, filesOf(work)) }));
+    .map(work => ({ work, people: sourcePeople(work, limits, filesOf(work), work === works[0] ? activeCosts : undefined) }));
 }
 
 // 선택 순서와 무관하게 카드·위원·건 순서를 보존한다. 문건이 있을 때 미배정인 위원은 비용도 배정도 없다.
@@ -51,7 +53,7 @@ export function selectedParts(groups, selected) {
     const members = people.filter(p => p.rows.length && selected.has(p.key));
     if (!members.length) return [];
     return [{ work, members, full: people.length === members.length,
-      experts: members.flatMap(p => p.experts), rows: members.flatMap(p => p.rows) }];
+      experts: members.flatMap(p => p.experts), lines: members.flatMap(p => p.lines), rows: members.flatMap(p => p.rows) }];
   });
 }
 
@@ -64,14 +66,14 @@ export function mergedDraft(active, parts) {
     const value = (!work.autoSubject && work.draft.subject) || consultSubject(rows);
     return value.split(/\r?\n/).map(s => s.trim());
   });
-  const fees = new Set(cases.map(row => row.fee));
+  const costs = feeSummary(cases);
   const draft = {
     ...base, cases, expert: '', affiliation: '', fee: null, attach: [],
-    subject: unique(subjects).join('\n'), unit: fees.size === 1 ? cases[0].fee : null,
+    subject: unique(subjects).join('\n'), unit: costs.unit,
     from: dates[0] || '', to: dates.at(-1) || '',
   };
   // 서로 다른 단가는 각 행에서 이미 계산했다. 비어 있는 다른 방식의 단가를 서면 단가로 채우지 않는다.
-  return consultAuto(draft, { touched: ['unit'] }).draft;
+  return consultAuto(draft, { touched: ['unit'], calculated: true, costs }).draft;
 }
 
 // 같은 위원의 서로 다른 라운드 배정도 각각의 원본 메일로 찾는다. 선택하지 않은 배정을 합친 표로 재매칭하지 않는다.

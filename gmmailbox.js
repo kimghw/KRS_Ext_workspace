@@ -587,7 +587,7 @@ export function createMailBox({
       composed.subjectSource = previousBatchInfo.source ?? previousBatchInfo.subject;
       composed.autoType = previousBatchInfo.autoType;
     }
-    if (st.armed && (st.composed?.subject !== composed.subject || st.composed?.bodySource !== composed.bodySource
+    if (st.armed && (st.composed?.subject !== composed.subject || st.composed?.bodySource !== composed.bodySource || st.composed?.cost?.line !== composed.cost?.line
       || st.composed?.table !== composed.table || st.composed?.attachmentList !== composed.attachmentList || peopleSig(st.composed) !== peopleSig(composed))) disarm();
     const previous = selected();
     const tableChanged = !!st.composed?.table !== !!composed.table;
@@ -670,7 +670,7 @@ export function createMailBox({
     options.push([MAIL_TABLE_TOKEN, '위원별 발송은 해당 위원에게 배정한 문건만, 한 통 발송은 모든 위원의 배정표를 표시합니다.']);
     options.push([MAIL_FILES_TOKEN, '실제 메일 첨부파일을 용도별로 정리한 목록']);
     options.push([MAIL_SUBMISSION_TOKEN, '통합 HTML 첨부 여부에 따른 작성 및 회신 방법']);
-    options.push([MAIL_RATE_TOKEN, '위원별 발송은 배정된 자문의 금액을 표시하고, 한 통 발송은 모두 서면일 때만 공통 단가를 표시합니다.']);
+    options.push([MAIL_RATE_TOKEN, '위원별 발송에는 해당 위원의 배정 건수와 합계를 표시합니다. 한 통 발송에는 방식과 단가가 같을 때 공통 단가만 표시합니다.']);
     options.push([MAIL_REPLY_BY_TOKEN, '자문위원 탭에서 정한 회신 기한입니다. 여러 위원에게 한 통으로 보내면 이름과 날짜를 함께 표시합니다.']);
     editor.vars.innerHTML = options
       .filter(([tok]) => tok !== '{자문주제목록}' && keys.includes(tok.slice(1, -1)))
@@ -1209,7 +1209,13 @@ export function createMailBox({
       if (raw !== field.value && (field === el.subject || st.composed.autoDeadline || raw.includes(MAIL_NAME_TOKEN) || raw.includes(MAIL_TITLE_TOKEN) || raw.includes(MAIL_REPLY_BY_TOKEN))) field.value = raw;
     });
     field.addEventListener('blur', () => {
-      if (st.composed) field.value = field === el.subject ? consultMailSubject(st.composed, selected()) : consultMailValue(field.value, selected(), recipients(), st.composed.autoDeadline);
+      if (!st.composed) return;
+      const p = selected();
+      if (field === el.subject) field.value = consultMailSubject(st.composed, p);
+      else {
+        const raw = consultMailDraftText(st.composed, p).slice(groupOpening.length);
+        field.value = consultMailValue(raw, p, p ? [p] : recipients(), st.composed.autoDeadline);
+      }
     });
   }
   el.subject.addEventListener('input', () => {

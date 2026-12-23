@@ -20,7 +20,7 @@ import { ORIGIN } from './config.js';
 import { RECIPE } from './gmrecipe.js';
 import { currentYear, fileLog, noteLogs, logLines, periodText, yearLabel, supportRefs, MAX_PROJECTS as RND_MAX_PROJECTS } from './rnd.js';
 import { orderBudgetOf, acctRowFor, soleOrderRow } from './eacct.js';
-import { isWritten, WRITTEN, WRITTEN_FEE } from './consultfee.js';
+import { feeSummary, isWritten, WRITTEN, WRITTEN_FEE } from './consultfee.js';
 
 /* ------------------------------------------------------------ 저장소 키 */
 
@@ -868,11 +868,9 @@ export function refreshConsultOverview(body, vars) {
  * 전체 예산 — 성명이 있는 건마다의 자문료(caseFee)의 합(2026-12-14 사용자 지정: "자문 금액은 건별 얼마,, 전체 예산 얼마.. 이렇게 계산하도록 해줘").
  * 건이 없거나 한 건이라도 금액을 모르면 null.
  */
-export function consultTotal(draft = {}) {
-  const rows = namedCases(draft.cases);
-  if (!rows.length) return null;
-  const fees = rows.map((r) => caseFee(r, draft.unit));
-  return fees.every((f) => f != null) ? sum(fees) : null;
+export function consultTotal(draft = {}, costs) {
+  if (costs) return costs.total;
+  return feeSummary(namedCases(draft.cases).map(row => ({ fee: caseFee(row, draft.unit) }))).total;
 }
 
 /** '기관 직위' 한 조각을 소속·직위로 — 빈칸이 있으면 마지막 낱말이 직위(HD한국조선해양 팀장 → HD한국조선해양 · 팀장). */
@@ -892,7 +890,7 @@ const splitAffiliation = (s) => {
  *   전체 예산(fee): 건별 자문료의 합(consultTotal). 편집 중 배정이 사라지면 이전 합계도 지운다.
  * @returns {{draft: object, changed: string[]}}
  */
-export function consultAuto(draft = {}, { touched = [], works, experts, autoSubject = false } = {}) {
+export function consultAuto(draft = {}, { touched = [], works, experts, autoSubject = false, costs, calculated = false } = {}) {
   const out = { ...draft };
   const changed = [];
   const put = (key, value) => {
@@ -913,34 +911,40 @@ export function consultAuto(draft = {}, { touched = [], works, experts, autoSubj
     put('expert', consultNames(people));
     put('affiliation', consultAffiliations(people));
   }
-  if (!works && !isWritten(out) && moneyOf(out.unit) == null && rows.length) {
+  if (!calculated && !works && !isWritten(out) && moneyOf(out.unit) == null && rows.length) {
     const fees = rows.map((r) => r.fee);
     if (fees[0] != null && new Set(fees).size === 1) put('unit', fees[0]);
   }
   // 서면 자문은 건당 20만원(2026-12-14 사용자 지정: "다만 서면은 건당 20이야" — src/consultfee.js) — 건당 자문료가 비어 있을 때의 처음 값이다(문서의 금액·사람이 적은 금액이 먼저).
-  if (isWritten(out) && moneyOf(out.unit) == null) put('unit', WRITTEN_FEE);
-  const total = consultTotal(out);
+  if (!calculated && isWritten(out) && moneyOf(out.unit) == null) put('unit', WRITTEN_FEE);
+  const total = consultTotal(out, changed.includes('cases') ? undefined : costs);
   if (total != null || works) put('fee', total ?? (works?.length && !rows.length ? 0 : null));
   return { draft: out, changed };
 }
 
-/** 직접 입력한 예산은 초안에 남기되 공문·결재선·기록에는 산출 가능한 건별 합계를 쓴다. */
-function consultDocument(draft, experts) {
-  const cases = namedCases(draft.cases);
+/** 입력값은 원본에 남긴다. 공문·결재선·기록에는 현재 배정과 계산한 금액만 전달한다. */
+export function pricedConsult(draft, costs) {
+  if (!costs?.lines.length) return draft;
+  return { ...draft, cases: costs.cases, fee: costs.total ?? draft.fee, unit: costs.unit };
+}
+
+function consultDocument(draft, experts, costs) {
+  draft = pricedConsult(draft, costs);
+  const cases = costs?.cases ?? namedCases(draft.cases);
   const people = consultRosterPeople(cases, experts?.length ? experts : undefined);
   const names = consultNames(people);
   const expert = draft.expert || names;
   const affiliation = draft.affiliation || (expert === names ? consultAffiliations(people) : '');
   // 명단을 그릴 원본 줄에는 메일 주소 등도 있다. 행위 기록의 초안에 별도 필드로 남기지 않는다.
-  return { people, draft: { ...draft, cases, expert, affiliation, fee: consultTotal(draft) ?? draft.fee } };
+  return { people, draft: { ...draft, cases, expert, affiliation, fee: consultTotal(draft, costs) ?? draft.fee } };
 }
 
 /**
  * 기록에 넣을 초안 — 목록 칸(레시피 reads 의 list)에서 꼭 있어야 할 키(required)가 빈 줄을 뺀다. 화면에서 더하고 아직 적지 않은 줄(자문 건 표)을
  * 관문(실행 모드)이 '잃는 보정' 으로 보고 공문 쓰기를 막지 않게.
  */
-export function draftForRecord(kind, draft = {}) {
-  const out = kind === 'consult' ? consultDocument(draft).draft : { ...draft };
+export function draftForRecord(kind, draft = {}, costs) {
+  const out = kind === 'consult' ? consultDocument(draft, undefined, costs).draft : { ...draft };
   // 부수는 본문용이다. 기록에는 명세에 있는 문서 이름과 원본 파일명만 남긴다.
   if (kind === 'consult' && out.attach) out.attach = out.attach.map(({ label, files }) => ({ label, files }));
   for (const r of RECIPE.purposes[kind]?.reads || []) {
@@ -1177,8 +1181,8 @@ export function orderFromPurchase(purchaseDraft, { me = '', doc = null } = {}) {
 }
 
 /** 초안의 합계(원) — 레시피 purpose.yaml 의 amount_field 칸. 구매는 total, 교육은 fee, 출장은 cost(예상경비), 외부활동은 없다. */
-export const amountOf = (kind, draft) => {
-  if (kind === 'consult') return consultTotal(draft) ?? draft?.fee;
+export const amountOf = (kind, draft, costs) => {
+  if (kind === 'consult') return consultTotal(draft, costs) ?? draft?.fee;
   const key = RECIPE.purposes[kind]?.amount_field;
   return key ? draft?.[key] : null;
 };
@@ -1187,9 +1191,9 @@ export const amountOf = (kind, draft) => {
  * 한도에 걸렸는가 — limit 는 미만이다(딱 limit 이면 걸린다). 원화가 아니면 가리지 못한다(unknown) — 합계를 원화로 고치면 다시 본다.
  * @returns {{over: boolean, unknown: boolean, limit: number|null, amount: number|null}}
  */
-export function overLimit(kind, draft) {
+export function overLimit(kind, draft, costs) {
   const limit = KINDS[kind]?.limit ?? null;
-  const amount = moneyOf(amountOf(kind, draft));
+  const amount = moneyOf(amountOf(kind, draft, costs));
   if (!limit) return { over: false, unknown: false, limit, amount };
   if (amount == null || (draft?.currency && draft.currency !== 'KRW')) return { over: false, unknown: true, limit, amount };
   return { over: amount >= limit, unknown: false, limit, amount };
@@ -1336,7 +1340,7 @@ const same = (a, b) => !!a && !!b && String(a).replace(/\s/g, '') === String(b).
  * @param {{kind?: string, draft?: object, rank?: string, lead?: string|null, refs?: string[]|null}} [opts] rank 는 이 공문에서 고른 전결권자(비면 규정대로)
  * @returns {{steps: {role:string, name:string, why?:string}[], refs: string[], notes: string[], missing: string[], delegation: object|null}}
  */
-export function approvalLine({ me = '', preset = {}, project = null, kind = '', draft = {}, rank = '', lead: leadIn = null, refs: refsIn = null } = {}) {
+export function approvalLine({ me = '', preset = {}, project = null, kind = '', draft = {}, rank = '', lead: leadIn = null, refs: refsIn = null, consultCosts } = {}) {
   const p = normalizePreset(preset);
   const notes = [];
   const steps = [{ role: '기안', name: me || '나' }];
@@ -1348,7 +1352,7 @@ export function approvalLine({ me = '', preset = {}, project = null, kind = '', 
     steps.push({ role: '합의', name: lead, why: '과제책임자' });
     if (same(lead, p.head)) notes.push('과제책임자가 부서장이라 합의와 결재가 같은 사람입니다');
   }
-  const delegation = kind ? delegationOf(kind, draft, { rank }) : null;
+  const delegation = kind ? delegationOf(kind, draft, { rank, consultCosts }) : null;
   const missing = [];
   for (const r of RANKS.slice(0, RANKS.indexOf(delegation?.rank || RANKS[0]) + 1)) {
     const name = p[RANK_KEY[r]];
@@ -1387,7 +1391,7 @@ export const RANK_WHY = { 팀장: '부서장' };
  * 금액 기준인데 금액을 모르면 맨 아래 구간으로 두고 unknown 으로 알린다.
  * @returns {{rank:string, auto:string, overridden:boolean, rule:string, label:string, source:string, basis:string, unknown:boolean}|null}
  */
-export function delegationOf(kind, draft = {}, { rank = '' } = {}) {
+export function delegationOf(kind, draft = {}, { rank = '', consultCosts } = {}) {
   const p = RECIPE.purposes[kind];
   const rule = p && RECIPE.delegation.rules[p.rule_key];
   if (!rule) return null;
@@ -1395,7 +1399,7 @@ export function delegationOf(kind, draft = {}, { rank = '' } = {}) {
   let basis = '';
   let unknown = false;
   if (rule.basis === 'amount') {
-    const amount = moneyOf(amountOf(kind, draft));
+    const amount = moneyOf(amountOf(kind, draft, consultCosts));
     unknown = amount == null;
     auto = (unknown ? rule.steps[0] : rule.steps.find((s) => s.max == null || amount <= s.max)).approver;
     basis = unknown ? '금액 모름' : won(amount);
@@ -1649,7 +1653,7 @@ function groupValue(slot, rows, me, parent) {
   if (slot.show === 'rows') return String(rows.length);
   if (slot.show === 'sum') {
     const fees = rows.map((r) => moneyOf(r?.[slot.from]) ?? (slot.or ? moneyOf(blank(r?.[slot.or]) && parent ? parent[slot.or] : r?.[slot.or]) : null));
-    return fees.every((f) => f != null) ? won(sum(fees)) : '';
+    return won(feeSummary(fees.map(fee => ({ fee }))).total);
   }
   return slotValue(slot, rows[0], me, parent);
 }
@@ -1679,6 +1683,7 @@ export function withDetail(kind, attach, draft) {
  * @returns {{title: string, info: string[][], head: string[], groups: {no: number, name: string, org: string, title: string, items: {report: string, fee: string}[]}[], count: number, total: string}}
  */
 export function consultDetail(draft = {}, ctx = {}) {
+  draft = pricedConsult(draft, ctx.consultCosts);
   const lists = RECIPE.purposes.consult.lists;
   const slots = Object.entries(lists.자문건.vars);
   const value = (row) => Object.fromEntries(slots.map(([n, slot]) => [n, slotValue(slot, row, ctx.me || '', draft)]));
@@ -1707,7 +1712,8 @@ export function consultDetail(draft = {}, ctx = {}) {
  * 틀에 넣을 값. 공통 자리(부서·과제·계정·첨부 — 레시피 registries/vars.yaml)는 여기서 채우고, 갈래의 자리는 레시피 body_spec.yaml 의 vars
  * (어느 칸을 어떤 꼴로)대로 채운다.
  */
-export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult, works, origin = null, terms } = {}) {
+export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult, works, origin = null, terms, consultCosts } = {}) {
+  if (kind === 'consult') draft = pricedConsult(draft, consultCosts);
   const p = normalizePreset(preset);
   const name = project?.name || '';
   const vars = {
@@ -1722,15 +1728,14 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
   // 교육 구분(제목)은 칸이 비었거나 예전 초안이어도 교육장소·교육기관으로 정한다(eduModeOf — 고른 것이 먼저).
   let d = kind === 'edu' ? { ...draft, mode: eduModeOf(draft) } : draft;
   if (kind === 'consult') {
-    const doc = consultDocument(draft, consult?.experts);
+    const doc = consultDocument(draft, consult?.experts, consultCosts);
     // origin — 위원 추가 카드의 원 자문(consultOrigin). 패널이 카드에서 짓는다.
     d = { ...doc.draft, people: doc.people, works: works ?? consult?.works, origin };
     if (terms?.length && terms.length === d.cases.length) {
       const methods = consultMethods(terms);
       if (methods.length) d.method = methods.join(' · ');
       if ((d.method === WRITTEN) !== (d.place === WRITTEN)) d.place = '';
-      const fees = new Set(d.cases.map(r => caseFee(r, d.unit)));
-      d.unit = fees.size === 1 ? [...fees][0] : null;
+      if (!consultCosts) d.unit = feeSummary(d.cases.map(r => ({ fee: caseFee(r, d.unit) }))).unit;
     }
   }
   for (const [name, slot] of Object.entries((RECIPE.purposes[kind] || RECIPE.purposes.purchase).vars)) vars[name] = slotValue(slot, d, me);
@@ -1744,7 +1749,7 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
  */
 export function compose(kind, draft, ctx = {}, tpl = templateOf(kind, null)) {
   const vars = varsFor(kind, draft, ctx);
-  const lists = listsFor(kind, kind === 'consult' ? { ...draft, cases: namedCases(draft?.cases) } : draft, ctx.me);
+  const lists = listsFor(kind, kind === 'consult' ? { ...draft, cases: ctx.consultCosts?.cases ?? namedCases(draft?.cases) } : draft, ctx.me);
   const title = fillTemplate(tpl.title, vars, lists);
   const template = kind === 'consult' && !vars.첨부 ? tpl.body.replace(/^※ 첨 *부\s*\n\{첨부\}$/m, '끝.') : tpl.body;
   const body = fillTemplate(template, vars, lists);
@@ -1756,7 +1761,7 @@ export function compose(kind, draft, ctx = {}, tpl = templateOf(kind, null)) {
  * 올리기 전에 채워야 할 것. 화면의 "남은 것" 줄에 적는다 — 막지는 않는다(본문은 사용자가 고칠 수 있다). 한도는 따로 막는다.
  * @returns {string[]}
  */
-export function needs(kind, draft, { preset = {}, project = null, projects = [], rank = '', setting = {} } = {}) {
+export function needs(kind, draft, { preset = {}, project = null, projects = [], rank = '', setting = {}, consultCosts } = {}) {
   const out = [];
   // 과제를 고르지 않는 갈래(외부활동 — 외부강의등 신고서)는 과제를 묻지 않는다.
   const pick = KINDS[kind]?.project !== false;
@@ -1770,7 +1775,7 @@ export function needs(kind, draft, { preset = {}, project = null, projects = [],
   if (!normalizePreset(preset).head) out.push('부서장 이름(공문 설정)');
   if (!normalizePreset(preset).dept) out.push('부서(공문 설정)');
   // 전결권자가 부서장보다 위면(소장·본부장) 그 이름도 있어야 결재선을 세운다. 부서 이름으로 문서번호 부서를 찾지 못하면 적어 달라고 한다.
-  for (const r of approvalLine({ preset, kind, draft, rank }).missing) if (r !== RANKS[0]) out.push(`${r} 이름(공문 설정 — 위임전결)`);
+  for (const r of approvalLine({ preset, kind, draft, rank, consultCosts }).missing) if (r !== RANKS[0]) out.push(`${r} 이름(공문 설정 — 위임전결)`);
   if (normalizePreset(preset).dept && !docSettingOf(kind, preset, setting).docNo) out.push('문서번호 부서(공문 설정)');
   // 꼭 채울 칸 — 레시피 purpose.yaml 에 need 를 적은 칸이 비면 그 이름으로. 꼭 드는 첨부(교육 — 교육 견적서·교육 내용)가 빠졌으면 그것도.
   const d = draft || {};

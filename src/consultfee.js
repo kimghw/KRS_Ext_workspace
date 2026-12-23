@@ -21,8 +21,11 @@ export const WRITTEN_FEE = 200000;
 /** 등급 — 모르는 글이면 null(대소문자·빈칸 무시). */
 export const gradeOf = (id) => GRADES.find((g) => g.id === String(id ?? '').trim().toUpperCase()) || null;
 
-/** 서면 자문인가 — 초안의 자문 방식 칸. */
-export const isWritten = (draft) => String(draft?.method ?? '').trim() === WRITTEN;
+/** 카드의 자문 방식. 방식 칸이 없던 초안은 장소에 적힌 '서면'을 따른다. */
+export function consultBaseMethod(draft) {
+  return String(draft?.method ?? '').trim() || (String(draft?.place ?? '').trim() === WRITTEN ? WRITTEN : '');
+}
+export const isWritten = draft => consultBaseMethod(draft) === WRITTEN;
 
 /** 자문 시간 — 양수가 아니면(비워 둠) 1시간. */
 export const hoursOf = (v) => (Number.isFinite(v) && v > 0 ? v : 1);
@@ -57,7 +60,7 @@ export const hasWorkTerms = (work) => Object.keys(workOptions(work)).length > 0;
 /** 이번 건의 지급 기준. 서면으로 전환해도 대면·온라인에서 입력한 값은 건에 그대로 남긴다. */
 export function workTerms(work, model, draft) {
   const options = workOptions(work);
-  const method = options.method || methodOf(draft?.method);
+  const method = options.method || methodOf(consultBaseMethod(draft));
   const hours = options.hours ?? hoursOf(model?.hours);
   if (method === WRITTEN) return { method, hours, feeMode: 'flat', fee: WRITTEN_FEE };
   const flat = amount(work?.fee);
@@ -69,6 +72,19 @@ export function workTerms(work, model, draft) {
 
 /** 위원 한 사람이 맡은 한 건의 금액. 동일 금액과 등급 미지정 시의 기본 단가는 건당 금액이다. */
 export function workFee(work, expert, model, draft) {
-  const { feeMode, hours, fee } = workTerms(work, model, draft);
+  return feeForTerms(workTerms(work, model, draft), expert);
+}
+
+export function feeForTerms({ feeMode, hours, fee }, expert) {
   return feeMode === 'grade' ? gradeFee(expert?.grade, hours) ?? fee : fee;
+}
+
+/** 배정된 행만 합산한다. 미지급(0원)과 미배정·금액 미상(null)을 구별한다. */
+export function feeSummary(lines) {
+  const known = lines.length > 0 && lines.every(line => Number.isFinite(line.fee));
+  return {
+    lines,
+    total: known ? lines.reduce((sum, line) => sum + line.fee, 0) : null,
+    unit: known && lines.every(line => line.fee === lines[0].fee) ? lines[0].fee : null,
+  };
 }

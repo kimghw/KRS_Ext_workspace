@@ -67,7 +67,7 @@ t('이전 메일에서 복사한 ZIP·양식 목록은 실제 첨부로 바꾸�
   assert.equal(mailBody('', '', 'text', c.attachmentList).body, '');
 });
 t('저장한 자문 메일은 예전 제출 안내만 갱신하고 직접 고친 번호·일자·자문료·안내는 유지한다', () => {
-  const before = '2. 자문 일자: 12월 14일~18일\n3. 자문 방식 및 비용: 서면(건당 20만원)\n\n';
+  const before = '2. 자문 일자: 12월 14일~18일\n3. 자문 방식 및 비용: 별도 안내한 교통비 20만원은 제외합니다.\n\n';
   const after = '\n① 전문가 이력서\n② 개인정보동의서\n\n추가 질문은 회신 부탁드립니다.';
   const saved = before + '아울러 아래 자료를 함께 제출하여 주시기 바랍니다.' + after;
   const expected = before + '아울러 자문의견서와 함께 아래 자료를 제출하여 주시기 바랍니다.' + after;
@@ -885,8 +885,8 @@ t('서면 메일에 공통 단가와 위원별 실제 배정 건수 및 비용�
   assert.doesNotMatch(composeMail('consult', draft, CTX).body, /건인 경우|80만원|60만원/);
   assert.equal(c.people[0].rate, '(1건당 20만원, 4건 : 80만원)');
   assert.equal(c.people[7].rate, '(1건당 20만원, 3건 : 60만원)');
-  assert.match(composeMail('consult', { ...draft, unit: 250000 }, { ...ctx, works: works.slice(0, 2) }).body, /1건당 25만원\)/);
-  assert.doesNotMatch(composeMail('consult', draft, { ...ctx, works: [{ fee: 100000 }, { fee: 200000 }] }).body, /1건당/);
+  assert.match(composeMail('consult', { ...draft, unit: 250000 }, { ...ctx, works: works.slice(0, 2) }).body, /1건당 20만원\)/);
+  assert.match(composeMail('consult', draft, { ...ctx, works: [{ fee: 100000 }, { fee: 200000 }] }).body, /1건당 20만원\)/);
 });
 
 t('통합본을 첨부하면 기존 메일과 새 메일 모두 간단한 서류 제출 및 선택 안내를 표시하고, 빼면 일반 안내로 돌아온다', () => {

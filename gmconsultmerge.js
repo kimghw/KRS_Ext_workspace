@@ -4,7 +4,7 @@ import { mergeCandidates, mergedDraft, selectedParts } from './src/consultmerge.
 import { mergeAttachments } from './src/consultmergeattach.js';
 import { mergedTerms } from './src/consultterms.js';
 import { addrsOf } from './src/gmmail.js';
-import { consultTotal, won } from './src/gongmun.js';
+import { won } from './src/gongmun.js';
 import { caseLimits } from './gmconsultbox.js';
 
 export function createMergePicker({ $, escapeHtml: esc, changed, readFiles }) {
@@ -73,13 +73,12 @@ export function createMergePicker({ $, escapeHtml: esc, changed, readFiles }) {
         const named = records.some(s => s.name === e.name) && people.filter(x => x.expert.name === e.name).length === 1;
         p.sent = byAddress || named;
         hasSent ||= p.sent;
-        const cost = consultTotal({ cases: p.rows });
         const doc = docChip(p.docs);
         const sub = [e.org, e.title, byAddress ? '발송함' : named && '발송 기록(이름 일치)', doc.stage !== 'none' && doc.label].filter(Boolean).join(' · ');
         const details = [e.email, ...p.rows.map(r => r.report || r.topic), ...doc.tip].filter(Boolean).join('\n');
         return `<label title="${esc(details)}"><input type="checkbox" data-source="${id}" data-merge-person="${p.index}"${p.rows.length ? '' : ' disabled'}>
           <span>${esc(e.name)}${sub ? `<small>${esc(sub)}</small>` : ''}</span>
-          <b>${p.rows.length ? p.rows.length + '건' + (cost == null ? '' : ' · ' + won(cost)) : '미배정'}</b></label>`;
+          <b>${p.rows.length ? p.rows.length + '건' + (p.total == null ? '' : ' · ' + won(p.total)) : '미배정'}</b></label>`;
       }).join('');
       const count = people.filter(p => p.rows.length).length;
       return `<details class="gm-merge-source">
@@ -115,7 +114,7 @@ export function createMergePicker({ $, escapeHtml: esc, changed, readFiles }) {
     });
   }
 
-  function update(works, mail) {
+  function update(works, mail, activeCosts) {
     const active = works[0];
     const next = JSON.stringify([active?.card.id, active?.project]);
     if (owner !== next) {
@@ -124,7 +123,7 @@ export function createMergePicker({ $, escapeHtml: esc, changed, readFiles }) {
       root.open = false;
     }
     const limits = caseLimits('consult');
-    groups = mergeCandidates(works, limits, filesOf);
+    groups = mergeCandidates(works, limits, filesOf, activeCosts);
     root.hidden = !groups.length || (groups.length < 2 && !active.partialDocs);
     if (root.hidden) {
       selected = null;

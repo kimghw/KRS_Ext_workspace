@@ -16,8 +16,8 @@
 //
 // import 만으로는 아무것도 부르지 않는다. 모형을 고치는 함수는 받은 모형을 그 자리에서 고친다(화면이 고친 뒤 표를 다시 짓는다).
 
-import { consultReportTitle, moneyOf, taggedConsultCases } from './gongmun.js';
-import { WRITTEN, gradeOf, gradeFee, hasWorkTerms, inputHours, workFee, workOptions } from './consultfee.js';
+import { caseOf, consultReportTitle, moneyOf, taggedConsultCases } from './gongmun.js';
+import { WRITTEN, WRITTEN_FEE, consultBaseMethod, gradeOf, hasWorkTerms, inputHours, feeForTerms, feeSummary, workOptions, workTerms } from './consultfee.js';
 import { docTag, limitOpinionGuidance } from './opiniondraft.js';
 import { isYmd } from './rnd.js';
 
@@ -448,7 +448,7 @@ export function toggleWorkForAll(m, workId) {
  *       (기본: 모형에 건이 하나도 없을 때 — 자문 파일 탭에서 건을 이미 지었으면 문서의 보고서 이름으로 건을 늘리지 않는다).
  * @returns {{added: number, filled: number, works: number, names: string[]}} 더한 사람 수 · 빈 칸을 채운 사람 수 · 지은 건 수 · 더한 사람의 성명
  */
-export function absorb(m, cases, { makeWorks = m.works.length === 0 } = {}) {
+export function absorb(m, cases, { makeWorks = m.works.length === 0, onRow } = {}) {
   const out = { added: 0, filled: 0, works: 0, names: [] };
   for (const raw of list(cases)) {
     const row = { name: trim(raw.name), org: trim(raw.org), title: trim(raw.title), email: trim(raw.email), topic: trim(raw.topic), report: trim(raw.report), fee: moneyOf(raw.fee) };
@@ -471,23 +471,27 @@ export function absorb(m, cases, { makeWorks = m.works.length === 0 } = {}) {
       if (filled) out.filled++;
     }
     const label = row.report || row.topic;
-    if (!label) continue;
+    if (!label) {
+      onRow?.(raw, e, null);
+      continue;
+    }
     let w = m.works.find((x) => (row.report ? norm(x.report) === norm(row.report) : !trim(x.report) && norm(x.topic) === norm(row.topic)));
     if (!w && makeWorks && m.works.length < MAX_WORKS) {
       w = newWork(m, { report: row.report, topic: row.topic, fee: row.fee, named: !!row.report, manual: true });
       out.works++;
     }
     if (w && !e.works.includes(w.id)) e.works.push(w.id);
+    onRow?.(raw, e, w);
   }
   // 건이 하나뿐인데 아무도 맡지 않은 사람은 그 건을 맡는다(addExpert 와 같은 처음 값) — 이번에 더한 사람만.
   if (m.works.length === 1) for (const e of m.experts) if (!e.works.length && out.names.includes(e.name)) e.works = [m.works[0].id];
   return out;
 }
 
-/** 자문 건 표로 모형을 처음 짓는다 — 표가 생기기 전의 초안(자문위원 글)·문서를 읽어 생긴 표를 두 탭으로 옮길 때. */
-export function consultFromCases(cases) {
+/** 초안의 표를 두 탭에 비춘다. onRow는 각 원본 행을 화면의 위원과 건에 연결한다. */
+export function consultFromCases(cases, onRow) {
   const m = blankConsult();
-  absorb(m, cases, { makeWorks: true });
+  absorb(m, cases, { makeWorks: true, onRow });
   return m;
 }
 
@@ -626,7 +630,8 @@ function mailDocumentRows(cases, model, include) {
         id: w.id, report: label(docTag(i + 1, j + 1, titles.length), consultReportTitle(title) || trim(w.topic)),
       }));
     });
-    return casesFrom({ works, experts: (model.experts || []).filter(include) });
+    return (model.experts || []).filter(include).flatMap(e => works.filter(w => e.works?.includes(w.id))
+      .map(w => ({ name: trim(e.name), org: trim(e.org), title: trim(e.title), email: trim(e.email), report: w.report })));
   }
   return taggedConsultCases(cases).filter(include).map(row => ({ ...row, report: label(row.tag, row.report) }));
 }
@@ -701,21 +706,67 @@ export function assignedWorks(m, expert, sources) {
  * @returns {{name: string, org: string, title: string, email: string, topic: string, report: string, fee: number|null}[]}
  */
 export function casesFrom(m, limits = {}, { written = false, method, unit, sources } = {}) {
-  const cut = (k, v) => (limits[k] > 0 && v.length > limits[k] ? v.slice(0, limits[k]).trim() : v);
-  const rows = [];
-  const draft = { method: method || (written ? WRITTEN : ''), unit: moneyOf(unit) };
   // 카드 정보 없이 예전 표를 복원하는 호출은 미지정 단가를 비워 둬 나중에 초안의 단가를 적용할 수 있게 한다.
   const legacy = !written && method === undefined && unit === undefined;
-  const fee = (w, e) => legacy && !hasWorkTerms(w) ? moneyOf(w?.fee) ?? gradeFee(e.grade, m.hours) : workFee(w, e, m, draft);
-  for (const e of m?.experts || []) {
-    const who = { name: cut('name', trim(e.name)), org: cut('org', trim(e.org)), title: cut('title', trim(e.title)), email: cut('email', trim(e.email)) };
-    if (!who.name) continue;
-    if (!m.works?.length) rows.push({ ...who, topic: '', report: '', fee: fee(null, e) });
-    for (const w of assignedWorks(m, e, sources)) {
-      rows.push({ ...who, topic: cut('topic', trim(w.topic)), report: cut('report', trim(w.report)), fee: fee(w, e) });
-    }
+  return assignedCosts(m || {}, { method: method || (written ? WRITTEN : ''), unit: moneyOf(unit) }, sources, limits, legacy).cases;
+}
+
+// 한 건을 맡은 한 사람마다 금액을 한 번 정한다. 건별·위원별 합계와 공문·메일은 모두 같은 행을 참조한다.
+// 원본 모형과 Map은 화면에서만 사용하며 저장·행위 기록에는 cases만 남긴다.
+function assignedCosts(model, draft, sources, limits, legacy = false) {
+  const lines = [], byExpert = new Map(), byWork = new Map();
+  const cut = (k, v) => limits[k] > 0 && v.length > limits[k] ? v.slice(0, limits[k]).trim() : v;
+  const works = model.works?.length ? model.works : [null];
+  for (const work of works) {
+    const terms = workTerms(work, model, draft);
+    if (legacy && !hasWorkTerms(work)) terms.fee = moneyOf(work?.fee);
+    byWork.set(work, { terms, lines: [] });
   }
-  return rows;
+  for (const expert of model.experts || []) {
+    const mine = [];
+    const who = { name: cut('name', trim(expert.name)), org: cut('org', trim(expert.org)),
+      title: cut('title', trim(expert.title)), email: cut('email', trim(expert.email)) };
+    const assigned = model.works?.length ? assignedWorks(model, expert, sources) : works;
+    if (who.name) for (const work of assigned) {
+      const group = byWork.get(work);
+      const fee = feeForTerms(group.terms, expert);
+      const row = { ...who, topic: cut('topic', trim(work?.topic)), report: cut('report', trim(work?.report)), fee };
+      const line = { row, work, expert, fee, terms: group.terms };
+      lines.push(line);
+      mine.push(line);
+      group.lines.push(line);
+    }
+    byExpert.set(expert, feeSummary(mine));
+  }
+  byWork.delete(null);
+  for (const group of byWork.values()) Object.assign(group, feeSummary(group.lines));
+  const defaultUnit = draft.method === WRITTEN ? WRITTEN_FEE : draft.unit;
+  return { ...feeSummary(lines), cases: lines.map(line => line.row), byExpert, byWork, defaultUnit };
+}
+
+/** 카드 한 장의 계산 결과. 배정 모형이 없는 구형 초안은 원래 행을 유지하고 표시·발송용 사본에만 단가를 적용한다. */
+export function consultCosts(model, draft = {}, sources, limits = {}) {
+  const method = consultBaseMethod(draft);
+  const unit = moneyOf(draft.unit);
+  if (model?.edited) return assignedCosts(model, { method, unit }, sources, limits);
+  const defaultUnit = method === WRITTEN ? WRITTEN_FEE : unit;
+  const lines = [], byExpert = new Map(), groups = new Map();
+  for (const expert of list(draft.cases)) {
+    const row = caseOf(expert);
+    if (!row.name) continue;
+    const fee = method === WRITTEN ? WRITTEN_FEE : row.fee ?? unit;
+    row.fee = fee;
+    const line = { row, work: null, expert, fee, terms: { method, feeMode: 'flat', hours: 1, fee } };
+    const key = JSON.stringify([row.name, row.email.toLowerCase(), ...(!row.email ? [row.org, row.title] : [])]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(line);
+    lines.push(line);
+  }
+  for (const mine of groups.values()) {
+    const summary = feeSummary(mine);
+    for (const line of mine) byExpert.set(line.expert, summary);
+  }
+  return { ...feeSummary(lines), cases: lines.map(line => line.row), byExpert, byWork: new Map(), defaultUnit };
 }
 
 /** 두 표가 같은가 — 다시 지은 표가 초안의 것과 같으면 초안을 건드리지 않는다. */
@@ -725,13 +776,13 @@ export const sameCases = (a, b) => JSON.stringify(a || []) === JSON.stringify(b 
  * 탭 머리에 보일 셈 — 사람·건·줄 수와 짚어 줄 것.
  * idle 은 건이 있는데 아무 건도 맡지 않은 자문위원의 성명, open 은 아무도 맡지 않은 건의 대상 이름(없으면 '건 n').
  */
-export function consultStats(m, sources) {
+export function consultStats(m, sources, costs) {
   const people = (m?.experts || []).filter((e) => trim(e.name));
   const works = m?.works || [];
   return {
     people: people.length,
     works: works.length,
-    cases: casesFrom(m, {}, { sources }).length,
+    cases: costs?.cases.length ?? casesFrom(m, {}, { sources }).length,
     idle: works.length ? people.filter((e) => !e.works.length).map((e) => trim(e.name)) : [],
     open: works.filter((w) => !people.some((e) => e.works.includes(w.id))).map((w) => trim(w.report) || trim(w.topic) || `건 ${works.indexOf(w) + 1}`),
     noMail: people.filter((e) => !trim(e.email)).map((e) => trim(e.name)),

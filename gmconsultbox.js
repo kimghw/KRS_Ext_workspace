@@ -18,7 +18,7 @@
 //   사람마다 **등급**(S·AAA·AA·A — src/consultfee.js, 2026-12-14 "자문 위원별로 선택할 수 있게 해줘, 다만 서면은 건당 20이야")을 고른다. 대면·온라인 자문이면 그 등급의
 //   시간당 금액 × 건별 시간 또는 건별 동일 금액을 적용하고, 서면은 등급·기존 입력과 무관하게 20만원으로 계산한다.
 //
-// 원본은 작업 한 벌의 consult(src/consult.js 의 모형 — works·experts·files)이고, 고칠 때마다 자문 건 표(casesFrom)를 초안의 cases 에 다시 써 넣는다 — 그 표에서
+// 원본은 작업 한 벌의 consult(src/consult.js 의 모형 — works·experts·files)이고, 고칠 때마다 자문 건 표(consultCosts)를 초안의 cases 에 다시 써 넣는다 — 그 표에서
 // 자문위원·소속직위·전체 예산을 세는 것, 공문 본문의 표, 메일 받는 사람 기본값은 패널·src/gongmun.js·gmmailbox.js 가 한다(changed 가 패널에 알린다).
 // 사람이 두 탭에서 고치기 전(edited 아님)에는 모형이 초안의 표를 그대로 비춘다 — 참고 문서를 읽어 생긴 표, 표가 생기기 전 초안의 자문위원 글에서 지은 표.
 // 올린 파일의 바이트는 작업 한 벌의 files(읽은 문서와 같은 보관함 — original·attachOnly·consult: 탭, 공문에 안 올리면 hold)에 둔다.
@@ -27,14 +27,14 @@
 
 import {
   blankConsult, normalizeConsult, addFiles, removeSource, setFileWork, mergeAll, splitAll, addWork, removeWork, setWork, autoReport,
-  addExpert, removeExpert, setExpert, toggleExpertWork, toggleWorkForAll, absorb, consultFromCases, casesFrom, sameCases, consultStats,
+  addExpert, removeExpert, setExpert, toggleExpertWork, toggleWorkForAll, absorb, consultFromCases, consultCosts, sameCases, consultStats,
   peopleFromText, junkEntry, baseName, setHours, mailOn, opinionFileKind, opinionDisplayName, firstPart, partName, partRenames, splitWork, MAX_EXPERTS, MAX_WORKS, MAX_FILES,
 } from './src/consult.js';
 import { splittable, splitSource, splitInput, planSplit, buildParts, canvasCover, SPLIT_COUNTS } from './src/consultsplit.js';
 import { opinionBytes } from './src/opiniondraft.js';
-import { GRADES, WRITTEN_FEE, gradeOf, gradeFee, isWritten, hoursOf, workTerms, workFee } from './src/consultfee.js';
+import { GRADES, WRITTEN_FEE, gradeOf, gradeFee, consultBaseMethod, hoursOf, workTerms, feeForTerms, feeSummary } from './src/consultfee.js';
 import { feeFields, feeList, feeShortcuts, paintFees } from './gmconsultfees.js';
-import { moneyOf, won, consultTotal } from './src/gongmun.js';
+import { moneyOf, won } from './src/gongmun.js';
 import { toBase64 } from './src/consultattach.js';
 import { zipList, unzipEntries, officeKind, officeText, officeTextBlock } from './src/officetext.js';
 import { buildZip } from './src/zip.js';
@@ -136,7 +136,7 @@ export function createConsultBox({
   const el = { experts: $('gmExperts'), works: $('gmWorks'), fees: $('gmWorkFees'), tabExperts: $('gmViewExperts'), tabWorks: $('gmViewWorks') };
   const off = { update() {}, onPaste: () => false, absorbRead() {}, isBusy: () => false, attachmentIssue: () => '', state: {} };
   if (!el.experts || !el.works) return off;
-  // busy: 탭마다 넣거나 읽는 중 · msg: 탭마다 상태 줄 · shape: 지금 그려 둔 줄의 꼴 · seed: 작업 한 벌마다 모형을 지을 때 본 초안의 표
+  // busy: 탭마다 넣거나 읽는 중 · msg: 탭마다 상태 줄 · shape: 지금 그려 둔 줄의 꼴 · seed: 표시용 모형을 만들 때 쓴 표와 행별 연결
   // split: 건 줄의 'Part 로 나누기' 칸 하나(열려 있으면 — 어느 건·파일, 몇 개로, 단계, Claude 가 나눈 것)
   const tabState = () => ({ busy: { experts: false, works: false }, msg: { experts: null, works: null }, shape: '', fileShape: '', split: null });
   const st = { ...tabState(), seed: new WeakMap(), normed: new WeakSet(), syncing: false };
@@ -161,10 +161,11 @@ export function createConsultBox({
     if (!w.consult?.edited) {
       const rows = named(w);
       const sig = JSON.stringify(rows);
-      if (!w.consult || st.seed.get(w) !== sig) {
-        st.seed.set(w, sig);
+      if (!w.consult || st.seed.get(w.consult)?.sig !== sig) {
         if (rows.length) {
-          w.consult = consultFromCases(rows);
+          const refs = new Map();
+          w.consult = consultFromCases(rows, (row, expert, work) => refs.set(row, { expert, work }));
+          st.seed.set(w.consult, { sig, links: rows.map(row => refs.get(row)) });
           st.normed.add(w.consult);
         } else {
           delete w.consult;
@@ -180,8 +181,30 @@ export function createConsultBox({
 
   const say = (t, text, cls = '') => { st.msg[t] = text ? { text, cls } : null; paintMeta(); };
   const limits = () => caseLimits(current()?.kind);
-  const feeCtx = (w) => ({ method: w.draft.method, unit: moneyOf(w.draft.unit), sources: w.files });
-  const allWritten = (w, m) => m.works.length ? m.works.every(x => workTerms(x, m, w.draft).method === '서면') : isWritten(w.draft);
+  const allWritten = (w, costs) => costs.byWork.size
+    ? [...costs.byWork.values()].every(({ terms }) => terms.method === '서면') : consultBaseMethod(w.draft) === '서면';
+
+  // 구형 초안은 한 문건을 맡은 두 사람의 금액이 다를 수 있다. 표시용 모형에서 다시 계산하지 않고 원래 줄을 묶는다.
+  function boxCosts(w, m, costs = consultCosts(m, w.draft, w.files, limits())) {
+    if (m.edited || !m.works.length) return costs;
+    const links = st.seed.get(m)?.links || [];
+    const byWork = new Map(m.works.map(x => [x, []]));
+    const byExpert = new Map(m.experts.map(e => [e, []]));
+    costs.lines.forEach((line, i) => {
+      const ref = links[i];
+      if (!ref) return;
+      const item = { ...line, ...ref };
+      byWork.get(ref.work)?.push(item);
+      byExpert.get(ref.expert).push(item);
+    });
+    for (const [x, lines] of byWork) {
+      const summary = feeSummary(lines);
+      const terms = lines.length ? { ...lines[0].terms, fee: summary.unit } : workTerms(x, m, w.draft);
+      byWork.set(x, { ...summary, terms });
+    }
+    for (const [e, lines] of byExpert) byExpert.set(e, feeSummary(lines));
+    return { ...costs, byWork, byExpert };
+  }
 
   /** 모형을 고쳤다 — 자문 건 표를 초안에 다시 쓰고 패널에 알린 뒤 다시 그린다. */
   function commit({ files = false, method = false } = {}) {
@@ -189,10 +212,10 @@ export function createConsultBox({
     const m = w?.consult;
     if (!m) return;
     m.edited = true;
-    const rows = casesFrom(m, limits(), feeCtx(w));
-    if (!('cases' in w.draft) || !sameCases(rows, w.draft.cases)) w.draft.cases = rows;
-    changed({ files, ...(method ? { method } : {}) });
-    paint();
+    const costs = consultCosts(m, w.draft, w.files, limits());
+    if (!('cases' in w.draft) || !sameCases(costs.cases, w.draft.cases)) w.draft.cases = costs.cases;
+    changed({ files, ...(method ? { method } : {}) }, costs);
+    paint(costs);
   }
 
   /* ---------------------------------------------------------- 그리기 */
@@ -211,12 +234,12 @@ export function createConsultBox({
     ];
   }
 
-  function shapeOf(w, m) {
+  function shapeOf(w, m, written) {
     const rows = m.files.filter(f => f.tab === 'works');
     return JSON.stringify([
       m.experts.map((e) => [e.id, e.works]), m.works.map((x) => x.id), fileShapeOf(w, m, 'experts'),
       !!(m.works.length || rows.length), rows.filter(f => f.work).map(f => f.work),
-      st.busy.experts, st.busy.works, allWritten(w, m),
+      st.busy.experts, st.busy.works, written,
     ]);
   }
 
@@ -300,9 +323,9 @@ export function createConsultBox({
    * 자문위원 줄 위의 자문료 줄 — 서면이면 건당 금액만 말하고, 대면·온라인이면 자문 시간 칸(등급의 시간당 금액에 곱한다). 접힌 '등급 기준' 에 등급마다의 금액과 기준.
    * 자문위원이 없으면 서지 않는다.
    */
-  function rateHtml(w, m) {
+  function rateHtml(m, written) {
     if (!m.experts.length) return '';
-    const hours = allWritten(w, m) ? ''
+    const hours = written ? ''
       : `<label class="gmc-hours">기본 시간<input type="text" data-hours value="${m.hours != null ? esc(m.hours) : ''}" placeholder="1" inputmode="decimal" aria-label="기본 자문 시간(시간)" autocomplete="off" />시간</label>`;
     return `<div class="gmc-rate"><span data-rate-note></span>${hours}`
       + '<details class="gmc-grades"><summary>등급 기준</summary><ul>'
@@ -311,14 +334,14 @@ export function createConsultBox({
       + '<p>사내규정 10-11 「기타수당 관련 기준」의 사외강사 강사료 등급표 — 딱 맞는 항목이 없으면 가장 가까운 등급을 씁니다.</p></details></div>';
   }
 
-  function expertsHtml(w, m) {
+  function expertsHtml(w, m, written) {
     const lim = limits();
     const text = (ph, f, v, extra = '') => `<input type="text" data-f="${f}" value="${esc(v)}" placeholder="${ph}" aria-label="${ph}" autocomplete="off" spellcheck="false"${lim[f] ? ` maxlength="${lim[f]}"` : ''}${extra} />`;
     return intakeHtml('experts', m.experts.length || sourcesOf(m, 'experts').length, '자문위원 명단·이력을 넣으세요', '명단·이력 더 넣기 — 붙여넣기 · 파일 · ZIP',
       '붙여넣기(Ctrl+V) · 파일 · ZIP — 성명·소속·직위·메일을 뽑아 넣습니다', 'add-expert', '＋ 직접 더하기')
       + filesHtml(w, m, 'experts')
       + '<div class="gmc-head"><strong data-count="experts"></strong><span class="gmc-sum" data-sum="experts"></span></div>'
-      + rateHtml(w, m)
+      + rateHtml(m, written)
       + `<div class="gmc-legend" data-legend role="group" aria-label="자문 건 — 누르면 모두에게 맡기거나 뗍니다"${m.works.length && m.experts.length ? '' : ' hidden'}>`
       + `<span class="gmc-legend-lead">모두에게</span>${m.works.map((x, i) => `<button type="button" class="gmc-pick gmc-all" data-act="all" data-work="${esc(x.id)}" aria-pressed="false">${i + 1}</button>`).join('')}</div>`
       + `<ol class="gmc-list gmc-experts">${m.experts.map((e, i) => `<li class="gmc-item" data-expert="${esc(e.id)}"><div class="gmc-row">`
@@ -370,12 +393,13 @@ export function createConsultBox({
   }
 
   /** 칸의 글에 따라 바뀌는 것 — 머리의 셈, 건 단추의 이름, 메뉴의 건 이름, 알림, 상태 줄. 칸은 건드리지 않는다. */
-  function paintMeta() {
+  function paintMeta(costs) {
     const w = work();
     if (!w) return;
     const m = modelOf(w) || blankConsult();
-    const stats = consultStats(m, w.files);
-    const total = consultTotal(w.draft || {});
+    costs ||= boxCosts(w, m);
+    const stats = consultStats(m, w.files, costs);
+    const { total, byExpert, byWork } = costs;
     const nameOf = (x, i) => x.report.trim() || x.topic.trim() || `건 ${i + 1}`;
     const set = (root, sel, text) => { const n = root.querySelector(sel); if (n && n.textContent !== text) n.textContent = text; };
     const totalText = total != null ? `전체 예산 ${won(total)}` : stats.cases ? '전체 예산 — 비용을 모르는 건이 있습니다' : '';
@@ -387,8 +411,10 @@ export function createConsultBox({
       if (i < 0) continue;
       const x = m.works[i];
       const person = m.experts.find(e => e.id === b.closest('[data-expert]')?.dataset.expert);
-      const terms = workTerms(x, m, w.draft);
-      const amount = person ? won(workFee(x, person, m, w.draft)) : terms.feeMode === 'grade' ? '등급별' : won(terms.fee);
+      const { terms } = byWork.get(x);
+      const assigned = byExpert.get(person)?.lines.find(line => line.work === x);
+      const amount = !person ? (terms.feeMode === 'grade' ? '등급별' : won(terms.fee))
+        : assigned ? won(assigned.fee) || '금액 미정' : won(feeForTerms(terms, person));
       const label = `건 ${i + 1} — ${nameOf(x, i)} · ${terms.method} ${amount}`;
       if (b.dataset.act === 'all') {
         const all = m.experts.length > 0 && m.experts.every((e) => e.works.includes(x.id));
@@ -401,7 +427,7 @@ export function createConsultBox({
         b.setAttribute('aria-label', label);
       }
     }
-    const written = allWritten(w, m);
+    const written = allWritten(w, costs);
     const unitField = $('gmF_unit')?.closest('[data-field]');
     if (unitField) unitField.hidden = written && !!m.edited;
     if (el.fees) set(el.fees, '[data-sum="fees"]', totalText);
@@ -411,7 +437,8 @@ export function createConsultBox({
       const e = m.experts.find((x) => x.id === sel.closest('[data-expert]')?.dataset.expert);
       const g = gradeOf(e?.grade);
       sel.classList.toggle('off', written);
-      const amounts = m.works.flatMap((x, i) => e?.works.includes(x.id) ? [`자문 ${i + 1} · ${won(workFee(x, e, m, w.draft))}`] : []);
+      const amounts = (byExpert.get(e)?.lines || []).filter(line => line.work)
+        .map(line => `자문 ${m.works.indexOf(line.work) + 1} · ${won(line.fee) || '금액 미정'}`);
       sel.title = written ? `서면 자문은 등급과 무관하게 건당 ${won(WRITTEN_FEE)}입니다${g ? ` (${g.id}급은 대면·온라인 자문일 때 씁니다)` : ''}`
         : amounts.length ? [g ? `${g.id}급 — 시간당 ${won(g.rate)}` : '등급 미지정 · 기본 단가 적용', ...amounts].join('\n')
         : g ? `${g.id}급 — 시간당 ${won(g.rate)} × ${hours}시간 = ${won(gradeFee(g.id, hours))}`
@@ -432,7 +459,7 @@ export function createConsultBox({
     // 자문 파일 탭
     set(el.works, '[data-count="works"]', `자문 건 ${stats.works}건`);
     set(el.works, '[data-sum="works"]', totalText);
-    paintFees(el, m, w);
+    paintFees(el, m, w, byWork);
     set(el.works, '[data-count="files"]', `올린 파일 ${m.files.filter((f) => f.tab === 'works').length}개`);
     for (const li of el.works.querySelectorAll('[data-work].gmc-item')) {
       const x = m.works.find((y) => y.id === li.dataset.work);
@@ -490,7 +517,7 @@ export function createConsultBox({
   }
 
   let card = null;
-  function paint() {
+  function paint(ready) {
     const c = current();
     const w = work(c);
     const key = w && (c.cardId || w);
@@ -506,26 +533,30 @@ export function createConsultBox({
     }
     if (!w) return;
     const m = modelOf(w) || blankConsult();
+    // 저장소에서 읽은 모형을 정규화하면 Map의 키인 건·위원 객체도 달라진다.
+    const reusable = ready && (!m.edited || (m.works.every(x => ready.byWork.has(x)) && m.experts.every(e => ready.byExpert.has(e))));
+    const costs = boxCosts(w, m, reusable ? ready : undefined);
     // 두 탭 밖에서 줄의 금액을 정하는 것이 바뀌었다(자문 내역 탭의 자문 방식 — 서면이면 등급을 보지 않는다) — 사람이 고친 모형이면 표를 다시 써 넣는다.
     if (m.edited && !st.syncing) {
-      const rows = casesFrom(m, limits(), feeCtx(w));
+      const rows = costs.cases;
       if (!sameCases(rows, w.draft.cases)) {
         st.syncing = true;
         try {
           w.draft.cases = rows;
-          changed({ files: false });
+          changed({ files: false }, costs);
         } finally {
           st.syncing = false;
         }
       }
     }
-    const shape = shapeOf(w, m);
+    const written = allWritten(w, costs);
+    const shape = shapeOf(w, m, written);
     const fileShape = JSON.stringify(fileShapeOf(w, m, 'works'));
     const redraw = shape !== st.shape;
     const back = redraw || fileShape !== st.fileShape ? focusKey() : null;
     if (redraw) {
       st.shape = shape;
-      el.experts.innerHTML = expertsHtml(w, m);
+      el.experts.innerHTML = expertsHtml(w, m, written);
       el.works.innerHTML = worksHtml(w, m);
       if (el.fees) {
         el.fees.innerHTML = feeList(m, esc);
@@ -543,7 +574,7 @@ export function createConsultBox({
     }
     opinions.paint();
     paintSplit();
-    paintMeta();
+    paintMeta(costs);
   }
 
   /* ---------------------------------------------------------- 파일 넣기 */
@@ -1443,7 +1474,7 @@ export function createConsultBox({
     const m = modelOf(w);
     if (!m?.edited) return;
     absorb(m, cases);
-    w.draft.cases = casesFrom(m, caseLimits(kind), feeCtx(w));
+    w.draft.cases = consultCosts(m, w.draft, w.files, caseLimits(kind)).cases;
   }
 
   for (const panel of [el.experts, el.works, el.fees].filter(Boolean)) {
@@ -1456,5 +1487,7 @@ export function createConsultBox({
     panel.addEventListener('drop', onDrop);
   }
 
-  return { update: paint, onPaste, absorbRead, isBusy, attachmentIssue, state: st };
+  // 1차로 정규화한 객체를 그대로 위원별·건별 금액 조회에 쓴다.
+  const calculate = w => consultCosts(modelOf(w), w.draft, w.files, limits());
+  return { update: paint, calculate, onPaste, absorbRead, isBusy, attachmentIssue, state: st };
 }

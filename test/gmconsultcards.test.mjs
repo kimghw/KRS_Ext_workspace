@@ -6,7 +6,7 @@ import { JSDOM } from 'jsdom';
 import { createGongmunPanel } from '../gongmunpanel.js';
 import { createDispatcher } from '../actions/dispatch.js';
 import { addedName, newCard } from '../gmconsultcards.js';
-import { blankDraft } from '../src/gongmun.js';
+import { blankDraft, consultDetail, draftForRecord } from '../src/gongmun.js';
 import { consultMailAssignments, expertOf } from '../src/gmmail.js';
 import { addExpert, addExpertsWork, addFiles, blankConsult, casesFrom, mailFilesOf } from '../src/consult.js';
 
@@ -815,6 +815,63 @@ test('건별 자문료 — 자문 내역과 파일 양쪽에서 서면·대면 �
   assert.equal(reopened.state.work.consult.draft.fee, 1650000);
   assert.equal(reopened.$(files + '[data-f="hours"]').value, '1.5');
   assert.deepEqual(reopened.state.work.consult.consult.experts.map(x => x.grade), ['A','A','AA']);
+});
+
+test('저장된 등급 금액이 남아도 서면 4명 × 2건은 두 탭·공문 표 모두 위원별 40만원, 전체 160만원이다', async t => {
+  const { open, store } = fixture(t);
+  const w = store.gongmunDraft.consult;
+  const m = w.consult;
+  addFiles(m, 'works', [{ src: '두 번째 보고서.pdf', size: 1 }]);
+  m.experts[0].grade = 'A';
+  for (const [name, grade] of [['이위원', 'A'], ['박위원', 'AA'], ['최위원', 'AAA']]) addExpert(m, { name, grade, email: 'expert' + m.experts.length + '@example.org' });
+  for (const e of m.experts) e.works = m.works.map(x => x.id);
+  w.body = null;
+  Object.assign(w.draft, { method: '대면', unit: 200000, fee: 2200000, cases: casesFrom(m, {}, { method: '대면' }) });
+  store.gongmunMail.consult.body = '3. 자문 방식 및 비용: 서면\n4. 비용: 각20만원 총 40만원\n별도 안내';
+  const { $, state, click, input } = await open();
+  const all = selector => [...$('#gmWorkspace').querySelectorAll(selector)];
+  assert.match($('#gmBody').value, /2,200,000원/);
+  input('#gmBody', $('#gmBody').value + '\n추가 안내');
+  await click('#gmWorkFees [data-all-method="서면"]');
+  assert.equal(state.work.consult.draft.fee, 1600000);
+  assert.deepEqual(state.work.consult.draft.cases.map(row => row.fee), Array(8).fill(200000));
+  for (const id of ['gmWorkFees', 'gmWorks']) {
+    assert.deepEqual(all('#' + id + ' [data-subtotal]').map(n => n.textContent), ['800,000원', '800,000원']);
+    assert.equal($('#' + id + ' [data-sum]').textContent, '전체 예산 1,600,000원');
+  }
+  assert.match($('#gmExperts [data-sum]').textContent, /표 8줄 · 전체 예산 1,600,000원/);
+  assert.equal(all('#gmExperts [data-act="pick"]').filter(n => n.title.includes('200,000원')).length, 8);
+  assert.equal($('#gmBody').value.match(/2건 \| 400,000원/g)?.length, 4);
+  assert.match($('#gmBody').value, /8건 \| 1,600,000원/);
+  assert.match($('#gmBody').value, /추가 안내/);
+  const record = draftForRecord('consult', state.work.consult.draft);
+  assert.equal(record.fee, 1600000);
+  const detail = consultDetail(record);
+  assert.equal(detail.groups.length, 4);
+  assert.deepEqual(detail.groups.flatMap(g => g.items.map(i => i.fee)), Array(8).fill('200,000원'));
+  await click('#gmViewMail');
+  await click('#gmMailModeEach');
+  assert.equal(all('#gmMailPeople [data-pick]').length, 4);
+  for (let i = 0; i < 4; i++) {
+    all('#gmMailPeople [data-pick]')[i].click();
+    assert.match($('#gmMailBody').value, /서면\(1건당 20만원, 2건 : 40만원\)\n별도 안내/);
+    assert.doesNotMatch($('#gmMailBody').value, /4\. 비용|60만원|80만원/);
+  }
+});
+
+test('배정 모형이 없는 대면 초안에서는 같은 보고서라도 위원별 금액으로 건별 소계를 보여 준다', async t => {
+  const { open, store } = fixture(t);
+  const w = store.gongmunDraft.consult;
+  delete w.consult;
+  w.body = null;
+  Object.assign(w.draft, { method: '대면', unit: null, cases: [
+    { name: '가위원', report: '공통 보고서', fee: 310000 },
+    { name: '나위원', report: '공통 보고서', fee: 420000 },
+  ] });
+  const { $ } = await open();
+  assert.equal($('#gmWorkFees [data-subtotal]').textContent, '730,000원');
+  assert.equal($('#gmWorks [data-basis]').title, '가위원 · 310,000원\n나위원 · 420,000원');
+  assert.match($('#gmExperts .gmc-experts li:last-child [data-act="pick"]').title, /420,000원/);
 });
 
 test('라운드 병합 — 같은 과제의 위원만 골라 본문·세부내역·회신을 합치고, 일부만 쓴 카드는 전체 완료로 남기지 않는다', async t => {
