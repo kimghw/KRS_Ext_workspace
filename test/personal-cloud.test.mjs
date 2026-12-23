@@ -101,7 +101,7 @@ test('새 자문 카드의 위원별 회신 기한과 원본을 패널을 닫은
   save({gongmunDraft:{newValue:a.state.gongmunDraft}},'local');
   window.close();
   await fire();
-  assert.deepEqual(Object.keys(a.state[CLOUD_CHECKPOINT].base),['card:'+id], '메일은 보내지 않는다');
+  assert.deepEqual(Object.keys(a.state[CLOUD_CHECKPOINT].base),['card:'+id,'mail:source'], '저장한 메일 기록도 보낸다');
   const local = {card:{id:'consult:here',no:2,name:'',done:false},draft:{subject:'다른 초안'},hasFiles:true};
   b.state.gongmunDraft = {consult:local};
   const writes = d.site.writes;
@@ -124,12 +124,12 @@ test('새 자문 카드의 위원별 회신 기한과 원본을 패널을 닫은
   assert.match(c.body,/가 2026\. 12\. 28\..*나 2027\. 1\. 4\./);
 });
 
-test('새 카드 전송은 양쪽 스위치·본인·원본을 확인하고 기존 원격 카드를 대체하지 않는다', async () => {
+test('백그라운드 전송은 OneDrive 동의·본인·원본을 확인하고 기존 원격 카드를 대체하지 않는다', async () => {
   const d = drive(), a = pc(d), b = pc(d);
   const id = 'consult:new', other = 'consult:ready';
   a.state.gongmunDraft = {consult:{card:{id},draft:{subject:'원본 준비 중'},hasFiles:true},
     consultOthers:[{card:{id:other},draft:{subject:'준비됨'}}]};
-  const send = () => a.run({publishCards:[id,other]});
+  const send = () => a.run({publishOnly:true});
   a.state.personalSyncOn = true;
   await assert.rejects(send(),{code:'BUSY'});
   assert.equal(d.site.writes,0);
@@ -141,10 +141,10 @@ test('새 카드 전송은 양쪽 스위치·본인·원본을 확인하고 기�
   assert.equal((await send()).pushed,1);
   Object.assign(b.state,{personalSyncOn:true,personalCloudOn:true,myName:'다른 사용자',
     gongmunDraft:{consult:{card:{id},draft:{subject:'이미 다른 PC가 올린 카드'}}}});
-  await assert.rejects(b.run({publishCards:[id]}),/사용자 이름/);
+  await assert.rejects(b.run({publishOnly:true}),/사용자 이름/);
   b.state.myName = a.state.myName;
   const writes = d.site.writes;
-  assert.equal((await b.run({publishCards:[id]})).pushed,0);
+  assert.equal((await b.run({publishOnly:true})).pushed,0);
   assert.equal(d.site.writes,writes);
   assert.equal(b.state[CLOUD_CHECKPOINT],undefined);
   assert.equal((await b.run()).conflicts[0].key,'card:'+id);
@@ -305,7 +305,7 @@ test('공유 권한이 있는 폴더에는 올리지 않는다', async () => {
   }
 });
 
-test('같은 PC 저장소와 기준점이 따로이고, 사용자가 폴더를 지웠으면 다시 켤 때 새로 올린다', async () => {
+test('구버전 로컬 기준점을 섞지 않고, 사용자가 폴더를 지웠으면 다시 켤 때 새로 올린다', async () => {
   const d = drive(), a = pc(d, ['one']);
   a.state.personalSyncState = { rev: 29, root: 'f'.repeat(64), base: { 'mail:gone': { tag: 'x', meta: 'y' } }, received: [] };
   const local = structuredClone(a.state.personalSyncState);
@@ -323,48 +323,49 @@ function createRun(a, { site, sp }) {
   return options => syncPersonal({ files: a.files, storage: a.storage, send: cloud.send, full: true, stateKey: CLOUD_CHECKPOINT, ...options });
 }
 
-test('PC 사이 맞춤은 따로 켜고, 자동일 때는 띄엄띄엄 돌며 로그인이 풀리면 단추를 보인다', async () => {
+test('OneDrive 동기화는 한 번만 켜고, 자동 전송 간격을 지키며 로그인이 풀리면 단추를 보인다', async t => {
   const { window } = new JSDOM(fs.readFileSync(new URL('../sidepanel.html', import.meta.url), 'utf8'));
   const $ = id => window.document.getElementById(id);
-  const wait = () => new Promise(r => setTimeout(r, 10));
-  const saved = {}, calls = { local: 0, cloud: [] };
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const wait = () => new Promise(r => setImmediate(r));
+  const saved = {}, calls = [];
   let changed, failure, time = 0;
   const ok = { rev: 1, pulled: 0, pushed: 0, skipped: 0, conflicts: [] };
   const conflict = { key: 'mail:A', title: '제목', here: '1', there: '2' };
-  const api = { storage: { local: { get: async () => saved, set: async p => Object.assign(saved, p) }, onChanged: { addListener(fn) { changed = fn; } } } };
+  const api = { storage: { local: { get: async () => ({...saved}), async set(patch) {
+    const changes = Object.fromEntries(Object.entries(patch).map(([k,newValue]) => [k,{oldValue:saved[k],newValue}]));
+    Object.assign(saved, patch);
+    changed(changes, 'local');
+  } }, onChanged: { addListener(fn) { changed = fn; } } } };
   const ui = await wirePersonalSync({ $, api, now: () => time,
-    run: async () => { calls.local++; return ok; },
-    runCloud: async o => { calls.cloud.push(o); if (failure) throw failure; return { ...ok, conflicts: o.resolve ? [] : [conflict] }; } });
+    runCloud: async o => { calls.push(o); if (failure) throw failure; return { ...ok, conflicts: o.resolve ? [] : [conflict] }; } });
   try {
-    assert.equal($('personalCloudOn').disabled, true);
+    assert.equal($('personalRun').disabled, true);
     $('personalOn').click(); await wait();
-    assert.deepEqual([calls.local, calls.cloud.length], [1, 0]);
-    $('personalCloudOn').click(); await wait();
-    assert.equal(saved.personalCloudOn, true);
-    assert.equal(calls.cloud[0].fresh, true);
+    assert.equal(calls.length, 1);
+    assert.equal(saved.personalOneDriveOn, true);
+    assert.equal(calls[0].fresh, true);
     window.confirm = () => true;
-    const locals = calls.local;
     $('personalConflicts').querySelector('[data-store=cloud][data-choice=remote]').click(); await wait();
-    assert.equal(calls.cloud[1].resolve.choice, 'remote');
-    assert.equal(calls.local, locals, 'OneDrive 쪽 충돌은 OneDrive만 푼다');
+    assert.equal(calls[1].resolve.choice, 'remote');
+    assert.equal(calls.length, 2);
 
     failure = err('auth', '로그인하세요');
     $('personalRun').click(); await wait();
     assert.equal($('personalCloudOpen').hidden, false);
-    assert.match($('personalCloudStatus').textContent, /로그인하세요/);
-    assert.doesNotMatch($('personalStatus').textContent, /중단/);
+    assert.match($('personalStatus').textContent, /로그인하세요/);
 
     // 고친 직후라도 1분이 지나야 다시 올린다
     failure = null;
-    const before = calls.cloud.length;
+    const before = calls.length;
     time += 30000;
-    changed({ mailtrackBook: {} }, 'local');
-    await new Promise(r => setTimeout(r, 2600));
-    assert.equal(calls.cloud.length, before);
+    await api.storage.local.set({ mailtrackBook: {items:[]} });
+    t.mock.timers.tick(2600); await wait();
+    assert.equal(calls.length, before);
     time += 40000;
-    changed({ mailtrackBook: {} }, 'local');
-    await new Promise(r => setTimeout(r, 2600));
-    assert.equal(calls.cloud.length, before + 1);
+    await api.storage.local.set({ mailtrackBook: {items:[item('one')]} });
+    t.mock.timers.tick(2600); await wait();
+    assert.equal(calls.length, before + 1);
     assert.equal($('personalCloudOpen').hidden, true);
   } finally { ui.stop(); window.close(); }
 });
@@ -377,6 +378,88 @@ const mail = (replies = [], extra = {}) => normalizeItem({ id: 'm', subject: '�
   expect: ['a', 'b'].map(k => ({ key: k, label: k, addresses: [k + '@x.org'], state: 'open' })), replies,
   consult: { requestedAt: 1, assignments: ['a', 'b'].map(k => ({ address: k + '@x.org', topics: ['1'] })), ...extra } });
 const accepted = (n, judge) => ({ review: 'accepted', counted: true, reviewedAt: at(n), ...(judge ? { judge: { decision: 'accepted', by: 'claude', at: at(n), applied: true } } : {}) });
+
+test('OneDrive 단일 설정으로 작업 전체를 이어 받고 메일 원문과 첨부는 제외한다', {timeout:10000}, async t => {
+  const d = drive(), a = pc(d), b = pc(d);
+  const id = 'consult:new', key = 'card:'+id;
+  a.state.personalOneDriveOn = true;
+  a.state.gongmunDraft.consult = {card:{id,no:1},draft:{subject:'처음'},hasFiles:true};
+  a.state.gongmunMail = {[id]:{sent:['s1']}};
+  a.state.gongmunMailTemplates = {consult:{subject:'검토 요청',body:'{자문위원명} {자문위원직급}님\n{검토요청문건표}'}};
+  a.state.mailtrackBook.items = [mail([reply('r1','a',accepted(2,true))])];
+  const bundle = {kind:id,files:[{name:'의견서.pdf',dataUrl:'data:;base64,QQ=='}]};
+  await a.files.replace('card',id,bundle);
+  const file = attachmentId=>({itemId:'m',messageId:'r1',attachmentId,bytes:new Uint8Array([1,2])});
+  await a.files.replace('mail','m',{bodies:[{itemId:'m',messageId:'r1',content:'OUTLOOK-BODY'}],
+    files:[file('outlook-only'),file('link:mine')]});
+  let save, fire;
+  wirePersonalPublish({
+    api:{runtime:{},storage:{local:a.storage,onChanged:{addListener(fn){save=fn;}}}},
+    locks:{request:(_,fn)=>fn()}, timers:{setTimeout(fn){fire=fn;},clearTimeout(){},setInterval(){},clearInterval(){}},
+    store:()=>a.cloud,sync:opts=>syncPersonal({...opts,files:withoutMailFiles(a.files)}),
+  });
+  save({gongmunDraft:{newValue:a.state.gongmunDraft}},'local');
+  await fire();
+  assert.equal(a.state[CLOUD_CHECKPOINT].base['mail:m'].value.replies[0].judge.decision,'accepted');
+  const chunks = [...d.site.files].filter(([p])=>p.includes('/chunks/')).map(([,f])=>Buffer.from(f.text,'base64').toString()).join('');
+  assert.doesNotMatch(chunks,/OUTLOOK-BODY|outlook-only/);
+
+  // 로컬 전용이었던 프로필도 한 번 켜면 카드·원본부터 메일·템플릿까지 받는다. 브리지 없음.
+  const {window} = new JSDOM(fs.readFileSync(new URL('../sidepanel.html',import.meta.url),'utf8'));
+  const $ = name=>window.document.getElementById(name);
+  b.state.personalSyncOn = true;
+  const settled = Promise.withResolvers();
+  const ui = await wirePersonalSync({$,api:{storage:{local:b.storage}},runCloud:async opts=>{
+    try {
+      const result = await b.run({...opts,files:withoutMailFiles(b.files),merge:mergeMail});
+      if (!result.newCardsFirst) settled.resolve();
+      return result;
+    } catch(e) { settled.reject(e); throw e; }
+  }});
+  t.after(()=>{ui.stop();window.close();});
+  assert.equal($('personalOn').checked,false);
+  assert.equal($('personalCloudOn'),null);
+  $('personalOn').click();
+  await settled.promise;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(b.state.personalOneDriveOn,true);
+  assert.equal(b.state.personalSyncState,undefined);
+  assert.match($('personalStatus').textContent,/OneDrive 자문 1건.*받음 3건/);
+  assert.deepEqual(await b.files.read('card',id),bundle);
+  assert.deepEqual(b.state.gongmunMail,a.state.gongmunMail);
+  assert.deepEqual(b.state.gongmunMailTemplates,a.state.gongmunMailTemplates);
+  assert.equal(b.state.mailtrackBook.items[0].replies[0].judge.decision,'accepted');
+  assert.deepEqual(await b.files.read('mail','m'),{bodies:[],files:[file('link:mine')]});
+
+  // 저장된 카드의 후속 수정·발송·템플릿 변경도 패널 없이 전송한다.
+  a.state.gongmunDraft.consult.draft.subject = '수정';
+  a.state.gongmunMail[id].sent.push('s2');
+  a.state.gongmunMailTemplates.consult.subject = '재검토';
+  save({gongmunMail:{newValue:a.state.gongmunMail}},'local');
+  await fire();
+  await $('gmCardCloudRun').onclick();
+  assert.equal(b.state.gongmunDraft.consult.draft.subject,'수정');
+  assert.deepEqual(b.state.gongmunMail[id].sent,['s1','s2']);
+  assert.equal(b.state.gongmunMailTemplates.consult.subject,'재검토');
+
+  // 동시에 바뀐 자문과 템플릿은 워커가 소리 없이 덮지 않고 패널에서 선택한다.
+  b.state.gongmunDraft.consult.draft.subject = 'OneDrive 수정';
+  b.state.gongmunMailTemplates.consult.subject = 'OneDrive 제목';
+  await $('personalRun').onclick();
+  const before = structuredClone(a.state[CLOUD_CHECKPOINT]);
+  a.state.gongmunDraft.consult.draft.subject = '별도 수정';
+  a.state.gongmunMailTemplates.consult.subject = '별도 제목';
+  a.state.mailtrackBook.items[0].note = '수신 확인';
+  save({gongmunDraft:{newValue:a.state.gongmunDraft}},'local');
+  await fire();
+  assert.deepEqual(a.state[CLOUD_CHECKPOINT].base[key],before.base[key]);
+  assert.deepEqual(a.state[CLOUD_CHECKPOINT].templates,before.templates);
+  assert.equal(a.state[CLOUD_CHECKPOINT].base['mail:m'].value.note,'수신 확인');
+  const result = await a.run({files:withoutMailFiles(a.files),merge:mergeMail});
+  assert.deepEqual(result.conflicts.map(c=>c.key).sort(),[key,'template:consult']);
+  assert.equal(a.state.gongmunDraft.consult.draft.subject,'별도 수정');
+  assert.equal(a.state.gongmunMailTemplates.consult.subject,'별도 제목');
+});
 
 test('메일은 확인·수신·분석 결과와 넣은 파일만 나누고 본문·첨부는 올리지도 지우지도 않는다. 카드 파일은 나눈다', async () => {
   const d = drive(), a = pc(d), b = pc(d);

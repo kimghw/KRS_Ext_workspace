@@ -7,10 +7,10 @@ const card = (name, subject = name) => ({ card: { id: 'consult:' + name }, draft
 const draft = (consult, ...consultOthers) => ({ consult, consultOthers });
 
 function worker(sync = async () => ({})) {
-  const data = { personalSyncOn: true, personalCloudOn: true };
+  const data = { personalOneDriveOn: true };
   const calls = [], events = {}, waits = new Map(), alive = new Set();
   const event = key => ({ addListener(fn) { events[key] = fn; } });
-  const storage = { local: { get: async keys => Object.fromEntries(keys.map(k => [k, data[k]])) },
+  const storage = { local: { get: async keys => Object.fromEntries(keys.filter(k => k in data).map(k => [k, data[k]])) },
     onChanged: event('change') };
   const api = { storage, runtime: { onStartup: event('start'), onInstalled: event('install') } };
   const timers = {
@@ -28,17 +28,17 @@ function worker(sync = async () => ({})) {
     store: () => ({ send: () => assert.fail('실제 통신 금지'), close: async () => { closed++; } }),
     sync: async opts => {
       assert.equal(alive.size, 1);
-      calls.at(-1).ids = opts.publishCards;
+      calls.at(-1).publish = opts.publishOnly;
       calls.at(-1).state = opts.stateKey;
       return sync(opts);
     },
   });
   return {
     data, calls, events, waits,
-    save(next) {
-      const oldValue = data.gongmunDraft;
-      data.gongmunDraft = next;
-      events.change({ gongmunDraft: { oldValue, newValue: next } }, 'local');
+    save(next, key = 'gongmunDraft') {
+      const oldValue = data[key];
+      data[key] = next;
+      events.change({ [key]: { oldValue, newValue: next } }, 'local');
     },
     async run() {
       assert.equal(waits.size, 1);
@@ -47,58 +47,95 @@ function worker(sync = async () => ({})) {
       waits.delete(fn);
       await fn();
       assert.equal(alive.size, 0);
-      assert.equal(closed, calls.filter(c => c.ids).length);
+      assert.equal(closed, calls.filter(c => c.publish).length);
     },
   };
 }
 
-test('패널 없이도 새로 저장하거나 이어서 고친 미전송 자문만 묶어서 보낸다', async () => {
+test('패널 없이도 새 자문과 기존 자문의 수정·완료를 모아 OneDrive에 보낸다', async () => {
   const w = worker();
   w.data[CLOUD_CHECKPOINT] = { base: { 'card:consult:old': {} } };
-  const unchanged = card('other');
-  w.data.gongmunDraft = draft(unchanged, card('old'), card('edited'));
-  w.save(draft(card('new'), unchanged, card('old', '고침'), card('edited')));
-  w.save(draft(card('new', '최종'), unchanged, card('old', '고침'), card('edited', '추가')));
+  const done = card('old', '수정');
+  done.card.done = true;
+  w.data.gongmunDraft = draft(card('old'));
+  w.save(draft(card('old', '수정')));
   await w.run();
-  assert.deepEqual(w.calls, [{ name: CHECKPOINT, ids: ['consult:new', 'consult:edited'], state: CLOUD_CHECKPOINT }]);
-  w.save({ ...w.data.gongmunDraft, by: '다른 공문만 바꿈' });
+  w.save(draft(done));
+  await w.run();
+  w.save(draft(card('new'), done));
+  w.save(draft(card('new', '최종'), done));
+  await w.run();
+  assert.deepEqual(w.calls, Array(3).fill({ name: CHECKPOINT, publish: true, state: CLOUD_CHECKPOINT }));
+  w.save({ ...draft(done, card('new', '최종')), edu: { draft: { subject: '다른 공문' } } });
   w.save({ ...draft(card('received')), by: 'personalSync' });
   w.events.change({ gongmunDraft: { newValue: draft(card('remote')) }, [CHECKPOINT]: {} }, 'local');
   w.events.change({ gongmunDraft: { newValue: draft(card('session')) } }, 'session');
   assert.equal(w.waits.size, 0);
 });
 
-test('시작과 확장 갱신 뒤에는 기존·완료·수신 카드를 뺀 나머지를 재확인한다', async () => {
+test('발송 내역·추적 메일과 공통 틀을 전송하고 동기화로 받은 값과 조회 시각은 다시 보내지 않는다', async () => {
   const w = worker();
-  w.data[CHECKPOINT] = { received: ['card:consult:fromLocal'] };
-  w.data[CLOUD_CHECKPOINT] = { base: { 'card:consult:sent': {} }, received: ['card:consult:fromCloud'] };
-  const done = card('done');
-  done.card.done = true;
-  w.data.gongmunDraft = draft(card('sent'), card('fromLocal'), done, card('fromCloud'), card('new'));
-  w.events.start();
+  w.data.gongmunDraft = draft(card('one'));
+  w.save({ 'consult:one': { sent: ['sent'] } }, 'gongmunMail');
   await w.run();
-  assert.deepEqual(w.calls[0].ids, ['consult:new']);
-  w.events.install();
-  w.data[CLOUD_CHECKPOINT].base['card:consult:new'] = {}; // 먼저 자물쇠를 얻은 패널이 올렸다.
+  const mail = { id: 'one', subject: '회신' };
+  w.save({ items: [mail] }, 'mailtrackBook');
   await w.run();
-  assert.equal(w.calls[1].ids, undefined);
+  w.save({ items: [{ ...mail, downloads: [12] }], syncedUntil: '오늘' }, 'mailtrackBook');
+  w.save({ ...w.data.gongmunMail, other: { subject: '다른 공문' } }, 'gongmunMail');
+  w.events.change({ [CLOUD_CHECKPOINT]: {}, mailtrackBook: { newValue: { items: [mail] } },
+    gongmunMailTemplates: { newValue: { consult: {} } } }, 'local');
+  assert.equal(w.waits.size, 0);
+  w.data.gongmunDraft = {};
+  w.data.mailtrackBook = {};
+  w.save({ consult: { subject: '제목', body: '본문' } }, 'gongmunMailTemplates');
+  await w.run();
+  w.data[CLOUD_CHECKPOINT] = { templates: { consult: { tag: '기존' } } };
+  w.save({}, 'gongmunMailTemplates');
+  await w.run();
+  assert.equal(w.calls.filter(c => c.publish).length, 4);
 });
 
-test('스위치가 꺼져 있으면 보내지 않고, 보내는 중에 끄면 재시도도 중단한다', async () => {
-  for (const key of ['personalSyncOn', 'personalCloudOn']) {
+test('브라우저 시작과 확장 갱신 때 이미 저장한 자료를 점검하고 빈 자료는 건너뛴다', async () => {
+  const w = worker();
+  w.save(draft({ draft: { subject: 'ID 없음' } }));
+  w.save({ items: [{ subject: 'ID 없음' }] }, 'mailtrackBook');
+  assert.equal(w.waits.size, 0);
+  w.events.start();
+  await w.run();
+  assert.equal(w.calls[0].publish, undefined);
+  w.data[CLOUD_CHECKPOINT] = { base: { 'card:consult:sent': {} }, received: ['card:consult:sent'] };
+  w.data.gongmunDraft = draft(card('sent'));
+  w.events.start();
+  await w.run();
+  assert.equal(w.calls[1].publish, true);
+  w.data.gongmunDraft = {};
+  w.data.mailtrackBook = { items: [{ id: 'confirmed' }] };
+  w.events.install();
+  await w.run();
+  assert.equal(w.calls[2].publish, true);
+});
+
+test('OneDrive 선택이 예전 설정보다 우선하며 전송 중에 끄면 재시도도 중단한다', async () => {
+  for (const key of ['personalOneDriveOn', 'personalSyncOn', 'personalCloudOn']) {
     let stopped = false;
     const w = worker(async ({ ready }) => {
       assert.ok(ready());
-      w.data[key] = false;
-      w.events.change({ [key]: { newValue: false } }, 'local');
+      if (key === 'personalOneDriveOn') {
+        w.save(false, 'personalSyncOn');
+        assert.ok(ready());
+      }
+      w.save(false, key);
       stopped = !ready();
       return { retry: true };
     });
+    if (key !== 'personalOneDriveOn') delete w.data.personalOneDriveOn;
+    Object.assign(w.data, { personalSyncOn: true, personalCloudOn: true });
     w.data[key] = false;
     w.save(draft(card('one')));
     await w.run();
     assert.deepEqual(w.calls, []);
-    w.data[key] = true;
+    w.save(true, key);
     w.save(draft(card('one', '전송 중')));
     await w.run();
     assert.equal(stopped, true);

@@ -1,4 +1,4 @@
-// 개인 동기화의 두 번째 저장소 — 내 OneDrive의 공유하지 않은 폴더(PC 사이). native/personal-sync.mjs와 같은
+// 개인 동기화 저장소 — OneDrive의 공유하지 않은 폴더. native/personal-sync.mjs와 같은
 // head·get·put·commit을 SharePoint 파일로 한다. 읽기·쓰기는 rerp/spstore.js(브라우저 로그인)를 그대로 부른다.
 //
 //   heads/head-<판>.json   판마다 새 파일. "이미 있으면 실패"로 만들므로 두 PC가 같은 판을 동시에 낼 수 없다.
@@ -17,8 +17,8 @@ const HEAD = /^head-(\d{10})\.json$/;
 const CHUNK = /^([0-9a-f]{64})\.txt$/;
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
-const stale = () => fail('STALE', '다른 PC에서 먼저 저장했습니다. 다시 읽어 주세요.');
-const missing = () => fail('MISSING', 'OneDrive의 개인 동기화 자료가 일부 없습니다. 원본 PC를 확인하세요.');
+const stale = () => fail('STALE', 'OneDrive에 새 변경 사항이 있습니다. 다시 동기화하세요.');
+const missing = () => fail('MISSING', 'OneDrive의 동기화 자료가 일부 없습니다. 원본 파일을 확인하세요.');
 const headName = rev => 'head-' + String(rev).padStart(10, '0') + '.json';
 const chunkName = hash => hash + '.txt';
 

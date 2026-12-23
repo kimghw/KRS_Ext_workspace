@@ -87,16 +87,18 @@ async function mailTransaction(idb, id, mode, bundle) {
  */
 export function withoutMailFiles(files) {
   const own = row => String(row.attachmentId).startsWith('link:');
+  // 구버전이 저장한 사본을 읽고 합칠 때도 본문과 Outlook 첨부를 다시 올리지 않는다.
+  const project = (kind, data) => kind === 'mail' ? { bodies: [], files: data.files.filter(own) } : data;
   return {
+    project,
     async read(kind, id) {
-      const data = await files.read(kind, id);
-      return kind === 'mail' ? { bodies: [], files: data.files.filter(own) } : data;
+      return project(kind, await files.read(kind, id));
     },
     async replace(kind, id, bundle, value) {
       if (kind !== 'mail') return files.replace(kind, id, bundle);
       if (value?.cleanedAt) return files.replace(kind, id, { bodies: [], files: [] }); // 다른 PC에서 완료했다
       const here = await files.read(kind, id);
-      return files.replace(kind, id, { bodies: here.bodies, files: [...here.files.filter(f => !own(f)), ...bundle.files] });
+      return files.replace(kind, id, { bodies: here.bodies, files: [...here.files.filter(f => !own(f)), ...bundle.files.filter(own)] });
     },
   };
 }

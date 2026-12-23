@@ -1,5 +1,4 @@
-// 본인이 켠 프로필끼리만 공유한다 — 같은 PC는 로컬 저장소, PC 사이는 내 OneDrive(personalcloud.js).
-// 저장소마다 기준점이 따로다. SharePoint의 과제별 요약과 별도다.
+// 개인 동기화는 본인의 OneDrive를 사용한다. 이전 로컬 기준점은 OneDrive에 섞지 않는다.
 import { cardTitle, savedConsults } from '../gmconsultcards.js';
 import { BOOK_VERSION, normalizeBook } from '../mailtrack/model.js';
 import { createChunks, fingerprint } from './personalchunks.js';
@@ -7,6 +6,13 @@ import { MAIL_KINDS, mailTemplateProblem } from './gmmail.js';
 
 export const CHECKPOINT = 'personalSyncState';
 export const CLOUD_CHECKPOINT = 'personalCloudState';
+export const SYNC_ON = 'personalOneDriveOn';
+export const SYNC_FLAGS = [SYNC_ON,'personalSyncOn','personalCloudOn'];
+// 예전 로컬 전용 동의만으로 개인 자료를 OneDrive에 올리지 않는다.
+export function oneDriveEnabled(data) {
+  return Object.hasOwn(data,SYNC_ON) ? data[SYNC_ON] === true :
+    data.personalSyncOn === true && data.personalCloudOn === true;
+}
 const DATA_KEYS = ['myName','mailtrackBook','gongmunDraft','gongmunMail','gongmunMailTemplates'];
 export const LOCAL_KEYS = [...DATA_KEYS,CHECKPOINT];
 const changed = () => Object.assign(new Error('동기화 중 변경이 있어 잠시 뒤 다시 시도합니다.'), {code:'BUSY'});
@@ -39,7 +45,7 @@ async function identify(local, remote) {
   const name = local.myName?.trim();
   if (!name) throw new Error('설정 › 일반에서 내 이름을 먼저 확인하세요.');
   const owner = await fingerprint(name);
-  if (remote.owner && remote.owner !== owner) throw new Error('개인 저장소와 이 프로필의 사용자 이름이 다릅니다.');
+  if (remote.owner && remote.owner !== owner) throw new Error('저장된 사용자 이름과 설정 › 일반의 내 이름이 다릅니다.');
   const book = local.mailtrackBook;
   let account = remote.account;
   for (const mail of [book?.me, book?.settings?.userEmail]) {
@@ -60,10 +66,10 @@ function checkValue(key,value) {
 
 // 공통 메일 틀은 카드가 없어도 이어 쓴다. 목록 안에 원문을 두어 구버전도 보존하며,
 // 기본값으로 되돌린 것은 null로 남겨 다른 PC의 옛 틀이 다시 살아나지 않게 한다.
-async function syncTemplates(local, remote, before, resolve, restoreCard) {
+async function syncTemplates(local, remote, before, resolve, skip, publishOnly) {
   const values = {...remote.mailTemplates}, base = {...before.templates};
   const result = {values,base,patch:{},pushed:0,pulled:0,conflicts:[]};
-  if (restoreCard) return result;
+  if (skip) return result;
   if (remote.mailTemplates != null && (typeof remote.mailTemplates !== 'object' || Array.isArray(remote.mailTemplates))) throw damaged();
   const mine = local.gongmunMailTemplates || {};
   let incoming;
@@ -79,6 +85,8 @@ async function syncTemplates(local, remote, before, resolve, restoreCard) {
     };
     const value = clean(mine[kind] ?? null), other = hasRemote ? clean(values[kind]) : null;
     const here = await fingerprint(value), there = hasRemote ? await fingerprint(other) : null;
+    // 워커는 저장만 한다. 패널이 아직 읽지 않은 판은 그 기준점까지 그대로 남겨 둔다.
+    if (publishOnly && hasRemote && old?.tag !== there) continue;
     if (here === there) { base[kind] = {tag:here}; continue; }
     let upload = !hasRemote || old?.tag === there;
     if (hasRemote && (hasLocal || old) && old?.tag !== here && old?.tag !== there) {
@@ -190,40 +198,43 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,
 /** 같은 항목의 마지막으로 합의한 지문과 두 사본을 비교한다. 삭제는 다른 프로필로 전파하지 않는다.
  * merge(base,local,remote): 메일 기록이 양쪽에서 바뀌었을 때 묻지 않고 합친다. 합칠 때 견줄 마지막 기록도 기준점에 둔다.
  * fresh: 저장소가 비워졌으면(사용자가 폴더를 지움) 기준점을 버리고 처음부터 다시 올린다.
- * publishCards: 서비스 워커가 아직 올리지 않은 새 카드만 보낸다. 패널의 편집 내용은 바꾸지 않는다.
+ * publishOnly: 서비스 워커가 원격에서 바뀌지 않은 항목만 올린다. 수신·병합은 패널이 맡는다.
  * preferNewCards: 처음 보는 OneDrive 카드를 다른 자료보다 먼저 저장한다. 나머지는 패널이 이어서 맞춘다. */
 export async function syncPersonal({storage, files, send, ready = ()=>true, full = false, resolve, restore = false, progress,
-  stateKey = CHECKPOINT, fresh = false, merge, restoreCard, publishCards, preferNewCards = false}) {
+  stateKey = CHECKPOINT, fresh = false, merge, restoreCard, publishOnly = false, preferNewCards = false}) {
   if (!ready()) throw changed();
   const cloud = stateKey === CLOUD_CHECKPOINT;
-  const publishing = publishCards !== undefined;
   const keys = [...DATA_KEYS,stateKey];
-  if (publishing) {
-    if (!cloud || !Array.isArray(publishCards) || fresh || restoreCard || restore || resolve) throw changed();
-    keys.push('personalSyncOn','personalCloudOn');
+  if (publishOnly) {
+    if (!cloud || fresh || restoreCard || restore || resolve) throw changed();
+    keys.push(...SYNC_FLAGS);
   }
   const local = await storage.get(keys);
-  if (publishing && (local.personalSyncOn !== true || local.personalCloudOn !== true)) throw changed();
+  if (publishOnly && !oneDriveEnabled(local)) throw changed();
   const {rev,root} = await send({op:'head'});
   const before = (!(fresh && !rev) && local[stateKey]) || {};
   const base = before.base || {};
   if (before.rev > rev || (before.root && before.rev === rev && before.root !== root)) {
-    throw new Error('개인 저장소의 버전이 이전보다 오래되었습니다. 원본을 확인하세요.');
+    throw new Error('동기화 자료의 버전이 이전보다 오래되었습니다. 원본을 확인하세요.');
   }
-  const chunks = createChunks(publishing ? msg=>{
+  const chunks = createChunks(publishOnly ? msg=>{
     if (!ready()) throw changed();
     return send(msg);
   } : send,progress);
   const remote = await chunks.load(root);
   const identity = await identify(local,remote);
+  const readMail = async row => {
+    const data = await chunks.unpack(row);
+    return files.project ? files.project('mail',data) : data;
+  };
   const rows = {...remote.rows}, next = {...base};
   const entries = cardRecords(local), incoming = new Map(), merged = new Set();
-  const newKeys = cloud && preferNewCards && !publishing && !restoreCard && !restore && !resolve
+  const newKeys = cloud && preferNewCards && !publishOnly && !restoreCard && !restore && !resolve
     ? Object.keys(rows).filter(key=>key.startsWith('card:') && !entries.has(key) && !base[key]) : [];
-  const cardsOnly = publishing || newKeys.length > 0;
+  const cardsOnly = newKeys.length > 0;
   if (!cardsOnly) addMailRecords(entries,local);
   // 새 카드만 주고받는 차례에는 공통 틀도 손대지 않는다 — 원격 사본과 기준점을 그대로 넘긴다.
-  const templates = await syncTemplates(local,remote,before,resolve,restoreCard || cardsOnly);
+  const templates = await syncTemplates(local,remote,before,resolve,restoreCard || cardsOnly,publishOnly);
   const conflicts = [...templates.conflicts];
   const guard = async () => {
     const now = await storage.get(keys);
@@ -232,7 +243,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
     if (!ready() || keys.some(k=>!(cardsOnly && k === 'mailtrackBook') && !same(now[k],local[k]))) throw changed();
   };
   const missingCards = [], receivedCards = [];
-  const agreed = (kind,tag,meta,value) => ({tag,meta,...(merge && kind === 'mail' ? {value} : {}),
+  const agreed = (kind,tag,meta,value) => ({tag,meta,...((merge || publishOnly) && kind === 'mail' ? {value} : {}),
     ...(cloud && kind === 'card' ? {title:cardTitle(value.work)} : {})});
   let pushed = templates.pushed, skipped = 0, retry = false;
   async function receive(key,tag,value) {
@@ -247,14 +258,13 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   if (restoreCard && (!cloud || !restoreCard.key?.startsWith('card:') || !rows[restoreCard.key] ||
       entries.has(restoreCard.key) || await fingerprint(rows[restoreCard.key]) !== restoreCard.tag)) throw changed();
 
-  const targets = publishing
-    ? publishCards.map(id=>'card:'+id).filter(key=>entries.has(key) && !base[key] && !rows[key])
-    : newKeys.length ? newKeys : [...entries.keys(), ...Object.keys(rows)];
+  const targets = publishOnly ? entries.keys() : newKeys.length ? newKeys : [...entries.keys(), ...Object.keys(rows)];
   for (const key of new Set(targets)) {
     const [kind,id] = split(key);
     const value = entries.get(key), old = base[key], other = rows[key];
     if (!other && old) throw damaged();
     const there = other && await fingerprint(other);
+    if (publishOnly && other && old?.tag !== there) continue;
     const selected = restoreCard?.key === key;
     let received;
     if (!value && old && !restore && !selected) {
@@ -283,7 +293,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
       const bundle = await files.read(kind,id);
       if (kind === 'card' && value.work.hasFiles && !bundle?.files?.length) {
         // 초안 저장과 원본 파일 저장이 끝나는 순서는 일정하지 않다. 온전한 다른 카드는 먼저 보낸다.
-        if (publishing) { retry = true; continue; }
+        if (publishOnly) { retry = true; continue; }
         if (!there || old?.meta !== meta) throw new Error('자문 원본 파일을 찾지 못해 동기화를 멈췄습니다.');
         // 이쪽에서 고친 내용은 없고 파일만 빠졌다. 원격 문항이 바뀌었으면 첨부와 같은 판의 문항을 쓴다.
         await receive(key,there,old.tag === there ? value : await chunks.metadata(other));
@@ -292,7 +302,8 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
       packed = await chunks.pack(value,bundle);
       if (kind === 'mail' && !value.cleanedAt && other && old?.tag === there &&
           (!same(packed.files,other.files) || !same(packed.parts,other.parts))) {
-        if (repairMail(value,bundle,await chunks.unpack(other))) {
+        if (repairMail(value,bundle,await readMail(other))) {
+          if (publishOnly) continue; // 복원할 파일이 있으면 패널에서 기록과 함께 반영한다.
           packed = await chunks.pack(value,bundle);
           incoming.set(key,value);
         }
@@ -302,7 +313,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
       let upload = !other || old?.tag === there;
       if (!upload && old?.tag !== here && merge && kind === 'mail') {
         const both = merge(old?.value,value,await chunks.metadata(other));
-        const theirs = await chunks.unpack(other), row = r => r.messageId + '\x01' + (r.attachmentId || '');
+        const theirs = await readMail(other), row = r => r.messageId + '\x01' + (r.attachmentId || '');
         for (const store of ['bodies','files']) {
           const mine = new Set(bundle[store].map(row));
           const all = [...bundle[store],...theirs[store].filter(r=>!mine.has(row(r)))];
@@ -337,7 +348,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   }
 
   let head = {rev,root};
-  if (pushed || (!cardsOnly && !restoreCard && root && identity.account && !remote.account)) {
+  if (pushed || (!publishOnly && !cardsOnly && !restoreCard && root && identity.account && !remote.account)) {
     if (!ready()) throw changed();
     head = await chunks.commit(rev, {...remote,...identity,rows,
       ...(Object.keys(templates.values).length ? {mailTemplates:templates.values} : {})},guard);
@@ -347,7 +358,7 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   if (cloud) result.cardCount = Object.keys(rows).filter(key=>key.startsWith('card:')).length;
   if (newKeys.length) result.newCardsFirst = true;
   if (retry) result.retry = true;
-  if (publishing && !pushed) return result;
+  if (publishOnly && !pushed) return result;
   const received = new Set(before.received || []);
   for (const key of incoming.keys()) if (!base[key] && !merged.has(key)) received.add(key);
   const checkpoint = {rev:head.rev, root:head.root, base:next, received:[...received],

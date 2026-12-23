@@ -171,7 +171,7 @@
         </div>
         <div id="gmCardCloud" class="gm-card-cloud" hidden>
           <div class="gm-card-cloud-row">
-            <button type="button" id="gmCardCloudRun" class="ghost small" aria-describedby="gmCardCloudStatus" title="OneDrive에서 자문과 의견서를 확인하고 이 PC의 변경도 동기화합니다">다른 PC 확인</button>
+            <button type="button" id="gmCardCloudRun" class="ghost small" aria-describedby="gmCardCloudStatus" title="자문과 메일 전체를 OneDrive와 동기화합니다">지금 동기화</button>
             <span id="gmCardCloudStatus" role="status">OneDrive 확인 대기 중</span>
           </div>
           <details id="gmCardCloudMissing" hidden>
@@ -1282,20 +1282,18 @@
            칸마다 rERP 확장의 설정을 따르고(shareFolder 답 — rndpanel.js askPeer) 여기서 바꾼 칸만 이긴다(rndShare.own — src/rndshare.js plusOf·plusSet). 공유 폴더 칸은 비우면 따른다.
            배선·그리기는 rndpanel.js(paintShare · paintPlus), 맞추는 차례는 rerp/sharesync.js. -->
       <div id="setPlus" class="set-pane plus-pane" role="tabpanel" data-pane="plus" aria-labelledby="setTabPlus" hidden>
-        <section class="set-block" aria-label="개인 동기화">
-          <div class="set-block-head"><strong>개인 동기화</strong><span class="summary-detail">본인 프로필 · 본인 PC</span></div>
+        <section class="set-block" aria-labelledby="personalHeading">
+          <div class="set-block-head"><strong id="personalHeading">OneDrive 동기화</strong></div>
           <div class="set-options">
-            <label class="check-row"><span><strong>자문·메일 이어서 작업</strong> — 이 프로필에서 사용</span><input type="checkbox" id="personalOn" role="switch" disabled /></label>
-            <label class="check-row"><span><strong>PC 사이에도 맞춤</strong> — 내 OneDrive에 저장</span><input type="checkbox" id="personalCloudOn" role="switch" disabled /></label>
+            <label class="check-row"><span><strong>자문·메일 전체 자동 동기화</strong></span><input type="checkbox" id="personalOn" role="switch" aria-describedby="personalScope" disabled /></label>
           </div>
-          <p class="hint">본인 프로필에서만 켜세요. 자문 카드, 발송 내역, 회신 추적, 본문과 첨부를 이 PC에 저장합니다. 과제 공유 설정은 별도입니다.</p>
-          <p class="hint">PC 사이에는 자문 카드와 올린·만든 파일, 메일의 수신·확인·Claude 분석 결과를 맞춥니다. 메일 본문과 첨부는 PC마다 Outlook에서 받습니다. 자문료와 메일 주소가 암호 없이 내 OneDrive의 KRS-Workspace 폴더에 올라가니 이 폴더는 공유하지 마세요.</p>
+          <p id="personalScope" class="hint">자문 카드와 의견서, 올리거나 만든 파일, 메일 템플릿, 발송·수신·확인 내역과 Claude 분석 결과를 동기화합니다. 메일 본문과 첨부는 Outlook에서 받습니다.</p>
+          <p class="hint">자문료와 메일 주소가 별도 암호화 없이 저장됩니다. OneDrive의 KRS-Workspace 폴더를 공유하지 마세요.</p>
           <div class="set-actions">
-            <button id="personalRun" type="button" class="ghost small" disabled>지금 개인 동기화</button>
+            <button id="personalRun" type="button" class="ghost small" disabled>지금 동기화</button>
             <button id="personalRestore" type="button" class="ghost small" hidden>빠진 항목 다시 받기</button>
           </div>
           <p id="personalStatus" class="hint plus-state" role="status"></p>
-          <p id="personalCloudStatus" class="hint plus-state" role="status"></p>
           <div class="set-actions"><button id="personalCloudOpen" type="button" class="ghost small" hidden>OneDrive 열기</button></div>
           <div id="personalConflicts"></div>
         </section>

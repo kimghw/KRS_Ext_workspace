@@ -3361,7 +3361,7 @@ async function init() {
   wirePersonalSync({
     $, ready: () => gongmun.personalSyncReady() && mail.personalSyncReady(),
     refresh: () => mail.applyPersonalSync(),
-  }).catch(() => { $('personalStatus').textContent = '개인 동기화 설정을 읽지 못했습니다.'; });
+  }).catch(() => { $('personalStatus').textContent = 'OneDrive 동기화 설정을 읽지 못했습니다.'; });
   el.tabRoom.addEventListener('click', () => setMode('room'));
   el.tabCar.addEventListener('click', () => setMode('car'));
   el.tabMine.addEventListener('click', () => setMode('mine'));

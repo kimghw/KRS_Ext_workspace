@@ -1,79 +1,30 @@
-import { BRIDGE_HOST } from './gmmail.js';
 import { createPersonalFiles, withoutMailFiles } from './personalfiles.js';
 import { mergeMail } from './personalmerge.js';
 import { createCloudStore } from './personalcloud.js';
-import { CHECKPOINT, CLOUD_CHECKPOINT, syncPersonal } from './personalsync.js';
+import { CHECKPOINT, CLOUD_CHECKPOINT, SYNC_FLAGS, SYNC_ON, oneDriveEnabled, syncPersonal } from './personalsync.js';
 
-const ON = 'personalSyncOn', CLOUD_ON = 'personalCloudOn';
-// 쓸 때마다 작업 창이 열리므로 고친 것은 모아서, 다른 PC의 변경은 5분마다 본다.
+// 패널에서 작업을 저장하면 1분 안에 확인하고, 변경이 없어도 5분마다 새 내역을 받는다.
 const CLOUD_GAP = 60000, CLOUD_EVERY = 300000;
-const bridgeError = () => new Error('개인 동기화 브리지에 연결할 수 없습니다. 설정 › LLM의 로컬 연결을 확인하세요.');
-
-// 한 번의 맞춤에 포트 하나. 큰 파일의 조각마다 node 프로세스를 새로 띄우지 않는다.
-export function openPersonalPort(runtime) {
-  const port = runtime.connectNative(BRIDGE_HOST);
-  let pending, closed = false;
-  function close() {
-    if (closed) return;
-    closed = true;
-    pending?.reject(bridgeError());
-    port.disconnect();
-  }
-  port.onDisconnect.addListener(() => { void runtime.lastError; close(); });
-  port.onMessage.addListener(r => {
-    if (!pending) return;
-    const job = pending;
-    pending = null;
-    if (r?.ok) job.resolve(r);
-    else job.reject(Object.assign(new Error(r?.error || '개인 저장소 오류'), {code:r?.code}));
-  });
-  return {
-    close,
-    send(msg) {
-      return new Promise((resolve,reject) => {
-        if (closed || pending) throw bridgeError();
-        const timer = setTimeout(close, 30000);
-        pending = {
-          resolve(r) { clearTimeout(timer); resolve(r); },
-          reject(e) { clearTimeout(timer); reject(e); },
-        };
-        try { port.postMessage({task:'personalSync',...msg}); } catch { close(); }
-      });
-    },
-  };
-}
-
-async function runNative({api,...opts}) {
-  const pipe = openPersonalPort(api.runtime);
-  try {
-    return await syncPersonal({...opts, storage:api.storage.local, files:createPersonalFiles(), send:pipe.send, merge:mergeMail});
-  } finally { pipe.close(); }
-}
-
 let cloud;
 async function runCloudStore({api,...opts}) {
   cloud ||= createCloudStore({api});
   try {
-    return await syncPersonal({...opts, storage:api.storage.local, files:withoutMailFiles(createPersonalFiles()), send:cloud.send,
-      stateKey:CLOUD_CHECKPOINT, merge:mergeMail, preferNewCards:true});
+    return await syncPersonal({...opts, storage:api.storage.local, files:withoutMailFiles(createPersonalFiles()),
+      send:cloud.send, stateKey:CLOUD_CHECKPOINT, merge:mergeMail});
   } finally { await cloud.close(); }
 }
 
-export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refresh = ()=>{}, run = runNative, runCloud = runCloudStore, now = Date.now}) {
+export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refresh = ()=>{}, runCloud = runCloudStore, now = Date.now}) {
   const on = $('personalOn'), button = $('personalRun'), restore = $('personalRestore'), choices = $('personalConflicts');
-  const cloudOn = $('personalCloudOn'), login = $('personalCloudOpen');
+  const state = $('personalStatus'), login = $('personalCloudOpen');
   const cardCloud = $('gmCardCloud'), cardRun = $('gmCardCloudRun'), cardState = $('gmCardCloudStatus');
   const missing = $('gmCardCloudMissing'), cardList = $('gmCardCloudList');
   const doc = on.ownerDocument;
-  const stores = {
-    local: {run, state:$('personalStatus'), name:'개인 저장소', last:null},
-    cloud: {run:runCloud, state:$('personalCloudStatus'), name:'OneDrive', last:null},
-  };
-  let enabled = false, clouded = false, busy = false, stopped = false, timer, interval, queued = false;
-  let dirty = false, cloudAt = -Infinity, finishCloud = null;
-  const status = (message, error=false, store=stores.local) => {
-    store.state.textContent = message;
-    store.state.classList.toggle('error',error);
+  let enabled = false, busy = false, stopped = false, timer, interval, generation = 0;
+  let dirty = false, cloudAt = -Infinity, last = null, pending = null;
+  const status = (message, error=false) => {
+    state.textContent = message;
+    state.classList.toggle('error',error);
   };
   const cardStatus = (message, error=false, tip='') => {
     cardState.textContent = message;
@@ -83,12 +34,10 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
   function controls() {
     on.checked = enabled;
     on.disabled = busy;
-    cloudOn.checked = clouded;
-    cloudOn.disabled = !enabled || busy;
     button.disabled = !enabled || busy;
     restore.disabled = busy;
     for (const btn of choices.querySelectorAll('button')) btn.disabled = busy;
-    cardCloud.hidden = !enabled || !clouded || doc.body.classList.contains('compare-tab');
+    cardCloud.hidden = !enabled || doc.body.classList.contains('compare-tab');
     cardRun.disabled = cardCloud.hidden || busy;
     for (const btn of cardList.querySelectorAll('button')) btn.disabled = cardRun.disabled;
   }
@@ -96,7 +45,7 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
   function showMissing(cards) {
     missing.hidden = !cards.length;
     if (missing.hidden) missing.open = false;
-    $('gmCardCloudSummary').textContent = '이 PC에 없는 자문 '+cards.length+'건 · OneDrive에 보관 중';
+    $('gmCardCloudSummary').textContent = 'OneDrive에 보관된 자문 '+cards.length+'건';
     cardList.replaceChildren();
     for (const {key,title,tag} of cards) {
       const row = doc.createElement('li'), name = doc.createElement('span'), btn = doc.createElement('button');
@@ -106,62 +55,50 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
       btn.textContent = '이 자문 다시 받기';
       btn.setAttribute('aria-label', '이 자문 다시 받기 · '+name.textContent);
       btn.disabled = busy;
-      btn.onclick = () => start({restoreCard:{key,tag}},'cloud');
+      btn.onclick = () => start({restoreCard:{key,tag}});
       row.append(name,btn);
       cardList.append(row);
     }
   }
-  function showCardResult({missingCards=[],receivedCards=[],conflicts,cardCount,newCardsFirst,pushed}, options, clock, counts) {
+  function showResult(options) {
+    const {missingCards=[],receivedCards=[],conflicts,cardCount,pushed,pulled,skipped} = last;
     showMissing(missingCards);
-    const info = [];
-    if (receivedCards.length) info.push('자문 '+receivedCards.length+'건 받음 · 진행중에서 확인');
-    const conflict = conflicts.some(c=>c.key.startsWith('card:') || c.key.startsWith('template:'));
-    if (conflict) info.push('양쪽에서 수정한 자문·메일 템플릿은 설정 › Plus에서 선택하세요.');
-    const noCards = options.full && !pushed && !missingCards.length && !info.length;
-    if (noCards) info.push('새 자문이 없습니다. 작성한 PC에서 설정 › Plus › 지금 개인 동기화를 눌러 주세요.');
-    if (newCardsFirst) info.push('나머지 내역은 이어서 확인합니다.');
-    else if (options.full) info.unshift(counts);
-    else if (!info.length) info.push(clock+' 확인');
-    if (cardCount != null) info.unshift('OneDrive 자문 '+cardCount+'건');
-    cardStatus(info.join(' · '), conflict, receivedCards.map(c=>c.title).join('\n'));
-  }
-  function showResult(store, options) {
-    const {skipped,conflicts,pushed,pulled} = store.last;
     const clock = new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
-    const info = [clock];
-    const counts = '보냄 '+pushed+'건 · 받음 '+pulled+'건';
-    if (pushed || pulled || options.full) info.push(counts);
-    else if (!skipped && !conflicts.length) info.push('변경 없음');
-    if (store === stores.cloud) {
-      const count = store.last.cardCount;
-      info.unshift(count == null ? 'OneDrive' : 'OneDrive 자문 '+count+'건');
-      showCardResult(store.last,options,clock,counts);
+    const count = cardCount == null ? 'OneDrive' : 'OneDrive 자문 '+cardCount+'건';
+    const counts = pushed || pulled || skipped || conflicts.length ? '보냄 '+pushed+'건 · 받음 '+pulled+'건' : '변경 없음';
+    const info = [count,clock,counts], cards = [count];
+    if (options.full || pushed || pulled) cards.push(counts);
+    else cards.push(clock+' 확인');
+    if (receivedCards.length) cards.push('자문 '+receivedCards.length+'건 받음 · 진행중에서 확인');
+    if (skipped) info.push('보관 중 '+skipped+'건');
+    if (conflicts.length) {
+      info.push('여러 곳에서 수정한 '+conflicts.length+'건 선택 필요');
+      cards.push('수정본을 설정 › Plus에서 선택하세요.');
     }
-    if (skipped) info.push('이 프로필에서 빠진 '+skipped+'건 보존');
-    if (conflicts.length) info.push('양쪽에서 수정한 '+conflicts.length+'건 선택 필요');
-    status(info.join(' · '), !!conflicts.length, store);
+    status(info.join(' · '),!!conflicts.length);
+    cardStatus(cards.join(' · '),!!conflicts.length,receivedCards.map(c=>c.title).join('\n'));
     paintChoices();
   }
   function paintChoices() {
-    const skipped = Math.max(stores.local.last?.skipped || 0, stores.cloud.last?.skipped || 0);
+    const skipped = last?.skipped || 0;
     restore.hidden = !skipped;
     restore.textContent = '빠진 '+skipped+'건 다시 받기';
     choices.replaceChildren();
-    for (const [id,store] of Object.entries(stores)) for (const conflict of store.last?.conflicts || []) {
+    for (const conflict of last?.conflicts || []) {
       const row = doc.createElement('div'), actions = doc.createElement('div');
       row.textContent = conflict.title || '제목 없음';
       actions.className = 'set-actions';
-      for (const [choice,label] of [['local','이 프로필 값 사용'],['remote',store.name+' 값 사용']]) {
+      for (const [choice,label] of [['local','내 수정본 사용'],['remote','OneDrive 사본 사용']]) {
         const btn = doc.createElement('button');
         btn.type = 'button';
         btn.textContent = label;
         btn.className = 'ghost small';
         btn.dataset.choice = choice;
-        btn.dataset.store = id;
+        btn.dataset.store = 'cloud';
         btn.onclick = () => {
-          const target = choice === 'local' ? store.name : '이 프로필';
-          if (doc.defaultView.confirm(target+'의 해당 항목과 파일을 선택한 사본으로 교체할까요?')) {
-            start({resolve:{...conflict,choice},full:true},id);
+          const target = choice === 'local' ? 'OneDrive 사본' : '내 수정본';
+          if (doc.defaultView.confirm(target+'과 관련 파일을 선택한 내용으로 교체할까요?')) {
+            start({resolve:{...conflict,choice},full:true});
           }
         };
         actions.append(btn);
@@ -174,153 +111,131 @@ export async function wirePersonalSync({$, api = chrome, ready = ()=>true, refre
     clearTimeout(timer);
     if (enabled && !stopped) timer = setTimeout(()=>start(),delay);
   }
-  const cloudDue = () => now() - cloudAt >= (dirty ? CLOUD_GAP : CLOUD_EVERY);
-  async function attempt(store, options) {
-    const active = () => enabled && !stopped && (store === stores.local || clouded);
-    const label = store === stores.cloud ? 'OneDrive 동기화' : '개인 동기화';
-    let bytes = 0;
-    status(store === stores.cloud ? 'OneDrive를 확인하고 있습니다…' : '자문·메일을 확인하고 있습니다…',false,store);
-    if (store === stores.cloud && Object.keys(options).length) {
-      cardStatus(options.restoreCard ? '자문을 다시 받고 있습니다…' : 'OneDrive 확인 중…');
+  async function start(options={}) {
+    if (!enabled || stopped || busy) return;
+    const automatic = !Object.keys(options).length;
+    if (automatic && now()-cloudAt < (dirty ? CLOUD_GAP : CLOUD_EVERY)) return;
+    if (automatic && pending?.full) options = {full:true};
+    clearTimeout(timer);
+    const ticket = generation;
+    const active = () => enabled && !stopped && generation === ticket;
+    if (!options.restoreCard) {
+      dirty = false;
+      cloudAt = now();
     }
+    busy = true;
+    controls();
+    login.hidden = true;
+    status('OneDrive와 동기화 중…');
+    cardStatus(options.restoreCard ? '자문을 다시 받고 있습니다…' : 'OneDrive와 동기화 중…');
+    let bytes = 0;
+    const progress = n=>{
+      const mb = Math.floor(bytes / 1048576);
+      bytes += n;
+      if (active() && bytes >= (mb+1)*1048576) status('OneDrive 동기화 중 · '+Math.floor(bytes/1048576)+' MB 처리');
+    };
     try {
-      const task = () => store.run({api, ...options, ready:()=>active() && ready(), progress:n=>{
-        const mb = Math.floor(bytes / 1048576);
-        bytes += n;
-        if (bytes >= (mb+1)*1048576) status(label+' 중 · '+(mb+1)+' MB 처리',false,store);
-      }});
-      // 두 저장소가 같은 장부를 고치므로 자물쇠도 하나다.
-      const locks = globalThis.navigator?.locks;
-      const result = await (locks ? locks.request(CHECKPOINT,task) : task());
-      if (active()) {
-        if (store === stores.cloud && !options.restoreCard) {
-          if (finishCloud) {
-            result.pulled += finishCloud.received.length;
-            result.receivedCards = [...finishCloud.received,...(result.receivedCards || [])];
-          }
-          finishCloud = result.newCardsFirst ? {full:!!options.full,received:result.receivedCards} : null;
-        }
+      // 새 카드와 파일부터 화면에 반영하고 같은 요청 안에서 나머지 자료를 마저 맞춘다.
+      const task = async () => {
+        const run = preferNewCards => runCloud({api,...options,preferNewCards,ready:()=>active() && ready(),progress});
+        let result = await run(!pending);
+        if (!active()) return;
         if (result.newCardsFirst) {
-          // 새 카드가 보이면 나머지 자료도 이어서 확인한다. 파일을 읽는 동안에는 다시 시도할 수 있다.
-          cloudAt = -Infinity;
-          schedule();
+          pending = {full:!!options.full,received:result.receivedCards};
+          cardStatus('새 자문 '+pending.received.length+'건 받음 · 나머지 내역 동기화 중…');
+          result = await run(false);
         }
-        // 한 건만 받으면 다른 카드의 충돌은 이번에 검사하지 않았다. Plus의 선택을 그대로 둔다.
-        store.last = options.restoreCard && store.last
-          ? {...result,conflicts:[...store.last.conflicts.filter(c=>c.key !== options.restoreCard.key),...result.conflicts]}
+        if (!active()) return;
+        if (pending && !options.restoreCard) {
+          result = {...result,pulled:result.pulled+pending.received.length,
+            receivedCards:[...pending.received,...(result.receivedCards || [])]};
+          pending = null;
+        }
+        // 한 건 복원 시 검사하지 않은 다른 항목의 선택은 유지한다.
+        last = options.restoreCard && last
+          ? {...result,conflicts:[...last.conflicts.filter(c=>c.key !== options.restoreCard.key),...result.conflicts]}
           : result;
-        showResult(store,options);
-      }
+        showResult(options);
+      };
+      const locks = globalThis.navigator?.locks;
+      await (locks ? locks.request(CHECKPOINT,task) : task());
     } catch (e) {
       if (!active()) return;
       if (e.code === 'STALE' || e.code === 'BUSY') {
         const message = options.restoreCard
-          ? '자문을 받지 못했습니다. 다른 PC 확인 후 다시 선택하세요.'
-          : '편집 또는 다른 작업이 끝나면 다시 맞춥니다.';
-        status(message,false,store);
-        if (store === stores.cloud) {
-          cardStatus(message,!!options.restoreCard);
-          cloudAt = -Infinity;
-        }
+          ? '자문을 받지 못했습니다. 동기화 후 다시 선택하세요.'
+          : '편집 또는 다른 작업이 끝나면 자동으로 다시 동기화합니다.';
+        status(message);
+        cardStatus(message,!!options.restoreCard);
+        cloudAt = -Infinity;
         schedule(5000);
       } else {
-        status(label+' 중단 · '+e.message,true,store);
-        if (store === stores.cloud) {
-          login.hidden = e.kind !== 'auth';
-          const kept = finishCloud ? '새 자문 '+finishCloud.received.length+'건 받음 · 나머지 동기화 중단 · ' : '';
-          cardStatus(kept+(login.hidden ? 'OneDrive 확인 실패 · 설정 › Plus에서 확인하세요.' : '설정 › Plus에서 OneDrive에 로그인하세요.'),true,e.message);
-          finishCloud = null;
-        }
-      }
-    }
-  }
-  /** only: 충돌 선택이나 자문 카드에서 한 저장소만 확인한다. */
-  async function start(options={}, only) {
-    if (!enabled || stopped) return;
-    if (busy) { queued = true; return; }
-    clearTimeout(timer);
-    busy = true;
-    controls();
-    try {
-      if (only !== 'cloud') await attempt(stores.local,options);
-      if (enabled && clouded && only !== 'local' && (Object.keys(options).length || cloudDue())) {
-        if (!options.restoreCard) {
-          dirty = false;
-          cloudAt = now();
-        }
-        login.hidden = true;
-        await attempt(stores.cloud,finishCloud?.full && !Object.keys(options).length ? {full:true} : options);
+        login.hidden = e.kind !== 'auth';
+        const kept = pending ? '새 자문 '+pending.received.length+'건 받음 · ' : '';
+        status(kept+'OneDrive 동기화 중단 · '+e.message,true);
+        cardStatus(kept+(login.hidden ? 'OneDrive 동기화 실패 · 설정 › Plus에서 확인하세요.' : '설정 › Plus에서 OneDrive에 로그인하세요.'),true,e.message);
+        pending = null;
       }
     } finally {
       busy = false;
       controls();
-      if (queued) { queued = false; schedule(); }
+      if (enabled && !active()) schedule();
     }
   }
-  function reset(store, message) {
-    store.last = null;
-    status(message,false,store);
-    paintChoices();
-  }
-  function activateCloud(value, initial=false) {
-    clouded = value === true;
-    cloudAt = -Infinity;
-    finishCloud = null;
-    login.hidden = true;
-    controls();
-    showMissing([]);
-    cardStatus('OneDrive 확인 대기 중');
-    reset(stores.cloud, clouded ? '' : 'PC 사이 맞춤 꺼짐 · OneDrive에 올린 자료는 유지됩니다.');
-    if (clouded && !initial) start({full:true,fresh:true});
-  }
-  function activate(value, initial=false) {
-    enabled = value === true;
+  function activate(value,initial=false) {
+    if (!initial && value === enabled) return;
+    generation++;
+    enabled = value;
     clearTimeout(timer);
     clearInterval(interval);
+    cloudAt = -Infinity;
+    last = pending = null;
+    login.hidden = true;
+    showMissing([]);
+    paintChoices();
     controls();
-    reset(stores.local, enabled ? '' : '꺼짐 · 이 프로필과 개인 저장소의 기존 데이터는 유지됩니다.');
-    if (!enabled) finishCloud = null;
+    cardStatus('OneDrive 확인 대기 중');
+    status(enabled ? 'OneDrive 확인 대기 중' : '동기화 꺼짐 · 기존 자료는 유지됩니다.');
     if (!enabled) return;
     interval = setInterval(()=>{ if (!doc.hidden) start(); },60000);
     if (initial) schedule(1200);
-    else start({full:true});
+    else start({full:true,fresh:true});
   }
+  const saved = {...await api.storage.local.get(SYNC_FLAGS)};
   function onStorage(changes, area) {
     if (area !== 'local' || stopped) return;
-    if (changes[ON] && enabled !== changes[ON].newValue) activate(changes[ON].newValue);
-    if (changes[CLOUD_ON] && clouded !== changes[CLOUD_ON].newValue) activateCloud(changes[CLOUD_ON].newValue);
-    const edited = changes.mailtrackBook || changes.gongmunDraft || changes.gongmunMail || changes.gongmunMailTemplates;
-    if (enabled && clouded && !busy && !edited && changes[CLOUD_CHECKPOINT]) {
-      const {oldValue,newValue} = changes[CLOUD_CHECKPOINT];
-      const added = Object.keys(newValue?.base || {}).filter(k=>k.startsWith('card:') && !oldValue?.base?.[k]);
-      if (added.length) cardStatus('새 자문 '+added.length+'건을 OneDrive에 저장했습니다.');
+    for (const key of SYNC_FLAGS) if (changes[key]) {
+      if (changes[key].newValue === undefined) delete saved[key];
+      else saved[key] = changes[key].newValue;
     }
-    if (edited && (changes[CHECKPOINT] || changes[CLOUD_CHECKPOINT])) {
-      Promise.resolve(refresh()).catch(()=>status('동기화 완료 · 패널을 다시 열어 확인하세요.',true));
-      // 한 저장소에서 받은 것을 다른 저장소에도 넘긴다.
-      if (changes[CLOUD_CHECKPOINT]) schedule();
-      else dirty = true;
+    activate(oneDriveEnabled(saved));
+    if (!enabled) return;
+    const edited = changes.mailtrackBook || changes.gongmunDraft || changes.gongmunMail || changes.gongmunMailTemplates;
+    if (changes[CLOUD_CHECKPOINT]) {
+      if (edited) Promise.resolve(refresh()).catch(()=>status('동기화 완료 · 패널을 다시 열어 확인하세요.',true));
+      else if (!busy) {
+        const {oldValue,newValue} = changes[CLOUD_CHECKPOINT];
+        const added = Object.keys(newValue?.base || {}).filter(k=>k.startsWith('card:') && !oldValue?.base?.[k]);
+        if (added.length) cardStatus('새 자문 '+added.length+'건을 OneDrive에 저장했습니다.');
+      }
     } else if (edited || changes.myName) { dirty = true; schedule(); }
   }
-  const toggle = (box,key,current,apply) => async () => {
-    const value = box.checked;
+  on.onchange = async () => {
+    const value = on.checked;
     try {
-      await api.storage.local.set({[key]:value});
-      if (current() !== value) apply(value);
+      await api.storage.local.set({[SYNC_ON]:value});
+      saved[SYNC_ON] = value;
+      activate(value);
     } catch { controls(); status('설정을 저장할 수 없습니다.',true); }
   };
-  on.onchange = toggle(on,ON,()=>enabled,activate);
-  cloudOn.onchange = toggle(cloudOn,CLOUD_ON,()=>clouded,activateCloud);
   button.onclick = ()=>start({full:true});
   restore.onclick = ()=>start({full:true,restore:true});
   cardRun.onclick = async () => {
-    await start({full:true},'cloud');
+    await start({full:true});
     if (!missing.hidden) missing.open = true;
   };
   login.onclick = ()=>api.tabs.create({url:'https://krclass-my.sharepoint.com/'});
-  const saved = await api.storage.local.get([ON,CLOUD_ON]);
-  activateCloud(saved[CLOUD_ON],true);
-  activate(saved[ON],true);
+  activate(oneDriveEnabled(saved),true);
   api.storage.onChanged?.addListener(onStorage);
   return {stop() {
     stopped = true;
