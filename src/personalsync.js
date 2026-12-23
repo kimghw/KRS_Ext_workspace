@@ -1,6 +1,6 @@
 // 본인이 켠 프로필끼리만 공유한다 — 같은 PC는 로컬 저장소, PC 사이는 내 OneDrive(personalcloud.js).
 // 저장소마다 기준점이 따로다. SharePoint의 과제별 요약과 별도다.
-import { savedConsults } from '../gmconsultcards.js';
+import { cardTitle, savedConsults } from '../gmconsultcards.js';
 import { BOOK_VERSION, normalizeBook } from '../mailtrack/model.js';
 import { createChunks, fingerprint } from './personalchunks.js';
 
@@ -108,6 +108,7 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,
     for (const key of incoming.keys()) {
       const [kind,id] = split(key);
       const bundle = await chunks.unpack(rows[key]);
+      if (kind === 'card' && incoming.get(key).work.hasFiles && !bundle?.files?.length) throw damaged();
       const previous = await files.read(kind,id);
       await guard();
       await files.replace(kind,id,bundle,incoming.get(key));
@@ -136,7 +137,7 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,
  * merge(base,local,remote): 메일 기록이 양쪽에서 바뀌었을 때 묻지 않고 합친다. 합칠 때 견줄 마지막 기록도 기준점에 둔다.
  * fresh: 저장소가 비워졌으면(사용자가 폴더를 지움) 기준점을 버리고 처음부터 다시 올린다. */
 export async function syncPersonal({storage, files, send, ready = ()=>true, full = false, resolve, restore = false, progress,
-  stateKey = CHECKPOINT, fresh = false, merge}) {
+  stateKey = CHECKPOINT, fresh = false, merge, restoreCard}) {
   if (!ready()) throw changed();
   const keys = [...DATA_KEYS,stateKey];
   const local = await storage.get(keys);
@@ -155,26 +156,59 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
   const identity = await identify(local,remote);
   const rows = {...remote.rows}, next = {...base};
   const entries = records(local), incoming = new Map(), conflicts = [], merged = new Set();
-  const agreed = (kind,tag,meta,value) => ({tag,meta,...(merge && kind === 'mail' ? {value} : {})});
+  const cloud = stateKey === CLOUD_CHECKPOINT;
+  const missingCards = [], receivedCards = [];
+  const agreed = (kind,tag,meta,value) => ({tag,meta,...(merge && kind === 'mail' ? {value} : {}),
+    ...(cloud && kind === 'card' ? {title:cardTitle(value.work)} : {})});
   let pushed = 0, skipped = 0;
+  async function receive(key,tag,value) {
+    const [kind] = split(key);
+    checkValue(key,value);
+    if (cloud && kind === 'card') receivedCards.push({key,title:cardTitle(value.work)});
+    incoming.set(key,value);
+    next[key] = agreed(kind,tag,await fingerprint(value),value);
+  }
+
+  // 한 건 다시 받기는 화면에 보인 OneDrive 사본만 읽는다. 확인 사이에 복원됐거나 바뀌었으면 새 목록으로 돌아간다.
+  if (restoreCard && (!cloud || !restoreCard.key?.startsWith('card:') || !rows[restoreCard.key] ||
+      entries.has(restoreCard.key) || await fingerprint(rows[restoreCard.key]) !== restoreCard.tag)) throw changed();
 
   for (const key of new Set([...entries.keys(), ...Object.keys(rows)])) {
     const [kind,id] = split(key);
     const value = entries.get(key), old = base[key], other = rows[key];
-    if (!value && old && !restore) { skipped++; continue; }
     if (!other && old) throw damaged();
     const there = other && await fingerprint(other);
+    const selected = restoreCard?.key === key;
+    let received;
+    if (!value && old && !restore && !selected) {
+      if (cloud && kind === 'card') {
+        // 이 프로필에서 지운 뒤 다른 PC에서 작업을 이어간 카드만 다시 받는다.
+        // 같은 판과 완료 건은 보존하고, 제목과 다시 받기 단추를 보여 준다.
+        let title = old.tag === there && old.title;
+        if (!title) {
+          received = await chunks.metadata(other);
+          checkValue(key,received);
+          title = cardTitle(received.work);
+          if (old.tag === there) next[key] = {...old,title};
+        }
+        if (restoreCard || old.tag === there || received.work.card.done) {
+          missingCards.push({key,title,tag:there});
+          skipped++;
+          continue;
+        }
+      } else { skipped++; continue; }
+    }
+    if (restoreCard && !selected) continue;
     let here, packed;
     if (value) {
       const meta = await fingerprint(value);
       if (!full && old?.meta === meta && old.tag === there) continue;
       const bundle = await files.read(kind,id);
       if (kind === 'card' && value.work.hasFiles && !bundle?.files?.length) {
-        if (there && old?.meta === meta && old.tag === there) {
-          incoming.set(key,value);
-          continue;
-        }
-        throw new Error('자문 원본 파일을 찾지 못해 동기화를 멈췄습니다.');
+        if (!there || old?.meta !== meta) throw new Error('자문 원본 파일을 찾지 못해 동기화를 멈췄습니다.');
+        // 이쪽에서 고친 내용은 없고 파일만 빠졌다. 원격 문항이 바뀌었으면 첨부와 같은 판의 문항을 쓴다.
+        await receive(key,there,old.tag === there ? value : await chunks.metadata(other));
+        continue;
       }
       packed = await chunks.pack(value,bundle);
       if (kind === 'mail' && !value.cleanedAt && other && old?.tag === there &&
@@ -220,19 +254,16 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
         continue;
       }
     }
-    const received = await chunks.metadata(other);
-    checkValue(key,received);
-    incoming.set(key,received);
-    next[key] = agreed(kind,there,await fingerprint(received),received);
+    await receive(key,there,received ?? await chunks.metadata(other));
   }
 
   let head = {rev,root};
-  if (pushed || (root && identity.account && !remote.account)) {
+  if (pushed || (!restoreCard && root && identity.account && !remote.account)) {
     if (!ready()) throw changed();
     head = await chunks.commit(rev, {...remote,...identity,rows},guard);
   } else if (incoming.size && (await send({op:'head'})).rev !== rev) throw changed();
 
-  const result = {rev:head.rev, pushed, pulled:incoming.size, skipped, conflicts};
+  const result = {rev:head.rev, pushed, pulled:incoming.size, skipped, conflicts, missingCards, receivedCards};
   const received = new Set(before.received || []);
   for (const key of incoming.keys()) if (!base[key] && !merged.has(key)) received.add(key);
   const checkpoint = {rev:head.rev, root:head.root, base:next, received:[...received]};

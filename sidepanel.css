@@ -1534,6 +1534,14 @@ button.danger:hover { filter: brightness(1.08); }
 .gm-card-heading #gmCardAdd { border: 1px solid var(--line); background: var(--surface); }
 .gm-consult-cards button.small { font-size: 12px; gap: 3px; }
 .gm-card-heading svg { width: 15px; height: 15px; stroke-width: 2; }
+.gm-card-cloud { margin: 5px 2px 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.gm-card-cloud-row, .gm-card-cloud li { display: flex; align-items: center; gap: 8px; }
+.gm-card-cloud button.small { flex: none; min-height: 26px; padding: 2px 8px; color: var(--pick); }
+.gm-card-cloud span { min-width: 0; overflow-wrap: anywhere; }
+.gm-card-cloud span.error { color: var(--danger); }
+.gm-card-cloud summary { cursor: pointer; padding: 4px 0; color: var(--pick); font-weight: 600; }
+.gm-card-cloud ul { margin: 0; padding: 0; max-height: 180px; overflow: auto; scrollbar-width: thin; }
+.gm-card-cloud li { justify-content: space-between; color: var(--fg); padding: 5px 0; border-top: 1px solid var(--line); }
 .gm-card-list {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: 7px; max-height: 186px; overflow: auto; margin-top: 7px; scrollbar-width: thin;
@@ -1711,7 +1719,7 @@ button.danger:hover { filter: brightness(1.08); }
 /* 비교작성 탭 — sidepanel.html?compare=갈래 를 크롬 탭으로 연 것(sidepanel.js 의 initCompareTab). 공문 탭만, 넓게. 문서 넣기·비우기·오린 견적서 다시 오리기·
    양식·공문 설정은 사이드패널에서 한다(읽은 파일이 거기 있다). 참고 문서 카드는 상태 말·한도 알림이 있을 때만 보인다. */
 body.compare-tab .app { max-width: 1240px; }
-body.compare-tab .gongmun #gmIntake, body.compare-tab .gongmun #gmReset, body.compare-tab .gongmun #gmTplBox, body.compare-tab .gongmun #gmPresetBox,
+body.compare-tab .gongmun #gmCardCloud, body.compare-tab .gongmun #gmIntake, body.compare-tab .gongmun #gmReset, body.compare-tab .gongmun #gmTplBox, body.compare-tab .gongmun #gmPresetBox,
 body.compare-tab .gongmun #gmHistBox, body.compare-tab .gongmun .gm-fee-sum [data-act="ledger"],
 body.compare-tab .gongmun .gm-cut-acts, body.compare-tab .gongmun [data-act="rnd"] { display: none; }
 body.compare-tab .gongmun .gm-evidence:has(.status:empty):has(.gm-limit.hidden) { display: none; }

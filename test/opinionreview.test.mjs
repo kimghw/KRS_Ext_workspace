@@ -377,6 +377,56 @@ test('검토 에이전트는 지시를 반영해 만든 문항을 인용하고 �
   assert.ok(input.disabled);
 });
 
+test('개인 동기화로 작업 객체가 바뀌면 같은 카드의 검토 탭을 갱신하고 이전 문항의 요청은 무시한다', async t => {
+  const fake = fakeChrome();
+  const panel = new JSDOM('<div id="gmExperts"></div><div id="gmWorks"></div>').window;
+  const page = new JSDOM('<div id="app"></div>').window;
+  t.after(() => { delete globalThis.chrome; panel.close(); page.close(); });
+  const { model, sources } = upload([{ name: '기준.txt', data: '제1장 시험 기준' }]);
+  const [job] = opinionJobs(model);
+  job.work.opinion = await prepareOpinion(job, sources, { mode: 'manual' });
+  // 이미 배포용 파일이 있는 카드다. 동기화만으로 첨부를 다시 만들지 않는다.
+  model.files.push({ key: 'word', tab: 'works', src: '양식.docx', opinionFor: job.work.id },
+    { key: 'html', tab: 'works', src: '통합.html', opinionFor: 'all' });
+  let shown = { card: { id: 'consult:a', name: '기준 검토' }, draft: {}, consult: model, files: sources };
+  let finish;
+  const box = createConsultBox({ doc: panel.document, current: () => ({ kind: 'consult', cardId: shown.card.id, work: shown }),
+    askAnswer: () => new Promise(resolve => { finish = resolve; }) });
+  box.update();
+  const open = () => panel.document.querySelector('[data-op="review"]').click();
+  open();
+  await t.waitFor(() => assert.equal(fake.created.length, 1));
+  const q = selector => page.document.querySelector(selector);
+  const { port, state } = mountReview({ doc: page.document, connect: fake.connect('opinion-review:' + fake.created[0].url.split('#')[1]) });
+  await t.waitFor(() => assert.ok(q('[data-f="question"]')));
+  const { id, version } = state().works[0];
+  q('.rv-criterion').click();
+  q('[data-agent="send"]').click();
+  await t.waitFor(() => assert.ok(finish));
+
+  shown = structuredClone(shown);
+  const form = shown.consult.works[0].opinion.form;
+  form.areas[0][1][0][1] = '다른 PC의 검토 내용이 보이는가?';
+  box.update();
+  await t.waitFor(() => assert.equal(q('[data-f="question"]').value, form.areas[0][1][0][1]));
+  assert.equal(q('[data-body]').disabled, false);
+  assert.notEqual(state().works[0].version, version);
+  finish({ data: { answer: '이전 자료에 대한 답변' } });
+  port.postMessage({ op: 'set', id, version, field: 'question', area: 0, num: 0, value: '이전 탭의 수정인가?' });
+  await t.waitFor(() => assert.match(q('[data-status]').textContent, /변경/));
+  assert.equal(form.areas[0][1][0][1], '다른 PC의 검토 내용이 보이는가?');
+  assert.equal(q('[data-agent="log"]').textContent, '');
+  open();
+  await t.waitFor(() => assert.equal(fake.opened.length, 1));
+  assert.equal(fake.created.length, 1);
+
+  // 제목과 자문 건 번호가 같아도 다른 카드에는 연결하지 않는다.
+  shown = structuredClone(shown);
+  shown.card.id = 'consult:b';
+  box.update();
+  await t.waitFor(() => assert.ok(q('[data-body]').disabled));
+});
+
 test('두 문서의 검토 위치를 탭과 패널에서 편집하고 DOCX 메모 및 통합 HTML에 보존한다', async t => {
   const fake = fakeChrome();
   t.after(() => { delete globalThis.chrome; });

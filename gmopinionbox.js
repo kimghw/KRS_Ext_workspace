@@ -171,6 +171,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, askAn
     checks.reset();
     notify();
     cancelBuild();
+    clearTimeout(refreshTimer);
     clearInterval(ticker);
     owner = model;
     host = shape = busy = null;
@@ -264,7 +265,7 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, askAn
 
   function paint(force = false) {
     draw(force);
-    if (!busy && owner && host && checks.resume(opinionJobs(owner))) paintCheck();
+    if (!busy && owner && host && current()?.files && checks.resume(opinionJobs(owner))) paintCheck();
     markRow();
     notify();
   }
@@ -376,7 +377,12 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, askAn
 
   function draw(force) {
     const next = panel.querySelector('[data-opinions]');
-    const model = current()?.consult;
+    const w = current();
+    const model = w?.consult;
+    // 개인 동기화는 같은 카드도 새 객체로 복원한다. 검토 탭만 새 작업에 잇고, 진행 중인 요청의 객체·양식 검사는 그대로 둔다.
+    if (w?.card?.id) {
+      for (const r of reviews.values()) if (r.w.card?.id === w.card.id) r.w = w;
+    }
     if (owner !== model) reset(model);
     if (!model) return;
     if (!model.works.length) {
@@ -832,11 +838,12 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, askAn
   // 답변은 요청한 탭에만 돌려준다. 문항 편집·검증·첨부 갱신과 독립적으로 진행한다.
   async function answerReview(r, port, msg) {
     const { id, requestId, version, citation } = msg;
+    const work = r.w;
     const reply = data => {
       if (r.ports.has(port)) port.postMessage({ op: 'questionAnswer', id, requestId, ...data });
     };
     function validate() {
-      if (!r.ports.has(port) || !here(r.w)) throw new Error('사이드 패널에서 같은 자문 카드를 열어 주세요.');
+      if (!r.ports.has(port) || !here(work)) throw new Error('사이드 패널에서 같은 자문 카드를 열어 주세요.');
       const job = opinionJobs(owner).find(j => j.work.id === id);
       const form = job?.opinion?.form;
       const current = form && reviewCitation({ ...job, form, reportType: job.opinion.reportType }, citation?.n);
@@ -877,14 +884,14 @@ export function createOpinionBox({ panel, current, save, ask, askLocation, askAn
     const jobs = opinionJobs(owner);
     const index = jobs.findIndex(j => j.work.id === msg?.id);
     if (index < 0) return reply('그 자문 건이 없습니다. 패널에서 다시 열어 주세요.');
-    if (msg.op === 'open') return void open(msg.key);
-    if (busy) return reply('의견서를 준비하고 있습니다. 끝나면 다시 고쳐 주세요.');
-    if (msg.op === 'redo') return void run('one', index, { confirmed: true, reportType: msg.reportType });
     const form = jobs[index].opinion?.form;
-    if (!form) return reply('이 건은 아직 문항이 없습니다. 자문 파일 탭에서 먼저 만들어 주세요.');
     if ((msg.op === 'structure' || msg.version) && msg.version !== formVersion(form)) {
       return reply('평가 구성이 변경됐습니다. 문항을 다시 선택해 주세요.');
     }
+    if (msg.op === 'open') return void open(msg.key);
+    if (busy) return reply('의견서를 준비하고 있습니다. 끝나면 다시 고쳐 주세요.');
+    if (msg.op === 'redo') return void run('one', index, { confirmed: true, reportType: msg.reportType });
+    if (!form) return reply('이 건은 아직 문항이 없습니다. 자문 파일 탭에서 먼저 만들어 주세요.');
     if (msg.op === 'structure') {
       const job = jobs[index];
       let next;

@@ -542,7 +542,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
     }
     if (b.dataset.act === 'verify' && x.check && !x.check.busy) {
       b.disabled = true;
-      return send({ op: 'verify', id: x.id });
+      return send({ op: 'verify', id: x.id, ...versionOf(x) });
     }
     if (b.dataset.act === 'suggest') {
       const n = Number(b.dataset.n);
@@ -550,8 +550,8 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
       if (suggestion) send({ op: 'suggest', id: x.id, n, suggestion, ...versionOf(x) });
       return;
     }
-    if (b.dataset.open) return send({ op: 'open', id: x.id, key: b.dataset.open });
-    if (b.dataset.act === 'word') return send({ op: 'word', id: x.id });
+    if (b.dataset.open) return send({ op: 'open', id: x.id, key: b.dataset.open, ...versionOf(x) });
+    if (b.dataset.act === 'word') return send({ op: 'word', id: x.id, ...versionOf(x) });
     if (b.dataset.act === 'redo') {
       const reportType = root.querySelector('[data-report-type]').value;
       const scopes = guidanceScopes(x);
@@ -563,7 +563,7 @@ export function mountReview({ doc = document, connect, confirm = (q) => doc.defa
         '직접 수정한 내용을 포함해 기존 문항을 기본 구성(5개 그룹, 25문항)으로 교체할까요?',
       ].filter(Boolean).join('\n');
       if (confirm(message)) {
-        send({ op: 'redo', id: x.id, reportType });
+        send({ op: 'redo', id: x.id, reportType, ...versionOf(x) });
       }
     }
   });

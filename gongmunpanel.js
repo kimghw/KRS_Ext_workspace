@@ -457,10 +457,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (!st.dirty) return;
     clearTimeout(timers.work);
     const rev = revision;
+    // 파일만 교체해도 바뀐 판 번호를 이번 초안에 함께 남긴다.
+    keepFiles();
     const out = { lastProject: st.lastProject, by: INSTANCE };
     for (const k of KIND_ORDER) if (st.work[k]) out[k] = withoutFiles(st.work[k]);
     if (st.consultOthers.length) out.consultOthers = st.consultOthers.map(withoutFiles);
-    keepFiles();
     return Promise.resolve(chrome.storage.local.set({ [DRAFT_KEY]: out })).then(() => {
       if (rev === revision) st.dirty = false;
       return true;
@@ -498,6 +499,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       const cut = w?.cut || null;
       const was = st.filed[key];
       if (was ? was.files === files && was.cut === cut && was.on === cut?.on : !files.length && !cut) continue;
+      // 이름·크기가 같은 파일과 메일용 PDF의 변경도 개인 동기화가 알아야 한다.
+      if (w?.card && was?.files !== files) w.fileRevision = crypto.randomUUID();
       st.filed[key] = { files, cut, on: cut?.on };
       writeFiles(key, files.length || cut ? { kind: key, files, cut } : null);
     }
@@ -1419,7 +1422,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
 
   function personalSyncReady() {
     const active = document.activeElement;
-    const editing = st.kind === 'consult' && el.root.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active?.tagName);
+    // 다른 창에서 작업할 때 패널의 마지막 입력 칸은 activeElement로 남는다. 미저장·파일 처리 검사는 계속 적용한다.
+    const editing = st.kind === 'consult' && document.hasFocus() && el.root.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active?.tagName);
     return !editing && !st.dirty && !consultBusy() && !fileReads && !fileWrites.size && mailBox.personalSyncReady();
   }
 

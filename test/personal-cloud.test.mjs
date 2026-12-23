@@ -93,6 +93,66 @@ test('두 PC가 내 OneDrive의 공유하지 않은 폴더로 카드·메일·�
   assert.deepEqual(projectSources(b.state).items, [], '받은 사본은 과제 공유로 다시 올리지 않는다');
 });
 
+test('다른 PC에서 작업을 이어간 자문만 문항과 파일을 함께 받고 보존한 카드는 제목별로 복원한다', async () => {
+  const d = drive(), a = pc(d), b = pc(d);
+  const work = (id, no) => ({ card: {id, no}, draft: {subject:'보고서 '+no}, hasFiles: true,
+    consult: {works:[{id:'w', opinion:{form:{title:'초안'}}}]} });
+  const file = (kind, text) => ({kind, files:[{name:'의견서.docx',dataUrl:text}]});
+  const edited = work('consult:edited', 1), kept = work('consult:kept', 2), done = work('consult:done', 3);
+  a.state.gongmunDraft = {consult:edited, consultOthers:[kept,done]};
+  for (const w of [edited, kept, done]) await a.files.replace('card', w.card.id, file(w.card.id,'A'));
+  await a.run();
+  await b.run();
+  const local = {card:{id:'consult:local',no:4},draft:{subject:'이 PC에서 작성 중'}};
+  b.state.gongmunDraft = {consult:local};
+  for (const w of [edited, kept, done]) await b.files.replace('card', w.card.id, null);
+  const first = await b.run({full:false});
+  assert.equal(first.skipped, 3);
+  assert.equal(first.missingCards.find(x=>x.key==='card:consult:kept').title, '보고서 2');
+  const stale = first.missingCards.find(x=>x.key==='card:consult:edited');
+
+  edited.consult.works[0].opinion.form.title = '새 문항';
+  await a.files.replace('card', edited.card.id, file(edited.card.id, 'B'));
+  done.card.done = true;
+  await a.run({full:false});
+  await assert.rejects(b.run({restoreCard:stale}), {code:'BUSY'});
+  assert.equal(b.state.gongmunDraft.consultOthers, undefined, '확인 뒤 바뀐 판에는 이전 선택을 적용하지 않는다');
+  const got = await b.run({full:false});
+  assert.deepEqual(got.receivedCards,[{key:stale.key, title:'보고서 1'}]);
+  assert.equal(got.skipped, 2, '바뀌지 않은 카드와 완료한 카드는 다시 만들지 않는다');
+  assert.equal(b.state.gongmunDraft.consult.card.id, local.card.id, '보던 카드를 바꾸지 않는다');
+  const other = () => b.state.gongmunDraft.consultOthers.find(w=>w.card.id===edited.card.id);
+  assert.equal(other().consult.works[0].opinion.form.title, '새 문항');
+  assert.deepEqual(await b.files.read('card',edited.card.id), file(edited.card.id,'B'));
+
+  // 이 PC의 다른 작성 내용은 개별 복원으로 올리지 않는다.
+  b.state.gongmunDraft.consult.draft.subject = '보내기 전';
+  const writes = d.site.writes;
+  const chosen = got.missingCards.find(x=>x.key==='card:consult:kept');
+  const restored = await b.run({restoreCard:chosen});
+  assert.equal(d.site.writes, writes);
+  assert.equal(restored.pulled, 1);
+  assert.equal(restored.missingCards[0].key, 'card:consult:done');
+  assert.equal(b.state.gongmunDraft.consultOthers.length, 2);
+  assert.deepEqual(await b.files.read('card',kept.card.id), file(kept.card.id,'A'));
+  await assert.rejects(b.run({restoreCard:chosen}), {code:'BUSY'});
+
+  // 초안은 남고 이쪽 원본만 비었을 때도 상대의 갱신된 문항과 파일을 함께 복구한다.
+  await b.files.replace('card',edited.card.id,null);
+  a.state.gongmunDraft.consult.consult.works[0].opinion.form.title = '최종 문항';
+  await a.files.replace('card',edited.card.id,file(edited.card.id,'C'));
+  await a.run({full:false});
+  await b.run({full:false});
+  assert.equal(other().consult.works[0].opinion.form.title, '최종 문항');
+  assert.deepEqual(await b.files.read('card',edited.card.id), file(edited.card.id,'C'));
+
+  other().draft.subject = '여기서 변경';
+  a.state.gongmunDraft.consult.draft.subject = '다른 PC에서 변경';
+  await a.run({full:false});
+  assert.equal((await b.run({full:false})).conflicts[0].key, 'card:consult:edited');
+  assert.equal(other().draft.subject,'여기서 변경', '양쪽에서 고친 카드는 선택 전까지 보존한다');
+});
+
 test('두 PC가 같은 판을 동시에 올리면 하나만 되고, 진 쪽은 다시 읽어 둘 다 남는다', async () => {
   const d = drive(), a = pc(d, ['one']), b = pc(d, ['two']);
   d.site.beforeWrite = async name => {

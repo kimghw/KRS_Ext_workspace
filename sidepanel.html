@@ -169,6 +169,16 @@
           <button type="button" id="gmCardAdd" class="small" title="고른 카드와 같은 내용으로 자문위원만 비운 카드를 만들어 메일과 공문을 따로 씁니다">위원 추가 카드</button>
           <button type="button" id="gmCardNew" class="primary small"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>새 자문</button>
         </div>
+        <div id="gmCardCloud" class="gm-card-cloud" hidden>
+          <div class="gm-card-cloud-row">
+            <button type="button" id="gmCardCloudRun" class="ghost small" aria-describedby="gmCardCloudStatus" title="OneDrive에서 자문과 의견서를 확인하고 이 PC의 변경도 동기화합니다">다른 PC 확인</button>
+            <span id="gmCardCloudStatus" role="status">OneDrive 확인 대기 중</span>
+          </div>
+          <details id="gmCardCloudMissing" hidden>
+            <summary id="gmCardCloudSummary"></summary>
+            <ul id="gmCardCloudList"></ul>
+          </details>
+        </div>
         <div id="gmCardList" class="gm-card-list" role="group" aria-label="자문 선택"></div>
         <div id="gmCardEdit" class="gm-card-edit card" hidden>
           <label>카드 이름<input type="text" id="gmCardName" maxlength="100" autocomplete="off" /></label>
