@@ -91,7 +91,8 @@ export function registerGongmun(d, {
     try {
       // bytes — 첨부의 합. 큰 첨부는 서버가 조각조각 올려 오래 걸리니 그만큼 더 기다린다(src/gmmail.js sendTimeout).
       const bytes = [...picked, ...extraFiles].reduce((n, f) => n + (Number.isFinite(f.size) ? f.size : 0), 0);
-      return await operation({ to, cc, subject, body, bodyType, attachments: [...attachPaths(root, picked), ...stashed.files], bytes }, outlook);
+      const opts = ctx.beforeOutlook ? { ...outlook, beforeOutlook: ctx.beforeOutlook } : outlook;
+      return await operation({ to, cc, subject, body, bodyType, attachments: [...attachPaths(root, picked), ...stashed.files], bytes }, opts);
     } finally {
       await dropStash(stashed.group);
     }

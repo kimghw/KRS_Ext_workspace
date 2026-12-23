@@ -133,7 +133,7 @@ export function createMailPanel({
   root, $, escapeHtml, logEvent, sync, connRoot = null, flash = () => {}, download = defaultDownload, removeDownloads = defaultRemoveDownloads, clearConsultFiles = null,
   askConsultReceipt, readConsultText, consultBundle = null, askMailAsks = null, askMailReceipt = null, askMailReply = null, grantLink = null, renderPdf = null, consultHandoff = null,
   openTab = (url) => chrome.tabs.create({ url }), copyText = defaultCopy, now = () => Date.now(), confirmMs = CONFIRM_MS, heldRefreshMs = HELD_REFRESH_MS,
-  tickMs = TICK_MS, handoffAgent = null,
+  tickMs = TICK_MS, handoffAgent = null, consultRound = () => 0,
 } = {}) {
   if (!sync) throw new Error('createMailPanel: sync 가 필요합니다');
   const host = root || (typeof $ === 'function' ? $('mail') : null) || globalThis.document?.createElement('section');
@@ -250,6 +250,14 @@ export function createMailPanel({
       out.push(unit);
     }
     return out;
+  }
+  // 원제목은 그대로 두고 같은 차수로 확인된 자문에만 카드와 같은 배지를 붙인다.
+  function roundBadge(unit) {
+    if (!unit[0].consult) return '';
+    const rounds = new Set(unit.map(it => consultRound(it)));
+    const [round] = rounds;
+    return rounds.size === 1 && Number.isSafeInteger(round) && round > 0
+      ? `<b class="mt-round" title="자문 ${round}라운드">${round}R</b>` : '';
   }
   /** 위원별로 따로 보낸 묶음의 한 통인가 — 같은 consult.batch 의 메일이 장부에 둘 이상(목록이 카드 한 장으로 묶는 것, unitsOf). */
   const inBatch = (it) => !!it?.consult?.batch && items().filter((x) => x.consult?.batch === it.consult.batch).length > 1;
@@ -687,7 +695,7 @@ export function createMailPanel({
    * 무엇의 수인지 붙인다). 지우기는 묶음의 등록을 모두 지운다(두 번 눌러 확인 — removeBatch).
    */
   function batchCard(unit) {
-    const first = unit[0];
+    const first = unit.find(it => !Object.hasOwn(it.consult, 'sourceBatch')) || unit[0];
     const sum = unit.reduce((n, it) => {
       const s = statusOf(it);
       const d = consultCounts(it);
@@ -711,7 +719,7 @@ export function createMailPanel({
     }).join('');
     const subject = first.subject || '(제목 없음)';
     return `<li class="mt-row${fresh ? ' mt-new' : ''}"><div class="mt-item mt-batch${done ? ' done' : ''}${closed ? ' closed' : ''}" title="${esc(first.subject || '')}">`
-      + `<span class="mt-item-top"><span class="mt-subj">${esc(subject)}</span>${badge}</span>`
+      + `<span class="mt-item-top">${roundBadge(unit)}<span class="mt-subj">${esc(subject)}</span>${badge}</span>`
       + `<span class="mt-item-meta">${fresh ? `<span class="mt-chip new">${esc(st.freshText)}</span> ` : ''}${closed ? '닫음 · ' : ''}위원별 ${unit.length}통 · ${esc(fmtDay(last.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${sum.replies}통${more ? ` · 더한 메일 ${more}통` : ''}${reviewText(sum.review, sum.unplaced)}${heldText(sum.held)}</span>`
       + `<span class="mt-item-meta mt-consult-count">${consultText(sum)}${handoffText(unit)}</span>`
       + (people ? `<span class="mt-people">${people}</span>` : '')
@@ -745,7 +753,7 @@ export function createMailPanel({
     const fresh = st.fresh.has(it.id);
     const more = (it.followups || []).length;
     return `<li class="mt-row${fresh ? ' mt-new' : ''}"><div class="mt-item${done ? ' done' : ''}${it.closed ? ' closed' : ''}" data-id="${esc(it.id)}" title="${esc(it.subject || '')}">`
-      + `<span class="mt-item-top"><button type="button" class="mt-item-open" data-open="${esc(it.id)}"><span class="mt-subj">${esc(it.subject || '(제목 없음)')}</span></button>${badge}</span>`
+      + `<span class="mt-item-top">${roundBadge([it])}<button type="button" class="mt-item-open" data-open="${esc(it.id)}"><span class="mt-subj">${esc(it.subject || '(제목 없음)')}</span></button>${badge}</span>`
       + `<span class="mt-item-meta">${fresh ? `<span class="mt-chip new">${esc(st.freshText)}</span> ` : ''}${it.closed && !isFinished(it) ? '닫음 · ' : ''}${esc(fmtDay(it.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${replies}통${more ? ` · 더한 메일 ${more}통` : ''}${reviewText(review, unplacedOf(it))}${heldText(heldOf(it))}</span>`
       + (docs ? `<span class="mt-item-meta mt-consult-count">${docs.text}${it.consult ? handoffText([it]) : ''}</span>` : '')
       + (keys ? `<span class="${it.consult ? 'mt-people' : 'mt-keys'}">${keys}</span>` : '')

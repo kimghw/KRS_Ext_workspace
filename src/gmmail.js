@@ -730,11 +730,11 @@ export function saveOutlookDraft(msg, opts) {
  * Outlook MCP 로 발송 또는 임시저장을 한 번 요청한다.
  * @param {{to?: string[], cc?: string[], subject: string, body: string, bodyType?: 'text'|'html', attachments?: {name: string, path: string}[], bytes?: number}} msg
  *   bytes 는 첨부 크기의 합 — 기다리는 시간을 정한다(sendTimeout). 서버로는 가지 않는다
- * @param {{url?: string, userEmail?: string, fetchFn?: typeof fetch}} [opts]
+ * @param {{url?: string, userEmail?: string, fetchFn?: typeof fetch, beforeOutlook?: () => Promise<void>}} [opts]
  * @returns {Promise<{ok: true, to: string[], cc: string[], subject: string, attachments: string[], draftId?: string, webLink?: string}>}
  *   못 보내면 던진다 — e.kind: 'down'(서버에 닿지 않음) · 'tool'(보내는 도구가 없음) · 'auth'(Outlook 로그인 — e.authUrl) · 'send'(서버가 거절)
  */
-async function outlookMessage(tool, msg, { url = OUTLOOK_MCP_URL, userEmail = '', fetchFn = globalThis.fetch } = {}) {
+async function outlookMessage(tool, msg, { url = OUTLOOK_MCP_URL, userEmail = '', fetchFn = globalThis.fetch, beforeOutlook } = {}) {
   const draft = tool === DRAFT_TOOL;
   const to = [...(msg.to || [])];
   const cc = [...(msg.cc || [])];
@@ -757,6 +757,8 @@ async function outlookMessage(tool, msg, { url = OUTLOOK_MCP_URL, userEmail = ''
   // msg.bytes 는 첨부의 합(실행기가 안다) — 클수록 오래 기다린다. 기다리다 끊기면 보냈는지 알 수 없다 — 그렇다고 말한다(서버는 끊긴 뒤에도 끝까지 보낼 수 있다).
   const wait = sendTimeout(msg.bytes);
   let result;
+  // 연결과 도구 조회가 끝난 뒤, 실제 요청 전에 확인한다. 이 단계에서 중지되면 발송 여부가 불명확한 경우가 아니다.
+  if (beforeOutlook) await beforeOutlook();
   try {
     result = await mcp.call('tools/call', { name: tool, arguments: args }, wait);
   } catch (e) {

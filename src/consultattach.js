@@ -242,8 +242,19 @@ async function splitMailArchives(extras, archives) {
         rest.push({ name, data });
       }
     }
-    if (rest.length) result.push({ ...mailFile(file.name, 'application/zip', buildZip(rest)), paths: rest.map((e) => e.name) });
+    // 같은 자문을 이어 보낼 때 다시 묶은 시각만 달라져 첨부 내용이 바뀌지 않게 한다.
+    if (rest.length) result.push({ ...mailFile(file.name, 'application/zip', buildZip(rest, { date: new Date(1980, 0, 1) })), paths: rest.map((e) => e.name) });
     result.push(...web);
   }
   return result;
+}
+
+// 파일명이 같은 의견서도 내용이 바뀌면 구분한다. 첨부 순서와 data URL의 MIME 표기는 무관하다.
+export function mailAttachmentKey(fixed, extras) {
+  const rows = fixed.map(f => [f.name, f.size]);
+  for (const file of extras) {
+    const bytes = fromDataUrl(file.dataUrl);
+    rows.push([file.name, bytes.length, crc32(bytes)]);
+  }
+  return JSON.stringify(rows.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 }

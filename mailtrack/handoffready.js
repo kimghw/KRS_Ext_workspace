@@ -64,7 +64,7 @@ export function handoffScope(book, ids) {
   if (batch ? book.items.some(i => (i.consult?.batch === batch) !== wanted.has(i.id)) : items.length !== 1) {
     return block('자문 묶음 전체를 선택해야 합니다.');
   }
-  if (book.pendingConsults?.some(p => (batch && p.batch === batch) || wanted.has(p.messageId))) {
+  if (book.pendingConsults?.some(p => (p.batch && (p.batch === batch || items.some(i => i.consult.sourceBatch === p.batch))) || wanted.has(p.messageId))) {
     return block('보낸 자문 메일이 아직 등록 대기 중입니다.');
   }
   for (const item of items) {

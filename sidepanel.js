@@ -2114,6 +2114,8 @@ const mail = createMailPanel({
   askConsultReceipt, readConsultText, consultBundle: consultBundleDeps, askMailAsks, askMailReceipt, askMailReply,
   renderPdf: (bytes, opts) => import('./doctext/browser.js').then((m) => m.pdfPreviewPages(bytes, opts)),
   clearConsultFiles: (done, open) => gongmun.clearConsultFiles(done, open),
+  consultRound: it => gongmun.consultRound(it),
+  readConsultGroups: () => gongmun.readConsultGroups(),
   consultHandoff: createConsultSend({ actions, cardOf: (assignments) => gongmun.consultCardOf(assignments, { roster: true }), today: todayStr }),
 });
 

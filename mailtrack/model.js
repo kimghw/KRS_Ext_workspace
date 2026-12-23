@@ -501,6 +501,8 @@ export function normalizeItem(raw) {
     ...(Array.isArray(consult.assignments) ? { consult: {
       requestedAt: num(consult.requestedAt), assignments: assignmentsOf(consult.assignments, to.map((a) => a.address)),
       ...(batchOf(consult.batch) ? { batch: batchOf(consult.batch) } : {}),
+      // 따로 추적하던 메일을 묶어도 공문용 원래 발송 묶음은 보존한다. 한 통으로 보냈으면 빈 값이다.
+      ...(consult.sourceBatch === '' || batchOf(consult.sourceBatch) ? { sourceBatch: batchOf(consult.sourceBatch) } : {}),
       ...(consult.review && typeof consult.review === 'object' && !Array.isArray(consult.review) ? { review: consult.review } : {}),
       // 사람이 위원의 서류를 보고 확인한 표시와 행정지원에게 송부한 기록(2026-12-19 — consultConfirmsOf·consultHandoffsOf). 없으면 칸이 없다.
       ...(consultConfirmsOf(consult.confirms).length ? { confirms: consultConfirmsOf(consult.confirms) } : {}),

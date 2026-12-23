@@ -2129,6 +2129,8 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gm-mail-body-head .gm-label { margin: 0; }
 .gongmun #gmMailTpl .gm-mail-body-head { margin-top: 0; }
 .gongmun #gmMailScope { margin: 0 0 6px; }
+.gongmun #gmMailContinueRow:not([hidden]) { display: flex; align-items: center; gap: 5px; margin: 0 0 6px; cursor: pointer; }
+.gongmun #gmMailContinue { margin: 0; }
 .gongmun #gmMailTplPrevious { margin: 8px 0; color: var(--muted); font-size: 12px; }
 .gongmun :is(#gmMailTplOpen, #gmMailTplPreview) { color: var(--pick); font-size: 13px; }
 .gongmun #gmMailTpl .gm-mail-row { flex-wrap: wrap; }

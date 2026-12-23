@@ -257,6 +257,8 @@ Outlook에서 직접 보낸 뒤 **메일 보내기 완료**를 누르면 `regist
 메일마다 받는 사람이 달라 위 대조(제목 + To 주소 집합)와 회신 연결(자문은 보낸 주소 키만)이 위원별 메일을 저절로 가른다. 목록은 같은 `batch`의 메일을 카드 한 장으로 묶는다(`panel.js` `batchCard`):
 배지(`위원 n/m 회신`)·회신 n통·확인 필요·자문 서류는 메일마다의 합이고, 위원 줄(이름 | 상태 | 서류 n/m — 위 **메일 화면**)을 누르면 그 위원의 메일 상세가 열린다(이름이 단추, `인증` 글자는 알림 메일). 카드의 지우기는 묶음의 등록을 모두 지우고(두 번 눌러 확인), 머리의 진행 중·완료는 묶음을 하나로 센다.
 등록 대기도 같은 `batch`는 한 줄(`위원별 n통`)이고 그 줄의 등록 취소는 묶음의 대기를 모두 취소한다.
+자문 메일 목록은 자문 카드의 차수가 확인되면 원래 제목 앞에 **1R**, **2R**처럼 표시한다. 묶음은 모든 메일의 차수가 일치할 때만 표시한다.
+메일 탭을 열거나 새로고침하면 같은 자문 카드에서 추가로 보낸 메일도 한 묶음으로 추적한다. 제목이 달라도 공문 카드의 발송 기록으로 확인되면 합친다. 닫거나 정리한 메일은 그대로 둔다. 원래 제목·첨부·회신과 공문용 발송 묶음(`sourceBatch`)은 유지한다. 카드 기록을 읽지 못하면 기존 묶음으로 추적한다.
 
 자문은 외부 수신자도 주소별로 분리한다. 발신 주소가 일치하면서 대화나 원본 제목이 연결된 회신을 모은다. 한 사람이 여러 번 나눠 보낼 수 있으므로 **추적 끝내기** 전까지 갱신 대상이다.
 회신 상태와 서류 상태는 별도다. 목록은 제외하지 않은 위원의 회신과 서류가 모두 채워져야 완료로 표시한다. 서류 확인 시 자동 회신, 배달 실패, 보안 알림, 거부한 답, 미연결 후보, 인라인 그림과 발송 양식은 제외한다.
@@ -579,7 +581,7 @@ HWP 는 DOCX 와 같은 셈이다(2026-12-19 사용자 지정: "PDF 도 hwp도 d
 |---|---|
 | `sidepanel.html` | `<link rel="stylesheet" href="mailtrack/panel.css" />`, 탭 단추 `#tabMail`(R&D 뒤), `<section id="mail" class="mail hidden">`(`.controls` 앞) |
 | `sidepanel.js` | `import { createMailPanel } from './mailtrack/index.js'`, `el.tabMail`, `isMail`·`isPanelTab`, `const mail = createMailPanel({...})`, `load()` 의 `mail.reload()`, `applyMode` 의 탭·제목·`mail.show/hide`, `mail.wire()`, 자동 송부 대기를 이어 가는 `mail.resumeHandoffs()`, 복원할 모드 목록의 `'mail'` |
-| `sidepanel.js` · `gongmunpanel.js` · `gmmailbox.js` · `src/gmmail.js` | 발송 성공 또는 **메일 보내기 완료** 시 `registerConsultMail`로 위원별 배정을 전달한다(위원별로 보냈으면 한 통마다, 묶음 표시 `batch` 와 함께). 공문 탭은 장부에 직접 쓰지 않는다. |
+| `sidepanel.js` · `gongmunpanel.js` · `gmmailbox.js` · `src/gmmail.js` | 발송 성공 또는 **메일 보내기 완료** 시 `registerConsultMail`로 위원별 배정을 전달한다(위원별로 보냈으면 한 통마다, 묶음 표시 `batch` 와 함께). 메일 탭은 `readConsultGroups()`가 돌려준 함수로 같은 자문 카드의 발송 묶음을 찾고 `consultRound(it)`로 차수를 확인한다. 공문 탭은 장부에 직접 쓰지 않는다. |
 | `src/consultreceipt.js` · `references/input.yaml` · `src/inputspec.js` · `src/tasktune.js` · `native/host.mjs` | `sidepanel.js`가 `readConsultText`와 `askConsultReceipt`를 주입한다. 로컬 OCR과 Claude CLI 전용 판독 작업이다. |
 | `src/consultreceipt.js` · `doctext/browser.js` · `test/consultreceipt.test.mjs` | 자문의견서 PDF 의 서명란 재기(2026-12-18) — `readConsultText({ name, bytes, sign: true })` → `{ text, sign }`(`signatureMark`), 자리는 `pdfLayout`·`pageLayout`(pdf.js 글자 좌표·그림 연산). 메일 탭은 `evidence.js` 가 그 값을 `form.sign` 으로 받는다 |
 | `gongmunpanel.js` · `src/gmmail.js` · `sidepanel.js` · `test/gmconsultcards.test.mjs` | 완료할 때 자문 카드의 파일 지우기 — `clearConsultFiles(done, open)`(배정으로 카드를 찾음, 2026-12-16) |

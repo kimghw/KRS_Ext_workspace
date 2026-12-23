@@ -6,14 +6,159 @@ import { setImmediate } from 'node:timers/promises';
 import { JSDOM } from 'jsdom';
 import { createDispatcher } from '../actions/dispatch.js';
 import { registerGongmun } from '../actions/runners/gongmun.js';
-import { createMailBox } from '../gmmailbox.js';
+import { createMailBox, MAIL_KEY, MAIL_TEMPLATES_KEY } from '../gmmailbox.js';
 import { casesFrom } from '../src/consult.js';
+import { consultMailGroups } from '../src/consultmailgroup.js';
 import { createMailPanel } from '../mailtrack/index.js';
 import { memoryBackend } from '../mailtrack/store/vault.js';
 import { createMcpFake } from '../mailtrack/test/fixtures/mcpfake.mjs';
 import { SENT } from '../mailtrack/test/fixtures/graph.mjs';
 
 const recipient = address => ({ emailAddress: { address } });
+
+test('발송 기록이 기준이다. 같은 카드의 세 통과 추가 한 통을 함께 세고 다른 라운드·삭제된 카드는 구분한다', () => {
+  const works = [{card:{id:'consult'}}, {card:{id:'consult:second',rootId:'consult',round:2}}];
+  const sent = ['first','first','first','changed'].map((batch,i) => ({at:i+1, batch, subject:i===3?'바뀐 제목':'원 제목'})).reverse();
+  const slots = {
+    consult: {sent, batch:{id:'changed',subject:'바뀐 제목'}},
+    'consult:second': {sent:[{at:8,batch:'other',subject:'원 제목'}]},
+    'consult:removed': {sent:[{at:9,batch:'removed',subject:'원 제목'}]},
+  };
+  const {groupOf,roundOf} = consultMailGroups(works,slots);
+  const items = [...sent.map(r=>r.batch),'other','removed'].map(batch=>({consult:{batch}}));
+  assert.deepEqual(items.map(groupOf), ['first','first','first','first','other','']);
+  assert.deepEqual(items.map(roundOf), [1,1,1,1,2,0]);
+  slots['consult:second'].sent.push({at:10,batch:'changed'});
+  assert.equal(consultMailGroups(works,slots).groupOf(items[0]), '', '발송 기록이 겹치면 추측하지 않는다');
+});
+
+test('묶음 번호가 없는 예전 추가 한 통은 같은 발송 기록이 한 카드에만 있을 때 합친다', () => {
+  const works = [{ card:{ id:'consult' } },{ card:{ id:'consult:other' } }];
+  const at = Date.parse('2026-12-23T05:45:19Z');
+  const old = { at, to:['extra@example.org'], subject:'다른 제목' };
+  const item = { sentAt:new Date(at).toISOString(), subject:old.subject, to:[{ address:old.to[0] }], consult:{} };
+  const slots = { consult:{ sent:[old, {at:at-3600000,batch:'first',subject:'원 제목'}] } };
+  const {groupOf} = consultMailGroups(works,slots);
+  assert.equal(groupOf(item), 'first');
+  assert.equal(groupOf({...item, sentAt:new Date(at+3600000).toISOString()}), '');
+  assert.equal(groupOf({...item, subject:'또 다른 제목'}), '');
+  slots['consult:other'] = { sent:[old] };
+  assert.equal(consultMailGroups(works,slots).groupOf(item), '');
+});
+
+test('위원별 이어 보내기는 공통 틀 교체 후에도 기존 제목·첨부·묶음과 새 본문을 쓴다', async t => {
+  const id = 'consult:first', subject = '[자문 요청] 검토 문서';
+  const cases = ['가', '나', '다', '라'].map((name, i) => ({ name, email: 'person' + i + '@example.org', report: '검토 문서' }));
+  const draft = { method: '서면', subject: '검토 문서', cases };
+  const ctx = { me: '작성자', preset: { dept: '연구팀' } };
+  const extras = [{ name: '자문의견서.docx', size: 1, dataUrl: 'data:;base64,QQ==' }];
+  const saved = {
+    [MAIL_KEY]: { [id]: { split: true, off: [cases[3].email] } },
+    [MAIL_TEMPLATES_KEY]: { consult: { subject, body: '이전 안내' } },
+  };
+  const storage = { get: async () => structuredClone(saved), set: async patch => Object.assign(saved, structuredClone(patch)) };
+  const fake = createMcpFake({ tools: ['mail_send'], responses: { mail_send: { status: 'success' } } });
+  const actions = createDispatcher(), tracking = [], staged = [];
+  let deleted = false;
+  registerGongmun(actions, {
+    bridgeRoot: async () => 'E:\\fake', outlookSettings: async () => ({ fetchFn: fake.fetch }),
+    stashFiles: async files => {
+      staged.push(files.map(f => f.dataUrl));
+      return { group: 'test', files: files.map(f => ({ name: f.name, path: f.name })) };
+    },
+    dropStash: async () => {},
+  });
+  async function open() {
+    const { window } = new JSDOM(readFileSync(new URL('../sidepanel.html', import.meta.url), 'utf8'));
+    const doc = window.document, $ = key => doc.getElementById(key);
+    const box = createMailBox({
+      doc, actions, storage, waitForNext: async () => {},
+      current: () => ({ kind: 'consult', cardId: id, draft, ctx, extras }),
+      preset: async () => ({ me: ctx.me, setup: null, today: '2026-12-23' }),
+      checkConsultCard: async key => {
+        assert.equal(key, id);
+        if (deleted) throw new Error('삭제된 자문');
+      },
+      registerConsultMail: async payload => { tracking.push(payload); return { ok: true }; },
+    });
+    t.after(async () => { await box.flush(); window.close(); });
+    await setImmediate();
+    const send = async () => {
+      $('gmMailSend').click();
+      $('gmMailSend').click();
+      await setImmediate();
+      await box.flush();
+    };
+    return { $, box, send };
+  }
+  const first = await open();
+  await first.send();
+  assert.equal(fake.calls.length, 3, first.$('gmMailStatus').textContent);
+  saved[MAIL_TEMPLATES_KEY].consult = { subject: '[서면 자문 요청] 한국선급 -{자문주제요약}', body: '현재 안내' };
+  saved[MAIL_KEY][id].off = cases.slice(0, 3).map(c => c.email);
+  const { $, box, send } = await open();
+  assert.equal($('gmMailSubject').value, subject);
+  assert.match($('gmMailBody').value, /현재 안내/);
+  assert.ok($('gmMailSubject').readOnly);
+  extras[0] = { ...extras[0], dataUrl: 'data:;base64,Qg==' };
+  box.update();
+  await send();
+  assert.match($('gmMailStatus').textContent, /첨부가 다릅니다/);
+  assert.equal(staged.length, 3, '이름과 크기가 같은 구버전도 준비 전에 막는다');
+  extras[0] = { ...extras[0], dataUrl: 'data:;base64,QQ==' };
+  box.update();
+  await send();
+  assert.equal(fake.calls.length, 4, $('gmMailStatus').textContent);
+  const last = fake.calls[3].arguments;
+  assert.equal(last.subject, subject);
+  assert.deepEqual(last.to_recipients, [cases[3].email]);
+  assert.match(last.body, /현재 안내/);
+  assert.doesNotMatch(last.body, /이전 안내/);
+  assert.deepEqual(last.attachments, fake.calls[0].arguments.attachments);
+  assert.deepEqual(staged[3], staged[0]);
+  assert.equal(tracking.length, 4);
+  assert.equal(new Set(tracking.map(m => m.batch)).size, 1);
+  $('gmMailContinue').click();
+  assert.match($('gmMailSubject').value, /^\[서면 자문 요청\] 한국선급/);
+  $('gmMailPeople').querySelector('[data-key="person3@example.org"]').click();
+  deleted = true;
+  await send();
+  assert.match($('gmMailStatus').textContent, /삭제된 자문/);
+  assert.equal(fake.calls.length, 4, 'Outlook 연결 후 삭제를 확인해도 발송 요청을 보내지 않는다');
+  assert.equal(saved[MAIL_KEY][id].batch.id, tracking[0].batch);
+  deleted = false;
+  await send();
+  assert.equal(fake.calls.length, 5);
+  assert.match(tracking[4].subject, /^\[서면 자문 요청\] 한국선급/);
+  assert.equal(tracking[4].batch, tracking[0].batch, '직접 제목을 바꿔도 같은 카드의 회신은 함께 추적한다');
+});
+
+test('같은 카드에서 제목이 바뀌어 분리된 추가 발송은 다음 발송부터 원 제목과 첨부 이름을 확인한다', async t => {
+  const { window } = new JSDOM(readFileSync(new URL('../sidepanel.html', import.meta.url), 'utf8'));
+  const doc = window.document, $ = id => doc.getElementById(id);
+  const draft = { method: '서면', subject: '검토', cases: [{name:'다음',email:'next@example.org',report:'검토'}] };
+  const saved = {
+    [MAIL_KEY]: { consult: { split: true, batch: {id:'late',subject:'다른 제목'},
+      sent: [{ at:2, batch:'late', files:2, subject:'다른 제목' }, { at:1, batch:'first', files:2, subject:'원 제목' }] } },
+    [MAIL_TEMPLATES_KEY]: { consult: {subject:'새 기본값',body:'현재 안내'} },
+  };
+  const box = createMailBox({ doc, storage: {get:async () => saved}, actions: {},
+    current: () => ({kind:'consult',cardId:'consult',draft,ctx:{me:'작성자',preset:{dept:'연구팀'}},
+      extras:[{name:'예전.docx',size:1,dataUrl:'data:;base64,QQ=='}]}) });
+  t.after(() => window.close());
+  await setImmediate();
+  assert.equal($('gmMailSubject').value, '원 제목');
+  box.applyTracking({ items: [
+    { consult:{batch:'first'},subject:'원 제목',attachments:[{name:'보고서.pdf'},{name:'의견서.docx'}] },
+    { consult:{batch:'first',sourceBatch:'late'},subject:'다른 제목' },
+  ] });
+  assert.equal($('gmMailSubject').value, '원 제목');
+  $('gmMailSend').click();
+  assert.match($('gmMailStatus').textContent, /첨부가 다릅니다/);
+  box.removeCard('consult', true);
+  assert.equal($('gmMailSubject').value, '');
+  assert.ok($('gmMailSend').disabled);
+});
 
 async function setup(t) {
   const { window } = new JSDOM(readFileSync(new URL('../sidepanel.html', import.meta.url), 'utf8'));

@@ -54,7 +54,8 @@ import { dropReady, parseDrop, grabDropped } from './src/mailgrab.js';
 import { cutBoxes, cutDrop, cutName, cutQuote, CUT_PAD, PAD_STEP, MAX_PAD } from './src/quotecut.js';
 import { createWebPick, pickButton } from './webpick.js';
 import { createMailBox, MAIL_KEY, MAIL_TEMPLATES_KEY } from './gmmailbox.js';
-import { DELETED_CARDS } from './src/personalsync.js';
+import { consultMailGroups } from './src/consultmailgroup.js';
+import { CLOUD_CHECKPOINT, DELETED_CARDS, consultFilesMatch } from './src/personalsync.js';
 import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
 import { consultTerms } from './src/consultterms.js';
 import { createMergePicker } from './gmconsultmerge.js';
@@ -62,7 +63,7 @@ import { docsForAssignments, mergedOrder, personalPolicy, recordConsultDoc, sour
 import { addedName, cardTitle, createConsultCards, docStateLabel, newCard, restoreCardRounds, savedConsults, STAGE_LABEL } from './gmconsultcards.js';
 import { addExpertsWork, mailFilesOf } from './src/consult.js';
 import { consultAttachments, packConsultAttachments, toBase64 } from './src/consultattach.js';
-import { addrsOf, consultMailAssignments, expertOf, mailOf, sameAssignments } from './src/gmmail.js';
+import { addrsOf, consultMailAssignments, expertOf, mailOf, MAILTRACK_KEY, sameAssignments } from './src/gmmail.js';
 import { memoSuggest } from './src/memo.js';
 import { idbBackend } from './src/evidence.js';
 import { fetchAcct, fiscalYearOf } from './src/eacct.js';
@@ -312,6 +313,17 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    */
   const mailBox = createMailBox({
     actions, registerConsultMail, preset: (id) => presetFor(id),
+    async checkConsultCard(id) {
+      // 발송 대기 중에는 전체 동기화를 미루더라도 다른 창과 워커가 확인한 삭제·파일 교체는 따른다.
+      const saved = await chrome.storage.local.get([DELETED_CARDS, CLOUD_CHECKPOINT, DRAFT_KEY]);
+      const latest = savedConsults(saved[DRAFT_KEY] || {}).find(w => w.card.id === id);
+      if (deletedCards.has(id) || saved[DELETED_CARDS]?.includes(id) || saved[CLOUD_CHECKPOINT]?.deletedCards?.includes(id)) {
+        throw new Error('삭제된 자문이라 메일을 보내지 않았습니다.');
+      }
+      if (!latest || latest.fileRevision !== cur()?.fileRevision) {
+        throw new Error('저장된 자문과 현재 카드가 다릅니다. 자문을 다시 열어 첨부를 확인해 주세요.');
+      }
+    },
     // 경량본은 카드의 파일 보관함에만 둔다. 원본 dataUrl은 공문·자문 파일 탭에서 계속 쓴다.
     saveMailPdfs: st.compareTab ? null : (changes) => {
       const w = cur();
@@ -334,7 +346,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         ctx.consultMethodChosen = w.touched?.includes('method');
       }
       return { kind: st.kind, cardId: cardId(), draft: w?.draft || {}, ctx, extras: mailFilesOf(w),
-        attachmentIssue: st.kind === 'consult' ? consultBox.attachmentIssue() : '' };
+        attachmentIssue: st.kind !== 'consult' ? '' : !w?.files && (w?.hasFiles || w?.consult?.files?.length)
+          ? '자문 파일과 의견서를 불러오지 못했습니다. 동기화 후 첨부를 확인해 주세요.' : consultBox.attachmentIssue() };
     },
   });
 
@@ -549,9 +562,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       const was = st.filed[key];
       if (was ? was.files === files && was.cut === cut && was.on === cut?.on : !files.length && !cut) continue;
       // 이름·크기가 같은 파일과 메일용 PDF의 변경도 개인 동기화가 알아야 한다.
-      if (w?.card && was?.files !== files) w.fileRevision = crypto.randomUUID();
+      if (w?.card && was?.files !== files) w.fileRevision = 'v2:' + crypto.randomUUID();
       st.filed[key] = { files, cut, on: cut?.on };
-      writeFiles(key, files.length || cut ? { kind: key, files, cut } : null);
+      writeFiles(key, files.length || cut ? { kind: key, files, cut, ...(w?.fileRevision && { fileRevision: w.fileRevision }) } : null);
     }
     // 저장이 끝난 다른 카드의 큰 ZIP은 메모리에 계속 쌓아 두지 않는다.
     for (const w of st.consultOthers) {
@@ -576,6 +589,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const key = w.card?.id || kind;
     fileReads++;
     const x = await filesBackend.get(key).catch(() => null).finally(() => { fileReads--; });
+    if (w.card && (deletedCards.has(key) || !consultFilesMatch(w, x))) return;
     if (!x && w.card && !w.hasFiles && !w.files) w.files = [];
     if (!Array.isArray(x?.files) || w.files?.length) return;
     w.files = x.files;
@@ -668,7 +682,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         if (st.compareTab) keep.card = w.card;
         return keep;
       }
-      return restoreWork('consult', w, personal ? null : keep);
+      const changedFiles = keep && w.fileRevision !== keep.fileRevision;
+      if (changedFiles) delete st.filed[w.card.id];
+      return restoreWork('consult', w, personal || changedFiles ? null : keep);
     }));
   }
 
@@ -690,12 +706,14 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       paintFeeSum();
     }
     if (area !== 'local') return;
+    if (changes[MAILTRACK_KEY]) mailBox.applyTracking(changes[MAILTRACK_KEY].newValue);
     const syncedMail = changes[DRAFT_KEY]?.newValue?.by === 'personalSync' || changes.personalSyncState || changes.personalCloudState;
     if (changes[MAIL_TEMPLATES_KEY] || syncedMail && changes[MAIL_KEY]) {
       mailBox.applySynced(syncedMail && changes[MAIL_KEY] ? changes[MAIL_KEY].newValue ?? {} : undefined,
         changes[MAIL_TEMPLATES_KEY] ? changes[MAIL_TEMPLATES_KEY].newValue ?? {} : undefined);
     }
     if (changes[DELETED_CARDS]) rememberDeleted(changes[DELETED_CARDS].newValue);
+    if (changes[CLOUD_CHECKPOINT]) rememberDeleted(changes[CLOUD_CHECKPOINT].newValue?.deletedCards);
     if (!changes[DRAFT_KEY]) return;
     const kept = changes[DRAFT_KEY].newValue;
     if (!kept || typeof kept !== 'object' || kept.by === INSTANCE) return;
@@ -708,7 +726,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         if (!st.compareTab && (st.dirty && st.kind === k || consultBusy()) && !changes[DELETED_CARDS]) continue;
         restoreConsults(kept);
         const w = st.work.consult;
-        if (w && !w.files && (personal || (!st.compareTab && k === st.kind && before !== w.card.id))) {
+        if (w && !w.files && (personal || !st.compareTab)) {
           loadFiles('consult', w).then(() => {
             if (cur() === w && w.files) { paintDraft(); paintIntake(); }
           });
@@ -1595,6 +1613,18 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       card.assignments = consultMailAssignments(addresses, w.draft.cases, w.consult);
     }
     return card;
+  }
+
+  // 메일 탭부터 열어도 먼저 저장된 발송 이력과 라운드를 쓴다. 초안 전체를 메일 탭에 넘기지 않는다.
+  let roundOf = () => 0;
+  async function readConsultGroups() {
+    const saved = await chrome.storage.local.get([DRAFT_KEY, MAIL_KEY, DELETED_CARDS, CLOUD_CHECKPOINT]);
+    const deleted = new Set([...(saved[DELETED_CARDS] || []), ...(saved[CLOUD_CHECKPOINT]?.deletedCards || [])]);
+    const works = savedConsults(saved[DRAFT_KEY] || {}).filter(w => !deleted.has(w.card.id));
+    restoreCardRounds(works);
+    const groups = consultMailGroups(works, saved[MAIL_KEY]);
+    roundOf = groups.roundOf;
+    return groups.groupOf;
   }
 
   async function clearConsultFiles(done, open = []) {
@@ -4204,8 +4234,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   async function show() {
     el.root.classList.remove('hidden');
     if (!st.loaded) {
-      const saved = await chrome.storage.local.get([KIND_KEY, PROJECTS_KEY, RND_EXTRA_KEY, TEMPLATES_KEY, DRAFT_KEY, DELETED_CARDS, VIEW_KEY, HIST_KEY, SEARCH_KEY]);
+      const saved = await chrome.storage.local.get([KIND_KEY, PROJECTS_KEY, RND_EXTRA_KEY, TEMPLATES_KEY, DRAFT_KEY, DELETED_CARDS, CLOUD_CHECKPOINT, VIEW_KEY, HIST_KEY, SEARCH_KEY]);
       rememberDeleted(saved?.[DELETED_CARDS]);
+      rememberDeleted(saved?.[CLOUD_CHECKPOINT]?.deletedCards);
       Object.assign(st.hist, normalizeHist(saved?.[HIST_KEY]));
       // 에이전트(공문 검색) — 켜 두었으면 그 갈래로 열리고, 찾아 둔 것·적은 말이 그대로 보인다.
       Object.assign(st.search, normalizeSearch(saved?.[SEARCH_KEY]));
@@ -4272,5 +4303,5 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintIntake();
   }
 
-  return { wire, show, hide, reload, paintReady, clearConsultFiles, consultCardOf, personalSyncReady, state: st, compareTab: st.compareTab };
+  return { wire, show, hide, reload, paintReady, clearConsultFiles, consultCardOf, readConsultGroups, consultRound: it => roundOf(it), personalSyncReady, state: st, compareTab: st.compareTab };
 }

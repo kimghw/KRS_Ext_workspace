@@ -15,6 +15,7 @@ import { matchAll, matchSent, applyReplies, applySent, rescore, setExpect, addEx
 import { isNotice, mayMatch, mayHold, unwrapNotice } from './block.js';
 import { canAccept, planAutoAccept } from './autoaccept.js';
 import { bindConsults, dropRequest, findCompletedConsult, findConsultMail, hasRequest, matchesConsult, requestKey } from './consultreg.js';
+import { joinConsults } from './consultjoin.js';
 import { consultPeople } from './consult.js';
 import { LINK_RULES, LINK_PER_REPLY, LINK_PER_RUN, LINK_MAX_BYTES, bodyLinks, hasWants, linkWants, pickLinks, linkId, linkUrl, safeFileName, zipNames } from './links.js';
 
@@ -86,7 +87,7 @@ function pairFiles(atts, files) {
  * @param {Function} [deps.acceptLock] 여러 창이 같은 알림을 함께 처리하지 않도록 확인 시각의 갱신을 직렬화한다.
  */
 export function createSync({ outlook, book, vault, merge = null, now = () => Date.now(), log = () => {}, linkFetch = null,
-  requestAccept = null, acceptLock = (fn) => fn() } = {}) {
+  requestAccept = null, acceptLock = (fn) => fn(), readConsultGroups = null } = {}) {
   let last = normalizeBook(null);   // 마지막으로 읽거나 쓴 장부 — 패널이 동기로 그린다
   let probed = null;                // 마지막 probe 결과(도구 목록) — 갱신이 test_handler/mail_fetch_filter 를 고른다
   let running = null;               // 도는 갱신(겹쳐 부르면 같은 것을 돌려준다)
@@ -96,6 +97,19 @@ export function createSync({ outlook, book, vault, merge = null, now = () => Dat
   const say = (ok, text, data) => { try { log(ok, text, data); } catch { /* 기록 실패는 일을 막지 않는다 */ } };
   async function load({ startAutoAccept = false } = {}) {
     last = normalizeBook(await book.load());
+    if (readConsultGroups && last.items.some(it => it.consult)) {
+      try {
+        const groupOf = await readConsultGroups();
+        if (typeof groupOf === 'function' && joinConsults(last, groupOf) !== last) {
+          // 대기하는 동안 다른 창에서 지우거나 완료한 메일, 이미 합친 묶음은 다시 쓰지 않는다.
+          await commit(cur => {
+            const next = joinConsults(cur, groupOf);
+            if (next === cur) return false;
+            return next;
+          });
+        }
+      } catch { /* 카드 기록을 읽거나 반영할 수 없으면 기존 장부로 계속 추적한다. */ }
+    }
     // 처음 메일 탭을 열거나 갱신한 뒤에 도착한 것만 허용한다. 이전 장부·새 설치 모두 같은 기준이다.
     if (startAutoAccept && requestAccept && last.settings.autoAcceptSent && !last.autoAcceptAfter) {
       await commit((cur) => !cur.settings.autoAcceptSent || cur.autoAcceptAfter ? cur : { ...cur, autoAcceptAfter: now() });

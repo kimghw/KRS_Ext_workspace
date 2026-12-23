@@ -22,7 +22,7 @@ export function opinionPeople(items, order) {
   const sent = (it) => Date.parse(it.sentAt) || 0;
   for (const it of (items || []).filter((x) => x?.consult).sort((a, b) => sent(b) - sent(a))) {
     for (const person of consultPeople(it)) {
-      const at = order(person.address, person.topics, it.consult.batch);
+      const at = order(person.address, person.topics, it.consult.sourceBatch ?? it.consult.batch);
       if (!(at >= 0)) continue;
       const state = stateOf(person);
       const own = personalOf(person);

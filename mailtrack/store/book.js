@@ -77,12 +77,13 @@ export function createBook({ storage, key = BOOK_KEY, normalize = (x) => x, onCh
     /**
      * 읽고, fn 으로 고치고, 꼴 맞춰 쓰고, 쓴 것을 돌려준다. fn 은 async 여도 되고, 받은 장부를 고치기만 해도(돌려주는 것이 없으면 그것을 쓴다)
      * 새 장부를 돌려줘도 된다. 두 update 는 섞이지 않는다 — 나중 것은 앞의 것이 쓴 장부를 받는다.
-     * fn 이 던지면 아무것도 쓰지 않고 그 update 만 실패한다.
+     * fn 이 false를 돌려주면 저장 없이 읽은 장부를 돌려준다. 던지면 아무것도 쓰지 않고 그 update 만 실패한다.
      * fn 안에서 같은 장부의 save·update 를 부르지 말 것 — 자기 뒤에 줄을 서서 영영 끝나지 않는다.
      */
     update: (fn) => enqueue(async () => {
       const cur = await load();
       const out = await fn(cur);
+      if (out === false) return cur;
       return write(normalize(out == null ? cur : out));
     }),
     /**

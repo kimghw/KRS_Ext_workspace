@@ -39,6 +39,15 @@ function cardRecords(local) {
   return result;
 }
 
+// 초안과 IndexedDB는 따로 저장한다. 구버전에는 초안에만 판 번호가 있고, v2부터 두 곳에 같은 번호를 쓴다.
+const stamped = work => String(work.fileRevision).startsWith('v2:');
+export function consultFilesMatch(work, bundle) {
+  if (!bundle?.files?.length) return !work.hasFiles;
+  if (work.hasFiles === false) return false;
+  if (bundle.fileRevision != null) return bundle.fileRevision === work.fileRevision;
+  return !stamped(work);
+}
+
 function addMailRecords(result, local) {
   for (const it of mailItems(local.mailtrackBook)) {
     if (!it?.id || typeof it.id !== 'string' || result.has('mail:' + it.id)) throw damaged();
@@ -180,7 +189,7 @@ async function apply({storage,files,local,guard,incoming,rows,chunks,checkpoint,
     for (const [key,value] of incoming) {
       const [kind,id] = split(key);
       const bundle = value === null ? null : await chunks.unpack(rows[key]);
-      if (kind === 'card' && value?.work.hasFiles && !bundle?.files?.length) throw damaged();
+      if (kind === 'card' && value && !consultFilesMatch(value.work,bundle)) throw damaged();
       const previous = await files.read(kind,id);
       if (value === null && previous == null) continue;
       await guard();
@@ -336,16 +345,25 @@ export async function syncPersonal({storage, files, send, ready = ()=>true, full
     let here, packed;
     if (value) {
       const meta = await fingerprint(value);
-      if (!full && old?.meta === meta && old.tag === there) continue;
+      const sameLocal = !full && old?.meta === meta;
+      const unchanged = sameLocal && old.tag === there;
+      // 워커는 발행만 한다. 패널은 초안이 그대로여도 이 PC의 자문 자료·의견서가 남아 있는지 확인한다.
+      if (unchanged && (publishOnly || kind !== 'card' || !value.work.hasFiles)) continue;
+      // 새 판 번호가 초안에 함께 저장되므로 원격에서만 바뀌었으면 이전 파일을 다시 올리지 않고 받는다.
+      if (sameLocal && old.tag !== there && kind === 'card' && stamped(value.work)) {
+        await receive(key,there,await chunks.metadata(other));
+        continue;
+      }
       const bundle = await files.read(kind,id);
-      if (kind === 'card' && value.work.hasFiles && !bundle?.files?.length) {
+      if (kind === 'card' && !consultFilesMatch(value.work,bundle)) {
         // 초안 저장과 원본 파일 저장이 끝나는 순서는 일정하지 않다. 온전한 다른 카드는 먼저 보낸다.
         if (publishOnly) { retry = true; continue; }
-        if (!there || old?.meta !== meta) throw new Error('자문 원본 파일을 찾지 못해 동기화를 멈췄습니다.');
-        // 이쪽에서 고친 내용은 없고 파일만 빠졌다. 원격 문항이 바뀌었으면 첨부와 같은 판의 문항을 쓴다.
+        if (!there || old?.meta !== meta) throw new Error('초안과 일치하는 자문 원본 파일을 찾지 못해 동기화를 멈췄습니다.');
+        // 이쪽에서 고친 내용이 없으면 원격의 같은 판 문항과 첨부를 함께 복원한다.
         await receive(key,there,old.tag === there ? value : await chunks.metadata(other));
         continue;
       }
+      if (unchanged) continue;
       packed = await chunks.pack(value,bundle);
       if (kind === 'mail' && !value.cleanedAt && other && old?.tag === there &&
           (!same(packed.files,other.files) || !same(packed.parts,other.parts))) {

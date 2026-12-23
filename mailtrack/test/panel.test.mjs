@@ -1322,6 +1322,24 @@ await ta('장부를 읽지 못하면 연결 갈래의 줄에도 적는다 — �
   assert.equal(g('mtUrl').value, 'http://localhost:5001/mcp', '기본값 그대로');
 });
 
+await ta('자문 한 통과 묶음에서 원제목 앞에 확인한 차수만 붙이고 일반 메일·차수 불명·다른 차수가 섞인 묶음은 그대로 둔다', async () => {
+  const { window } = new JSDOM('<section id="mail"></section>');
+  const { createMailPanel } = await import('../panel.js');
+  const root = window.document.getElementById('mail');
+  const b = makeBook();
+  const member = (id, batch) => restat(baseItem(id, '원제목 ' + id, at('2026-12-23'), { consult: { batch, assignments: [] } }));
+  const extra = member('extra', 'first');
+  extra.consult.sourceBatch = 'separate';
+  b.items.push(extra, member('a', 'first'), member('b', 'second'), member('c'), member('x', 'mixed'), member('y', 'mixed'));
+  const panel = createMailPanel({ root, sync: fakeSync(b), consultRound: it => ({ extra: 1, a: 1, b: 2, c: 0, x: 2, y: 3 })[it.id] ?? 4 });
+  panel.state().shown = true;
+  await panel.applyPersonalSync();
+  const badges = [...root.querySelectorAll('.mt-round')].map(node => [node.textContent, node.parentElement.querySelector('.mt-subj').textContent]);
+  assert.deepEqual(badges, [['1R', '원제목 a'], ['2R', '원제목 b']]);
+  panel.hide();
+  window.close();
+});
+
 await ta('위원별로 따로 보낸 자문 메일(같은 consult.batch)은 카드 한 장 — 회신·자문 서류·확인 필요는 합, 위원 칩을 누르면 그 위원의 메일, 지우기는 묶음 모두. 등록 대기도 묶음마다 한 줄·취소는 모두', async () => {
   const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
   const { createMailPanel } = await import('../panel.js');

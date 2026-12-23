@@ -189,6 +189,23 @@ test('개인 동기화 — 열린 카드의 새 파일과 메일을 반영하고
   assert.equal(files.get('consult').files[0].dataUrl, data('B'));
 });
 
+test('같은 카드를 다른 창에서 고치면 이전 버전의 첨부를 쓰지 않고 동기화 후 같은 버전을 불러온다', async t => {
+  const { open, files, store, save } = fixture(t);
+  const view = await open();
+  await save();
+  assert.equal(view.state.work.consult.files[0].dataUrl, data('A'));
+  const consult = { ...store.gongmunDraft.consult, hasFiles: true, fileRevision: 'v2:new' };
+  view.remote({ by: 'other', consult });
+  await settle();
+  assert.equal(view.state.work.consult.files, undefined);
+  assert.ok(view.$('#gmMailSend').disabled);
+  files.get('consult').fileRevision = consult.fileRevision;
+  files.get('consult').files[0].dataUrl = data('B');
+  view.remote({ by: 'personalSync', consult });
+  await settle();
+  assert.equal(view.state.work.consult.files[0].dataUrl, data('B'));
+});
+
 test('개인 동기화 — 공문을 아직 열지 않았거나 다른 갈래에 있어도 메일과 자문 원본을 갱신한다', async t => {
   const { open, files, store, save } = fixture(t);
   const view = await open('', false);
@@ -301,6 +318,8 @@ test('자문 카드 한 장에 주제·위원·첨부·메일·공문을 보존�
   assert.equal(store.gongmunDraft.consultOthers[0].card.id, 'consult');
   assert.doesNotMatch(JSON.stringify(store.gongmunDraft), /data:application/);
   assert.equal(files.get(id).files[0].dataUrl, data('B'));
+  assert.match(store.gongmunDraft.consult.fileRevision, /^v2:/);
+  assert.equal(files.get(id).fileRevision, store.gongmunDraft.consult.fileRevision);
   assert.equal(files.get('consult').files[0].dataUrl, data('A'));
   const reopened = await open();
   assert.deepEqual(snapshot(reopened), added);

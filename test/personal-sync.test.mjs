@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { IDBFactory } from 'fake-indexeddb';
-import { createPersonalFiles } from '../src/personalfiles.js';
+import { createPersonalFiles, withoutMailFiles } from '../src/personalfiles.js';
 import { createChunks } from '../src/personalchunks.js';
 import { CHECKPOINT, CLOUD_CHECKPOINT, DELETED_CARDS, SYNC_ON, syncPersonal } from '../src/personalsync.js';
 import { normalizeBook } from '../mailtrack/model.js';
@@ -115,6 +115,71 @@ const cloudRun = (p, options) => p.run({ stateKey:CLOUD_CHECKPOINT, ...options }
 const storeOf = async send => createChunks(send).load((await send({op:'head'})).root);
 const extraCard = id => ({ card:{id, no:2}, draft:{subject:id} });
 const bundle = (kind, name='원본') => ({ kind, files:[{name}] });
+
+test('OneDrive 자동 동기화는 자문 원본과 생성한 의견서를 같은 판으로 복구하고 Outlook 본문·첨부를 제외한다', async () => {
+  const send = host(), a = profile(send,['one']), b = profile(send);
+  a.state[SYNC_ON] = true;
+  const run = (p,opts) => cloudRun(p,{full:false,files:withoutMailFiles(p.files),...opts});
+  const publish = () => run(a,{publishOnly:true});
+  const form = fileRevision => ({kind:'consult', fileRevision, files:
+    ['검토자료.pdf','자문의견서.docx','통합 자문의견서.html'].map(name=>({
+      name,consult:'works',dataUrl:'data:;base64,'+Buffer.from(name+fileRevision).toString('base64'),
+    }))});
+  const first = form('v2:A'), second = form('v2:B');
+  a.state.gongmunDraft.consult = {...card,fileRevision:first.fileRevision};
+  await a.files.replace('card','consult',first);
+  const row = {itemId:'one',messageId:'reply'};
+  const manual = {...row,attachmentId:'link:manual',bytes:new Uint8Array([2])};
+  await a.files.replace('mail','one',{bodies:[{...row,content:'Graph 메일 본문'}],
+    files:[{...row,attachmentId:'graph',bytes:new Uint8Array([1])},manual]});
+  await publish();
+  const remote = await storeOf(send);
+  assert.deepEqual(await createChunks(send).unpack(remote.rows['mail:one']),{bodies:[],files:[manual]});
+  await run(b);
+  assert.deepEqual(await b.files.read('card','consult'),first);
+
+  // 같은 이름·크기의 새 파일을 쓰기 전에 초안이 먼저 저장된 경우 예전 바이트를 새 판으로 올리지 않는다.
+  a.state.gongmunDraft.consult.fileRevision = second.fileRevision;
+  assert.equal((await publish()).retry,true);
+  assert.equal((await run(b)).pulled,0);
+  assert.equal(b.state.gongmunDraft.consult.fileRevision,first.fileRevision);
+  await a.files.replace('card','consult',second);
+  assert.equal((await publish()).pushed,1);
+  const readOnly = {send:m=>{ assert.ok(['head','get'].includes(m.op)); return send(m); }};
+  assert.equal((await run(b,readOnly)).pulled,1);
+  assert.deepEqual(await b.files.read('card','consult'),second);
+
+  // 초안과 기준점에는 변화가 없어도 IndexedDB에만 남은 옛 판이나 사라진 원본을 다시 받는다.
+  for (const lost of [first,null]) {
+    await b.files.replace('card','consult',lost);
+    assert.equal((await run(b,readOnly)).pulled,1);
+    assert.deepEqual(await b.files.read('card','consult'),second);
+    assert.equal((await run(b,readOnly)).pulled,0);
+  }
+});
+
+test('기존 자문 파일은 판 번호 없이도 받지만 다른 판의 파일을 새 초안과 섞어서 보내거나 받지 않는다', async () => {
+  const send = host(), a = profile(send), b = profile(send);
+  a.state[SYNC_ON] = true;
+  const legacy = bundle('consult','기존.docx');
+  a.state.gongmunDraft.consult = {...card,fileRevision:'old-uuid'};
+  await a.files.replace('card','consult',legacy);
+  await cloudRun(a);
+  await cloudRun(b);
+  assert.deepEqual(await b.files.read('card','consult'),legacy);
+  a.state.gongmunDraft.consult.fileRevision = 'v2:new';
+  assert.equal((await cloudRun(a,{publishOnly:true})).retry,true);
+
+  const chunks = createChunks(send), {rev,root} = await send({op:'head'});
+  const remote = await chunks.load(root), key = 'card:consult';
+  const value = await chunks.metadata(remote.rows[key]);
+  value.work.fileRevision = 'v2:new';
+  remote.rows[key] = await chunks.pack(value,{...legacy,fileRevision:'v2:old'});
+  await chunks.commit(rev,remote,async()=>{});
+  await assert.rejects(cloudRun(b,{full:false}),/손상/);
+  assert.equal(b.state.gongmunDraft.consult.fileRevision,'old-uuid');
+  assert.deepEqual(await b.files.read('card','consult'),legacy);
+});
 
 test('카드 삭제는 워커가 먼저 올리고 다른 PC에서 수정한 옛 사본도 복원하지 않는다. 다른 자문과 일반 메일은 보존한다', async () => {
   const send = host(), a = profile(send,['one']), b = profile(send), fresh = profile(send);

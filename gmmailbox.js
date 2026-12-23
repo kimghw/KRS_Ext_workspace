@@ -27,17 +27,18 @@
 // 표에 모든 위원)와 **위원별로**(자문위원마다 한 통 — 받는 사람은 그 위원의 주소뿐, 표에는 그 위원의 행만 — src/gmmail.js consultMailPeople)를 고른다. 위원별이면 받는 사람 칸
 // 대신 위원 줄이 서고(체크한 위원에게 보낸다, 이름을 누르면 그 위원의 표·발송 미리보기), 보내기 두 번에 체크한 위원마다 gongmun.mail 기록 하나씩을 차례로 디스패처에 보낸다.
 // 보낸 위원은 체크가 풀리고 '보냄' 이 선다 — 하나가 실패하면 거기서 멈추고, 다시 누르면 남은(체크된) 위원에게만 간다. 임시저장·메일 보내기 완료도 위원마다 한 통씩.
-// 한 번 누름으로 나간 메일들에는 묶음 표시(batch — 같은 제목으로 이어 보내면 같은 값)를 붙여 회신 추적에 넘긴다 — 메일 탭이 카드 한 장으로 묶는다(같은 날 "메일 수신대기는...
+// 한 번 누름으로 나간 메일들에는 묶음 표시(batch — 같은 카드에서 이어 보내면 같은 값)를 붙여 회신 추적에 넘긴다 — 메일 탭이 카드 한 장으로 묶는다(같은 날 "메일 수신대기는...
 // 알아서 잘 처리해주고", mailtrack/panel.js batchCard).
 
 import {
   mailOf, mailTemplateKeys, mailTemplateProblem, composeMail, mailBody, mailBodySource, opinionMailFiles, opinionWebUrl, addrsOf,
   consultMailAssignments, consultMailOpening, consultMailText, consultMailEditSource, consultMailDraftText, consultMailTemplateBody, consultMailValue, consultMailSubject,
-  leftMarks, mailProblems, ccText, MAIL_FILE_MAX, MAIL_TOTAL_MAX, MAIL_FILES_TOKEN, MAIL_SUBMISSION_TOKEN, MAIL_RATE_TOKEN,
+  leftMarks, mailProblems, ccText, MAILTRACK_KEY, MAIL_FILE_MAX, MAIL_TOTAL_MAX, MAIL_FILES_TOKEN, MAIL_SUBMISSION_TOKEN, MAIL_RATE_TOKEN,
   MAIL_NAME_TOKEN, MAIL_TITLE_TOKEN, MAIL_GREETING, MAIL_TABLE_TOKEN, MAIL_REPLY_BY_TOKEN, ONE_TABLE_HEADING,
 } from './src/gmmail.js';
 import { isOpinionWebFile } from './src/consult.js';
-import { prepareMailPdfs, separateMailWebFiles } from './src/consultattach.js';
+import { firstConsultBatch } from './src/consultmailgroup.js';
+import { mailAttachmentKey, prepareMailPdfs, separateMailWebFiles } from './src/consultattach.js';
 import { openOpinionAttachment } from './src/opinion.js';
 import { KINDS, VAR_GROUPS, casesOf } from './src/gongmun.js';
 
@@ -126,7 +127,7 @@ function sentGroups(sent) {
 function normalizeSlot(x) {
   const s = x && typeof x === 'object' ? x : {};
   const strOrNull = (v) => (typeof v === 'string' ? v : null);
-  // split: 위원별로 보내는가 · off: 위원 줄에서 체크를 푼 위원(consultMailPeople 의 key) · batch: 위원별로 보낸 묶음 표시와 그때의 제목(같은 제목이면 이어 쓴다).
+  // split: 위원별로 보내는가 · off: 위원 줄에서 체크를 푼 위원(consultMailPeople 의 key) · batch: 마지막 발송 묶음과 그때의 제목·첨부 정보.
   return {
     to: typeof s.to === 'string' ? s.to : '', cc: strOrNull(s.cc), subject: strOrNull(s.subject), body: strOrNull(s.body),
     scoped: Object.fromEntries(Object.entries(s.scoped || {}).filter(([key]) => previousKey(key))
@@ -134,7 +135,10 @@ function normalizeSlot(x) {
     sent: (Array.isArray(s.sent) ? s.sent : []).filter((r) => r && Number.isFinite(r.at)).slice(0, SENT_MAX),
     split: s.split === true,
     off: [...new Set((Array.isArray(s.off) ? s.off : []).filter((k) => typeof k === 'string'))].slice(0, 200),
-    batch: s.batch && typeof s.batch.id === 'string' && typeof s.batch.subject === 'string' ? { id: s.batch.id, subject: s.batch.subject } : null,
+    batch: s.batch && typeof s.batch.id === 'string' && typeof s.batch.subject === 'string' ? {
+      id: s.batch.id, subject: s.batch.subject, source: strOrNull(s.batch.source),
+      autoType: s.batch.autoType === true, filesKey: strOrNull(s.batch.filesKey),
+    } : null,
   };
 }
 
@@ -148,13 +152,14 @@ function withTemplate(s) {
 /**
  * @param {{ doc?: Document, storage?: object, actions?: object|null, current?: () => ({kind: string, cardId?: string, draft: object, ctx: object}|null),
  *   registerConsultMail?: (mail: object) => Promise<{ok: boolean, pending?: boolean, error?: {kind: string}}>,
+ *   checkConsultCard?: (id: string) => Promise<void>,
  *   saveMailPdfs?: (changes: Map<string, object[]>) => void,
  *   waitForNext?: (ms: number, signal: AbortSignal) => Promise<void>,
  *   preset?: (id: string) => Promise<object>, openTab?: (url: string) => unknown, now?: () => number }} [deps]
  */
 export function createMailBox({
   doc = document, storage = globalThis.chrome?.storage?.local, actions = null, current = () => null, preset = async () => ({}),
-  registerConsultMail, saveMailPdfs, openTab = (url) => chrome.tabs.create({ url }), now = () => Date.now(), waitForNext = waitForMail,
+  registerConsultMail, checkConsultCard, saveMailPdfs, openTab = (url) => chrome.tabs.create({ url }), now = () => Date.now(), waitForNext = waitForMail,
 } = {}) {
   const $ = (id) => doc.getElementById(id);
   const el = {
@@ -166,8 +171,9 @@ export function createMailBox({
     pdfs: $('gmMailPdfs'), pdfNote: $('gmMailPdfNote'), pdfPick: $('gmMailPdfPick'), pdfInput: $('gmMailPdfInput'), pdfReset: $('gmMailPdfReset'),
     draft: $('gmMailDraft'), send: $('gmMailSend'), complete: $('gmMailComplete'), need: $('gmMailNeed'), status: $('gmMailStatus'), sent: $('gmMailSent'),
     cadence: $('gmMailCadence'), stop: $('gmMailStop'),
+    resumeRow: $('gmMailContinueRow'), resume: $('gmMailContinue'),
   };
-  if (!el.panel) return { update() {}, removeCard() {}, flush() {}, applySynced() {}, personalSyncReady: () => true, state: {} };
+  if (!el.panel) return { update() {}, removeCard() {}, flush() {}, applySynced() {}, applyTracking() {}, personalSyncReady: () => true, state: {} };
   const editor = {
     panel: $('gmMailTpl'), compose: $('gmMailCompose'), open: $('gmMailTplOpen'), state: $('gmMailTplState'),
     scope: $('gmMailScope'), previous: $('gmMailTplPrevious'), previousText: $('gmMailTplPreviousText'),
@@ -181,11 +187,39 @@ export function createMailBox({
   // extras: 올린 파일 가운데 메일에 붙일 것({ name, type, size, dataUrl } — 자문 파일 탭의 '메일 첨부').
   // pick: 위원별로 보낼 때 표·발송 미리보기를 보이는 위원(key — 비면 첫 위원).
   const st = { kind: '', key: '', all: {}, loaded: false, templates: {}, savingTemplate: false, composed: null, preview: false, caseTo: { to: [], noMail: [] }, extras: [], sending: false, armed: 0, armTimer: null, saveTimer: null, authUrl: '', pick: '' };
-  const keyOf = (cur) => cur?.kind === 'consult' ? cur.cardId ?? cur.kind : cur?.kind || '';
+  const removed = new Set();
+  const keyOf = (cur) => {
+    const key = cur?.kind === 'consult' ? cur.cardId ?? cur.kind : cur?.kind || '';
+    return removed.has(key) ? '' : key;
+  };
   const slot = () => (st.all[st.key] ||= normalizeSlot(null));
   const tpl = () => mailOf(st.kind);
   /** 위원별로 보내는가 — 자문 갈래에서 카드마다 고른 것. */
   const eachMode = () => st.kind === 'consult' && slot().split === true;
+  // 예전 발송에는 첨부 개수만 있다. 같은 카드의 추적 장부에서 원래 첨부 이름을 보완한다.
+  const namesOf = files => JSON.stringify(files.map(f => f.name).sort());
+  const tracked = new Map();
+  function applyTracking(book) {
+    const id = firstConsultBatch(st.all[st.key])?.id;
+    const prior = tracked.get(id);
+    tracked.clear();
+    const items = Array.isArray(book?.items) ? book.items.filter(it => it?.consult?.batch) : [];
+    for (const { consult, subject, attachments } of items) {
+      if (Object.hasOwn(consult, 'sourceBatch')) continue;
+      const files = Array.isArray(attachments) ? attachments.filter(f => f?.name && !f.isInline) : [];
+      tracked.set(consult.batch, { id: consult.batch, subject, names: files.length ? namesOf(files) : '' });
+    }
+    if (st.loaded && !st.sending && JSON.stringify(prior) !== JSON.stringify(tracked.get(id))) update();
+  }
+  // 발송 성공 기록이 있는 이 카드의 묶음만 잇는다. 제목이 비슷한 다른 카드로 넘어가지 않는다.
+  const previousBatch = () => {
+    if (st.kind !== 'consult' || !st.key) return null;
+    const s = slot();
+    const batch = firstConsultBatch(s);
+    if (!batch || !(tracked.has(batch.id) || s.sent.some(r => r.batch === batch.id))) return null;
+    return batch.subject ? batch : tracked.get(batch.id) || null;
+  };
+  const continuing = () => el.resume.checked && previousBatch();
   const peopleNow = () => st.composed?.people || [];
   /** 보낼 위원 — 주소가 있고 체크한 위원. */
   const targets = () => peopleNow().filter((p) => p.to.length && !slot().off.includes(p.key));
@@ -226,9 +260,11 @@ export function createMailBox({
   };
   function removeCard(cardId, saved = false) {
     if (!st.loaded) return loaded.then(() => removeCard(cardId, saved));
-    if (!cardId || !st.all[cardId]) return;
-    if (cardId === st.key) stopRemaining();
+    if (!cardId || removed.has(cardId)) return;
+    removed.add(cardId);
     delete st.all[cardId];
+    // 초안보다 삭제 알림이 먼저 와도 이전 수신자·첨부와 두 번째 누름을 모두 취소한다.
+    if (cardId === st.key) update();
     if (!saved) return persist();
   }
 
@@ -289,6 +325,19 @@ export function createMailBox({
     const url = webInfo()?.url;
     if (url && !opinionWebUrl(url)) left.push('웹 자문의견서 주소에 수신자가 열 수 있는 https:// 주소를 입력하거나 비워 두세요');
     if (fileProblem) left.push(fileProblem);
+    const previous = continuing();
+    if (st.kind === 'consult' && !left.length && !attachmentIssue && !preparingPdfs && !filesKey()) {
+      left.push('메일 첨부를 읽지 못했습니다. 자문 파일을 확인해 주세요.');
+    }
+    if (previous && !left.length && !attachmentIssue && !preparingPdfs) {
+      const last = slot().sent.find(r => r.batch === previous.id);
+      const names = tracked.get(previous.id)?.names;
+      const different = previous.filesKey ? previous.filesKey !== filesKey()
+        : names ? names !== namesOf(shared.files) : Number.isFinite(last?.files) && last.files !== shared.files.length;
+      if (different) {
+        left.push('이전 발송과 첨부가 다릅니다. 같은 파일을 복원하거나 이어 보내기를 해제해 주세요.');
+      }
+    }
     if (preparingPdfs) left.push('메일용 PDF를 확인하고 있습니다.');
     if (attachmentIssue) left.push(attachmentIssue);
     return left;
@@ -311,7 +360,7 @@ export function createMailBox({
     const edits = slot();
     const text = consultMailDraftText(c, p);
     const opening = each ? consultMailOpening(text) : { prefix: '', body: text };
-    if (switched || doc.activeElement !== el.subject) el.subject.value = consultMailSubject(c, p);
+    if (switched || el.subject.readOnly || doc.activeElement !== el.subject) el.subject.value = consultMailSubject(c, p);
     if (switched || doc.activeElement !== el.body) el.body.value = consultMailValue(opening.body, p, p ? [p] : recipients(c), c.autoDeadline);
     groupOpening = opening.prefix;
     const table = each ? p?.table || '' : st.composed?.table || '';
@@ -401,6 +450,9 @@ export function createMailBox({
     // 같은 카드에서 입력 중일 때만 커서를 유지한다. 카드가 바뀌면 포커스가 남아 있어도 이전 값을 모두 바꾼다.
     const setVal = (input, v) => { if ((switched || doc.activeElement !== input) && input.value !== v) input.value = v; };
     const s = slot();
+    el.resumeRow.hidden = !previousBatch();
+    el.resume.disabled = st.sending;
+    el.subject.readOnly = !!continuing();
     el.note.hidden = !t.draft;
     setVal(el.to, s.to || st.caseTo.to.join(', '));
     el.to.placeholder = '자문 건 표의 메일 주소가 들어갑니다 — 메일 목록을 붙여 넣어도 됩니다';
@@ -418,7 +470,7 @@ export function createMailBox({
     // 위원별로 한 번에 보낸 것은 한 줄 — '위원별 n통 — 이름 · 이름'(보낸 차례).
     el.sent.innerHTML = sentGroups(s.sent).slice(0, SENT_LINES).map((g) => {
       const r = g[0];
-      const who = r.batch ? `위원별 ${g.length}통 — ${g.map((x) => x.name || (x.to || [])[0] || '').reverse().join(' · ')}` : (r.to || []).join(', ');
+      const who = r.batch && (g.length > 1 || r.name) ? `위원별 ${g.length}통 — ${g.map((x) => x.name || (x.to || []).join(', ')).reverse().join(' · ')}` : (r.to || []).join(', ');
       const titles = g.every((x) => x.subject === r.subject) ? esc(r.subject || '')
         : g.map((x) => esc(x.name) + ' · ' + esc(x.subject)).reverse().join('<br>');
       return `<li><span>${esc(whenText(r.at))}</span> ${esc(who)}${r.cc?.length ? ` · 참조 ${r.cc.length}` : ''}`
@@ -445,6 +497,16 @@ export function createMailBox({
   let preparingPdfs = false;
   let fileProblem = '';
   let attachmentIssue = '';
+  // 수신자나 본문을 편집할 때마다 대용량 파일을 다시 읽지 않는다.
+  let keyedFiles, cachedKey;
+  function filesKey() {
+    if (keyedFiles !== st.extras) {
+      try { cachedKey = mailAttachmentKey(tpl().files, st.extras); }
+      catch { cachedKey = ''; }
+      keyedFiles = st.extras;
+    }
+    return cachedKey;
+  }
   function updateFiles(cur) {
     const files = (Array.isArray(cur.extras) ? cur.extras : []).filter((f) => f?.name && f.dataUrl);
     const sameOriginals = sources?.length === files.length && files.every((f, i) =>
@@ -453,6 +515,7 @@ export function createMailBox({
     disarm();
     preparingPdfs = false;
     sources = files;
+    keyedFiles = null;
     st.extras = [];
     fileProblem = '';
     if (!sameOriginals) el.webUrl.value = ''; // PDF 사본만 바뀌면 웹 안내 주소는 유지한다.
@@ -490,7 +553,10 @@ export function createMailBox({
       editor.compose.hidden = false;
       st.kind = cur.kind || '';
       st.key = key;
+      el.resume.checked = true;
+      el.resumeRow.hidden = true;
       sources = null;
+      keyedFiles = null;
       preparingPdfs = false;
       fileProblem = '';
       st.extras = [];
@@ -514,6 +580,13 @@ export function createMailBox({
     if (attachmentIssue) disarm();
     updateFiles(cur);
     const composed = composeMail(st.kind, cur.draft || {}, { ...cur.ctx, template: st.templates[st.kind], edits: slot(), extras: st.extras });
+    const previousBatchInfo = continuing();
+    if (previousBatchInfo) {
+      // 달라질 수 있는 공통 템플릿 대신 발송 당시의 제목 원문만 쓴다. 본문과 위원별 치환은 현재 값을 따른다.
+      composed.subject = previousBatchInfo.subject;
+      composed.subjectSource = previousBatchInfo.source ?? previousBatchInfo.subject;
+      composed.autoType = previousBatchInfo.autoType;
+    }
     if (st.armed && (st.composed?.subject !== composed.subject || st.composed?.bodySource !== composed.bodySource
       || st.composed?.table !== composed.table || st.composed?.attachmentList !== composed.attachmentList || peopleSig(st.composed) !== peopleSig(composed))) disarm();
     const previous = selected();
@@ -692,7 +765,24 @@ export function createMailBox({
     disarm();
     st.sending = true;
     st.authUrl = '';
-    editor.open.disabled = el.complete.disabled = el.draft.disabled = el.send.disabled = true;
+    el.resume.disabled = editor.open.disabled = el.complete.disabled = el.draft.disabled = el.send.disabled = true;
+  }
+
+  // 확인한 카드와 작성 칸을 고정한다. 첨부 준비·Outlook 연결 중에도 삭제 또는 중지가 가능하다.
+  function mailGuard(cur, s, signal) {
+    const key = keyOf(cur);
+    const files = st.extras;
+    const active = () => !!key && st.key === key && st.all[key] === s && keyOf(current()) === key;
+    const check = () => {
+      if (!active() || signal?.aborted) throw new Error('자문 카드가 바뀌었거나 발송이 중지되어 메일을 요청하지 않았습니다.');
+      if (files !== st.extras || current()?.attachmentIssue) throw new Error('자문 첨부가 바뀌었습니다. 파일을 다시 확인해 주세요.');
+    };
+    const beforeOutlook = async () => {
+      check();
+      if (cur.kind === 'consult' && checkConsultCard) await checkConsultCard(key);
+      check();
+    };
+    return { active, check, beforeOutlook };
   }
 
   // Outlook에서 보낸 메일을 확인할 때는 본문·참조·첨부의 발송 전 검사나 발송 실행기를 거치지 않는다.
@@ -716,11 +806,17 @@ export function createMailBox({
     }
     const s = slot();
     const assignments = consultMailAssignments(to, cur.draft?.cases, cur.ctx?.consult);
+    const group = cur.cardId ? batchFor(s) : null;
     beginMailAction();
     setStatus('Outlook 보낸 편지함에서 메일을 찾고 있습니다…', 'busy');
     let result;
     try {
-      result = await registerConsultMail({ fromSent: true, subject, to, assignments });
+      result = await registerConsultMail({ fromSent: true, subject, to, assignments, ...(group && { batch: group.id }) });
+      if (result?.ok && group && st.all[st.key] === s) {
+        s.batch = group;
+        el.resume.checked = true;
+        save();
+      }
     } catch (error) {
       result = { ok: false, error };
     } finally {
@@ -732,11 +828,14 @@ export function createMailBox({
     setStatus(trackingNote(result), result?.ok ? 'ok' : result?.pending && result.error?.kind !== 'ambiguous' ? '' : 'bad');
   }
 
-  /** 재시도할 때 체크한 위원이나 보고 있는 위원이 바뀌어도 같은 제목 묶음을 유지한다. */
+  /** 수신자 이름·직급과 배정 문건을 채우기 전의 제목을 남긴다. 실패한 시도는 마지막 발송을 덮지 않는다. */
   function batchFor(s) {
+    const previous = continuing();
+    if (previous) return previous;
     const subject = st.composed.subject.trim();
-    if (s.batch?.subject !== subject) s.batch = { id: `b${now()}`, subject };
-    return s.batch.id;
+    // 제목·첨부를 직접 고쳐도 같은 카드에서 보낸 메일은 같이 추적한다.
+    const id = firstConsultBatch(s)?.id || 'b' + crypto.randomUUID();
+    return { id, subject, source: st.composed.subjectSource, autoType: !!st.composed.autoType };
   }
 
   // Outlook에서 위원마다 따로 보냈으면(임시저장한 초안을 보냈을 때 등) 체크한 위원마다 보낸 편지함을 찾아 회신 추적만 등록한다.
@@ -757,19 +856,25 @@ export function createMailBox({
       return;
     }
     const s = slot();
-    const batch = batchFor(s);
-    save();
+    const group = batchFor(s);
+    const batch = group.id;
     beginMailAction();
     paintPeople();
     const results = [];
     try {
       for (const [i, { p, subject }] of list.entries()) {
-        if (st.all[st.key] === s) setStatus(`Outlook 보낸 편지함에서 위원별 메일을 찾고 있습니다… ${i + 1}/${list.length} · ${p.name}`, 'busy');
+        if (st.all[st.key] !== s) break;
+        setStatus(`Outlook 보낸 편지함에서 위원별 메일을 찾고 있습니다… ${i + 1}/${list.length} · ${p.name}`, 'busy');
         try {
           results.push(await registerConsultMail({ fromSent: true, subject, to: p.to, assignments: consultMailAssignments(p.to, cur.draft?.cases, cur.ctx?.consult), batch }));
         } catch (error) {
           results.push({ ok: false, error });
         }
+      }
+      if (st.all[st.key] === s && results.some(r => r?.ok)) {
+        s.batch = group;
+        el.resume.checked = true;
+        save();
       }
     } finally {
       st.sending = false;
@@ -811,8 +916,8 @@ export function createMailBox({
     const cc = addrsOf(el.cc.value).list;
     const title = `${KINDS[st.kind]?.label || ''} 요청 메일${draft ? ' 임시저장' : ''}`;
     const s = slot();
-    const active = () => st.all[st.key] === s;
-    const batch = draft ? '' : batchFor(s);
+    const group = draft ? null : { ...batchFor(s), filesKey: filesKey() };
+    const batch = group?.id;
     // 두 번째로 눌러 확인한 글·수신자·첨부·배정으로만 보낸다.
     const jobs = list.map((p) => ({
       p,
@@ -822,9 +927,10 @@ export function createMailBox({
     const done = [];
     let failed = null;
     const controller = !draft && jobs.length > 1 ? new AbortController() : null;
+    const { active, check, beforeOutlook } = mailGuard(cur, s, controller?.signal);
     sequence = controller;
     if (controller) doc.defaultView?.addEventListener('pagehide', stopRemaining);
-    const stopped = () => controller && (controller.signal.aborted || !active() || keyOf(current()) !== st.key);
+    const stopped = () => controller?.signal.aborted || !active();
     try {
       const presetValue = await preset(action);
       for (const [i, job] of jobs.entries()) {
@@ -835,8 +941,9 @@ export function createMailBox({
         try {
           const { subject } = job.input;
           const { record } = actions.build(action, { input: job.input, preset: presetValue });
+          check();
           const sentAt = now();
-          const res = await actions.run(record, { confirmed: record.hash, extras, text: `${title} · ${subject} → ${job.p.to.join(', ')}${extras.length ? ` · 올린 파일 ${extras.length}개` : ''}` });
+          const res = await actions.run(record, { confirmed: record.hash, extras, beforeOutlook, text: `${title} · ${subject} → ${job.p.to.join(', ')}${extras.length ? ` · 올린 파일 ${extras.length}개` : ''}` });
           if (draft ? !(res?.ok && res.draftId) : res?.ok !== true) {
             throw new Error(draft ? '초안 저장 여부를 확인할 수 없습니다. Outlook 임시보관함을 확인해 주세요.' : '발송 여부를 확인할 수 없습니다. 다시 보내기 전에 Outlook 보낸 편지함을 확인해 주세요.');
           }
@@ -844,6 +951,8 @@ export function createMailBox({
           const sent = { ...job, sentAt, files, res, tracking: null };
           done.push(sent);
           if (draft) continue;
+          s.batch = group;
+          if (active()) el.resume.checked = true;
           s.sent = [{ at: now(), to: job.p.to, cc, subject, files, name: job.p.name, batch }, ...s.sent].slice(0, SENT_MAX);
           if (!s.off.includes(job.p.key)) s.off = [...s.off, job.p.key];
           const saved = persist();
@@ -921,15 +1030,17 @@ export function createMailBox({
     const title = `${KINDS[st.kind]?.label || ''} 요청 메일${draft ? ' 임시저장' : ''}`;
     const s = slot();
     // 보낸 기록은 시작한 카드에만 남기고, 다른 카드에는 완료·오류나 초안 링크를 띄우지 않는다.
-    const active = () => st.all[st.key] === s;
+    const group = !draft && cur.kind === 'consult' && cur.cardId ? { ...batchFor(s), filesKey: filesKey() } : null;
+    const { active, check, beforeOutlook } = mailGuard(cur, s);
     try {
       const input = { purpose: st.kind, to, cc, subject, ...outgoing(), files: t.files.map((f) => f.name), ...(extras.length ? { extras: extras.map((f) => f.name) } : {}) };
       // 다른 카드로 옮기거나 배정을 고쳐도 보낸 순간의 주소와 담당 건으로 등록한다.
       const assignments = !draft && input.purpose === 'consult' && registerConsultMail
         ? consultMailAssignments(to, cur.draft?.cases, cur.ctx?.consult) : null;
       const { record } = actions.build(action, { input, preset: await preset(action) });
+      check();
       const sentAt = now();
-      const res = await actions.run(record, { confirmed: record.hash, extras, text: `${title} · ${subject}${to.length ? ` → ${to.join(', ')}` : ''}${extras.length ? ` · 올린 파일 ${extras.length}개` : ''}` });
+      const res = await actions.run(record, { confirmed: record.hash, extras, beforeOutlook, text: `${title} · ${subject}${to.length ? ` → ${to.join(', ')}` : ''}${extras.length ? ` · 올린 파일 ${extras.length}개` : ''}` });
       const files = Array.isArray(res?.attachments) ? res.attachments.length : input.files.length + extras.length;
       if (draft) {
         if (!res?.ok || !res.draftId) throw new Error('초안 저장 여부를 확인할 수 없습니다. Outlook 임시보관함을 확인해 주세요.');
@@ -937,7 +1048,11 @@ export function createMailBox({
         return;
       }
       if (res?.ok !== true) throw new Error('발송 여부를 확인할 수 없습니다. 다시 보내기 전에 Outlook 보낸 편지함을 확인해 주세요.');
-      s.sent = [{ at: now(), to, cc, subject, files }, ...s.sent].slice(0, SENT_MAX);
+      if (group) {
+        s.batch = group;
+        if (active()) el.resume.checked = true;
+      }
+      s.sent = [{ at: now(), to, cc, subject, files, ...(group && { batch: group.id }) }, ...s.sent].slice(0, SENT_MAX);
       save();
       const sent = `보냈습니다 — ${to.join(', ')}${cc.length ? ` · 참조 ${cc.length}` : ''}${files ? ` · 첨부 ${files}` : ''}`;
       if (!assignments) {
@@ -947,7 +1062,7 @@ export function createMailBox({
       if (active()) setStatus(`${sent} · 회신 추적 등록 중…`, 'busy');
       let tracking;
       try {
-        tracking = await registerConsultMail({ subject, to, sentAt, assignments, ...(res.messageId ? { messageId: res.messageId } : {}) });
+        tracking = await registerConsultMail({ subject, to, sentAt, assignments, ...(group && { batch: group.id }), ...(res.messageId ? { messageId: res.messageId } : {}) });
       } catch { /* 발송 성공은 그대로 둔다. 등록 오류로 재발송하지 않는다. */ }
       if (active()) setStatus(`${sent} · ${trackingNote(tracking)}`, 'ok');
     } catch (err) {
@@ -1008,6 +1123,12 @@ export function createMailBox({
     catch (error) { if (st.extras.includes(file)) setStatus(messageOf(error), 'bad'); }
   });
   el.webUrl.addEventListener('input', () => { disarm(); paintBody(); paintState(); });
+  el.resume.addEventListener('change', () => {
+    disarm();
+    setStatus('');
+    el.resume.focus({ preventScroll: true });
+    update();
+  });
   // 보내는 방식 — 카드마다 남긴다.
   el.mode.addEventListener('click', (e) => {
     const b = e.target.closest?.('button');
@@ -1083,7 +1204,7 @@ export function createMailBox({
   // 공통 글을 직접 고칠 때도 위원 한 사람의 이름·직급이 다음 사람의 글에 남지 않도록 원문을 편집한다.
   for (const field of [el.subject, el.body]) {
     field.addEventListener('focus', () => {
-      if (!st.composed) return;
+      if (!st.composed || field.readOnly) return;
       const raw = field === el.subject ? st.composed.subjectSource ?? st.composed.subject : consultMailDraftText(st.composed, selected()).slice(groupOpening.length);
       if (raw !== field.value && (field === el.subject || st.composed.autoDeadline || raw.includes(MAIL_NAME_TOKEN) || raw.includes(MAIL_TITLE_TOKEN) || raw.includes(MAIL_REPLY_BY_TOKEN))) field.value = raw;
     });
@@ -1092,6 +1213,7 @@ export function createMailBox({
     });
   }
   el.subject.addEventListener('input', () => {
+    if (el.subject.readOnly) return;
     delete st.composed.subjectSource;
     delete st.composed.autoType;
     st.composed.subject = slot().subject = el.subject.value;
@@ -1131,7 +1253,7 @@ export function createMailBox({
     && !st.armed && !saving && st.saveTimer == null && editor.panel.hidden;
 
   function readSlots(all) {
-    return Object.fromEntries(Object.entries(all || {}).filter(([k]) => mailOf(k) || k.startsWith('consult:'))
+    return Object.fromEntries(Object.entries(all || {}).filter(([k]) => !removed.has(k) && (mailOf(k) || k.startsWith('consult:')))
       .map(([k, v]) => [k, normalizeSlot(v)]));
   }
 
@@ -1162,8 +1284,9 @@ export function createMailBox({
     update();
   }
 
-  const loaded = Promise.resolve(storage?.get?.([MAIL_KEY, MAIL_TEMPLATES_KEY])).then((got) => {
+  const loaded = Promise.resolve(storage?.get?.([MAIL_KEY, MAIL_TEMPLATES_KEY, MAILTRACK_KEY])).then((got) => {
     st.all = readSlots(got?.[MAIL_KEY]);
+    applyTracking(got?.[MAILTRACK_KEY]);
     st.templates = readTemplates(got?.[MAIL_TEMPLATES_KEY]);
     // 구버전의 ‘위원별 발송 공통 템플릿’은 개인별 문구와 달리 모든 위원에게 쓰던 원문이다.
     // 한 번만 옮겨야 다음 저장이나 기본값 복원 뒤에 예전 글이 다시 나타나지 않는다.
@@ -1183,5 +1306,5 @@ export function createMailBox({
   });
   disarm();
 
-  return { update, removeCard, flush, applySynced, personalSyncReady, state: st };
+  return { update, removeCard, flush, applySynced, applyTracking, personalSyncReady, state: st };
 }

@@ -90,6 +90,10 @@
 .mail button.mt-item-open:focus-visible { outline: none; }
 .mail .mt-item:has(.mt-item-open:focus-visible) { outline: 2px solid var(--pick); outline-offset: 2px; }
 .mail .mt-item-top { display: flex; align-items: flex-start; gap: 10px; }
+.mail .mt-round {
+  flex: none; padding: 0 5px; border-radius: 5px; font-size: 12px; line-height: 18px; white-space: nowrap;
+  color: color-mix(in srgb, var(--pick) 68%, var(--fg)); background: var(--pick-soft);
+}
 .mail .mt-subj { flex: 1; min-width: 0; color: var(--fg); font-size: 15px; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .mail .mt-badge { flex: none; padding: 3px 8px; border: 1px solid color-mix(in srgb, var(--pick) 25%, var(--line)); border-radius: 8px; background: var(--pick-soft); color: var(--pick); font-size: 12px; font-weight: 700; line-height: 20px; font-variant-numeric: tabular-nums; }
 .mail .mt-badge.done { background: color-mix(in srgb, var(--free) 65%, var(--surface)); border-color: var(--free-line); color: var(--fg); }
