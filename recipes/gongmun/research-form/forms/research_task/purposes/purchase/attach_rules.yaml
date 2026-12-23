@@ -6,6 +6,8 @@ need: []                                 # 꼭 드는 문서 — 본문 ※ 첨�
 # 읽기(input.yaml gongmun 의 parts.kind)가 가린 종류 → 첨부 목록의 이름
 parts:
   quote: 견적서
+  # 다른 업체의 견적서 — 품목 하나가 500만원 이상이면 꼭 든다(purpose.yaml compare_quote, 2026-12-23). 읽기가 가리거나 패널에서 견적서 파일을 눌러 돌린다.
+  compare: 비교견적서
   statement: 거래명세서
   order: 주문 내역
   course: 강의 내용

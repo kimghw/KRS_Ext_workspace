@@ -1803,6 +1803,11 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
   margin: 0 0 12px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--line)); border-radius: 10px;
   background: color-mix(in srgb, var(--danger) 8%, var(--surface)); color: var(--danger); font-size: 13px; line-height: 1.6;
 }
+/* 비교견적서 줄(gmCompareQuote — 2026-12-23) — 넣지 않았으면 한도 알림과 같은 붉은 줄, 넣었으면 옅은 줄(warn). 넣은 견적서 파일은 칩이고 켜진 칩이 비교견적서다. */
+.gongmun .gm-cq { display: flex; flex-direction: column; gap: 6px; }
+.gongmun .gm-cq-files { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; }
+.gongmun .gm-cq-file { max-width: 100%; min-height: 24px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gongmun .gm-cq-file[aria-pressed="true"] { border-color: var(--pick); background: var(--pick-soft); color: var(--pick); font-weight: 600; }
 .gongmun .gm-limit.warn { border-color: color-mix(in srgb, var(--mine) 45%, var(--line)); background: color-mix(in srgb, var(--mine) 10%, var(--surface)); color: var(--fg); }
 .gongmun .gm-evidence-body > .gm-limit { margin: 10px 0 0; }
 .gongmun .gm-label { display: block; margin: 12px 0 5px; color: var(--muted); font-size: 13px; }

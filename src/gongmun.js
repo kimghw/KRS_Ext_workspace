@@ -60,8 +60,9 @@ export const KINDS = Object.fromEntries(KIND_ORDER.map((k) => {
 }));
 
 /**
- * 부서 구매 품의는 500만원 미만(부가세 포함 합계)만 작성한다(2026-10-07 사용자 지정 100만원 이하 → 2026-10-29 사용자 지정: "500만원 미만까지" —
- * 레시피 purchase/purpose.yaml 의 limit). 한도부터는 본문을 만들지 않는다 — 500만원 이상은 첨부(비교견적서)가 달라 이 틀로 올리면 안 된다.
+ * 부서 구매 품의는 1,000만원까지(부가세 포함 합계)만 작성한다(2026-10-07 사용자 지정 100만원 이하 → 2026-10-29 "500만원 미만까지" → 2026-12-23 사용자 지정:
+ * "1000만원 까지 구매작성할 수 있도록 해줘" — 레시피 purchase/purpose.yaml 의 limit). 한도를 넘으면 본문을 만들지 않는다. 품목 하나가 500만원 이상이면
+ * 비교견적서가 꼭 든다(compareQuote).
  */
 export const PURCHASE_LIMIT = KINDS.purchase.limit;
 
@@ -601,17 +602,68 @@ export function attachList(kind, parts = [], files = []) {
 
 /**
  * 꼭 드는 첨부(KINDS.needDocs) 가운데 읽은 파일에 없는 것 — 파일을 하나도 넣지 않았으면(손으로 쓰거나 글만 붙여 넣었다) 짚지 않는다.
+ * draft 를 주면 비교견적서도 본다(compareQuote — 품목 하나가 500만원 이상인 구매) — 이것은 파일을 하나도 넣지 않았어도 짚는다(금액이 정한 필수 첨부다).
  * @param {{label: string, files?: string[]}[]} attach 초안의 첨부 목록(attachList)
+ * @param {object|null} [draft] 초안 — 비교견적서가 드는지 본다
  * @returns {{label: string, more: string}[]}
  */
-export function missingDocs(kind, attach = []) {
+export function missingDocs(kind, attach = [], draft = null) {
   const list = attach || [];
-  if (!list.some((a) => a?.files?.length)) return [];
-  return (KINDS[kind]?.needDocs || []).filter((d) => !list.find((a) => a?.label === d.label)?.files?.length);
+  const compare = draft ? compareQuote(kind, { ...draft, attach: list }) : null;
+  const out = compare && !compare.attached ? [{ label: compare.label, more: compare.more }] : [];
+  if (!list.some((a) => a?.files?.length)) return out;
+  return [...(KINDS[kind]?.needDocs || []).filter((d) => !list.find((a) => a?.label === d.label)?.files?.length), ...out];
 }
 
-/** 이미 읽은 초안에 더 넣을 때 넣는 곳의 말 — 꼭 드는 첨부가 빠졌으면 그것을 넣으라고 한다(교육 내용만 넣었으면 교육 견적서). */
-export const moreLead = (kind, attach) => missingDocs(kind, attach)[0]?.more || KINDS[kind]?.more || '';
+/** 이미 읽은 초안에 더 넣을 때 넣는 곳의 말 — 꼭 드는 첨부가 빠졌으면 그것을 넣으라고 한다(교육 내용만 넣었으면 교육 견적서, 비교견적서가 들 구매면 비교견적서). */
+export const moreLead = (kind, attach, draft = null) => missingDocs(kind, attach, draft)[0]?.more || KINDS[kind]?.more || '';
+
+/** 비교견적서의 종류(레시피 reading.yaml parts.kind 의 compare) — 첨부 목록의 이름은 갈래의 attach_rules.yaml parts 가 정한다(구매: 비교견적서). */
+export const COMPARE_PART = 'compare';
+
+/** 품목 한 줄의 금액(원) — 금액 칸, 없으면 수량 × 단가. 못 읽으면 null. */
+const itemAmount = (r) => {
+  const amount = moneyOf(r?.amount);
+  if (amount != null) return amount;
+  const qty = moneyOf(r?.qty);
+  const unit = moneyOf(r?.unitPrice);
+  return qty != null && unit != null ? qty * unit : null;
+};
+
+/**
+ * 비교견적서가 꼭 드는 초안인가(2026-12-23 사용자 지정: "부서 구매 품의는 단일 품목 500만원 이상일 경우 필수로 비교견적을 첨부하도록 해줘") — 레시피 purpose.yaml 의
+ * compare_quote 가 있는 갈래(구매)에서 품목 하나의 금액이 item_amount 이상일 때다. 품목의 금액은 품목 표의 금액(없으면 수량 × 단가)이고, 품목이 하나뿐이면
+ * 부가세 포함 합계와 견줘 큰 쪽으로 본다(품목 표의 금액이 공급가액일 수 있다). 품목 표가 없으면(품목 요지와 합계만 있는 초안) 합계를 품목 하나로 본다.
+ * 원화가 아닌 초안은 가리지 못해 묻지 않는다(한도가 먼저 원화 합계를 적으라고 한다).
+ * @returns {{label: string, more: string, threshold: number, item: string, amount: number, attached: boolean}|null} 들지 않으면 null.
+ *   item·amount 는 걸린 품목(가장 큰 것), attached 는 첨부 목록에 비교견적서 파일이 있는가
+ */
+export function compareQuote(kind, draft) {
+  const rule = RECIPE.purposes[kind]?.compare_quote;
+  const label = PART_LABEL[kind]?.[COMPARE_PART];
+  const d = draft || {};
+  if (!rule || !label || !(rule.item_amount > 0) || (d.currency && d.currency !== 'KRW')) return null;
+  const total = moneyOf(amountOf(kind, d));
+  const rows = (Array.isArray(d.items) ? d.items : []).map((r) => ({ item: String(r?.name || '').trim(), amount: itemAmount(r) })).filter((r) => r.amount != null);
+  if (rows.length === 1 && total != null) rows[0].amount = Math.max(rows[0].amount, total);
+  if (!rows.length && total != null) rows.push({ item: String(d.gist || '').trim(), amount: total });
+  const hit = rows.filter((r) => r.amount >= rule.item_amount).sort((a, b) => b.amount - a.amount)[0];
+  if (!hit) return null;
+  const attached = (Array.isArray(d.attach) ? d.attach : []).some((a) => a?.label === label && a.files?.length);
+  return { label, more: String(rule.more || `${label} 넣기`), threshold: rule.item_amount, item: hit.item, amount: hit.amount, attached };
+}
+
+/**
+ * 비교견적서가 꼭 드는 초안이면 첨부 목록에 그 줄을 세운다(파일이 없어도 — 본문 ※ 첨부에 적힌다. 꼭 드는 문서 needDocs 와 같다). 견적서 줄 바로 뒤에 선다.
+ * 이미 줄이 있거나 들지 않는 초안이면 그대로다.
+ */
+export function withCompare(kind, draft, attach) {
+  const need = compareQuote(kind, draft);
+  const list = Array.isArray(attach) ? attach : [];
+  if (!need || list.some((a) => a?.label === need.label)) return list;
+  const at = list.findIndex((a) => a?.label === KINDS[kind]?.doc);
+  return [...list.slice(0, at + 1), { label: need.label, files: [] }, ...list.slice(at + 1)];
+}
 
 /**
  * 견적서를 오렸으면(구매 — 쇼핑몰 화면에서 가격과 그 둘레만, src/quotecut.js) 첨부는 오린 그림이 견적서로 앞에 오고, 오려 낸 화면(같은 묶음의
@@ -646,8 +698,9 @@ export function spreadParts(parts, files = []) {
   return out;
 }
 
-/** 파일 이름으로 가리는 문서 종류 — 견적서만(견적서_OO상사.xlsx · Quotation.pdf). */
+/** 파일 이름으로 가리는 문서 종류 — 견적서(견적서_OO상사.xlsx · Quotation.pdf)와 비교견적서(비교견적서_△△상사.pdf — 이름에 '비교'가 함께 있을 때). */
 const QUOTE_NAME = /견적|quotation|estimate/i;
+const COMPARE_NAME = /비교\s*견적|비교\s*quot|compar/i;
 
 /**
  * 원본 첨부(메일 첨부·끌어 넣은 엑셀·한글·워드 …) 가운데 읽기가 종류를 가리지 못한 것(parts 에 없음 — 문서 파일은 글만 넘어가니 parts 가 비기 쉽다)의
@@ -663,7 +716,10 @@ export function guessParts(parts, files = [], docType = '') {
   const out = Array.isArray(parts) ? [...parts] : [];
   const loose = (files || []).filter((f) => f?.original && !out.some((p) => p?.file === f.name));
   const alone = loose.length === 1 && (files || []).length === 1;
-  for (const f of loose) if (QUOTE_NAME.test(f.name) || (alone && docType === 'quote')) out.push({ file: f.name, kind: 'quote' });
+  for (const f of loose) {
+    if (COMPARE_NAME.test(f.name)) out.push({ file: f.name, kind: COMPARE_PART });
+    else if (QUOTE_NAME.test(f.name) || (alone && docType === 'quote')) out.push({ file: f.name, kind: 'quote' });
+  }
   return out;
 }
 
@@ -1260,7 +1316,8 @@ export const amountOf = (kind, draft, costs) => {
 };
 
 /**
- * 한도에 걸렸는가 — limit 는 미만이다(딱 limit 이면 걸린다). 원화가 아니면 가리지 못한다(unknown) — 합계를 원화로 고치면 다시 본다.
+ * 한도에 걸렸는가 — limit 까지 쓴다(딱 limit 이면 쓰고, 넘으면 걸린다 — 2026-12-23 사용자 지정: "1000만원 까지 구매작성할 수 있도록").
+ * 원화가 아니면 가리지 못한다(unknown) — 합계를 원화로 고치면 다시 본다.
  * @returns {{over: boolean, unknown: boolean, limit: number|null, amount: number|null}}
  */
 export function overLimit(kind, draft, costs) {
@@ -1268,7 +1325,7 @@ export function overLimit(kind, draft, costs) {
   const amount = moneyOf(amountOf(kind, draft, costs));
   if (!limit) return { over: false, unknown: false, limit, amount };
   if (amount == null || (draft?.currency && draft.currency !== 'KRW')) return { over: false, unknown: true, limit, amount };
-  return { over: amount >= limit, unknown: false, limit, amount };
+  return { over: amount > limit, unknown: false, limit, amount };
 }
 
 /* ------------------------------------------------------------ 채팅으로 공문 설정 채우기 */
@@ -1795,7 +1852,8 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
     계정: String(draft.account || '').trim() || project?.account || KINDS[kind]?.account || '',
     오늘: dotDate(today),
     // 자문은 본문 표에서 뺀 세부내역 PDF 가 ※ 첨부 맨 앞에 선다(withDetail).
-    첨부: attachBlock(withDetail(kind, draft.attach?.length ? draft.attach : attachList(kind), draft)),
+    // 비교견적서가 드는 구매(품목 하나가 500만원 이상)면 넣지 않았어도 ※ 첨부에 선다(withCompare).
+    첨부: attachBlock(withDetail(kind, withCompare(kind, draft, draft.attach?.length ? draft.attach : attachList(kind)), draft)),
   };
   // 교육 구분(제목)은 칸이 비었거나 예전 초안이어도 교육장소·교육기관으로 정한다(eduModeOf — 고른 것이 먼저).
   let d = kind === 'edu' ? { ...draft, mode: eduModeOf(draft) } : draft;
@@ -1855,7 +1913,7 @@ export function needs(kind, draft, { preset = {}, project = null, projects = [],
   for (const f of FIELDS[kind] || []) {
     if (f.need && (f.type === 'money' || f.type === 'number' ? moneyOf(d[f.key]) == null : !String(d[f.key] ?? '').trim())) out.push(f.need);
   }
-  for (const doc of missingDocs(kind, d.attach)) out.push(`${doc.label}(첨부)`);
+  for (const doc of missingDocs(kind, d.attach, d)) out.push(`${doc.label}(첨부)`);
   return out;
 }
 

@@ -28,7 +28,7 @@ import {
   KIND_KEY, PRESET_KEY, PROJECTS_KEY, TEMPLATES_KEY, DRAFT_KEY, RND_EXTRA_KEY,
   templateOf, templateKey, afterAttach, templatesOf, normalizeTemplates, pickTemplate, addTemplate, editTemplate, removeTemplate, MAX_TEMPLATES, normalizePreset, normalizeProjects, normalizeRndExtra, sameProject, fromRecord, blankDraft, summaryOf,
   overLimit, approvalLine, lineText, compose, needs, attachName, whoOf, DOC_NAMES, won, moneyOf, docNoCandidates, ROLE_LABEL,
-  mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, nextYearProject, projectRefs, moreLead,
+  mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, nextYearProject, projectRefs, moreLead, compareQuote, COMPARE_PART,
   docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_KEY, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase, subscribeAuto,
   consultAuto, pricedConsult, refreshConsultOverview, varsFor, casesOf, draftForRecord, tableHtml, isTableLine, cellsOf, consultDetail, CONSULT_DETAIL,
   josa, hasBatchim,
@@ -155,7 +155,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     agent: $('gmAgent'), agentInput: $('gmAgentInput'), agentGo: $('gmAgentGo'), agentLog: $('gmAgentLog'),
     // 자문 건 표(자문 내역 탭 — 읽기만, 2026-12-14)와 공문작성 탭 본문의 표 미리보기.
     cases: $('gmCases'), bodyTables: $('gmBodyTables'),
-    source: $('gmSource'), cut: $('gmCut'), items: $('gmItems'), limit: $('gmLimit'), projects: $('gmProjects'), projInfo: $('gmProjInfo'), budget: $('gmBudget'),
+    source: $('gmSource'), cut: $('gmCut'), items: $('gmItems'), limit: $('gmLimit'), compareQuote: $('gmCompareQuote'), projects: $('gmProjects'), projInfo: $('gmProjInfo'), budget: $('gmBudget'),
     fields: $('gmFields'), line: $('gmLine'), need: $('gmNeed'), reset: $('gmReset'),
     workspace: $('gmWorkspace'), workspaceBody: $('gmWorkspaceBody'), workspaceToggle: $('gmWorkspaceToggle'), workspaceFoldLabel: $('gmWorkspaceFoldLabel'),
     viewTabs: $('gmViewTabs'), viewDraft: $('gmViewDraft'), viewDoc: $('gmViewDoc'), viewRead: $('gmViewRead'),
@@ -1107,7 +1107,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.intake.classList.toggle('compact', !!w);
     const docs = (w?.draft.attach || []).filter((a) => a.files?.length);
     el.evidenceCount.textContent = !w ? '' : docs.length ? `첨부 ${docs.length}종` : w.source?.label === '직접 입력' ? '직접 입력' : '문서 읽음';
-    el.dropLead.textContent = st.capturing ? '캡처하는 중…' : st.busy ? '읽는 중…' : w ? moreLead(st.kind, w.draft.attach) : k.ask;
+    el.dropLead.textContent = st.capturing ? '캡처하는 중…' : st.busy ? '읽는 중…' : w ? moreLead(st.kind, w.draft.attach, w.draft) : k.ask;
     el.dropLead.title = el.dropLead.textContent;   // 한 줄로 잘렸을 때 다 보이게(sidepanel.css)
     el.file.disabled = st.busy || st.capturing;
     el.capture.innerHTML = pickButton({ picking: pick.picking(PICK_KEY), disabled: st.busy || st.capturing });
@@ -1329,7 +1329,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     try {
       const got = await gongmunSmart({ files: toRead, text: allText }, { kind, today: today() }, { apiKey, useNative: cli });
       // 원본 첨부 가운데 읽기가 종류를 가리지 못한 것은 이름(견적)·읽은 문서 종류로 짐작한다 — 견적서면 첨부 목록의 견적서 줄에 든다(guessParts).
-      const rec = { ...got.record, parts: guessParts(spreadParts(got.record.parts, all), all, got.record.docType) };
+      // 사람이 견적서·비교견적서로 돌려 둔 파일(compareMarks)은 다시 읽어도 그 종류다.
+      const rec = { ...got.record, parts: markedParts(guessParts(spreadParts(got.record.parts, all), all, got.record.docType), prev?.compareMarks) };
       if (rec.docType === 'unknown') throw new Error(`품의에 넣을 문서로 보이지 않습니다 — ${rec.summary}`);
       // 구매 — 쇼핑몰 화면이면 읽기가 짚은 가격과 그 둘레(quoteArea)를 오려 견적서 한 장으로 첨부한다(src/quotecut.js, 2026-10-08 사용자 지정).
       // 교육도 온라인 강의 페이지면 수강료 칸을 오려 교육 견적서로 첨부하고, 강의 소개·커리큘럼 장은 교육 내용으로 남긴다(같은 날 사용자 지정).
@@ -1357,6 +1358,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         source: { label: what, from: all.length ? filesLine(all) : '붙여 넣은 글', via: got.via, summary: rec.summary },
         // 구독 — 읽은 문서의 요금(구독 줄 가운데 요금이 적힌 것)은 요금표 후보다. 구독 칸에서 요금표를 바꾸거나 더한다(gmsubbox.js, 2026-12-23).
         ...(SUB_KINDS.has(kind) ? { readPlans: plansFromLines(rec.subs) } : {}),
+        ...(prev?.compareMarks ? { compareMarks: prev.compareMarks } : {}),
         // 자문위원·자문 파일 탭의 원본(src/consult.js)은 다시 읽어도 잇는다 — 새로 읽은 자문 건 줄의 사람만 얹는다(absorbRead).
         ...(prev?.consult ? { consult: prev.consult } : {}),
         // 에이전트와 주고받은 말도 잇는다 — 문서를 더 넣은 뒤의 말이 앞의 말에 이어진다.
@@ -2184,6 +2186,70 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.bodyTables.innerHTML = blocks.length ? `<div class="gm-label">본문의 표 (미리보기 — 전자결재 본문에 이 꼴로 들어갑니다)</div>${blocks.map((rows) => tableHtml(rows, cases)).join('')}` : '';
   }
 
+  /** 사람이 돌려 둔 종류(compareMarks — { 파일 이름: true 비교견적서 · false 견적서 })를 읽기가 가린 종류(parts)에 얹는다. */
+  function markedParts(parts, marks) {
+    const m = marks && typeof marks === 'object' ? marks : {};
+    const names = Object.keys(m);
+    if (!names.length) return parts || [];
+    return [...(parts || []).filter((p) => !names.includes(p?.file)), ...names.map((file) => ({ file, kind: m[file] ? COMPARE_PART : 'quote' }))];
+  }
+
+  /**
+   * 비교견적서 줄(2026-12-23 사용자 지정: "부서 구매 품의는 단일 품목 500만원 이상일 경우 필수로 비교견적을 첨부하도록 해줘") — 품목 하나가 500만원 이상인 구매면 선다
+   * (src/gongmun.js compareQuote). 넣지 않았으면 붉은 줄로 넣으라고 하고, 넣었으면 흐린 줄로 무엇이 비교견적서인지 보인다. 넣은 견적서·비교견적서 파일은 칩이다 —
+   * 누르면 그 파일이 비교견적서 ↔ 견적서로 돈다(읽기가 두 업체의 견적서를 모두 견적서로 가렸을 때 · onCompareQuoteClick). 오린 견적서 그림은 칩이 아니다.
+   */
+  function paintCompareQuote(w) {
+    const need = w ? compareQuote(st.kind, w.draft) : null;
+    // 넣는 곳의 말도 따라간다 — 금액을 고쳐 비교견적서가 들게 되면 그것을 넣으라고 한다(paintIntake 는 칸을 고칠 때마다 돌지 않는다).
+    if (w && !st.busy && !st.capturing) el.dropLead.title = el.dropLead.textContent = moreLead(st.kind, w.draft.attach, w.draft);
+    el.compareQuote.classList.toggle('hidden', !need);
+    el.compareQuote.classList.toggle('warn', !!need?.attached);
+    if (!need) {
+      el.compareQuote.innerHTML = '';
+      return;
+    }
+    const groups = w.draft.attach || [];
+    const cutName = w.cut?.on ? w.cut.name : '';
+    const chips = groups.filter((a) => a.label === need.label || a.label === KINDS[st.kind].doc)
+      .flatMap((a) => (a.files || []).filter((n) => n !== cutName).map((n) => ({ name: n, on: a.label === need.label })));
+    const chip = (c) => `<button type="button" class="ghost small gm-cq-file" data-cq="${escapeHtml(c.name)}" aria-pressed="${c.on}"`
+      + ` title="${c.on ? '비교견적서로 첨부합니다 — 누르면 견적서로 되돌립니다' : '누르면 이 파일을 비교견적서로 첨부합니다'}">${escapeHtml(c.name)}</button>`;
+    const what = `${need.item ? `「${escapeHtml(need.item)}」 ` : ''}<strong>${won(need.amount)}</strong>`;
+    el.compareQuote.innerHTML = (need.attached
+      ? `<span><strong>${escapeHtml(need.label)}</strong> 첨부됨 — 품목 ${what}(단일 품목 ${manwon(need.threshold)} 이상).</span>`
+      : `<span><strong>${escapeHtml(need.label)}</strong>를 첨부해야 합니다 — 품목 ${what}(단일 품목 ${manwon(need.threshold)} 이상). 다른 업체의 견적서를 넣어 주세요.</span>`)
+      + (chips.length && !st.compareTab ? `<span class="gm-cq-files"><span>비교견적서로 첨부할 파일</span>${chips.map(chip).join('')}</span>` : '');
+  }
+
+  /** 비교견적서 줄의 파일 칩 — 그 파일을 비교견적서 ↔ 견적서로 돌린다. 누른 것은 초안에 남아(compareMarks) 문서를 더 넣어 다시 읽어도 그대로다. */
+  async function onCompareQuoteClick(e) {
+    const btn = e.target instanceof Element ? e.target.closest('[data-cq]') : null;
+    const kind = st.kind;
+    const w = cur();
+    if (!btn || !w || st.compareTab) return;
+    const file = btn.dataset.cq;
+    const on = btn.getAttribute('aria-pressed') !== 'true';
+    // 패널을 다시 연 초안은 파일을 아직 불러오지 않았을 수 있다 — 불러온 뒤에 첨부 목록을 다시 묶는다.
+    await loadFiles(kind, w);
+    if (st.work[kind] !== w) return;
+    w.compareMarks = { ...(w.compareMarks || {}), [file]: on };
+    w.parts = markedParts(w.parts, { [file]: on });
+    if ((w.files || []).some((f) => f.name === file)) w.draft.attach = attachOf(kind, w.files, w.parts, w.cut);
+    else {
+      // 파일을 이 창이 들고 있지 않으면(남은 것은 이름뿐) 첨부 목록에서 그 이름만 옮긴다.
+      const to = on ? compareQuote(kind, w.draft)?.label || KINDS[kind].doc : KINDS[kind].doc;
+      const rest = (w.draft.attach || []).map((a) => ({ ...a, files: (a.files || []).filter((n) => n !== file) })).filter((a) => a.files.length || a.label === KINDS[kind].doc);
+      const at = rest.findIndex((a) => a.label === to);
+      w.draft.attach = at >= 0 ? rest.map((a, i) => (i === at ? { ...a, files: [...a.files, file] } : a)) : [...rest, { label: to, files: [file] }];
+    }
+    saveWork();
+    if (st.kind !== kind) return;
+    paintSource();
+    paintLive();
+    paintIntake();
+  }
+
   /** 읽은 문서의 줄 — 무엇을 읽었는지·첨부가 될 문서·알림, 접힌 머리의 한 줄, 오린 견적서. 첨부가 바뀌면(오린 견적서의 단추) 이것만 다시 그린다. */
   function paintSource() {
     const w = cur();
@@ -2612,6 +2678,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const lim = overLimit(st.kind, outputDraft(doc), costsOf(doc));
     const blocked = lim.over || lim.unknown;
     el.limit.classList.toggle('hidden', !blocked);
+    paintCompareQuote(w);
     el.limit.classList.toggle('warn', !lim.over);
     // 합계 칸은 읽은 내용 탭에 있다 — 새로 한도에 걸리면 그 탭을 열고(비교작성이면 오른쪽에 있다) 한도 알림이 있는 참고 문서도 편다.
     // 구독 줄로 셈하는 초안은 탭을 옮기지 않는다 — 합계는 구독 칸(작성 내용 탭)에서 정해지고, 못 셈한 까닭(환율 없음 …)도 거기 적힌다. 한도 알림만 편다.
@@ -2621,10 +2688,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     }
     st.blocked[st.kind] = blocked;
     if (lim.over) {
-      el.limit.innerHTML = `합계 <strong>${won(lim.amount)}</strong> — 부서 ${escapeHtml(KINDS[st.kind].title)}는 <strong>${manwon(lim.limit)} 미만</strong>만 작성합니다. `
+      el.limit.innerHTML = `합계 <strong>${won(lim.amount)}</strong> — 부서 ${escapeHtml(KINDS[st.kind].title)}는 <strong>${manwon(lim.limit)}까지</strong>만 작성합니다. `
         + '합계를 잘못 읽었으면 읽은 문서의 합계 칸을 고쳐 주세요.';
     } else if (lim.unknown) {
-      el.limit.textContent = `합계(원)를 몰라 ${manwon(lim.limit)} 미만인지 가리지 못했습니다 — 읽은 문서의 합계 칸에 부가세 포함 금액(원)을 적어 주세요.`;
+      el.limit.textContent = `합계(원)를 몰라 ${manwon(lim.limit)} 이하인지 가리지 못했습니다 — 읽은 문서의 합계 칸에 부가세 포함 금액(원)을 적어 주세요.`;
     }
     const account = el.moreFields.querySelector('[data-key="account"]');
     if (account) account.placeholder = projectOf(w)?.account || KINDS[st.kind].account;
@@ -3712,6 +3779,12 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const form = tplOf().form;
     const p = projectOf(w);
     if (!title.trim()) return writeFail('제목이 비어 있습니다 — 공문 칸의 제목을 적어 주세요.');
+    // 품목 하나가 500만원 이상인 구매는 비교견적서가 꼭 든다 — 넣기 전에는 올리지 않는다(2026-12-23 사용자 지정: "필수로 비교견적을 첨부하도록").
+    const compare = compareQuote(kind, w.draft);
+    if (compare && !compare.attached) {
+      return writeFail(`${compare.label}가 없습니다 — 품목 ${compare.item ? `「${compare.item}」 ` : ''}${won(compare.amount)}(단일 품목 ${manwon(compare.threshold)} 이상)은 ${compare.label}를 첨부해야 합니다. `
+        + '다른 업체의 견적서를 넣거나, 넣은 견적서 가운데 비교견적서인 파일을 문서 넣는 곳 아래에서 눌러 주세요.');
+    }
     // 첨부 목록에 적힌 파일을 이 창이 다 들고 있어야 한다 — 없으면 본문 ※ 첨부는 "교육 내용 1부" 인데 창에는 아무것도 안 올라간다.
     // 비교작성 탭은 읽은 파일의 바이트를 들고 있지 않으니(저장소에는 이름만 — 사이드패널이 든다) 사이드패널로 보낸다. 사이드패널에서 빠진 것은
     // 파일을 남기기(keepFiles) 전에 읽고 패널을 다시 연 것이라 되살릴 수 없다 — 다시 넣으라고 한다(2026-10-27 사용자 지정: "교육내용의 경우
@@ -4483,6 +4556,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     });
     el.reset.addEventListener('click', resetWork);
     el.cut.addEventListener('click', onCutClick);
+    el.compareQuote.addEventListener('click', onCompareQuoteClick);
     el.pick.addEventListener('click', onProjectClick);
     el.projects.addEventListener('click', onProjectClick);
     el.projInfo.addEventListener('click', onProjectClick);

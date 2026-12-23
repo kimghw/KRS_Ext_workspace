@@ -1737,16 +1737,33 @@ console.log('공문 탭');
   });
 
   type(field('gist'), '34인치 모니터');
-  type(field('total'), '5,239,000');
-  t('합계가 500만원 이상이면 공문을 만들지 않는다', () => {
+  // 2026-12-23 사용자 지정: "부서 구매 품의는 단일 품목 500만원 이상일 경우 필수로 비교견적을 첨부하도록 해줘, 1000만원 까지 구매작성할 수 있도록 해줘"
+  type(field('total'), '10,239,000');
+  t('합계가 1,000만원을 넘으면 공문을 만들지 않는다', () => {
     assert.ok(!doc.getElementById('gmLimit').classList.contains('hidden'));
-    assert.match(doc.getElementById('gmLimit').textContent, /5,239,000원.*500만원 미만/);
+    assert.match(doc.getElementById('gmLimit').textContent, /10,239,000원.*1,000만원까지만 작성합니다/);
     assert.ok(doc.getElementById('gmDoc').classList.contains('hidden'));
   });
+  type(field('total'), '5,239,000');
+  t('1,000만원까지는 쓴다 — 단일 품목 500만원 이상이면 비교견적서가 꼭 드는 첨부라 알림 줄·남은 것·넣는 곳·본문 ※ 첨부에 선다', () => {
+    assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'), '한도에는 걸리지 않는다');
+    assert.ok(!doc.getElementById('gmDoc').classList.contains('hidden'));
+    const cq = doc.getElementById('gmCompareQuote');
+    assert.ok(!cq.classList.contains('hidden') && !cq.classList.contains('warn'));
+    assert.equal(cq.closest('#gmEvidence'), doc.getElementById('gmLimit').closest('#gmEvidence'), '한도 알림과 같은 참고 문서 카드에 선다');
+    assert.match(cq.textContent, /^비교견적서를 첨부해야 합니다 — 품목 「34인치 모니터」 5,239,000원\(단일 품목 500만원 이상\)\. 다른 업체의 견적서를 넣어 주세요\.$/);
+    assert.match(doc.getElementById('gmNeed').textContent, /비교견적서\(첨부\)/);
+    assert.equal(doc.getElementById('gmDropLead').textContent, '비교견적서(다른 업체의 견적서) 넣기');
+    assert.match(doc.getElementById('gmBody').value, /※ 첨 부\n {4}1\. 견적서 1부\.\n {4}2\. 비교견적서 1부\. {2}끝\.$/);
+  });
   type(field('total'), '989000');
+  t('500만원 미만의 품목이면 비교견적서 줄은 사라진다', () => {
+    assert.ok(doc.getElementById('gmCompareQuote').classList.contains('hidden'));
+    assert.doesNotMatch(doc.getElementById('gmNeed').textContent, /비교견적서/);
+  });
   type(field('use'), '연구 회의 자료 검토용');
   type(field('reason'), '과제 회의에서 회로도·시험 데이터를 함께 검토할 대화면이 필요함');
-  t('500만원 미만이면 양식대로 제목·본문이 만들어진다 — 요약은 품목 요지를 따라간다', () => {
+  t('한도 안이면 양식대로 제목·본문이 만들어진다 — 요약은 품목 요지를 따라간다', () => {
     assert.ok(!doc.getElementById('gmDoc').classList.contains('hidden'));
     assert.equal(doc.getElementById('gmTitle').value, '34인치 모니터 구매 품의');
     const body = doc.getElementById('gmBody').value;
@@ -1832,7 +1849,7 @@ console.log('공문 탭');
     window.chrome.tabs.query = async () => [];
   });
   doc.getElementById('gmEvidenceToggle').click();
-  type(field('total'), '5,200,000');
+  type(field('total'), '12,000,000');
   t('공문 선택 중 한도에 걸리면 읽은 내용 탭으로 가고 접힌 참고 문서를 열어 금액을 고치게 한다', () => {
     assert.ok(doc.getElementById('gmDoc').classList.contains('hidden'), '기존 한도 차단은 유지된다');
     assert.ok(doc.getElementById('gmViewDoc').disabled);
@@ -1926,6 +1943,22 @@ console.log('공문 탭');
     }[func.name];
     return [{ result: answer ? answer() : null }];
   };
+  // 비교견적서가 꼭 드는 구매는 넣기 전에는 올리지 않는다(2026-12-23 사용자 지정: "단일 품목 500만원 이상일 경우 필수로 비교견적을 첨부하도록").
+  {
+    const total = doc.querySelector('#gongmun [data-key="total"]');
+    const before = total.value;
+    const put = (v) => { total.value = v; total.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true })); };
+    put('5,239,000');
+    doc.getElementById('gmWrite').click();
+    await settle(80);
+    t('비교견적서가 드는 구매(단일 품목 500만원 이상)는 비교견적서를 넣기 전에는 공문 작성을 막는다', () => {
+      assert.match(doc.getElementById('gmWriteState').textContent, /^비교견적서가 없습니다 — 품목 「[^」]+」 5,239,000원\(단일 품목 500만원 이상\)은 비교견적서를 첨부해야 합니다/);
+      assert.ok(doc.getElementById('gmWriteState').classList.contains('bad'));
+      assert.ok(!doc.getElementById('gmWrite').disabled, '고치고 다시 누를 수 있다');
+    });
+    put(before);
+    await settle(20);
+  }
   // 빈 곳으로 가는 단추(2026-10-16 사용자 지정: "반드시 들어가야 하는 거면 빈곳을 찾아갈 수 있는 바로가기 버튼을 넣어줘") — 내 이름을 비우고 누르면
   // 관문이 막고(기안자는 꼭 있어야 한다), 상태줄 끝의 단추가 설정 → 일반의 내 이름 칸으로 데려간다. 그 뒤 이름을 되돌리고 진짜 작성으로 간다.
   {
@@ -2356,7 +2389,7 @@ console.log('공문 탭 — 구매: 구독 품의(2026-12-23 사용자 지정: "
     assert.match(doc.getElementById('gmItems').textContent, /ChatGPT Pro 100 구독.*사용자 김거화 책임연구원 · 6개월 · 월 159,000원 · 부가세 포함.*954,000원/);
     assert.equal(doc.getElementById('gmTitle').value, 'ChatGPT Pro 100 구독 구매 품의');
     assert.match(doc.getElementById('gmBody').value, /구매품 : ChatGPT Pro 100 구독[\s\S]*구매금액 : 954,000원 \(VAT 포함\)[\s\S]*구매처 : OpenAI/);
-    assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'), '500만원 미만이라 한도에 걸리지 않는다');
+    assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'), '1,000만원 이하라 한도에 걸리지 않는다');
   });
   doc.querySelector('#gmSubs [data-act="sub-add"]').click();
   pick('#gmSubs [data-i="1"] [data-k="servicePick"]', 'Claude');
@@ -2626,7 +2659,7 @@ console.log('공문 탭 — 비교작성 탭(2026-10-09 사용자 지정: "비�
   const { window } = await boot({
     mode: 'gongmun', gongmunKind: 'purchase',
     gongmunView: { tab: 'doc', evidenceOpen: false, workspaceOpen: false },
-    gongmunDraft: { purchase: { draft: { ...blankDraft('purchase'), gist: '한도 초과 품목', total: 5200000 }, source: { label: '직접 입력' } } },
+    gongmunDraft: { purchase: { draft: { ...blankDraft('purchase'), gist: '한도 초과 품목', total: 12000000 }, source: { label: '직접 입력' } } },
   });
   const doc = window.document;
   t('저장한 공문 선택이 한도로 차단되면 읽은 내용 탭(합계 칸)으로 복원하고 참고 문서를 펼쳐 오류를 보여준다', () => {
@@ -3173,6 +3206,71 @@ console.log('공문 탭 — 구매: 쇼핑몰 화면을 넣으면 가격과 그 
   Object.assign(globalThis, { OffscreenCanvas: kept.canvas, createImageBitmap: kept.bitmap });
 }
 
+console.log('공문 탭 — 구매: 단일 품목 500만원 이상이면 비교견적서가 꼭 든다(2026-12-23 사용자 지정: "부서 구매 품의는 단일 품목 500만원 이상일 경우 필수로 비교견적을 첨부하도록 해줘")');
+{
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  const fetchImpl = async (url, init) => {
+    if (!String(url).includes('api.anthropic.com')) throw new Error('offline');
+    const props = Object.keys(JSON.parse(init.body).output_config.format.schema.properties);
+    // 두 업체의 견적서를 읽기가 모두 견적서로 가렸다 — 사람이 칩으로 비교견적서를 가린다.
+    const record = props.includes('parts')
+      ? {
+        docType: 'quote', vendor: 'A상사', gist: '고전압 프로브', total: 6000000, summary: 'A상사 고전압 프로브 견적서 6,000,000원',
+        items: [{ name: '고전압 프로브', spec: '10kV', qty: 1, unit: '대', unitPrice: 6000000, amount: 6000000 }],
+        parts: [{ file: '견적서_A상사.png', kind: 'quote' }, { file: '견적서_B상사.png', kind: 'quote' }],
+      }
+      : { reason: '고전압 시험에 필요함', use: '시험용', reply: null };
+    return { ok: true, status: 200, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(record) }] }) };
+  };
+  const { window, store } = await boot({
+    mode: 'gongmun', gongmunKind: 'purchase', apiKey: 'sk-ant-test', myName: '김거화',
+    gongmunPreset: { dept: '연구본부 수소전기추진연구팀', head: '노길태' }, gongmunProjects: [{ name: '차단기 과제', lead: '박기도' }],
+  }, { fetchImpl });
+  const doc = window.document;
+  const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+  const cq = () => doc.getElementById('gmCompareQuote');
+  const chips = () => [...cq().querySelectorAll('[data-cq]')].map((b) => [b.dataset.cq, b.getAttribute('aria-pressed')]);
+  const body = () => doc.getElementById('gmBody').value;
+  await settle();
+  const ev = new window.Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(ev, 'dataTransfer', { value: { types: ['Files'], files: ['견적서_A상사.png', '견적서_B상사.png'].map((n) => new window.File([PNG], n, { type: 'image/png' })) } });
+  doc.getElementById('gmIntake').dispatchEvent(ev);
+  await settle(300);
+  t('품목 하나가 600만원 — 한도(1,000만원)에는 걸리지 않고, 비교견적서가 없다고 알리며 넣은 견적서 파일을 칩으로 보인다', () => {
+    assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'));
+    assert.ok(!cq().classList.contains('hidden') && !cq().classList.contains('warn'), doc.getElementById('gmStatus').textContent);
+    assert.match(cq().textContent, /^비교견적서를 첨부해야 합니다 — 품목 「고전압 프로브」 6,000,000원\(단일 품목 500만원 이상\)/);
+    assert.deepEqual(chips(), [['견적서_A상사.png', 'false'], ['견적서_B상사.png', 'false']]);
+    assert.match(doc.getElementById('gmNeed').textContent, /비교견적서\(첨부\)/);
+    assert.equal(doc.getElementById('gmDropLead').textContent, '비교견적서(다른 업체의 견적서) 넣기');
+    assert.match(body(), /※ 첨 부\n {4}1\. 견적서 1부\.\n {4}2\. 비교견적서 1부\. {2}끝\.$/);
+  });
+  cq().querySelector('[data-cq="견적서_B상사.png"]').click();
+  await settle(150);
+  t('칩을 누르면 그 파일이 비교견적서로 첨부된다 — 알림은 첨부됨으로 바뀌고 남은 것에서 빠지며 첨부 PDF 도 견적서·비교견적서 둘', () => {
+    assert.ok(cq().classList.contains('warn'));
+    assert.match(cq().textContent, /^비교견적서 첨부됨 — 품목 「고전압 프로브」 6,000,000원/);
+    assert.deepEqual(chips(), [['견적서_A상사.png', 'false'], ['견적서_B상사.png', 'true']]);
+    assert.doesNotMatch(doc.getElementById('gmNeed').textContent, /비교견적서/);
+    assert.match(doc.getElementById('gmSource').textContent, /첨부 · 견적서 · 비교견적서/);
+    assert.match(doc.getElementById('gmSavePdf').textContent, /\(견적서 · 비교견적서\)/);
+    assert.equal(doc.getElementById('gmDropLead').textContent, '견적서 다음 쪽·거래명세서 더 넣기');
+    assert.match(body(), /※ 첨 부\n {4}1\. 견적서 1부\.\n {4}2\. 비교견적서 1부\. {2}끝\.$/);
+  });
+  await settle(500);
+  t('누른 것은 초안에 남는다 — 문서를 더 넣어 다시 읽어도 그 파일은 비교견적서다', () => {
+    assert.deepEqual(store.gongmunDraft.purchase.compareMarks, { '견적서_B상사.png': true });
+    assert.deepEqual(store.gongmunDraft.purchase.draft.attach, [{ label: '견적서', files: ['견적서_A상사.png'] }, { label: '비교견적서', files: ['견적서_B상사.png'] }]);
+  });
+  cq().querySelector('[data-cq="견적서_B상사.png"]').click();
+  await settle(150);
+  t('다시 누르면 견적서로 되돌아가고 비교견적서가 없다는 알림이 돌아온다', () => {
+    assert.ok(!cq().classList.contains('warn'));
+    assert.deepEqual(chips(), [['견적서_A상사.png', 'false'], ['견적서_B상사.png', 'false']]);
+    assert.match(doc.getElementById('gmNeed').textContent, /비교견적서\(첨부\)/);
+  });
+}
+
 console.log('공문 탭 — 구매: 읽은 문서는 읽은 내용 탭에, 작성 내용 탭에 과제(R&D 탭)·용도·사유·에이전트·결재선, 비교작성은 크롬 탭으로(2026-10-09), 연구 내용으로 사유, 강의를 사면 견적서와 강의 내용 첨부(2026-10-08)');
 {
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
@@ -3408,7 +3506,7 @@ console.log('공문 탭 — 구매: 읽은 문서는 읽은 내용 탭에, 작�
   });
 
   doc.getElementById('gmViewDraft').click();
-  type(field('total'), '5,200,000');
+  type(field('total'), '12,000,000');
   t('합계가 한도를 넘으면 읽은 내용 탭이 열린다 — 합계 칸이 그 안에 있다', () => {
     assert.equal(doc.getElementById('gmViewRead').getAttribute('aria-selected'), 'true');
     assert.ok(!doc.getElementById('gmReadView').hidden);
@@ -5483,13 +5581,13 @@ console.log('공문 탭 — 구매·교육·출장의 비용을 R&D 과제의 �
     assert.deepEqual([...budgetEl.querySelectorAll('b')].map((b) => b.textContent), ['23,838,661원', '989,000원', '22,849,661원']);
     assert.match(budgetEl.title, /잔액 23,838,661원 = 예산 43,700,000원 − 승인 19,712,839원 − 승인전 148,500원/);
     assert.match(budgetEl.title, /rERP 2026-0063-01/);
-    assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'), '500만원 미만이라 한도 알림은 없다');
+    assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'), '1,000만원 이하라 한도 알림은 없다');
   });
   type(field('total'), '30,000,000');
   t('합계가 잔액을 넘으면 붉게 "예산 부족" — 한도 알림과는 따로(한도는 작성을 막고, 예산 줄은 알리기만)', () => {
     assert.ok(budgetEl.classList.contains('short'));
     assert.match(budgetEl.textContent, /^R&D 예산 부족 — 연구활동비 잔액 23,838,661원 < 이번 30,000,000원 · 6,161,339원 모자람 \(집행 45% → 114%\) · rERP /);
-    assert.ok(!doc.getElementById('gmLimit').classList.contains('hidden'), '500만원 한도에도 걸린다');
+    assert.ok(!doc.getElementById('gmLimit').classList.contains('hidden'), '1,000만원 한도에도 걸린다');
   });
   type(field('total'), '');
   t('합계를 비우면 잔액만 보이고 금액을 적으라고 한다', () => {

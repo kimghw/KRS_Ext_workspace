@@ -45,9 +45,9 @@ after:
       - key: kind
         type: choice
         required: true
-        options: [quote, statement, order, course, content, event, request, other]
+        options: [quote, compare, statement, order, course, content, event, request, other]
         read: >-
-          quote(견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의
+          quote(견적서)·compare(비교견적서 — 같은 것을 다른 업체가 낸 견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의
           계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)
   - key: summary
     required: true

@@ -418,7 +418,11 @@ export const RECIPE = {
       "rule_key": "연구비집행",
       "amount_field": "total",
       "document_setting": "연구품의",
-      "limit": 5000000,
+      "limit": 10000000,
+      "compare_quote": {
+        "item_amount": 5000000,
+        "more": "비교견적서(다른 업체의 견적서) 넣기"
+      },
       "account": "연구활동비(연구실운용비)",
       "subscription": {
         "source": "LLM 서비스 구독 플랜.pdf (2026-12-23)",
@@ -764,6 +768,7 @@ export const RECIPE = {
         "docs": "견적서·거래명세서·쇼핑몰 주문 화면",
         "rules": [
           "구매라도 강의(온라인 강의·교육 상품)를 사는 화면이면 parts 에서 강의 소개·커리큘럼·수업 목록이 든 장은 content 입니다 — 오린 견적서와 함께 강의 내용으로 첨부합니다. 가격·결제 칸만 있는 장은 order 입니다.",
+          "견적서가 여러 업체의 것이면 가장 싼(또는 사려는 것으로 적힌) 업체의 견적서 하나가 살 견적서입니다 — gist·vendor·total·items 는 그 견적서의 것으로 적고 parts 에서 그 파일은 quote, 다른 업체의 견적서 파일은 compare(비교견적서)입니다.",
           "구독 서비스의 요금제 화면(여러 플랜의 요금을 나란히 보인 화면)은 무엇을 살지 정해지지 않은 요금표입니다 — gist·total·items 는 null 로 두고 subs 에 요금이 적힌 플랜마다 한 줄씩 적습니다. 살 플랜·기간·금액이 적힌 구독 견적서면 items·total 도 문서대로 적고 subs 에도 적습니다."
         ]
       },
@@ -873,6 +878,7 @@ export const RECIPE = {
         "need": [],
         "parts": {
           "quote": "견적서",
+          "compare": "비교견적서",
           "statement": "거래명세서",
           "order": "주문 내역",
           "course": "강의 내용",
@@ -3080,10 +3086,11 @@ export const RECIPE = {
             },
             "kind": {
               "type": "enum",
-              "desc": "quote(견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
+              "desc": "quote(견적서)·compare(비교견적서 — 같은 것을 다른 업체가 낸 견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
               "required": true,
               "values": [
                 "quote",
+                "compare",
                 "statement",
                 "order",
                 "course",
@@ -3108,6 +3115,7 @@ export const RECIPE = {
         "첨부한 파일이 여러 개면 같은 건의 문서들입니다(견적서 여러 쪽, 견적서와 교육 내용 캡처 등). 값은 모두를 함께 보고 채우고, parts 에 파일마다 무슨 문서인지 적습니다.",
         "품의에 넣을 문서가 아닌 화면(결재 화면·이 프로그램의 화면·메일 목록 등)이면 docType 은 unknown 이고 나머지 값은 null 이며, summary 에 무슨 화면인지 적습니다.",
         "구매라도 강의(온라인 강의·교육 상품)를 사는 화면이면 parts 에서 강의 소개·커리큘럼·수업 목록이 든 장은 content 입니다 — 오린 견적서와 함께 강의 내용으로 첨부합니다. 가격·결제 칸만 있는 장은 order 입니다.",
+        "견적서가 여러 업체의 것이면 가장 싼(또는 사려는 것으로 적힌) 업체의 견적서 하나가 살 견적서입니다 — gist·vendor·total·items 는 그 견적서의 것으로 적고 parts 에서 그 파일은 quote, 다른 업체의 견적서 파일은 compare(비교견적서)입니다.",
         "구독 서비스의 요금제 화면(여러 플랜의 요금을 나란히 보인 화면)은 무엇을 살지 정해지지 않은 요금표입니다 — gist·total·items 는 null 로 두고 subs 에 요금이 적힌 플랜마다 한 줄씩 적습니다. 살 플랜·기간·금액이 적힌 구독 견적서면 items·total 도 문서대로 적고 subs 에도 적습니다."
       ]
     },
@@ -3518,10 +3526,11 @@ export const RECIPE = {
             },
             "kind": {
               "type": "enum",
-              "desc": "quote(견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
+              "desc": "quote(견적서)·compare(비교견적서 — 같은 것을 다른 업체가 낸 견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
               "required": true,
               "values": [
                 "quote",
+                "compare",
                 "statement",
                 "order",
                 "course",
@@ -3784,10 +3793,11 @@ export const RECIPE = {
             },
             "kind": {
               "type": "enum",
-              "desc": "quote(견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
+              "desc": "quote(견적서)·compare(비교견적서 — 같은 것을 다른 업체가 낸 견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
               "required": true,
               "values": [
                 "quote",
+                "compare",
                 "statement",
                 "order",
                 "course",
@@ -4036,10 +4046,11 @@ export const RECIPE = {
             },
             "kind": {
               "type": "enum",
-              "desc": "quote(견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
+              "desc": "quote(견적서)·compare(비교견적서 — 같은 것을 다른 업체가 낸 견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
               "required": true,
               "values": [
                 "quote",
+                "compare",
                 "statement",
                 "order",
                 "course",
@@ -4343,10 +4354,11 @@ export const RECIPE = {
             },
             "kind": {
               "type": "enum",
-              "desc": "quote(견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
+              "desc": "quote(견적서)·compare(비교견적서 — 같은 것을 다른 업체가 낸 견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
               "required": true,
               "values": [
                 "quote",
+                "compare",
                 "statement",
                 "order",
                 "course",
@@ -4740,10 +4752,11 @@ export const RECIPE = {
             },
             "kind": {
               "type": "enum",
-              "desc": "quote(견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
+              "desc": "quote(견적서)·compare(비교견적서 — 같은 것을 다른 업체가 낸 견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
               "required": true,
               "values": [
                 "quote",
+                "compare",
                 "statement",
                 "order",
                 "course",
@@ -5082,10 +5095,11 @@ export const RECIPE = {
             },
             "kind": {
               "type": "enum",
-              "desc": "quote(견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
+              "desc": "quote(견적서)·compare(비교견적서 — 같은 것을 다른 업체가 낸 견적서)·statement(거래명세서·청구서)·order(주문 화면·예약 내역)·course(교육 안내문·신청 확인서)·content(교육 내용·커리큘럼·강의 계획·행사 일정·외부활동 자료)·event(행사·회의·학회 안내문·초청장)·request(외부활동 요청 공문·요청 메일·위촉장)·other(그 밖)",
               "required": true,
               "values": [
                 "quote",
+                "compare",
                 "statement",
                 "order",
                 "course",

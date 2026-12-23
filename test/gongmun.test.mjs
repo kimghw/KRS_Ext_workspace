@@ -11,7 +11,7 @@ import { RECIPE } from '../src/gmrecipe.js';
 import { injected as page, STEPS } from '../src/gmwrite.js';
 import { readRecipe, checkRecipe, render as renderRecipe, build as buildRecipe } from '../tools/gen-gongmun.mjs';
 import {
-  KINDS, KIND_ORDER, FORMS, DEFAULT_TEMPLATES, MAX_PROJECTS, PURCHASE_LIMIT, FIELDS, VARS, varsFor,
+  KINDS, KIND_ORDER, FORMS, DEFAULT_TEMPLATES, MAX_PROJECTS, PURCHASE_LIMIT, FIELDS, VARS, varsFor, compareQuote, withCompare, COMPARE_PART,
   templateOf, templateEdited, templatesOf, normalizeTemplates, pickTemplate, addTemplate, editTemplate, removeTemplate, MAX_TEMPLATES, VAR_GROUPS, normalizePreset, normalizeProjects, namesOf, josa, hasBatchim, fillTemplate,
   totalOf, gistOf, fromRecord, blankDraft, overLimit, approvalLine, lineText, compose, needs, bodyHtml, draftUrl, attachName,
   moneyOf, won, dotDate, summaryOf, parseSetupLocal, mergeSetup, attachList, attachBlock, mergeDraft, applyReason, reasonInput, REASON_KEYS,
@@ -81,8 +81,8 @@ t('외부활동의 양식은 외부강의등 신고서, 구매의뢰는 구매�
   assert.deepEqual(['KR_Outside_Lecture_Report', 'KR_Purchase_Order', 'KR_EA_Research_Task', 'KR_EA_Form2', 'KR_X'].map(fieldForm), [true, true, false, false, false]);
   assert.equal(DEFAULT_TEMPLATES.outside.title, '외부강의등 신고서', '제목은 양식의 기본 제목 그대로(지난 신고서도 그랬다)');
 });
-t('구매만 500만원 한도가 있다', () => {
-  assert.equal(PURCHASE_LIMIT, 5_000_000);
+t('구매만 한도가 있다 — 1,000만원(2026-12-23 사용자 지정: "1000만원 까지 구매작성할 수 있도록 해줘")', () => {
+  assert.equal(PURCHASE_LIMIT, 10_000_000);
   assert.equal(KINDS.purchase.limit, PURCHASE_LIMIT);
   assert.equal(KINDS.edu.limit, null);
 });
@@ -198,12 +198,64 @@ t('외화 문서는 원화로 고쳐 달라고 알린다', () => {
 });
 
 console.log('한도');
-t('500만원 미만만 작성 — 딱 500만원은 안 된다', () => {
+t('1,000만원까지 작성 — 딱 1,000만원은 되고, 넘으면 안 된다', () => {
   assert.equal(overLimit('purchase', { total: 4_999_999 }).over, false);
-  assert.equal(overLimit('purchase', { total: 1_239_000 }).over, false, '100만원을 넘어도 된다');
-  assert.equal(overLimit('purchase', { total: 5_000_000 }).over, true);
-  assert.equal(overLimit('purchase', { total: '5,239,000' }).over, true, '쉼표 글도 읽는다');
+  assert.equal(overLimit('purchase', { total: 5_239_000 }).over, false, '500만원을 넘어도 된다(2026-10-29 의 500만원 미만을 뒤집음)');
+  assert.equal(overLimit('purchase', { total: 10_000_000 }).over, false, '딱 1,000만원까지');
+  assert.equal(overLimit('purchase', { total: 10_000_001 }).over, true);
+  assert.equal(overLimit('purchase', { total: '10,239,000' }).over, true, '쉼표 글도 읽는다');
 });
+// 2026-12-23 사용자 지정: "부서 구매 품의는 단일 품목 500만원 이상일 경우 필수로 비교견적을 첨부하도록 해줘"
+{
+  const item = (name, amount, more = {}) => ({ name, spec: '', qty: 1, unit: '대', unitPrice: amount, amount, ...more });
+  const NEED = { label: '비교견적서', more: '비교견적서(다른 업체의 견적서) 넣기', threshold: 5_000_000 };
+  t('비교견적서 — 품목 하나의 금액이 500만원 이상이면 꼭 든다(합계가 아니라 품목마다 본다)', () => {
+    assert.deepEqual(compareQuote('purchase', { total: 7_000_000, items: [item('프로브', 5_200_000), item('케이블', 1_800_000)] }), { ...NEED, item: '프로브', amount: 5_200_000, attached: false });
+    assert.equal(compareQuote('purchase', { total: 7_000_000, items: [item('A', 3_500_000), item('B', 3_500_000)] }), null, '합계가 500만원을 넘어도 품목마다 500만원 미만이면 들지 않는다');
+    assert.equal(compareQuote('purchase', { total: 4_999_999, items: [item('A', 4_999_999)] }), null);
+    assert.equal(compareQuote('purchase', { total: 5_000_000, items: [item('A', 5_000_000)] }).amount, 5_000_000, '딱 500만원부터');
+    assert.equal(compareQuote('purchase', { total: 9_000_000, items: [{ name: '모니터', qty: 10, unitPrice: 900_000 }] }).amount, 9_000_000, '금액 칸이 비면 수량 × 단가');
+    assert.deepEqual([compareQuote('purchase', { total: 8_000_000, items: [item('작은 것', 5_100_000), item('큰 것', 6_000_000)] }).item], ['큰 것'], '걸린 품목 가운데 가장 큰 것을 알린다');
+  });
+  t('비교견적서 — 품목이 하나뿐이면 부가세 포함 합계와 견줘 큰 쪽, 품목 표가 없으면 합계를 품목 하나로 본다. 원화가 아니거나 다른 갈래면 묻지 않는다', () => {
+    assert.equal(compareQuote('purchase', { total: 5_280_000, items: [item('서버', 4_800_000)] }).amount, 5_280_000, '품목 금액이 공급가액이어도 합계로 걸린다');
+    assert.deepEqual(compareQuote('purchase', { total: 6_000_000, gist: '서버', items: [] }), { ...NEED, item: '서버', amount: 6_000_000, attached: false });
+    assert.equal(compareQuote('purchase', { total: 4_000_000, items: [] }), null);
+    assert.equal(compareQuote('purchase', { total: null, items: [] }), null);
+    assert.equal(compareQuote('purchase', { total: 6_000_000, currency: 'USD', items: [item('서버', 6_000_000)] }), null);
+    assert.equal(compareQuote('edu', { fee: 9_000_000 }), null);
+    assert.equal(compareQuote('order', { total: 9_000_000, items: [item('서버', 9_000_000)] }), null, '구매의뢰는 알리기만 한다(FILL.order)');
+  });
+  const D = { total: 6_000_000, gist: '서버', vendor: 'A상사', items: [item('서버', 6_000_000)] };
+  t('비교견적서가 들면 넣지 않았어도 남은 것·넣는 곳의 말·본문 ※ 첨부에 선다 — 넣으면 사라진다', () => {
+    const one = [{ label: '견적서', files: ['a.pdf'] }];
+    assert.deepEqual(missingDocs('purchase', one, D), [{ label: '비교견적서', more: '비교견적서(다른 업체의 견적서) 넣기' }]);
+    assert.deepEqual(missingDocs('purchase', [], D), [{ label: '비교견적서', more: '비교견적서(다른 업체의 견적서) 넣기' }], '파일을 하나도 넣지 않았어도 짚는다');
+    assert.deepEqual(missingDocs('purchase', one), [], '초안을 주지 않으면 전과 같다');
+    assert.equal(moreLead('purchase', one, D), '비교견적서(다른 업체의 견적서) 넣기');
+    assert.equal(moreLead('purchase', one, { ...D, total: 900_000, items: [item('마우스', 900_000)] }), KINDS.purchase.more);
+    assert.ok(needs('purchase', { ...D, attach: one }).includes('비교견적서(첨부)'));
+    assert.deepEqual(withCompare('purchase', D, one), [{ label: '견적서', files: ['a.pdf'] }, { label: '비교견적서', files: [] }]);
+    assert.match(compose('purchase', { ...blankDraft('purchase', { me: '홍길동' }), ...D, attach: one }, { me: '홍길동' }).body, /※ 첨 부\n {4}1\. 견적서 1부\.\n {4}2\. 비교견적서 1부\. {2}끝\.$/);
+    const both = attachList('purchase', [{ file: 'a.pdf', kind: 'quote' }, { file: 'b.pdf', kind: COMPARE_PART }], ['a.pdf', 'b.pdf']);
+    assert.deepEqual(both, [{ label: '견적서', files: ['a.pdf'] }, { label: '비교견적서', files: ['b.pdf'] }], '읽기가 compare 로 가린 파일은 비교견적서 줄');
+    assert.equal(compareQuote('purchase', { ...D, attach: both }).attached, true);
+    assert.deepEqual(missingDocs('purchase', both, D), []);
+    assert.ok(!needs('purchase', { ...D, attach: both }).includes('비교견적서(첨부)'));
+    assert.deepEqual(withCompare('purchase', D, both), both);
+    const small = { ...D, total: 900_000, items: [item('마우스', 900_000)], attach: one };
+    assert.deepEqual(withCompare('purchase', small, one), one, '들지 않는 구매는 그대로');
+    assert.match(compose('purchase', { ...blankDraft('purchase', { me: '홍길동' }), ...small }, { me: '홍길동' }).body, /※ 첨 부\n {4}1\. 견적서 1부\. {2}끝\.$/);
+  });
+  t('비교견적서 — 읽기의 종류에 compare 가 있고, 이름에 비교견적이 든 원본 첨부는 비교견적서로 짐작한다', () => {
+    assert.match(RECIPE.tasks['gongmun.purchase'].fields.parts.item.kind.desc, /compare\(비교견적서/);
+    assert.ok(structure('gongmun.purchase', { docType: 'quote', summary: '견적서 두 장', parts: [{ file: 'a.pdf', kind: 'quote' }, { file: 'b.pdf', kind: 'compare' }] }).data.parts.some((p) => p.kind === COMPARE_PART), '관문이 compare 를 받는다');
+    assert.equal(RECIPE.purposes.purchase.attach.parts[COMPARE_PART], '비교견적서');
+    assert.equal(RECIPE.purposes.purchase.compare_quote.item_amount, 5_000_000);
+    assert.deepEqual(guessParts([], [{ name: '비교견적서_B상사.pdf', original: true }, { name: '견적서_A상사.xlsx', original: true }]),
+      [{ file: '비교견적서_B상사.pdf', kind: 'compare' }, { file: '견적서_A상사.xlsx', kind: 'quote' }]);
+  });
+}
 t('합계를 모르거나 원화가 아니면 가리지 못한다(unknown) — 화면이 막는다', () => {
   assert.deepEqual(overLimit('purchase', { total: null }), { over: false, unknown: true, limit: PURCHASE_LIMIT, amount: null });
   assert.equal(overLimit('purchase', { total: 500, currency: 'USD' }).unknown, true);
