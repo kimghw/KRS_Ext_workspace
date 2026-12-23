@@ -2,8 +2,8 @@
 //
 // 2026-12-14 사용자 지정: "자문 위원별로 선택할 수 있게 해줘, 다만 서면은 건당 20이야" — 사내규정 10-11 「기타수당 관련 기준」의 **사외강사 강사료** 등급표를 붙여 넣고 한 말이다.
 // 자문위원의 등급·금액은 규정에 따로 없어(11-30 「조선소/선사 자문위원회 운영 지침」은 "자문비는 회장 승인을 받아 지급" 까지만) 사외강사 등급표를 자문위원에게 쓴다.
-//   대면·온라인 자문: 그 사람의 등급 시간당 금액 × 자문 시간 = 그 사람이 맡은 건마다의 자문료
-//   서면 자문: 등급과 무관하게 건당 20만원(건당 자문료 칸의 처음 값 — 사람이 고치면 그 값)
+//   대면·온라인 자문: 등급별 시간당 금액 × 건별 자문 시간 또는 그 건의 모든 위원에게 동일한 금액
+//   서면 자문: 등급·시간·종전 입력 금액과 무관하게 한 사람당 건당 20만원
 // 규정이 바뀌면 여기 금액과 기준 글을 고친다(표에 딱 맞는 항목이 없으면 가장 가까운 등급을 쓴다 — 규정 비고).
 
 /** 자문위원 등급 — 높은 등급부터. rate 는 시간당 금액(원), who 는 그 등급의 기준(화면의 등급 기준 칸·메뉴의 풍선 말). */
@@ -31,4 +31,44 @@ export const hoursOf = (v) => (Number.isFinite(v) && v > 0 ? v : 1);
 export function gradeFee(id, hours = 1) {
   const g = gradeOf(id);
   return g ? Math.round(g.rate * hoursOf(hours)) : null;
+}
+
+const methodOf = (value) => [WRITTEN, '대면', '온라인'].includes(value) ? value : '';
+const amount = (v) => Number.isFinite(v) && v >= 0 ? v : null;
+
+/** 카드와 건에서 받는 자문 시간. 비우면 상위 기본값을 따른다. */
+export function inputHours(value) {
+  const n = typeof value === 'number' ? value : Number(String(value ?? '').trim().replace(/시간$/, ''));
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 99) : null;
+}
+
+/** 건에서 직접 정한 항목만 저장한다. 카드의 방식·시간을 바꾸면 비운 항목은 새 기본값을 따른다. */
+export function workOptions(work) {
+  const method = methodOf(work?.method), hours = inputHours(work?.hours), feeMode = work?.feeMode;
+  return {
+    ...(method ? { method } : {}),
+    ...(hours ? { hours } : {}),
+    ...(feeMode === 'grade' || feeMode === 'flat' ? { feeMode } : {}),
+  };
+}
+
+export const hasWorkTerms = (work) => Object.keys(workOptions(work)).length > 0;
+
+/** 이번 건의 지급 기준. 서면으로 전환해도 대면·온라인에서 입력한 값은 건에 그대로 남긴다. */
+export function workTerms(work, model, draft) {
+  const options = workOptions(work);
+  const method = options.method || methodOf(draft?.method);
+  const hours = options.hours ?? hoursOf(model?.hours);
+  if (method === WRITTEN) return { method, hours, feeMode: 'flat', fee: WRITTEN_FEE };
+  const flat = amount(work?.fee);
+  // 지급 기준을 따로 저장하지 않던 카드에서는 건에 적힌 비용이 모든 위원의 동일 금액이었다.
+  const feeMode = options.feeMode ?? (flat == null ? 'grade' : 'flat');
+  const fee = (feeMode === 'flat' ? flat : null) ?? amount(draft?.unit) ?? WRITTEN_FEE;
+  return { method, hours, feeMode, fee };
+}
+
+/** 위원 한 사람이 맡은 한 건의 금액. 동일 금액과 등급 미지정 시의 기본 단가는 건당 금액이다. */
+export function workFee(work, expert, model, draft) {
+  const { feeMode, hours, fee } = workTerms(work, model, draft);
+  return feeMode === 'grade' ? gradeFee(expert?.grade, hours) ?? fee : fee;
 }

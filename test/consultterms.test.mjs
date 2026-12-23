@@ -1,0 +1,103 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { addExpert, addWork, blankConsult, casesFrom } from '../src/consult.js';
+import { mergeCandidates, mergedDraft, selectedParts } from '../src/consultmerge.js';
+import { consultMethod, consultTerms, mergedTerms } from '../src/consultterms.js';
+import { amountOf, compose, consultDetail, draftForRecord, varsFor } from '../src/gongmun.js';
+
+function round(no) {
+  const consult = { ...blankConsult(), edited: true };
+  const paper = addWork(consult, { report: '검토서', method: '서면', fee: 650000 });
+  const visit = addWork(consult, { report: '현장 조사', method: '대면', hours: 1.5, feeMode: 'grade' });
+  const other = addWork(consult, { report: '발표', method: '온라인', feeMode: 'flat', fee: 350000 });
+  addExpert(consult, { name: '가위원', grade: 'AAA' }).works = [paper.id, visit.id];
+  addExpert(consult, { name: '나위원', grade: 'S' }).works = [other.id];
+  const draft = { method: '서면', unit: 650000, fee: 999999, place: '서면' };
+  draft.cases = casesFrom(consult, {}, draft);
+  return { card: { id: 'consult:r' + no, no }, project: '시험 과제', consult, draft, body: '직접 쓴 공문' };
+}
+
+test('혼합 방식의 본문·위원별 합계·결재선·세부내역은 건별 계산액을 사용한다', () => {
+  const work = round(1);
+  const before = structuredClone(work);
+  const ctx = { consult: work.consult, terms: consultTerms(work) };
+  assert.equal(consultMethod(work), '서면 · 대면 · 온라인');
+  const body = compose('consult', work.draft, ctx).body;
+  assert.match(body, /자문방식 : 서면 · 대면 · 온라인/);
+  assert.doesNotMatch(body, /자문장소 : 서면|건당 650,000원/);
+  assert.match(body, /가위원.*2건 \| 800,000원/);
+  assert.match(body, /나위원.*1건 \| 350,000원/);
+  assert.match(body, /3건 \| 1,150,000원/);
+  assert.equal(amountOf('consult', work.draft), 1150000);
+  const record = draftForRecord('consult', work.draft);
+  assert.equal(record.fee, 1150000);
+  assert.equal(record.method, '서면');
+  assert.equal(record.cases[0].method, undefined);
+  const detail = consultDetail(work.draft, ctx);
+  assert.deepEqual(detail.groups.flatMap(g => g.items), [
+    { report: '검토서\n서면', fee: '200,000원' },
+    { report: '현장 조사\n대면 1.5시간', fee: '600,000원' },
+    { report: '발표\n온라인', fee: '350,000원' },
+  ]);
+  assert.equal(detail.total, '1,150,000원');
+  assert.deepEqual(work, before);
+});
+
+test('라운드 부분 병합은 열지 않은 카드도 계산하고 위원별로 다시 묶을 때 방식과 금액의 짝을 지킨다', () => {
+  const first = round(1), next = round(2);
+  next.consult.works[1].feeMode = 'flat';
+  next.consult.works[1].fee = 310000;
+  next.consult.experts[1].works = [next.consult.works[0].id];
+  next.draft.cases.forEach(row => { row.fee = 999999; });
+  const before = structuredClone(next);
+  const groups = mergeCandidates([next, first]);
+  const selected = new Set([groups[0].people[0].key, ...groups[1].people.map(p => p.key)]);
+  const parts = selectedParts(groups, selected);
+  const draft = mergedDraft(next, parts);
+  const terms = mergedTerms(parts);
+  assert.equal(varsFor('consult', draft, { terms }).자문방식, '서면 · 대면');
+  assert.equal(draft.fee, 1510000);
+  assert.equal(draft.unit, null);
+  const detail = consultDetail(draft, { terms });
+  assert.deepEqual(detail.groups[0].items.map(row => row.fee), ['200,000원', '600,000원', '200,000원', '310,000원']);
+  assert.deepEqual(detail.groups[1].items, [{ report: '검토서\n서면', fee: '200,000원' }]);
+  assert.deepEqual(next, before);
+});
+
+test('건에 별도 방식을 지정하지 않은 초안의 표시를 유지하고, 기존 서면 비용도 병합 때 20만원으로 맞춘다', () => {
+  const work = round(1);
+  work.consult.works = [{ id: work.consult.works[0].id, report: '검토서', fee: 650000 }];
+  work.consult.experts.length = 1;
+  work.draft.cases = [{ name: '가위원', report: '검토서', fee: 650000 }];
+  const groups = mergeCandidates([work]);
+  const parts = selectedParts(groups, new Set([groups[0].people[0].key]));
+  assert.equal(consultTerms(work), undefined);
+  assert.equal(mergedTerms(parts), undefined);
+  assert.equal(consultMethod(work), '서면');
+  const draft = mergedDraft(work, parts);
+  assert.equal(draft.fee, 200000);
+  assert.deepEqual(consultDetail(draft).groups[0].items, [{ report: '검토서', fee: '200,000원' }]);
+});
+
+test('각 라운드에 전체 적용한 기본 방식이 서로 다르면 병합 공문에 둘 다 표시한다', () => {
+  const parts = ['서면', '대면'].map(method => ({ work: { draft: { method } }, rows: [{}, {}] }));
+  assert.deepEqual(mergedTerms(parts).map(t => t.method), ['서면', '서면', '대면', '대면']);
+});
+
+test('열지 않은 라운드의 같은 ZIP 사본은 금액과 표시 방식 모두 한 건으로 센다', () => {
+  const work = round(1);
+  const { consult } = work;
+  const [original, copy] = consult.works;
+  consult.works[1] = { ...original, id: copy.id };
+  consult.files = [original, copy].map((w, i) => ({
+    tab: 'works', src: i + '.zip', path: '검토서.pdf', work: w.id,
+  }));
+  const sources = consult.files.map(f => ({ name: f.src, consult: 'works', dataUrl: 'data:application/zip;base64,QQ==' }));
+  const filesOf = w => w === work ? sources : undefined;
+  const groups = mergeCandidates([work], {}, filesOf);
+  const parts = selectedParts(groups, new Set([groups[0].people[0].key]));
+  const draft = mergedDraft(work, parts);
+  assert.equal(draft.fee, 200000);
+  assert.equal(mergedTerms(parts, filesOf).length, 1);
+  assert.equal(work.files, undefined);
+});

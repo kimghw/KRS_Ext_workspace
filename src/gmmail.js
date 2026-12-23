@@ -16,9 +16,9 @@
 // import 만으로는 아무것도 부르지 않는다(chrome·fetch 는 함수 안에서만) — 행위 실행기(actions/runners/gongmun.js)와 칸(gmmailbox.js)이 쓴다.
 
 import { RECIPE } from './gmrecipe.js';
-import { caseFee, casesOf, compose, consultReportTitle, consultSubject, dotDate, fillTemplate, firstTopicSummary, moneyOf, varsFor, won } from './gongmun.js';
-import { casesFrom, isOpinionWebFile, mailAssignments, mailAttachmentList, replyByOf } from './consult.js';
-import { WRITTEN, WRITTEN_FEE } from './consultfee.js';
+import { caseFee, casesOf, compose, consultPlace, consultReportTitle, consultSubject, dotDate, fillTemplate, firstTopicSummary, moneyOf, varsFor, won } from './gongmun.js';
+import { assignedWorks, casesFrom, isOpinionWebFile, mailAssignments, mailAttachmentList, replyByOf } from './consult.js';
+import { hasWorkTerms, workFee, workTerms, WRITTEN, WRITTEN_FEE } from './consultfee.js';
 import { connect } from './teams.js';
 
 /** 메일 탭(mailtrack/mcp/outlook.js MCP_URL_DEFAULT)과 같은 기본 주소. */
@@ -256,7 +256,8 @@ export function consultMailValue(text, person, recipients = [], autoDeadline = f
 // 전체 주제에서 만든 제목만 위원별로 요약한다. 직접 입력한 제목은 공통으로 쓴다.
 export function consultMailSubject(composed, person) {
   const summary = person && composed.byAssignment ? person.summary || '공통 안내' : composed.summary;
-  const source = composed.subjectSource ?? composed.subject;
+  let source = composed.subjectSource ?? composed.subject;
+  if (composed.autoType && person?.cost) source = source.replace(/^\[(?:서면 )?자문 요청\]/, '[' + person.cost.type + ' 요청]');
   return consultMailValue(source.replaceAll(MAIL_SUMMARY_TOKEN, () => summary || '[자문주제요약]'), person);
 }
 
@@ -276,8 +277,8 @@ const mailTitle = (value) => String(value || '').trim().replace(/\s*님$/, '').r
  */
 export function consultMailPeople(people, cases, model, draft = {}, sources) {
   const keyOf = (list) => list.map((a) => a.toLowerCase()).join(',');
-  // 표는 파일별로 펼치지만 비용과 건수는 공문과 같은 배정 행으로 계산한다. 서면은 위원 등급을 쓰지 않는다.
-  const rows = model?.edited ? casesFrom(model, {}, { written: true, sources }) : casesOf(cases);
+  // 표는 파일별로 펼치지만 비용과 건수는 공문과 같은 배정 행으로 계산한다.
+  const rows = model?.edited ? casesFrom(model, {}, { method: draft.method, unit: draft.unit, sources }) : casesOf(cases);
   const out = [];
   const seen = new Set();
   for (const p of Array.isArray(people) ? people : []) {
@@ -299,10 +300,11 @@ export function consultMailPeople(people, cases, model, draft = {}, sources) {
     const greeting = `${name} ${title || '위원'}님`;
     const assigned = rows.filter(same);
     const count = assigned.length;
-    const rate = writtenRate(draft, assigned, true);
+    const cost = workCost(model, draft, p, sources);
+    const rate = cost?.rate ?? writtenRate(draft, assigned, true);
     const summary = firstTopicSummary(consultSubject(assigned));
     const own = mailAssignments(cases, model, same);
-    out.push({ key, name, org, title, greeting, to, replyBy: replyByOf(p.replyBy), count, rate, summary, documents: own.flatMap((r) => r.documents), table: assignmentTable(own.map((r) => ({ ...r, name }))) });
+    out.push({ key, name, org, title, greeting, to, replyBy: replyByOf(p.replyBy), count, rate, ...(cost && { cost }), summary, documents: own.flatMap((r) => r.documents), table: assignmentTable(own.map((r) => ({ ...r, name }))) });
   }
   return out;
 }
@@ -337,12 +339,45 @@ function withAttachments(text, list) {
   return [text.slice(0, close).trimEnd(), list, text.slice(close)].filter(Boolean).join('\n\n');
 }
 
-// 한 통으로 보낼 때는 공통 단가만, 위원별로 보낼 때는 실제 배정 건의 합계까지 안내한다.
+const price = (n) => !n || n % 10000 ? won(n) : (n / 10000).toLocaleString('ko-KR') + '만원';
+
+// 공통 메일에는 방식만 표시하고, 모두 서면이면 공통 단가도 안내한다.
+// 위원별 메일은 표와 같은 자문 번호를 쓰되 한 건의 본문이 여러 파일이어도 한 번만 센다.
+function workCost(model, draft, expert, sources) {
+  const works = model?.edited && model.works;
+  if (!works?.length) return null;
+  const configured = works.some(hasWorkTerms) || draft.method === WRITTEN ||
+    (draft.method && (works.some(w => w.fee != null) || model.experts?.some(e => e.grade)));
+  if (!configured) return null;
+  const mine = expert ? assignedWorks(model, expert, sources) : [];
+  const terms = (mine.length ? mine : works).map(work => workTerms(work, model, draft));
+  const methods = [...new Set(terms.map(t => t.method))];
+  const written = methods.length === 1 && methods[0] === WRITTEN;
+  const type = written ? '서면 자문' : '자문';
+  const label = method => consultPlace(method, draft.place) || '[자문방식장소]';
+  const method = methods.length === 1 ? methods[0] : methods.map(m => consultPlace(m, '')).join(' · ');
+  const mode = consultPlace(method, draft.place) || '[자문방식장소]';
+  if (written) {
+    const rate = writtenRate({ method: WRITTEN, unit: WRITTEN_FEE }, terms.slice(0, mine.length), !!expert);
+    return { type, method, mode, rate, line: mode + rate };
+  }
+  if (!mine.length) return { type, method, mode, rate: '', line: mode };
+  const amounts = mine.map(w => workFee(w, expert, model, draft));
+  const total = price(amounts.reduce((a, b) => a + b, 0));
+  const details = terms.map(({ method, hours }, i) => {
+    const tag = mine.length > 1 ? '[자문' + (works.indexOf(mine[i]) + 1) + '] ' : '';
+    const time = method === WRITTEN ? '' : ' ' + hours + '시간';
+    return tag + label(method) + time + ' ' + price(amounts[i]);
+  });
+  const sum = mine.length > 1 ? ' (' + mine.length + '건 합계 ' + total + ')' : '';
+  return { type, method, mode, rate: '(' + mine.length + '건 : ' + total + ')', line: details.join(' · ') + sum };
+}
+
+// 건별 설정이 없는 예전 초안의 서면 자문료.
 function writtenRate(draft, rows, individual = false) {
   if ((String(draft.method || '').trim() || String(draft.place || '').trim()) !== WRITTEN) return '';
   const unit = moneyOf(draft.unit) ?? WRITTEN_FEE;
   const fees = rows.map((r) => caseFee(r, unit));
-  const price = (n) => !n || n % 10000 ? won(n) : (n / 10000).toLocaleString('ko-KR') + '만원';
   const uniform = new Set(fees).size <= 1;
   const each = uniform ? `1건당 ${price(fees[0] ?? unit)}` : '';
   if (!individual) return each ? `(${each})` : '';
@@ -369,9 +404,29 @@ function consultBodySource(text, table) {
   });
 }
 
+// 표준 방식 줄만 교체한다. 직접 쓴 비용이나 다른 문구는 공통 원문 그대로 둔다.
+function costLine(composed, person) {
+  const cost = person?.cost || composed.cost;
+  if (!cost) return null;
+  const match = /^([ \t]*3[.)][ \t]*자문 방식 및 비용[ \t]*[:：][ \t]*)([^\r\n]*)$/m.exec(composed.bodySource);
+  if (!match) return null;
+  const method = match[2].replace(/\{서면자문료\}[ \t]*$/, '').trim();
+  const generated = /^(?:서면|면담|온라인)(?: · (?:서면|면담|온라인))*(?: \([^\r\n]*\))?$/;
+  // 이전 초안에 방식 이름만 남은 경우도 건별 설정이나 전체 적용을 바꾼 뒤에는 함께 갱신한다.
+  const bareMethod = composed.methodChosen && /^(?:서면|면담|온라인)(?: · (?:서면|면담|온라인))*$/.test(method);
+  if (![composed.cost?.mode, '[자문방식장소]', '{자문방식장소}'].includes(method) &&
+      !bareMethod && !(match[2].includes(MAIL_RATE_TOKEN) && generated.test(method))) return null;
+  return { original: match[0], rendered: match[1] + cost.line };
+}
+
 /** 편집할 때 호칭은 공통 원문을 유지하고, 자문료는 현재 배정 금액을 표시한다. */
 export function consultMailDraftText(composed, person = null) {
-  return composed.bodySource.replace(MAIL_RATE_TOKEN, person ? person.rate : composed.rate);
+  const line = costLine(composed, person);
+  let text = line ? composed.bodySource.replace(line.original, () => line.rendered) : composed.bodySource;
+  const cost = person?.cost || composed.cost;
+  if (cost) text = text.replace(/^(유선으로 말씀드린 바와 같이 )(?:서면 )?자문을 요청드립니다\.$/m,
+    '$1' + cost.type + '을 요청드립니다.');
+  return text.replace(MAIL_RATE_TOKEN, person ? person.rate : composed.rate);
 }
 
 /** 한 통 발송과 위원별 발송 모두 같은 원문을 사용한다. */
@@ -382,8 +437,10 @@ export function consultMailText(composed, person = null, recipients = composed.p
 
 // 다른 문장을 편집할 때 현재 위원의 금액이 다음 위원의 초안으로 복사되지 않도록 한다.
 export function consultMailEditSource(text, composed, person) {
+  const line = costLine(composed, person);
+  if (line) text = text.replace(line.rendered, () => line.original);
   const rate = person ? person.rate : composed.rate;
-  if (composed.bodySource.includes(MAIL_RATE_TOKEN)) {
+  if (composed.bodySource.includes(MAIL_RATE_TOKEN) && !text.includes(MAIL_RATE_TOKEN)) {
     if (rate) text = text.replace(rate, MAIL_RATE_TOKEN);
     else text = text.replace(RATE_LINE, (line, method, fee) => !fee.trim() ? method + MAIL_RATE_TOKEN : line);
   }
@@ -476,7 +533,8 @@ export function composeMail(kind, draft, ctx = {}, recipe = RECIPE) {
   const topics = kind === 'consult' ? consultSubject(works?.length ? works : draft?.cases) : '';
   const d = kind === 'consult' && !String(draft?.subject ?? '').trim()
     ? { ...draft, subject: topics } : draft || {};
-  const rate = writtenRate(d, casesOf(works?.length ? works : d.cases));
+  const cost = kind === 'consult' && workCost(ctx.consult, d);
+  const rate = cost?.rate ?? writtenRate(d, casesOf(works?.length ? works : d.cases));
   const table = kind === 'consult' ? assignmentTable(mailAssignments(d.cases, ctx.consult)) : '';
   // 위원별로 따로 보낼 때의 받는 사람·표 — 명단은 자문위원 탭(고친 뒤)이나 초안의 자문 건 표. 미배정 위원도 선다(표 없이 공통 안내만 받는다).
   const people = kind === 'consult' ? consultMailPeople(ctx.consult?.experts || d.cases, d.cases, ctx.consult, d, ctx.consultSources) : [];
@@ -490,14 +548,20 @@ export function composeMail(kind, draft, ctx = {}, recipe = RECIPE) {
   // 배정 전에는 기존 주제 목록을 쓰고, 배정 후에는 수신자가 정해질 때까지 표 자리를 남겨 둔다.
   const source = kind === 'consult' ? consultMailTemplateBody(tpl.body) : tpl.body;
   const body = table ? source : source.replaceAll(MAIL_TABLE_TOKEN, '{자문주제목록}');
-  const c = compose(kind, d, mailCtx, { title: tpl.subject, body, form: '' });
+  const forTemplate = cost ? { ...d, method: cost.method, ...(cost.method === WRITTEN && { unit: WRITTEN_FEE }) } : d;
+  const c = compose(kind, forTemplate, mailCtx, { title: tpl.subject, body, form: '' });
   const out = { subject: c.title, bodySource: consultBodySource(withAttachments(withSubmission(c.body.trimEnd(), m, web), attachmentList), table), rate, table, people, attachmentList, missing: c.missing };
+  if (cost) {
+    out.cost = cost;
+    out.methodChosen = !!ctx.consultMethodChosen || ctx.consult.works.some(hasWorkTerms);
+    out.autoType = ctx.edits?.subject == null && tpl.subject.includes('{자문종류}');
+  }
   if (kind === 'consult' && !tpl.omitReplyBy && people.some(p => p.replyBy)) out.autoDeadline = true;
   out.summary = firstTopicSummary(d.subject);
   out.byAssignment = !!table && !!topics && String(d.subject).trim() === topics;
   if (out.byAssignment && ctx.edits?.subject == null && tpl.subject.includes(MAIL_SUMMARY_TOKEN)) {
     // 제목을 편집할 때에도 첫 위원의 건수가 공통 제목으로 굳지 않게 원문을 구분한다.
-    out.subjectSource = fillTemplate(tpl.subject, { ...varsFor(kind, d, mailCtx), 자문주제요약: MAIL_SUMMARY_TOKEN }).text;
+    out.subjectSource = fillTemplate(tpl.subject, { ...varsFor(kind, forTemplate, mailCtx), 자문주제요약: MAIL_SUMMARY_TOKEN }).text;
   }
   out.body = consultMailText(out);
   if (out.autoDeadline) out.missing = leftMarks(out.missing, out.subject, out.body);
@@ -507,7 +571,7 @@ export function composeMail(kind, draft, ctx = {}, recipe = RECIPE) {
   let vars;
   const fill = (s) => s.replace(/\[([^\[\]\s]+)\]/g, (mark, key) => {
     if (!keys.includes(key)) return mark;
-    vars ??= varsFor(kind, d, mailCtx);
+    vars ??= varsFor(kind, forTemplate, mailCtx);
     return vars[key] || mark;
   });
   if (edits.subject != null) out.subject = fill(edits.subject);

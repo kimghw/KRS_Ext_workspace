@@ -1568,7 +1568,7 @@ function consultOrigin(subject, origin, works, cases) {
 }
 
 // 서면으로 바꾼 뒤에도 장소 칸에 예전 회의실이 남을 수 있다. 반대로 대면·온라인으로 바꾸면 이전의 '서면'은 장소로 쓰지 않는다.
-function consultPlace(method, place) {
+export function consultPlace(method, place) {
   const where = String(place ?? '').trim();
   const mode = String(method ?? '').trim();
   if (mode === WRITTEN) return WRITTEN;
@@ -1577,6 +1577,9 @@ function consultPlace(method, place) {
   if (!where || [WRITTEN, '대면', '면담', '온라인'].includes(where)) return label;
   return where.startsWith(label) ? where : label + ' (' + where + ')';
 }
+
+/** 공문·카드 요약용. 명세의 자문 방식은 하나이므로 혼합 표시는 출력할 때만 만든다. */
+export const consultMethods = terms => [...new Set((terms || []).map(t => t.method).filter(Boolean))];
 
 /** 틀 자리의 꼴 — 레시피 body_spec.yaml 의 show. period·qty 는 두 칸([시작, 끝]·[수량, 단위])을 받는다. join·first·numbered 는 여러 줄 칸을 한 줄에 ` · ` 로 · '첫 줄 외 n건' · 줄마다 번호(혼자 한 줄을 차지하는 자리). */
 const SHOW = {
@@ -1679,7 +1682,15 @@ export function consultDetail(draft = {}, ctx = {}) {
   const lists = RECIPE.purposes.consult.lists;
   const slots = Object.entries(lists.자문건.vars);
   const value = (row) => Object.fromEntries(slots.map(([n, slot]) => [n, slotValue(slot, row, ctx.me || '', draft)]));
-  const groups = groupRows(namedCases(draft.cases), lists.자문위원별?.group || ['name', 'org', 'title', 'email']).map((rows, i) => {
+  // 위원으로 묶고 나면 라운드 사이의 순서가 달라질 수 있어 각 줄에 먼저 그 건의 방식을 붙인다.
+  const cases = namedCases(draft.cases);
+  if (ctx.terms?.length === cases.length) cases.forEach((row, i) => {
+    const { method, feeMode, hours } = ctx.terms[i];
+    if (!method) return;
+    const when = feeMode === 'grade' && hours ? ' ' + hours + '시간' : '';
+    row.report = [row.report, method + when].filter(Boolean).join('\n');
+  });
+  const groups = groupRows(cases, lists.자문위원별?.group || ['name', 'org', 'title', 'email']).map((rows, i) => {
     const first = value(rows[0]);
     return { no: i + 1, name: first.성명, org: first.소속, title: first.직위, items: rows.map((r) => ({ report: value(r).보고서, fee: value(r).금액 })) };
   });
@@ -1696,7 +1707,7 @@ export function consultDetail(draft = {}, ctx = {}) {
  * 틀에 넣을 값. 공통 자리(부서·과제·계정·첨부 — 레시피 registries/vars.yaml)는 여기서 채우고, 갈래의 자리는 레시피 body_spec.yaml 의 vars
  * (어느 칸을 어떤 꼴로)대로 채운다.
  */
-export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult, works, origin = null } = {}) {
+export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null, today = '', consult, works, origin = null, terms } = {}) {
   const p = normalizePreset(preset);
   const name = project?.name || '';
   const vars = {
@@ -1714,6 +1725,13 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
     const doc = consultDocument(draft, consult?.experts);
     // origin — 위원 추가 카드의 원 자문(consultOrigin). 패널이 카드에서 짓는다.
     d = { ...doc.draft, people: doc.people, works: works ?? consult?.works, origin };
+    if (terms?.length && terms.length === d.cases.length) {
+      const methods = consultMethods(terms);
+      if (methods.length) d.method = methods.join(' · ');
+      if ((d.method === WRITTEN) !== (d.place === WRITTEN)) d.place = '';
+      const fees = new Set(d.cases.map(r => caseFee(r, d.unit)));
+      d.unit = fees.size === 1 ? [...fees][0] : null;
+    }
   }
   for (const [name, slot] of Object.entries((RECIPE.purposes[kind] || RECIPE.purposes.purchase).vars)) vars[name] = slotValue(slot, d, me);
   if (kind === 'consult' && !d.cases.length) vars.자문건수 = '0';

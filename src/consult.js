@@ -5,7 +5,7 @@
 //
 // 원본은 둘이다 — 초안 밖(작업 한 벌의 consult 키 — gongmunpanel.js st.work[갈래].consult)에 둔다. 초안(draft)의 키는 레시피의 칸·reads 밖으로 나가면 관문이 막는다.
 //   works   자문 건 — 올린 파일 하나, 또는 여러 파일을 병합한 한 건. 건마다 대상(보고서 이름 — 고치지 않으면 파일 이름을 따른다)·자문 내역·비용.
-//           파일 없이 손으로 더한 건(manual)도 있다(문서에서 읽은 보고서 이름, 회의 자문 등).
+//           건별 방식(method)·시간(hours)·지급 기준(feeMode)은 선택 사항이다. 파일 없이 더한 건(manual)도 있다.
 //   experts 자문위원 — 성명·소속·직위·메일과 맡을 자문 건(works 의 id 들), 등급(grade — src/consultfee.js 의 S·AAA·AA·A, 2026-12-14 "자문 위원별로 선택할 수 있게 해줘").
 //           회신 기한(replyBy)은 이 카드의 위원별 요청 메일에만 쓴다. 공문용 자문 건 표에는 옮기지 않는다.
 //   hours   자문 시간 — 대면·온라인 자문에서 등급의 시간당 금액에 곱한다(비우면 1시간).
@@ -17,7 +17,7 @@
 // import 만으로는 아무것도 부르지 않는다. 모형을 고치는 함수는 받은 모형을 그 자리에서 고친다(화면이 고친 뒤 표를 다시 짓는다).
 
 import { consultReportTitle, moneyOf, taggedConsultCases } from './gongmun.js';
-import { gradeOf, gradeFee } from './consultfee.js';
+import { WRITTEN, gradeOf, gradeFee, hasWorkTerms, inputHours, workFee, workOptions } from './consultfee.js';
 import { docTag, limitOpinionGuidance } from './opiniondraft.js';
 import { isYmd } from './rnd.js';
 
@@ -77,11 +77,13 @@ function savedGuidance(text) {
   return opinionGuidance.trim() ? { opinionGuidance } : {};
 }
 
+const workCost = (w) => ({ fee: moneyOf(w?.fee), ...workOptions(w) });
+
 /** 저장소에서 읽은 것을 모형으로 — 모르는 꼴은 버리고, 없는 건을 가리키는 것은 뗀다. */
 export function normalizeConsult(x) {
   const m = x && typeof x === 'object' ? x : {};
   const works = list(m.works).map((w) => ({
-    id: trim(w.id), report: str(w.report), topic: str(w.topic), fee: moneyOf(w.fee), named: w.named === true, manual: w.manual === true,
+    id: trim(w.id), report: str(w.report), topic: str(w.topic), ...workCost(w), named: w.named === true, manual: w.manual === true,
     // 의견서 문항은 이 건의 부속 자료다. 자문위원별 cases나 공문·메일에는 넣지 않는다.
     ...(w.opinion?.form ? { opinion: w.opinion } : {}),
     ...savedGuidance(w.opinionGuidance),
@@ -261,7 +263,7 @@ export function setFileWork(m, key, target) {
   if (want === 'new') {
     // 이미 이 파일 하나뿐인 건이면 그대로다.
     if ((f.work && filesOf(m, f.work).length === 1) || m.works.length >= MAX_WORKS) return false;
-    f.work = newWork(m).id;
+    f.work = newWork(m, workCost(m.works.find((w) => w.id === f.work))).id;
   } else if (!want) {
     if (!f.work) return false;
     f.work = '';
@@ -296,7 +298,7 @@ export function splitAll(m) {
     const fs = filesOf(m, w.id);
     for (const f of fs.slice(1)) {
       if (m.works.length >= MAX_WORKS) break;
-      const nw = newWork(m, { topic: w.topic, fee: w.fee });
+      const nw = newWork(m, { topic: w.topic, ...workCost(w) });
       f.work = nw.id;
       for (const e of m.experts) if (e.works.includes(w.id)) e.works.push(nw.id);
       changed = true;
@@ -326,7 +328,7 @@ export function splitWork(m, id, key, parts) {
   const fresh = [];
   const works = list.map((p, i) => {
     if (i === 0 && inherit) return w;
-    const x = { id: `w${++m.seq}`, report: '', topic: '', fee: w.fee, named: false, manual: false };
+    const x = { id: `w${++m.seq}`, report: '', topic: '', ...workCost(w), named: false, manual: false };
     fresh.push(x);
     return x;
   });
@@ -357,7 +359,7 @@ export function splitWork(m, id, key, parts) {
 export function addWork(m, patch = {}) {
   if (m.works.length >= MAX_WORKS) return null;
   const report = trim(patch.report);
-  return newWork(m, { report, topic: trim(patch.topic), fee: moneyOf(patch.fee), named: !!report, manual: true });
+  return newWork(m, { report, topic: trim(patch.topic), ...workCost(patch), named: !!report, manual: true });
 }
 
 /** 건을 지운다 — 든 파일은 '자문 대상 아님' 으로 남는다. */
@@ -367,7 +369,7 @@ export function removeWork(m, id) {
   return sweep(m);
 }
 
-/** 건의 칸을 고친다 — report(대상)·topic(자문 내역)·fee(비용). 대상을 비우면 다시 파일 이름을 따른다(다음 뒷정리 때). */
+/** 건의 대상·자문 내역과 지급 기준을 고친다. 대상을 비우면 다음 뒷정리 때 다시 파일 이름을 따른다. */
 export function setWork(m, id, patch = {}) {
   const w = m.works.find((x) => x.id === id);
   if (!w) return false;
@@ -377,6 +379,11 @@ export function setWork(m, id, patch = {}) {
   }
   if ('topic' in patch) w.topic = str(patch.topic);
   if ('fee' in patch) w.fee = moneyOf(patch.fee);
+  const options = workOptions(patch);
+  for (const k of ['method', 'hours', 'feeMode']) if (k in patch) {
+    if (k in options) w[k] = options[k];
+    else delete w[k];
+  }
   return true;
 }
 
@@ -414,8 +421,7 @@ export function setExpert(m, id, patch = {}) {
 
 /** 자문 시간(대면·온라인 — 등급의 시간당 금액에 곱한다). 양수가 아니면 비운다(1시간으로 센다). "1.5"·"2시간" 같은 글도 받는다. */
 export function setHours(m, value) {
-  const n = typeof value === 'number' ? value : parseFloat(String(value ?? '').replace(/[^0-9.]/g, ''));
-  m.hours = Number.isFinite(n) && n > 0 ? Math.min(n, 99) : null;
+  m.hours = inputHours(value);
   return m.hours;
 }
 
@@ -667,40 +673,46 @@ export function archiveAliases(sources = []) {
   return aliases;
 }
 
+/** 위원이 맡은 건을 공문과 메일에서 같은 차례로 센다. 같은 ZIP 안의 문건도 지급 기준이 다르면 별개 건이다. */
+export function assignedWorks(m, expert, sources) {
+  const mine = (m?.works || []).filter((w) => expert?.works?.includes(w.id));
+  const aliases = sources && archiveAliases(sources);
+  if (!aliases?.size || mine.length < 2) return mine;
+  const seen = new Set();
+  return mine.filter((w) => {
+    const files = filesOf(m, w.id);
+    if (!files.length || files.some((f) => !f.path)) return true;
+    const docs = files.map((f) => [aliases.get(f.src) || f.src, f.path]);
+    const key = JSON.stringify([w.report, w.topic, workCost(w), docs]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /**
  * 자문 건 표(초안의 cases) — 위원이 실제로 맡은 건마다 한 줄. 보고서 없이 진행하는 자문은 위원 한 사람당 한 건으로 둔다.
  * 보고서가 있는 경우 미배정 위원은 명단과 메일에만 남기고 금액·건수에서 뺀다.
  * limits 는 칸마다의 글자 한도(레시피 reads 의 cases item 의 max — 넘으면 관문이 공문 쓰기를 막는다) — 넘는 글은 잘라 넣는다(파일 이름에서 온 긴 대상 이름).
- * 줄의 금액(2026-12-14 사용자 지정: "자문 위원별로 선택할 수 있게 해줘, 다만 서면은 건당 20이야"): 건에 적은 비용이 먼저고, 없으면 그 사람의 등급 자문료
- *   (시간당 금액 × 자문 시간 — src/consultfee.js gradeFee), 그것도 없으면 비워 건당 자문료를 따르게 한다. 서면 자문(written)이면 등급을 보지 않는다 — 건당 자문료(서면은 20만원)를 따른다.
+ * 줄에는 건별로 계산한 금액만 넣는다. 방식·시간·지급 기준은 모형에 남긴다.
  * @param {object} m
  * @param {{[key: string]: number}} [limits]
- * @param {{written?: boolean, sources?: object[]}} [ctx] written 은 서면 자문인가(초안의 자문 방식)
+ * @param {{method?: string, unit?: number, written?: boolean, sources?: object[]}} [ctx] 카드의 기본 방식·단가. 예전 호출은 written으로 서면 여부만 전달한다.
  * @returns {{name: string, org: string, title: string, email: string, topic: string, report: string, fee: number|null}[]}
  */
-export function casesFrom(m, limits = {}, { written = false, sources } = {}) {
+export function casesFrom(m, limits = {}, { written = false, method, unit, sources } = {}) {
   const cut = (k, v) => (limits[k] > 0 && v.length > limits[k] ? v.slice(0, limits[k]).trim() : v);
   const rows = [];
-  const aliases = sources && archiveAliases(sources);
-  const keys = new Map();
-  if (aliases?.size) for (const w of m?.works || []) {
-    const files = filesOf(m, w.id);
-    if (!files.length || files.some((f) => !f.path)) continue;
-    const docs = files.map((f) => [aliases.get(f.src) || f.src, f.path]);
-    keys.set(w.id, JSON.stringify([w.report, w.topic, w.fee, docs]));
-  }
+  const draft = { method: method || (written ? WRITTEN : ''), unit: moneyOf(unit) };
+  // 카드 정보 없이 예전 표를 복원하는 호출은 미지정 단가를 비워 둬 나중에 초안의 단가를 적용할 수 있게 한다.
+  const legacy = !written && method === undefined && unit === undefined;
+  const fee = (w, e) => legacy && !hasWorkTerms(w) ? moneyOf(w?.fee) ?? gradeFee(e.grade, m.hours) : workFee(w, e, m, draft);
   for (const e of m?.experts || []) {
     const who = { name: cut('name', trim(e.name)), org: cut('org', trim(e.org)), title: cut('title', trim(e.title)), email: cut('email', trim(e.email)) };
     if (!who.name) continue;
-    const byGrade = written ? null : gradeFee(e.grade, m.hours);
-    const mine = (m.works || []).filter((w) => e.works.includes(w.id));
-    if (!m.works?.length) rows.push({ ...who, topic: '', report: '', fee: byGrade });
-    const seen = new Set();
-    for (const w of mine) {
-      const key = keys.get(w.id);
-      if (key && seen.has(key)) continue;
-      if (key) seen.add(key);
-      rows.push({ ...who, topic: cut('topic', trim(w.topic)), report: cut('report', trim(w.report)), fee: moneyOf(w.fee) ?? byGrade });
+    if (!m.works?.length) rows.push({ ...who, topic: '', report: '', fee: fee(null, e) });
+    for (const w of assignedWorks(m, e, sources)) {
+      rows.push({ ...who, topic: cut('topic', trim(w.topic)), report: cut('report', trim(w.report)), fee: fee(w, e) });
     }
   }
   return rows;

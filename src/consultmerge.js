@@ -1,5 +1,6 @@
 // 공문을 쓸 때만 카드별 배정을 모은다. 명단과 발송 내역, 파일은 원래 카드에 그대로 둔다.
 import { caseFee, casesOf, consultAuto, consultSubject } from './gongmun.js';
+import { casesFrom } from './consult.js';
 import { isWritten, WRITTEN_FEE } from './consultfee.js';
 import { addrsOf, expertOf } from './gmmail.js';
 
@@ -7,36 +8,41 @@ const identity = (e) => JSON.stringify([e.name, e.org, e.title, e.email].map(x =
 const unique = (arr) => [...new Set(arr.filter(Boolean))];
 
 // 메일 장부의 order는 원본 위원 순번이다. 예전 카드에는 한 사람이 보고서마다 한 줄씩 들어 있다.
-export function sourcePeople(work) {
+export function sourcePeople(work, limits = {}, sources = work.files) {
   const { draft, consult, card } = work;
   const cases = casesOf(draft.cases);
-  const experts = consult?.edited && Array.isArray(consult.experts) ? consult.experts : cases;
+  const edited = consult?.edited && Array.isArray(consult.experts);
+  const experts = edited ? consult.experts : cases;
+  const calculate = edited && Array.isArray(consult.works);
   const byName = new Map();
   experts.forEach((expert, index) => {
     const name = String(expert.name || '').trim();
     if (!name) return;
     const id = identity(expert);
-    if (byName.has(id)) {
-      byName.get(id).experts.push(expert);
-      return;
+    if (!byName.has(id)) {
+      const key = JSON.stringify([card.id, expert.id || id]);
+      byName.set(id, { key, expert, experts: [], index, rows: [], docs: { ...card.docs, ...work.partialDocs?.[key] } });
     }
-    const key = JSON.stringify([card.id, expert.id || id]);
-    byName.set(id, { key, expert, experts: [expert], index, rows: [], docs: { ...card.docs, ...work.partialDocs?.[key] } });
+    const person = byName.get(id);
+    person.experts.push(expert);
+    // 아직 열지 않은 라운드의 초안에는 이전 단가가 남을 수 있어 같은 배정표로 금액을 다시 센다.
+    if (calculate) person.rows.push(...casesFrom({ ...consult, experts: [expert] }, limits, {
+      method: draft.method || '', unit: draft.unit, sources,
+    }));
   });
-  const unit = draft.unit ?? (isWritten(draft) ? WRITTEN_FEE : null);
-  for (const row of cases) {
+  if (!calculate) for (const row of cases) {
     const p = byName.get(identity(row));
-    if (p) p.rows.push({ ...row, fee: caseFee(row, unit) });
+    if (p) p.rows.push({ ...row, fee: isWritten(draft) ? WRITTEN_FEE : caseFee(row, draft.unit) });
   }
   return [...byName.values()];
 }
 
-export function mergeCandidates(works) {
+export function mergeCandidates(works, limits, filesOf = w => w.files) {
   const project = works[0]?.project;
   if (!String(project || '').trim()) return [];
   return works.filter(w => w.project === project)
     .sort((a, b) => a.card.no - b.card.no || a.card.id.localeCompare(b.card.id))
-    .map(work => ({ work, people: sourcePeople(work) }));
+    .map(work => ({ work, people: sourcePeople(work, limits, filesOf(work)) }));
 }
 
 // 선택 순서와 무관하게 카드·위원·건 순서를 보존한다. 문건이 있을 때 미배정인 위원은 비용도 배정도 없다.

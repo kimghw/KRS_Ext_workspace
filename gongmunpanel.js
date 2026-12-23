@@ -56,6 +56,7 @@ import { createWebPick, pickButton } from './webpick.js';
 import { createMailBox, MAIL_KEY, MAIL_TEMPLATES_KEY } from './gmmailbox.js';
 import { DELETED_CARDS } from './src/personalsync.js';
 import { createConsultBox, CONSULT_KINDS } from './gmconsultbox.js';
+import { consultTerms } from './src/consultterms.js';
 import { createMergePicker } from './gmconsultmerge.js';
 import { docsForAssignments, mergedOrder, personalPolicy, recordConsultDoc, sourcePeople } from './src/consultmerge.js';
 import { addedName, cardTitle, createConsultCards, docStateLabel, newCard, restoreCardRounds, savedConsults, STAGE_LABEL } from './gmconsultcards.js';
@@ -248,7 +249,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     return hasBatchim(word) == null ? `${word} 로` : josa(word, '로');
   };
   const ctxOf = (w) => ({ me: me(), preset: st.preset, project: projectOf(w), today: today() });
-  const docCtxOf = (w) => ({ ...ctxOf(w), consult: w.consult?.edited ? w.consult : null, origin: originOf(w) });
+  const docCtxOf = (w) => ({ ...ctxOf(w), consult: w.consult?.edited ? w.consult : null, origin: originOf(w),
+    terms: w.merge?.terms || consultTerms(w) });
   /** 결재선의 맥락 — 갈래·초안(금액·출장 구분)·이 공문에서 고른 전결권자까지(위임전결). */
   const lineCtx = (w) => ({ ...ctxOf(w), kind: st.kind, draft: w?.draft || {}, rank: w?.rank || '' });
   /** 자문을 마친 뒤의 공문을 쓰는가(공문작성 탭의 자문 후 — 카드마다, 2026-12-17). */
@@ -329,6 +331,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         ctx.works = w.consult.works;
         ctx.consult = w.consult;
         ctx.consultSources = w.files;
+        ctx.consultMethodChosen = w.touched?.includes('method');
       }
       return { kind: st.kind, cardId: cardId(), draft: w?.draft || {}, ctx, extras: mailFilesOf(w),
         attachmentIssue: st.kind === 'consult' ? consultBox.attachmentIssue() : '' };
@@ -450,10 +453,14 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    * 자문위원·자문 파일 탭이 모형을 고쳤다 — 자문 건 표(cases)는 사람이 고친 칸이 되고(문서를 다시 읽어도 둔다 — mergeDraft), 파일을 넣고 뺐거나 '공문 첨부' 를 바꿨으면
    * 첨부 목록을 다시 짓는다. 표에서 세는 칸(자문위원·소속직위·전체 예산)·자문 내역 탭의 표·공문·메일은 paintLive 가 따라가게 한다.
    */
-  function onConsultChanged({ files = false } = {}) {
+  function onConsultChanged({ files = false, method = false } = {}) {
     const w = cur();
     if (!w) return;
     w.touched = [...new Set([...(w.touched || []), 'cases'])];
+    if (method) {
+      if (!w.touched.includes('method')) w.touched.push('method');
+      syncField('method');
+    }
     // '자문 대상 아님'도 첨부에 반영한다. 비교작성 탭 등 원본이 없는 창에서는 저장된 첨부 목록을 유지한다.
     if (files || w.files?.length) {
       w.draft.attach = attachOf(st.kind, w.files || [], w.parts, w.cut, w.consult);
@@ -1808,6 +1815,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const named = rows.filter((r) => r.name);
     const total = consultTotal(w.draft);
     const unit = moneyOf(w.draft.unit);
+    const terms = consultTerms(w);
     const fees = named.map((r) => caseFee(r, unit));
     const same = unit != null && named.length && named.every((r) => r.fee == null || r.fee === unit);
     const sumText = total != null ? `전체 예산 <b>${escapeHtml(won(total))}</b>${same ? ` <small>건당 ${escapeHtml(won(unit))} × ${named.length}건</small>` : ' <small>건별 합</small>'}`
@@ -1815,12 +1823,14 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const noMail = [...new Set(named.filter((r) => !r.email).map((r) => r.name))];
     const head = `<div class="gm-cases-head"><strong>자문 건 ${named.length}건</strong>${sumText ? `<span>${sumText}</span>` : ''}</div>`;
     const list = named.length
-      ? `<ol class="gm-cases-list">${named.map((r) => {
+      ? `<ol class="gm-cases-list">${named.map((r, i) => {
         const who = [r.org, r.title].filter(Boolean).join(' ');
         const fee = caseFee(r, unit);
+        const t = terms?.[i];
+        const method = t ? t.method + (t.feeMode === 'grade' ? ` ${t.hours}시간` : '') : '';
         return `<li><div class="gm-case-top"><span class="gm-case-name">${escapeHtml(r.name)}</span>${who ? `<span>${escapeHtml(who)}</span>` : ''}`
           + `<span class="gm-case-mail${r.email ? '' : ' gm-miss'}">${escapeHtml(r.email || '메일 없음')}</span></div>`
-          + `<div class="gm-case-sub"><span>${escapeHtml(r.topic || '자문 내역 없음')}</span>${r.report ? `<span class="gm-case-report">${escapeHtml(r.report)}</span>` : ''}`
+          + `<div class="gm-case-sub"><span>${escapeHtml([method, r.topic].filter(Boolean).join(' · ') || '자문 내역 없음')}</span>${r.report ? `<span class="gm-case-report">${escapeHtml(r.report)}</span>` : ''}`
           + `<span class="gm-case-fee">${escapeHtml(fee != null ? won(fee) : '금액 없음')}</span></div></li>`;
       }).join('')}</ol>`
       : '<p class="gm-cases-empty">자문 건이 없습니다 — 자문위원 탭에 명단·이력을 넣고(붙여넣기 · 파일 · ZIP), 자문 파일 탭에 자문 받을 파일을 넣으면 채워집니다</p>';
@@ -2090,6 +2100,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const list = FIELDS[st.kind] || [];
     el.fields.innerHTML = w ? list.filter((f) => f.open).map((f) => fieldHtml(f, w)).join('') : '';
     el.moreFields.innerHTML = w ? list.filter((f) => !f.open).map((f) => fieldHtml(f, w)).join('') : '';
+    if (w && st.kind === 'consult') {
+      $('gmF_method')?.labels.forEach(label => { label.textContent = '기본 자문 방식'; });
+      $('gmF_unit')?.labels.forEach(label => { label.textContent = '기본 단가 (원)'; });
+    }
     paintReasonBtn();
   }
 

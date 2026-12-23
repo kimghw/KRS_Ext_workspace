@@ -2201,8 +2201,26 @@ body.compare-tab .gongmun .gm-cut img { max-height: 520px; }
 .gongmun .gmc-grades li { padding: 2px 0; overflow-wrap: anywhere; }
 .gongmun .gmc-grades li b { display: inline-block; min-width: 36px; color: var(--fg); }
 .gongmun .gmc-grades p { margin: 4px 0 0; color: var(--faint); }
-.gongmun .gmc-row input.gmc-fee { flex: 0 0 92px; text-align: right; font-variant-numeric: tabular-nums; }
-.gongmun .gmc-won { flex: none; margin-left: -2px; color: var(--muted); font-size: 12px; }
+.gongmun .gmc-fees { margin: 8px 0 14px; font-size: 13px; }
+.gongmun .gmc-fee-head, .gongmun .gmc-bulk, .gongmun .gmc-term-row, .gongmun .gmc-term-sum, .gongmun .gmc-term-name {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+.gongmun .gmc-fee-head, .gongmun .gmc-term-row { flex-wrap: wrap; }
+.gongmun .gmc-fee-head, .gongmun .gmc-term-sum { justify-content: space-between; }
+.gongmun .gmc-bulk { font-size: 12px; color: var(--muted); }
+.gongmun .gmc-bulk button.small { padding: 3px 8px; min-height: 27px; font-size: 12px; }
+.gongmun .gmc-bulk button[aria-pressed="true"] { color: var(--pick); background: var(--pick-soft); font-weight: 700; }
+.gongmun .gmc-fee-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.gongmun .gmc-term-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.gongmun .gmc-terms { margin-top: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gongmun .gmc-terms [hidden], .gongmun .gmc-fees[hidden], .gongmun .gm-field[hidden] { display: none; }
+.gongmun .gmc-term-row label { display: inline-flex; align-items: center; gap: 4px; margin: 0; white-space: nowrap; }
+.gongmun .gmc-term-row input, .gongmun .gmc-term-row select { min-height: 29px; margin: 0; padding: 3px 5px; font-size: 12.5px; width: auto; min-width: 0; }
+.gongmun .gmc-term-row input { width: 88px; text-align: right; }
+.gongmun .gmc-term-row input[type="number"] { width: 54px; }
+.gongmun .gmc-term-row [data-written] { color: var(--pick); font-weight: 600; }
+.gongmun .gmc-term-sum { margin-top: 4px; line-height: 1.5; }
+.gongmun .gmc-term-sum strong { flex: none; color: var(--fg); font-size: 13px; }
 .gongmun .gmc-no { flex: none; width: 20px; height: 20px; border-radius: 6px; background: var(--pick-soft); color: var(--pick); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
 .gongmun .gmc-del { flex: none; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--faint); font-size: 16px; line-height: 1; }
 .gongmun .gmc-del:hover { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }

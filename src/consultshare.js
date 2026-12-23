@@ -18,6 +18,7 @@ import { addrsOf, sameAssignments } from './gmmail.js';
 import { consultProgress } from '../mailtrack/status.js';
 import { liveAssignments } from '../mailtrack/consult.js';
 import { savedConsults } from '../gmconsultcards.js';
+import { consultMethod } from './consultterms.js';
 
 // 개인 동기화 수신 사본을 별도의 과제 공유 파일로 다시 발행하지 않는다.
 // 과제 공유를 관리하는 곳은 카드를 만든 프로필이다.
@@ -90,7 +91,7 @@ export function consultDoc(work, mails, items, { now = 0, by = '' } = {}) {
   return normalizeDoc({
     v: 1, kind: 'consult',
     title: work.card.name || (topics.length ? topics[0] + (topics.length > 1 ? ` 외 ${topics.length - 1}건` : '') : `자문 ${work.card.no}`),
-    from: d.from, to: d.to, method: d.method,
+    from: d.from, to: d.to, method: consultMethod(work),
     works: uniq((arr(m?.works).length ? m.works : arr(d.cases)).map((w) => consultReportTitle(w?.report) || w?.topic)),
     experts: [...people.values()].map((p) => {
       const got = [...p.addresses].map((a) => progress.get(a)).find(Boolean);

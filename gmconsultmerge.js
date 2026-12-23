@@ -2,6 +2,7 @@
 import { cardTitle, docChip } from './gmconsultcards.js';
 import { mergeCandidates, mergedDraft, selectedParts } from './src/consultmerge.js';
 import { mergeAttachments } from './src/consultmergeattach.js';
+import { mergedTerms } from './src/consultterms.js';
 import { addrsOf } from './src/gmmail.js';
 import { consultTotal, won } from './src/gongmun.js';
 import { caseLimits } from './gmconsultbox.js';
@@ -12,8 +13,11 @@ export function createMergePicker({ $, escapeHtml: esc, changed, readFiles }) {
   let groups = [], selected = null, owner = '', last = '', edits = {}, signature = '';
   // 1R과 2R에 같은 자료가 있어도 한 부만 세려면 파일을 대조해야 한다. 선택한 카드만 읽고 해제하면 놓는다.
   const loaded = new Map();
-  function prepareFiles(parts) {
-    const wanted = new Set(parts.map(p => p.work));
+  const filesOf = work => work.files || loaded.get(work)?.files;
+  function prepareFiles(parts, after) {
+    // 자문 후에도 여러 ZIP을 올린 카드에서는 같은 문건을 두 번 청구하지 않도록 원본을 대조한다.
+    const wanted = new Set(parts.map(p => p.work).filter(w => !after ||
+      new Set((w.consult?.files || []).filter(f => f.tab === 'works' && f.path).map(f => f.src)).size > 1));
     for (const w of loaded.keys()) if (!wanted.has(w)) loaded.delete(w);
     for (const w of wanted) {
       if (w.files || loaded.has(w)) continue;
@@ -24,9 +28,9 @@ export function createMergePicker({ $, escapeHtml: esc, changed, readFiles }) {
         if (loaded.get(w) === item) changed();
       });
     }
-    return mergeAttachments(parts.map(part => {
+    return mergeAttachments(after ? [] : parts.map(part => {
       const w = part.work;
-      return { ...part, work: { ...w, files: w.files || loaded.get(w)?.files } };
+      return { ...part, work: { ...w, files: filesOf(w) } };
     }));
   }
 
@@ -119,7 +123,8 @@ export function createMergePicker({ $, escapeHtml: esc, changed, readFiles }) {
       selected = null;
       root.open = false;
     }
-    groups = mergeCandidates(works);
+    const limits = caseLimits('consult');
+    groups = mergeCandidates(works, limits, filesOf);
     root.hidden = !groups.length || (groups.length < 2 && !active.partialDocs);
     if (root.hidden) {
       selected = null;
@@ -137,16 +142,17 @@ export function createMergePicker({ $, escapeHtml: esc, changed, readFiles }) {
     const parts = selectedParts(groups, selected);
     const members = parts.flatMap(p => p.members);
     const draft = mergedDraft(active, parts);
+    const terms = mergedTerms(parts, filesOf);
     const after = active.stage === 'after';
-    const { groups: attachments, sources } = prepareFiles(after ? [] : parts);
+    const { groups: attachments, sources } = prepareFiles(parts, after);
     draft.attach = attachments.map(({ label, files, count }) => ({ label, files, count }));
     const keys = members.map(p => p.key);
     const key = JSON.stringify(keys);
-    const sig = JSON.stringify([key, draft.cases, draft.subject, draft.from, draft.to, draft.method, draft.place, draft.purpose, draft.reason, draft.account]);
+    const sig = JSON.stringify([key, draft.cases, terms, draft.subject, draft.from, draft.to, draft.method, draft.place, draft.purpose, draft.reason, draft.account]);
     if (sig !== signature) { edits = {}; signature = sig; }
     const edit = edits[after ? 'after' : 'before'] ||= {};
     const count = new Set(draft.cases.map(r => JSON.stringify([r.name, r.org, r.title, r.email.toLowerCase()]))).size;
-    const limit = caseLimits('consult').rows;
+    const limit = limits.rows;
     const issue = !members.length ? '공문에 넣을 위원을 선택하세요.'
       : members.length !== selected.size ? '배정이 바뀌었습니다. 공문에 넣을 위원을 다시 선택하세요.'
       : draft.cases.length > limit ? `공문 한 건에는 자문 ${limit}건까지 넣을 수 있습니다. 위원을 나누어 선택하세요.`
@@ -158,7 +164,7 @@ export function createMergePicker({ $, escapeHtml: esc, changed, readFiles }) {
     note.textContent = issue || (differs ? '카드마다 자문 조건이 다릅니다. 선택한 카드 중 현재 카드 또는 첫 카드의 공통 내용을 사용하니 본문을 확인하세요.' : '');
     note.hidden = !note.textContent;
     return { card: { id: active.card.id }, project: active.project, stage: active.stage, setting: active.setting, rank: active.rank,
-      draft, ...edit, files: sources, merge: { key, parts, members, attachments, edit, issue } };
+      draft, ...edit, files: sources, merge: { key, parts, members, terms, attachments, edit, issue } };
   }
   return { update, lock: value => { picker.disabled = value; } };
 }

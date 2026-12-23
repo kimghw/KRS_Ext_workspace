@@ -195,7 +195,7 @@ export function createMailBox({
   };
   const selected = () => eachMode() ? picked() : null;
   const subjectFor = (p, c = st.composed) => consultMailSubject(c, p).trim();
-  const peopleSig = (c) => (c?.people || []).map((p) => [p.key, subjectFor(p, c), p.greeting, p.replyBy, p.rate, p.count, p.table].join('\u0001')).join('\u0002');
+  const peopleSig = (c) => (c?.people || []).map((p) => [p.key, subjectFor(p, c), p.greeting, p.replyBy, p.rate, p.cost?.line, p.count, p.table].join('\u0001')).join('\u0002');
   // 한 통으로 보낼 때도 받는 사람 칸에서 뺀 위원의 기한이 본문에 남지 않게 한다.
   function recipients(c = st.composed) {
     const to = new Set(lowerAll(addrsOf(el.to.value).list));
@@ -597,7 +597,7 @@ export function createMailBox({
     options.push([MAIL_TABLE_TOKEN, '위원별 발송은 해당 위원에게 배정한 문건만, 한 통 발송은 모든 위원의 배정표를 표시합니다.']);
     options.push([MAIL_FILES_TOKEN, '실제 메일 첨부파일을 용도별로 정리한 목록']);
     options.push([MAIL_SUBMISSION_TOKEN, '통합 HTML 첨부 여부에 따른 작성 및 회신 방법']);
-    options.push([MAIL_RATE_TOKEN, '서면 자문의 공통 단가와 위원별 발송 시 각 위원의 실제 배정 건수 및 합계']);
+    options.push([MAIL_RATE_TOKEN, '위원별 발송은 배정된 자문의 금액을 표시하고, 한 통 발송은 모두 서면일 때만 공통 단가를 표시합니다.']);
     options.push([MAIL_REPLY_BY_TOKEN, '자문위원 탭에서 정한 회신 기한입니다. 여러 위원에게 한 통으로 보내면 이름과 날짜를 함께 표시합니다.']);
     editor.vars.innerHTML = options
       .filter(([tok]) => tok !== '{자문주제목록}' && keys.includes(tok.slice(1, -1)))
@@ -1093,6 +1093,7 @@ export function createMailBox({
   }
   el.subject.addEventListener('input', () => {
     delete st.composed.subjectSource;
+    delete st.composed.autoType;
     st.composed.subject = slot().subject = el.subject.value;
     disarm(); save(); el.edited.classList.remove('hidden'); paintState();
   });

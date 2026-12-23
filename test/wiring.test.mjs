@@ -5807,8 +5807,10 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
     $('gmMailModeOne').click();
     assert.match($('gmMailBody').value, /^수신자 제위\n/);
   });
-  // 자문 파일 탭 — 건 1 의 비용을 300,000원으로, 그리고 ZIP 을 공문에 올리지 않게
+  // 대면 동일 금액을 입력하고 전체 서면으로 바꿔도 이전 대면 금액은 보관한다.
   $('gmViewWorks').click();
+  $('gmWorks').querySelector('[data-all-method="대면"]').click();
+  type($('gmWorks').querySelector('[data-f="feeMode"]'), 'flat', 'change');
   const fee = $('gmWorks').querySelector('.gmc-works [data-f="fee"]');
   type(fee, '300000');
   type(fee, '300000', 'change');
@@ -5816,8 +5818,9 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
   t('건마다 적은 비용이 그 건의 줄에 들어가 전체 예산이 건별 합이 된다(300,000 + 200,000 × 2)', () => {
     assert.equal(fee.value, '300,000');
     assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '700,000');
-    assert.match($('gmWorks').querySelector('[data-sum="works"]').textContent, /^전체 예산 700,000원 · 비용을 비운 건은 건당 200,000원/);
+    assert.equal($('gmWorks').querySelector('[data-sum="works"]').textContent, '전체 예산 700,000원');
   });
+  $('gmWorks').querySelector('[data-all-method="서면"]').click();
   const attach = $('gmWorks').querySelector('[data-act="attach"]');
   attach.checked = false;
   attach.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -5843,8 +5846,8 @@ console.log('공문 탭 — 자문위원 탭·자문 파일 탭(2026-12-14 사�
   const grade = () => $('gmExperts').querySelector('.gmc-experts select[data-f="grade"]');
   type(grade(), 'AAA');
   await settle();
-  t('서면 자문이면 등급을 골라도 줄의 금액은 건당 자문료 그대로(전체 예산 700,000원) — 등급은 남는다', () => {
-    assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '700,000');
+  t('서면 자문이면 대면 동일 금액과 등급을 쓰지 않는다(전체 예산 600,000원) — 등급은 남는다', () => {
+    assert.equal(doc.querySelector('#gongmun [data-key="fee"]').value, '600,000');
     assert.equal(grade().value, 'AAA');
     assert.ok(grade().classList.contains('off'));
     assert.match($('gmExperts').querySelector('[data-rate-note]').textContent, /^서면 자문 — 등급과 무관하게 건당 200,000원/);

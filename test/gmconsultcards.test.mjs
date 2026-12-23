@@ -753,6 +753,51 @@ test('메일의 위원을 이 카드의 위원과 잇는다 — 문건 이름을
   assert.equal(expertOf('none@example.org', ['가', '나'], work), -1);
 });
 
+test('건별 자문료 — 자문 내역과 파일 양쪽에서 서면·대면 시간·동일 금액을 바꿔도 공문과 저장한 합계가 같다', async t => {
+  const { open, save, store } = fixture(t);
+  const w = store.gongmunDraft.consult;
+  w.body = null;
+  w.draft.method = '대면';
+  w.draft.unit = 350000;
+  const m = w.consult;
+  m.experts[0].grade = 'A';
+  addExpert(m, { name: '이위원', grade: 'A' });
+  addExpert(m, { name: '박위원', grade: 'AA' });
+  addFiles(m, 'works', [{ src: '다른 문서.pdf', size: 1 }]);
+  for (const e of m.experts) e.works = m.works.map(x => x.id);
+  const { $, click, input, state } = await open();
+  const cost = () => state.work.consult.draft.fee;
+  assert.equal(cost(), 1400000);
+  await click('#gmWorkFees [data-all-method="서면"]');
+  assert.equal(cost(), 1200000);
+  assert.equal($('#gmF_method').value, '서면');
+  assert.deepEqual(state.work.consult.draft.cases.map(c => c.fee), Array(6).fill(200000));
+  const draft = '#gmWorkFees .gmc-fee-item:last-child ';
+  const files = '#gmWorks .gmc-works > li:last-child ';
+  input(draft + '[data-f="method"]', '대면');
+  input(draft + '[data-f="hours"]', '2');
+  assert.equal($(files + '[data-f="hours"]').value, '2');
+  assert.equal($(files + '[data-subtotal]').textContent, '1,400,000원');
+  assert.equal(cost(), 2000000);
+  assert.match($('#gmBody').value, /서면 · 대면/);
+  assert.match($('#gmBody').value, /2,000,000원/);
+  input(files + '[data-f="feeMode"]', 'flat');
+  input(files + '[data-f="fee"]', '250000');
+  assert.equal(cost(), 1350000);
+  assert.equal($(draft + '[data-subtotal]').textContent, '750,000원');
+  input(draft + '[data-f="method"]', '서면');
+  assert.equal(cost(), 1200000, '기존 금액과 등급은 서면에 적용되지 않는다');
+  input(draft + '[data-f="method"]', '대면');
+  input(draft + '[data-f="feeMode"]', 'grade');
+  input(draft + '[data-f="hours"]', '1.5');
+  assert.equal(cost(), 1650000);
+  await save();
+  const reopened = await open();
+  assert.equal(reopened.state.work.consult.draft.fee, 1650000);
+  assert.equal(reopened.$(files + '[data-f="hours"]').value, '1.5');
+  assert.deepEqual(reopened.state.work.consult.consult.experts.map(x => x.grade), ['A','A','AA']);
+});
+
 test('라운드 병합 — 같은 과제의 위원만 골라 본문·세부내역·회신을 합치고, 일부만 쓴 카드는 전체 완료로 남기지 않는다', async t => {
   const { open, save, store, files: savedFiles } = fixture(t);
   twoProjects(store);
@@ -762,7 +807,7 @@ test('라운드 병합 — 같은 과제의 위원만 골라 본문·세부내�
   first.project = SOC;
   addExpert(first.consult, { name: '이위원', email: 'lee@example.org' });
   store.gongmunMail.consult.sent = [{ at: 1, name: '김위원', to: ['old@example.org'], subject: '요청' }];
-  Object.assign(first.draft, { unit: 200000, cases: casesFrom(first.consult) });
+  Object.assign(first.draft, { method: '대면', unit: 200000, cases: casesFrom(first.consult, {}, {method:'대면',unit:200000}) });
   const second = addExpertsWork(first, { id: 'consult:two', no: 2, rootId: 'consult', round: 2 });
   savedFiles.set(second.card.id, { kind: second.card.id, files: structuredClone(savedFiles.get('consult').files) });
   second.hasFiles = true;

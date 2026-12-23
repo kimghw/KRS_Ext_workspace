@@ -1069,7 +1069,7 @@ test('자문 건 표의 금액 — 건에 적은 비용이 먼저, 없으면 그
   assert.deepEqual(consultStats(m).idle, [byeong.name]);
   assert.equal(setHours(m, '2시간'), 2);
   assert.deepEqual(fees().map((r) => r[2]), [800000, 150000, null, 150000], '배정된 건에만 자문 시간을 곱한다');
-  assert.deepEqual(fees({ written: true }).map((r) => r[2]), [null, 150000, null, 150000], '서면이면 등급을 보지 않고 건당 자문료를 따른다');
+  assert.deepEqual(fees({ written: true }).map((r) => r[2]), [200000, 200000, 200000, 200000], '서면은 등급과 기존 금액에 관계없이 20만원이다');
   assert.deepEqual([setHours(m, ''), setHours(m, 1.5), setHours(m, 'x')], [null, 1.5, null]);
   setExpert(m, gap.id, { grade: 'zz' });
   assert.equal(gap.grade, '', '모르는 등급은 비운다');
@@ -1078,9 +1078,9 @@ test('자문 건 표의 금액 — 건에 적은 비용이 먼저, 없으면 그
   setHours(m, 3);
   const back = normalizeConsult(JSON.parse(JSON.stringify(m)));
   assert.deepEqual([back.hours, back.experts.map((e) => e.grade)], [3, ['AA', '', 'S']]);
-  // 서면 — 건당 자문료가 비어 있으면 20만원이 처음 값(문서·사람이 적은 금액이 먼저), 전체 예산은 그 합
+  // 서면은 각 줄에 20만원을 확정하고 예산은 그 합이다.
   const d = consultAuto({ method: '서면', unit: null, fee: null, expert: '', affiliation: '', subject: 'x', cases: casesFrom(m, {}, { written: true }) }).draft;
-  assert.deepEqual([d.unit, d.fee], [200000, 150000 + 200000 + 150000 + 200000]);
+  assert.deepEqual([d.unit, d.fee], [200000, 800000]);
   assert.equal(consultAuto({ method: '서면', unit: 300000, cases: [] }).draft.unit, 300000);
   assert.equal(consultAuto({ method: '서면', unit: null, cases: [] }, { touched: ['unit'] }).draft.unit, null, '사람이 비운 건당 자문료는 다시 채우지 않는다');
   assert.equal(consultAuto({ method: '대면', unit: null, cases: [] }).draft.unit, null, '대면·온라인에는 처음 값이 없다');
@@ -1112,7 +1112,7 @@ test('자문위원 탭 — 사람마다 등급을 고르면 표의 금액이 따
   work.draft.method = '서면';
   const before = env.changes.length;
   env.box.update();
-  assert.equal(work.draft.cases[0].fee, null, '서면이면 줄의 금액을 비워 건당 자문료(20만원)를 따르게 한다');
+  assert.equal(work.draft.cases[0].fee, 200000, '서면은 20만원으로 고정한다');
   assert.equal(env.changes.length, before + 1, '표를 다시 썼다고 패널에 한 번 알린다');
   assert.match(env.$('#gmExperts [data-rate-note]').textContent, /^서면 자문 — 등급과 무관하게 건당 200,000원/);
   assert.equal(env.$('#gmExperts [data-hours]'), null, '서면이면 자문 시간 칸이 없다');

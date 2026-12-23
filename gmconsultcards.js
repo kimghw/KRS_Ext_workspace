@@ -1,6 +1,7 @@
 // 자문 요청 한 벌이 카드 하나다. 자문료를 세는 위원 × 문건 표(draft.cases)와는 별개다.
 import { casesOf, consultSubject, consultTotal, won } from './src/gongmun.js';
 import { sourcePeople } from './src/consultmerge.js';
+import { consultMethod } from './src/consultterms.js';
 
 const cardId = /^consult(?::[\w-]+)?$/;
 const addedSuffix = / \(위원 추가(?: \d+)?\)$/;
@@ -118,7 +119,7 @@ function summary(w, project) {
   const name = String(project?.name || w.project || '').trim();
   const alias = String(project?.alias || '').trim();
   const projectName = alias && alias !== name ? `[${alias}] ${name}` : name || '미선택';
-  const details = [d.method, period].filter(Boolean).join(' · ');
+  const details = [consultMethod(w), period].filter(Boolean).join(' · ');
   const stats = ['위원 ' + count + '명', '문건 ' + docs + '개', total != null && won(total)].filter(Boolean).join(' · ');
   return { projectName, lines: [details, stats].filter(Boolean) };
 }
