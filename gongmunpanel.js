@@ -70,8 +70,9 @@ import { idbBackend } from './src/evidence.js';
 import { fetchAcct, fiscalYearOf } from './src/eacct.js';
 import { createSubBox } from './gmsubbox.js';
 import { createDraftCards, DRAFT_MAX } from './gmdraftcards.js';
-import { plansFromLines, servicesIn, serviceKey } from './src/gmsubscribe.js';
+import { plansFromLines, servicesIn, serviceKey, hasSubs } from './src/gmsubscribe.js';
 import { createShotStore, SHOT_PART } from './src/gmsubshots.js';
+import { fetchRate } from './src/fxrate.js';
 import { sourceKind, urlOf, captureUrl, allowSites } from './src/urlcap.js';
 
 const FILE_LIMIT = 10 * 1024 * 1024;
@@ -150,6 +151,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   subShots = createShotStore(),
   // 구독 칸의 요금제 가져오기 길(조사·찍기·파일 읽기 — 아래 subSource 의 기본을 덮는다). 검사는 갈아 끼운다.
   subSource: givenSource = null,
+  // 구독 칸의 오늘 환율(src/fxrate.js — 공개 고시 환율). 검사는 갈아 끼운다.
+  fxRate = fetchRate,
   // 자문 세부내역 PDF(2026-12-19 — 본문 표에서 뺀 위원 × 대상 보고서). 캔버스로 그리므로 검사는 갈아 끼운다.
   detailPdf = async (detail) => (await import('./src/consultdetail.js')).detailPdf(detail) }) {
   const el = {
@@ -293,6 +296,17 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     box: el.subs, escapeHtml, work: () => (SUB_KINDS.has(st.kind) ? cur() : null), me, today, onChange: (w) => onSubsChange(w),
     // 사용자 이름을 적으면 e-Class 인명에서 직급을 찾아 넣는다(rankCandidates).
     ranks: (name) => rankCandidates(name),
+    // 외화 구독 줄이 있고 환율이 비었으면 오늘 환율을 찾아 넣는다(2026-12-24 사용자 지정: "달러 환율은 에이전트가 찾아서 입력하고").
+    fx: async (currency) => {
+      try {
+        const got = await fxRate(currency);
+        logEvent('gongmun', true, `환율 조회 · 1 ${currency} = ${got.rate.toLocaleString('ko-KR')}원 · ${[got.date, got.source].filter(Boolean).join(' ')}`);
+        return got;
+      } catch (e) {
+        logEvent('gongmun', false, `환율 조회 실패 · ${currency} · ${e.message}`);
+        throw e;
+      }
+    },
     // 비교작성 탭은 파일을 갖지 않는다 — 요금제 화면·가져오기는 사이드패널에서만.
     ...(compareTab ? {} : { shots: subShots, source: subSource, onShots: (w) => syncSubShots(w) }),
   });
@@ -1325,6 +1339,22 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   }
 
   /**
+   * 구독 품의인데 읽은 문서를 첨부하지 않는가(2026-12-24 사용자 지정: "견적서랑 강의내용은 필요없고, 그냥 따라 온거 같아") — 구독 품의의 증빙은 요금제 화면이고, 읽으려고 넣은
+   * 문서(견적서·강의 내용 …)는 읽기에만 쓴다. 읽은 내용 탭의 `첨부하기`(w.subDocs)로 켜고, 품목 하나가 500만원 이상이라 비교견적서가 드는 구매면 처음부터 첨부한다.
+   */
+  const docsHeld = (kind, w) => SUB_KINDS.has(kind) && hasSubs(w?.draft?.subs) && !(w.subDocs ?? !!compareQuote(kind, w.draft));
+  /** 읽으려고 넣은 문서인가 — 요금제 화면(구독 줄이 붙인 것·그 화면으로 받아 둔 것)과 비교견적서는 아니다. */
+  const isReadDoc = (f, parts) => !f.sub && ![SHOT_PART, COMPARE_PART].includes((parts || []).find((p) => p?.file === f.name)?.kind);
+  /** 그 초안에서 첨부하지 않는 파일인가. */
+  const keptOut = (kind, w, f, parts = w?.parts) => docsHeld(kind, w) && isReadDoc(f, parts);
+  /** 초안의 첨부 목록 — attachOf 에 그 초안에서 첨부하지 않는 문서(keptOut)를 뺀 것. 구독 품의에 붙일 것이 아직 없으면 견적서가 아니라 요금제 화면 한 줄이다. */
+  function attachFor(kind, w, files = w.files || [], parts = w.parts) {
+    if (!docsHeld(kind, w)) return attachOf(kind, files, parts, w.cut, w.consult);
+    const given = files.filter((f) => !keptOut(kind, w, f, parts));
+    return given.length ? attachOf(kind, given, parts, null, w.consult) : attachOf(kind, [{ name: '' }], [{ file: '', kind: SHOT_PART }], null).map((a) => ({ ...a, files: [] }));
+  }
+
+  /**
    * 원본 첨부(워드·파워포인트·엑셀·한글 문서 hwpx)의 글자를 뽑는다(src/officetext.js) — 파일은 그대로 두고 글자만 읽기에 붙여 넣은 글처럼 준다.
    * 옛 형식(hwp·doc·ppt·xls)이나 깨진 파일은 글자 없이 첨부로만 두고 notes 에 까닭을 적는다.
    * @returns {Promise<string>} 붙일 글(없으면 '')
@@ -1449,7 +1479,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       if (!prev) return setStatus(`읽을 내용이 없습니다 — ${picked.map((f) => f.name).join(', ')} 은(는) 글자를 읽지 못하는 파일입니다. 요청 메일이나 문서를 함께 넣어 주세요.`, 'error');
       Object.assign(prev, { files: all, source: { ...prev.source, from: filesLine(all) }, notes: [...(prev.notes || []), ...fileNotes] });
       prev.parts = guessParts(prev.parts, all);
-      prev.draft.attach = attachOf(kind, all, prev.parts, prev.cut, prev.consult);
+      prev.draft.attach = attachFor(kind, prev, all);
       saveWork();
       if (kind === st.kind) paintDraft();
       paintIntake();
@@ -1505,6 +1535,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
         // 구독 — 읽은 문서의 요금(구독 줄 가운데 요금이 적힌 것)은 요금표 후보다. 구독 칸에서 요금표를 바꾸거나 더한다(gmsubbox.js, 2026-12-23).
         ...(SUB_KINDS.has(kind) ? { readPlans: plansFromLines(rec.subs) } : {}),
         ...(prev?.compareMarks ? { compareMarks: prev.compareMarks } : {}),
+        ...(prev?.subDocs != null ? { subDocs: prev.subDocs } : {}),
         // 자문위원·자문 파일 탭의 원본(src/consult.js)은 다시 읽어도 잇는다 — 새로 읽은 자문 건 줄의 사람만 얹는다(absorbRead).
         ...(prev?.consult ? { consult: prev.consult } : {}),
         // 에이전트와 주고받은 말도 잇는다 — 문서를 더 넣은 뒤의 말이 앞의 말에 이어진다.
@@ -1875,19 +1906,23 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 사용자가 넣은 것과 이름이나 내용이 같은 화면은 다시 넣지 않는다(방금 읽힌 캡처가 그 서비스의 요금제 화면이 된 경우 · 한 PDF 가 여러 서비스의 화면인 경우).
     const taken = new Set(mine.map((f) => f.name));
     const seen = new Set(mine.map((f) => f.dataUrl));
+    // 넣은 문서가 곧 그 서비스의 요금제 화면이면 그 파일이 요금제 화면이다 — 견적서로 적히거나 첨부에서 빠지지 않게.
+    const own = new Set();
     const next = [...mine];
     for (const { key, files: shots } of got) {
       for (const f of shots) {
+        const given = mine.find((m) => m.dataUrl && m.dataUrl === f.dataUrl);
+        if (given) own.add(given.name);
         if (taken.has(f.name) || seen.has(f.dataUrl)) continue;
         taken.add(f.name);
         seen.add(f.dataUrl);
         next.push({ ...f, sub: key, attachOnly: true });
       }
     }
-    const subs = new Set(next.filter((f) => f.sub).map((f) => f.name));
+    const subs = new Set([...own, ...next.filter((f) => f.sub).map((f) => f.name)]);
     const parts = [...(w.parts || []).filter((p) => p?.kind !== SHOT_PART && !subs.has(p?.file)), ...[...subs].map((file) => ({ file, kind: SHOT_PART }))];
     const same = next.length === files.length && next.every((f, i) => f.name === files[i].name && f.sub === files[i].sub && f.dataUrl === files[i].dataUrl);
-    const attach = attachOf(kind, next, parts, w.cut);
+    const attach = attachFor(kind, w, next, parts);
     if (same && JSON.stringify(parts) === JSON.stringify(w.parts || []) && JSON.stringify(attach) === JSON.stringify(w.draft.attach || [])) return;
     if (!same) w.files = next;
     w.parts = parts;
@@ -2575,7 +2610,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     if (st.work[kind] !== w) return;
     w.compareMarks = { ...(w.compareMarks || {}), [file]: on };
     w.parts = markedParts(w.parts, { [file]: on });
-    if ((w.files || []).some((f) => f.name === file)) w.draft.attach = attachOf(kind, w.files, w.parts, w.cut);
+    if ((w.files || []).some((f) => f.name === file)) w.draft.attach = attachFor(kind, w);
     else {
       // 파일을 이 창이 들고 있지 않으면(남은 것은 이름뿐) 첨부 목록에서 그 이름만 옮긴다.
       const to = on ? compareQuote(kind, w.draft)?.label || KINDS[kind].doc : KINDS[kind].doc;
@@ -2602,7 +2637,11 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       .map((a) => `${a.label}${a.count ? ` ${a.count}부` : a.files.length > 1 ? ` ${a.files.length}장` : ''}`).join(' · ');
     // 외화 문서의 알림 — 합계를 고쳐 원화가 되었으면 고쳐 달라는 말을 거두고, 적은 값을 원화로 본다고 적는다.
     const notes = (w.notes || []).map((n) => (w.draft.currency === 'KRW' ? n.replace(/합계를 원화로 고쳐 주세요$/, '금액 칸에 적은 값을 원화로 봅니다') : n));
-    el.source.innerHTML = `<span>${head}</span>${attach ? `<span class="gm-attach">첨부 · ${escapeHtml(attach)}</span>` : ''}`
+    // 구독 품의 — 읽은 문서는 첨부하지 않는다는 것과 켜는 단추(파일을 든 사이드패널에서만).
+    const docs = SUB_KINDS.has(st.kind) && hasSubs(w.draft.subs) && !st.compareTab ? (w.files || []).filter((f) => isReadDoc(f, w.parts)).length : 0;
+    const held = docs > 0 && docsHeld(st.kind, w);
+    const docsLine = docs ? `<span class="gm-subdocs">읽은 문서 ${docs}개는 ${held ? '첨부하지 않습니다' : '함께 첨부합니다'} <button type="button" class="ghost small" data-subdocs="${held ? 'on' : 'off'}">${held ? '첨부하기' : '빼기'}</button></span>` : '';
+    el.source.innerHTML = `<span>${head}</span>${attach ? `<span class="gm-attach">첨부 · ${escapeHtml(attach)}</span>` : ''}${docsLine}`
       + notes.map((n) => `<span class="gm-note">${escapeHtml(n)}</span>`).join('');
     el.viewRead.title = [src.label, attach ? `첨부 ${attach}` : ''].filter(Boolean).join(' · ') || '읽은 문서의 칸·품목·첨부';
     paintCut();
@@ -2624,7 +2663,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    * (넣은 장 그대로 첨부 — 그러면 가격 부분만으로 돌아가는 단추가 선다).
    */
   function paintCut() {
-    const c = CUT_KINDS.has(st.kind) ? cur()?.cut : null;
+    const c = CUT_KINDS.has(st.kind) && !docsHeld(st.kind, cur()) ? cur()?.cut : null;
     el.cut.classList.toggle('hidden', !c);
     stashCut();
     if (!c) {
@@ -2664,13 +2703,26 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     } else {
       w.cut.on = btn.dataset.cut === 'on';
     }
-    w.draft.attach = attachOf(kind, w.files || [], w.parts, w.cut);
+    w.draft.attach = attachFor(kind, w);
     saveWork();
     if (st.kind === kind) {
       paintSource();
       paintLive();
       paintIntake();   // 교육 견적서가 빠지면 넣는 곳의 말이 그것을 넣으라고 한다(moreLead)
     }
+  }
+
+  /** 구독 품의에서 읽은 문서를 첨부에 넣고 뺀다(읽은 내용 탭의 `첨부하기`·`빼기`). 고른 것은 초안에 남는다. */
+  function onSubDocsClick(e) {
+    const btn = e.target instanceof Element ? e.target.closest('[data-subdocs]') : null;
+    const w = cur();
+    if (!btn || !w || st.compareTab) return;
+    w.subDocs = btn.dataset.subdocs === 'on';
+    w.draft.attach = attachFor(st.kind, w);
+    saveWork();
+    paintSource();
+    paintLive();
+    paintIntake();
   }
 
   const NO_PROJECT = '<p class="gm-noproj">과제가 없습니다. <button type="button" class="ghost small" data-act="rnd">R&amp;D 탭에서 과제 더하기</button></p>';
@@ -2736,7 +2788,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    * 고른 과제의 기본 내용 — 별명(제목)·과제번호·연구기간(과제 개요)·책임자(합의자)·내용(사유의 근거)이 들어 있는지 한 줄로 보인다(2026-10-07 사용자 지정
    * "과제 기본 내용을 넣을 수 있는 칸"). 빈 것은 흐리게 적는다. R&D 탭의 과제면 내용은 연구 내용(연구개발 계획 n차년도·진행 기록 n건)이고
    * 단추는 R&D 탭으로 간다. 공문 설정의 과제면 고치기는 공문 설정의 그 과제 줄로 간다.
+   * 접어 둔다(2026-12-24 사용자 지정: "과제 정보는 접어주고") — 접힌 줄에는 과제 이름과 빠진 것만, 단추는 접힌 줄에도 있다. 펴 두면 이 창에서는 펴진 채다.
    */
+  let projOpen = false;
   function paintProjInfo() {
     const p = projectOf(cur());
     el.projInfo.classList.toggle('hidden', !p);
@@ -2751,17 +2805,22 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       : bit('내용', p.content ? `${p.content.length.toLocaleString('ko-KR')}자` : '', '과제 내용 없음 — 사유가 일반적으로 써집니다');
     // 참조자는 이 과제의 이 갈래의 사람(R&D 탭 행정지원에서 참조로 고른 사람 + 과제 YAML 의 공문.참조자) — 있을 때만 보인다. 없으면 참조 없이 쓴다.
     const refs = projectRefs(p, st.kind);
-    el.projInfo.innerHTML = '<strong>과제 기본 내용</strong>'
+    const lack = [[p.alias, '별명'], [p.code, '번호'], [p.period, '기간'], [p.lead, '책임자'], [p.content || p.rnd?.plan || p.rnd?.logs, '내용']].filter(([v]) => !v).map(([, label]) => label);
+    const act = p.rnd ? '<button type="button" class="ghost small" data-act="rnd">R&amp;D 탭</button>'
+      : `<button type="button" class="ghost small" data-act="preset" data-name="${escapeHtml(p.name)}">고치기</button>`;
+    el.projInfo.innerHTML = `<details class="gm-proj-fold"${projOpen ? ' open' : ''}><summary><strong>과제 기본 내용</strong><span class="gm-proj-sum">${escapeHtml(p.alias || p.name)}</span>`
+      + `${lack.length ? `<span class="gm-miss">${lack.join('·')} 없음</span>` : ''}${act}</summary><div class="gm-proj-bits">`
       + [bit('별명', p.alias, '별명 없음 — 제목에 과제명이 들어갑니다'), bit('번호', p.code, '번호 없음'),
         bit('Job Id', p.job, 'Job Id 없음 — 작성 때 책임자·과제명으로 찾습니다'), bit('기간', p.period, '연구기간 없음'),
         bit('책임자', p.lead, '책임자 없음 — 합의자가 빕니다'), ...(refs.length ? [bit('참조자', refs.join(', '), '')] : []), research].join('')
-      + (p.rnd ? '<button type="button" class="ghost small" data-act="rnd">R&amp;D 탭</button>'
-        : `<button type="button" class="ghost small" data-act="preset" data-name="${escapeHtml(p.name)}">고치기</button>`);
+      + '</div></details>';
   }
 
   function onProjectClick(e) {
     const btn = e.target instanceof Element ? e.target.closest('[data-proj], [data-act="preset"], [data-act="rnd"]') : null;
     if (!btn) return;
+    // 접힌 줄(summary) 안의 단추는 접거나 펴지 않는다.
+    if (btn.closest('summary')) e.preventDefault();
     if (btn.dataset.act === 'preset') {
       openPreset(btn.dataset.name || '');
       return;
@@ -4159,7 +4218,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 비교작성 탭은 읽은 파일의 바이트를 들고 있지 않으니(저장소에는 이름만 — 사이드패널이 든다) 사이드패널로 보낸다. 사이드패널에서 빠진 것은
     // 파일을 남기기(keepFiles) 전에 읽고 패널을 다시 연 것이라 되살릴 수 없다 — 다시 넣으라고 한다(2026-10-27 사용자 지정: "교육내용의 경우
     // 첨부파일이 작성이 안되네. 공문에 실제 올라가지도 않고").
-    const have = new Set([...attachFiles(w).map((f) => f.name), ...(w.files || []).filter((f) => f.original && f.dataUrl && !f.hold).map((f) => f.name)]);
+    const have = new Set([...attachFiles(w).map((f) => f.name), ...(w.files || []).filter((f) => f.original && f.dataUrl && !f.hold && !keptOut(kind, w, f)).map((f) => f.name)]);
     const lost = (after ? [] : w.draft.attach || []).filter((a) => (a.files || []).some((n) => !have.has(n)));
     const missing = lost.flatMap((a) => a.files.filter((n) => !have.has(n)));
     if (missing.length && st.compareTab) return writeFail(`첨부할 문서 ${missing.length}개는 사이드패널에만 있습니다 — 사이드패널의 공문 작성을 누르면 첨부까지 넣습니다.`);
@@ -4432,8 +4491,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   /** 첨부할 파일 — 견적서를 오렸으면(cut) 오린 그림이 앞에 오고, 오려 낸 화면의 장(cut.drop)은 빠진다. */
   function attachFiles(w) {
     // 원본 첨부(메일 첨부·문서 파일)는 묶지 않고 파일 그대로 올린다(writeDoc 의 originalFiles).
-    const files = (w?.files || []).filter((f) => !f.original);
-    const c = w?.cut;
+    const files = (w?.files || []).filter((f) => !f.original && !keptOut(st.kind, w, f));
+    const c = docsHeld(st.kind, w) ? null : w?.cut;
     return c?.on ? [c.file, ...files.filter((f) => !c.drop.includes(f.name))] : files;
   }
 
@@ -4444,7 +4503,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
    */
   function originalFiles(w, kind) {
     // 자문 자료는 위에서 추린 파일만 보낸다. 명단 파일을 직접 선택한 경우만 원본을 추가한다.
-    return (w?.files || []).filter((f) => f.original && f.dataUrl && !f.hold && (kind !== 'consult' || f.consult === 'experts'))
+    return (w?.files || []).filter((f) => f.original && f.dataUrl && !f.hold && !keptOut(kind, w, f) && (kind !== 'consult' || f.consult === 'experts'))
       .map((f) => ({ name: f.name, type: f.type || 'application/octet-stream', base64: String(f.dataUrl).slice(String(f.dataUrl).indexOf(',') + 1) }));
   }
 
@@ -4936,10 +4995,12 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     });
     el.reset.addEventListener('click', resetWork);
     el.cut.addEventListener('click', onCutClick);
+    el.source.addEventListener('click', onSubDocsClick);
     el.compareQuote.addEventListener('click', onCompareQuoteClick);
     el.pick.addEventListener('click', onProjectClick);
     el.projects.addEventListener('click', onProjectClick);
     el.projInfo.addEventListener('click', onProjectClick);
+    el.projInfo.addEventListener('toggle', (e) => { if (el.projInfo.contains(e.target)) projOpen = e.target.open; }, true);
     el.fields.addEventListener('input', onFieldInput);
     el.fields.addEventListener('change', onFieldInput);
     el.moreFields.addEventListener('input', onFieldInput);

@@ -1915,6 +1915,29 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
   return vars;
 }
 
+/** 틀의 목록 묶음 {{#이름}} … {{/이름}} 을 찾는다 — [온 글, 안의 줄들]. */
+const blockOf = (body, name) => new RegExp(`\\{\\{#${name}\\}\\}\\n?([\\s\\S]*?)\\{\\{/${name}\\}\\}`).exec(body);
+const indentOf = (src) => /^[ \t]*/.exec(String(src || '').split('\n').find((l) => l.trim()) || '')[0].length;
+
+/**
+ * 대신할 목록(레시피 lists 의 instead)의 자리가 없는 틀에 그 자리를 세운다 — 구독 줄이 있는데 틀에 {{#구독}} 이 없으면(그 자리가 생기기 전에 등록한 내 양식)
+ * {{#품목}} 묶음을 기본 틀의 {{#구독}} 묶음으로 바꾼다. 들여쓰기는 그 틀의 품목 줄을 따른다. 전에는 품목으로 적혀 사용자·사용 기간이 '사양' 한 줄에 뭉쳐 나갔다
+ * (2026-12-24 사용자 지정: "사양 아니고 사용자, 수량아니고 사용기간 … 기간, 사용금액으로 나눠줘야 하고 반영이 안되었네"). 저장된 양식은 고치지 않는다.
+ */
+function withInstead(kind, body, lists) {
+  let out = String(body || '');
+  for (const [name, l] of Object.entries(RECIPE.purposes[kind]?.lists || {})) {
+    if (!l.instead || !lists[name]?.length || out.includes(`{{#${name}}}`)) continue;
+    const old = blockOf(out, l.instead);
+    const base = blockOf(DEFAULT_TEMPLATES[kind].body, name);
+    if (!old || !base) continue;
+    const shift = indentOf(old[1]) - indentOf(base[1]);
+    const inner = base[1].split('\n').map((line) => (shift >= 0 ? (line.trim() ? ' '.repeat(shift) + line : line) : line.replace(new RegExp(`^ {0,${-shift}}`), ''))).join('\n');
+    out = out.replace(old[0], () => `{{#${name}}}\n${inner}{{/${name}}}`);
+  }
+  return out;
+}
+
 /**
  * 제목과 본문을 만든다. 비어 있는 값은 [이름] 으로 남고 missing 에 적힌다.
  * @returns {{title: string, body: string, form: string, missing: string[]}}
@@ -1922,7 +1945,9 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
 export function compose(kind, draft, ctx = {}, tpl = templateOf(kind, null)) {
   const vars = varsFor(kind, draft, ctx);
   const lists = listsFor(kind, kind === 'consult' ? { ...draft, cases: ctx.consultCosts?.cases ?? namedCases(draft?.cases) } : draft, ctx.me);
-  // instead — 그 목록에 줄이 있고 이 틀이 그 목록을 쓰면 대신할 목록은 비운다(구독 품의: {{#구독}} 로 적고 {{#품목}} 은 적지 않는다). 틀에 없으면(고쳐 둔 내 양식) 그대로 둔다.
+  // instead — 그 목록에 줄이 있고 이 틀이 그 목록을 쓰면 대신할 목록은 비운다(구독 품의: {{#구독}} 로 적고 {{#품목}} 은 적지 않는다). 틀에 그 자리가 없으면
+  // (예전에 등록한 내 양식) 품목 묶음을 그 자리로 바꿔 쓴다(withInstead). 품목 묶음도 없는 틀은 그대로 둔다.
+  tpl = { ...tpl, body: withInstead(kind, tpl.body, lists) };
   for (const [name, l] of Object.entries((RECIPE.purposes[kind] || {}).lists || {})) {
     if (l.instead && lists[name]?.length && String(tpl.body || '').includes(`{{#${name}}}`)) lists[l.instead] = [];
   }

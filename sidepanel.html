@@ -314,8 +314,8 @@
             <!-- 외부활동의 과제 — 구매·교육·출장은 탭 위의 과제 줄(gmProjBar)에서 고르니 이 둘은 숨는다. -->
             <div id="gmProjLabel" class="gm-label">과제 <small>R&amp;D 탭</small></div>
             <div id="gmProjects" class="gm-projects" role="radiogroup" aria-label="과제"></div>
-            <!-- 고른 과제의 기본 내용(별명·번호·연구기간·연구 내용) — 제목·과제 개요에 들어가고, 연구 내용은 사유의 근거다. -->
-            <p id="gmProjInfo" class="gm-proj-info hidden"></p>
+            <!-- 고른 과제의 기본 내용(별명·번호·연구기간·연구 내용) — 제목·과제 개요에 들어가고, 연구 내용은 사유의 근거다. 접어 둔다(2026-12-24 사용자 지정: "과제 정보는 접어주고"). -->
+            <div id="gmProjInfo" class="gm-proj-info hidden"></div>
             <!-- 예산 줄(2026-10-12 사용자 지정: "구매 또는 공문 작성 시 비용을 R&D 의 연구활동비나 비용을 비교해서 예산이 남아 있는지") — 이번 비용(합계·수강료·예상경비)을 고른 R&D 과제의
                  올해 차년도 예산(rERP 집행내역의 그 비목 잔액, 없으면 장부의 계획 − 집행)과 견준다(src/gmbudget.js). 모자라면 붉게(short) — 작성은 막지 않는다. 금액이 드는 갈래에서 R&D 과제를 골랐을 때만. -->
             <p id="gmBudget" class="gm-budget hidden" role="status"></p>

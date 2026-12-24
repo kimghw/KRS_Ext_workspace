@@ -165,6 +165,9 @@ export const planName = (l) => {
   return !service || plan.toLowerCase().startsWith(service.toLowerCase()) ? plan : `${service} ${plan}`.trim();
 };
 
+/** 구독 품의인가 — 이름이 있는 구독 줄(품목이 되는 줄)이 하나라도 있다. */
+export const hasSubs = (lines) => subLinesOf(lines).some((l) => !!planName(l));
+
 const dot = (d) => `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`;
 const dotMonth = (d) => `${d.getFullYear()}. ${d.getMonth() + 1}.`;
 

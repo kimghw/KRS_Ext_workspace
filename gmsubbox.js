@@ -21,6 +21,8 @@
 //   ＋ 구독 줄    다른 종 — 서비스사를 비운 새 줄(기간·시작월만 잇는다)       줄의 `사용자`   같은 요금제에 사용자만 비운 줄을 바로 아래에
 //   접기          줄은 details 다 — 접힌 줄은 플랜 · 사용자 · 기간 · 금액 한 줄이고 `사용자`·`삭제` 는 접힌 줄에도 있다. 줄을 더하면 셈이 끝난 다른 줄은 접힌다
 //   시작월        월까지만 고른다(초안에는 그 달 1일로)                         병기·합계    외화 줄은 원화 옆에 외화 금액을, 줄 아래에 월 합계·연 합계·합계를
+// 환율(2026-12-24 사용자 지정: "달러 환율은 에이전트가 찾아서 입력하고") — 외화 줄이 있고 환율이 비었으면 패널이 건넨 길(fx — src/fxrate.js 의 고시 환율)로 오늘 환율을 찾아
+// 넣고, 고시한 날과 곳을 칸 아래에 적는다. 적힌 환율은 바꾸지 않는다 — 오늘 환율과 다르면 `오늘 환율로` 단추만 보인다. 찾지 못하면 마지막에 적은 환율을 넣고 그렇다고 알린다.
 // 등록된 요금제는 요금제 화면을 모두 가져야 한다(같은 날: "지금 등록된 요금제는 플랜 캡쳐본을 모두 가지고 있어야 함") — 요금표의 서비스 가운데 화면이 없는 것은 구독 줄에 없어도
 // 요금제 화면 줄에 `없음` 으로 드러난다.
 
@@ -33,6 +35,9 @@ import { shotType } from './src/gmsubshots.js';
 
 const CUSTOM = '__custom';
 const VAT_SHORT = { '': '모름', included: '포함', excluded: '별도' };
+/** 찾은 환율을 다시 찾지 않고 쓰는 시간 · 찾지 못했을 때 다시 찾기까지. */
+const FX_KEEP_MS = 60 * 60 * 1000;
+const FX_RETRY_MS = 5 * 60 * 1000;
 const won = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
 const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 /** 사람 + 더하기(자문위원 탭의 '위원 추가' 와 같은 그림). */
@@ -49,8 +54,9 @@ const ICON_USER_ADD = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9
  * @param {Function} [deps.onShots] 요금제 화면이 바뀐 뒤 부른다(패널이 첨부를 다시 맞춘다)
  * @param {((name: string) => Promise<string[]>)|null} [deps.ranks] 사람 이름의 직급 후보(패널이 e-Class 인명에서 찾는다 — 2026-12-23 사용자 지정: "사람 이름 넣으면 직급을
  *   추천해주거나 자동을 넣어 줄 수 있을거 같은데"). 하나면 직급 칸에 저절로 넣고, 여럿이면(동명이인) 직급 칸의 추천 목록으로 보인다. 없으면 전에 적어 둔 직급만 쓴다.
+ * @param {((currency: string) => Promise<{rate: number, date: string, source: string}>)|null} [deps.fx] 오늘 환율을 찾는 길(src/fxrate.js fetchRate). 없으면 마지막에 적은 환율만 쓴다.
  */
-export function createSubBox({ box, escapeHtml, work, me = () => '', today = () => '', onChange, storage = null, shots = null, source = null, onShots = () => {}, ranks = null }) {
+export function createSubBox({ box, escapeHtml, work, me = () => '', today = () => '', onChange, storage = null, shots = null, source = null, onShots = () => {}, ranks = null, fx = null }) {
   /** 저장소 — 따로 주지 않으면 확장의 것(부를 때 본다 — 검사는 패널을 만든 뒤에 갈아 끼우기도 한다). */
   const store = () => storage || globalThis.chrome?.storage?.local;
   let book = normalizeSubBook(null);
@@ -65,6 +71,8 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
   let unshot = [];
   /** 직급 칸의 추천 목록 — 마지막에 찾은 이름의 직급 후보(동명이인이라 여럿일 때). */
   let rankHints = [];
+  /** 찾은 오늘 환율(화폐 → { busy } · { rate, date, source, at } · { fail, at }). */
+  const fxInfo = new Map();
   /** 줄마다의 접힘 — 작업(초안)마다 따로, true 면 접힌 줄. 줄을 더하고 지울 때 자리를 맞춘다. 기록에는 들지 않는다. */
   const folds = new WeakMap();
 
@@ -256,8 +264,72 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
   function rateHtml(list, rate) {
     const foreign = foreignOf(list);
     if (!foreign.length) return '';
-    return `<label class="gm-subs-rate"><span>환율</span><input data-sub="rate" inputmode="decimal" value="${escapeHtml(rate != null ? rate.toLocaleString('ko-KR') : '')}" placeholder="예) 1,450" autocomplete="off" />`
-      + `<span>원/${escapeHtml(foreign.join('·'))}</span><small>외화 요금을 원화로 셈할 때 곱합니다 — 결제일 환율에 따라 달라집니다</small></label>`;
+    return `<div class="gm-subs-rate"><label><span>환율</span><input data-sub="rate" inputmode="decimal" value="${escapeHtml(rate != null ? rate.toLocaleString('ko-KR') : '')}" placeholder="예) 1,450" autocomplete="off" /></label>`
+      + `<span>원/${escapeHtml(foreign.join('·'))}</span><small data-fx role="status">${fxHtml(list, rate)}</small></div>`;
+  }
+
+  /** 환율을 찾을 화폐 — 외화가 하나일 때만(환율 칸이 하나라 달러와 유로를 함께 찾아 넣을 수 없다). */
+  const fxCurrency = (list) => { const f = fx ? foreignOf(list) : []; return f.length === 1 ? f[0] : ''; };
+
+  /** 환율 칸 아래의 말 — 어느 날 어디의 고시 환율인지, 적힌 것이 오늘 환율과 다르면 바꾸는 단추. */
+  function fxHtml(list, rate) {
+    const cur = fxCurrency(list);
+    if (!cur) return '외화 요금을 원화로 셈할 때 곱합니다 — 결제일 환율에 따라 달라집니다';
+    const info = fxInfo.get(cur);
+    if (!info || info.busy) return '오늘 환율을 찾는 중입니다…';
+    if (info.fail) return '오늘 환율을 찾지 못했습니다 — 환율을 확인해 주세요 <button type="button" class="ghost small" data-act="fx-retry">다시 찾기</button>';
+    const from = [info.date, info.source].filter(Boolean).map(escapeHtml).join(' ');
+    if (rate === info.rate) return `${from} 고시 환율 — 결제일 환율에 따라 달라집니다`;
+    return `오늘 환율 <b>${escapeHtml(info.rate.toLocaleString('ko-KR'))}원</b> (${from} 고시) <button type="button" class="ghost small" data-act="fx-use">오늘 환율로</button>`;
+  }
+
+  function paintFx() {
+    const w = work();
+    const node = w && box.querySelector('[data-fx]');
+    if (node) node.innerHTML = fxHtml(lines(w), numOf(w.draft.fxRate));
+  }
+
+  /** 환율이 비었으면 찾은 오늘 환율을, 못 찾았으면 마지막에 적은 환율을 넣는다. 적힌 환율과 적는 중인 칸은 건드리지 않는다. */
+  function fillRate(w, cur) {
+    const info = fxInfo.get(cur);
+    const rate = info?.rate || (info?.fail ? book.rate : null);
+    const node = box.querySelector('[data-sub="rate"]');
+    if (!(rate > 0) || numOf(w.draft.fxRate) != null || node?.value.trim()) return;
+    putRate(w, rate);
+  }
+
+  function putRate(w, rate) {
+    commit(w, raw(w), { fxRate: rate });
+    const node = box.querySelector('[data-sub="rate"]');
+    if (node) node.value = rate.toLocaleString('ko-KR');
+    refresh(w);
+  }
+
+  async function lookRate(cur) {
+    fxInfo.set(cur, { busy: true });
+    paintFx();
+    try {
+      const got = await fx(cur);
+      if (!(got?.rate > 0)) throw new Error('환율 없음');
+      fxInfo.set(cur, { rate: got.rate, date: got.date || '', source: got.source || '', at: Date.now() });
+    } catch {
+      fxInfo.set(cur, { fail: true, at: Date.now() });
+    }
+    // 찾는 사이 다른 초안으로 옮겼거나 외화 줄을 지웠으면 넣지 않는다.
+    const w = work();
+    if (!w || fxCurrency(lines(w)) !== cur) return;
+    fillRate(w, cur);
+    paintFx();
+  }
+
+  /** 외화 줄이 있으면 오늘 환율을 알아 둔다 — 그릴 때마다 부르고, 찾은 것이 있으면 다시 찾지 않는다. */
+  function ensureRate(w) {
+    const cur = fxCurrency(lines(w));
+    if (!cur) return;
+    const info = fxInfo.get(cur);
+    if (info?.busy) return;
+    if (info && Date.now() - info.at < (info.fail ? FX_RETRY_MS : FX_KEEP_MS)) fillRate(w, cur);
+    else lookRate(cur);
   }
 
   /** 다시 그린다 — 줄 수·고르는 값이 바뀔 때. 쓰던 칸(줄·키)에 초점을 돌려준다. */
@@ -287,6 +359,7 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       node?.focus();
     }
     refreshShots();
+    ensureRate(w);
   }
 
   /**
@@ -388,6 +461,7 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
     // 환율 칸은 외화 줄이 생기거나 없어질 때만 다시 그린다(쓰는 중인 칸을 건드리지 않는다).
     const slot = box.querySelector('[data-rate]');
     if (slot && !!slot.firstElementChild !== foreignOf(list).length > 0) slot.innerHTML = rateHtml(list, rate);
+    else paintFx();
   }
 
   /**
@@ -415,8 +489,8 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
   /** 요금표의 줄에서 요금을 베낀다. */
   const priced = (l, p) => ({ ...l, service: p.service, provider: p.provider, plan: p.plan, price: p.price, currency: p.currency, cycle: p.cycle, vat: p.vat });
 
-  /** 외화 줄이 처음 생겼는데 환율이 비었으면 마지막에 적은 환율을 넣는다. */
-  const rateFor = (w, list) => (numOf(w.draft.fxRate) == null && book.rate && foreignOf(list).length ? { fxRate: book.rate } : {});
+  /** 외화 줄이 처음 생겼는데 환율이 비었으면 마지막에 적은 환율을 넣는다. 오늘 환율을 찾는 길이 있으면 그쪽(ensureRate)이 넣는다 — 못 찾았을 때만 마지막 환율이다. */
+  const rateFor = (w, list) => (numOf(w.draft.fxRate) == null && book.rate && foreignOf(list).length && !fxCurrency(list) ? { fxRate: book.rate } : {});
 
   function onInput(e) {
     const node = e.target instanceof Element ? e.target : null;
@@ -557,6 +631,12 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       book = normalizeSubBook({ ...book, plans: [], source: '', at: '' });
       keep();
       paint();
+    } else if (act === 'fx-use') {
+      const info = fxInfo.get(fxCurrency(lines(w)));
+      if (info?.rate) putRate(w, info.rate);
+    } else if (act === 'fx-retry') {
+      const cur = fxCurrency(lines(w));
+      if (cur && !fxInfo.get(cur)?.busy) lookRate(cur);
     } else if (act === 'sub-fetch') {
       fetchPlans(ask);
     } else if (act === 'sub-research') {
@@ -608,9 +688,11 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
     },
     /** 에이전트(채팅)에 보일 요금표 한 줄 — 말로 시킨 구독 줄을 이 요금으로 적게 한다. 구독 줄만 고치면 품목 표·합계는 패널이 다시 셈한다. */
     hint() {
+      const rates = [...fxInfo].filter(([, x]) => x.rate).map(([cur, x]) => `1 ${cur} = ${x.rate.toLocaleString('ko-KR')}원(${[x.date, x.source].filter(Boolean).join(' ')} 고시)`).join(' · ');
       const plans = catalog().map((p) => `${[p.provider, planName(p)].filter(Boolean).join(' ')} ${priceText(p)}${p.vat ? `(${VAT_SHORT[p.vat] === '포함' ? '부가세 포함' : '부가세 별도'})` : ''}`).join(' · ');
       return `구독 요금표: ${plans} — 구독을 넣거나 고칠 때는 구독 줄(subs — 줄마다 service·provider·plan·price·currency·cycle·vat 는 요금표대로, months·start·seats·user·rank 는 말한 대로. start 는 시작하는 달의 1일 YYYY-MM-01)과 환율(fxRate)만 고칩니다. 서비스·플랜이 여럿이거나 사용자가 여럿이면 플랜 × 사용자마다 한 줄입니다. 품목 표·합계·품목 요지·구매처는 화면이 구독 줄로 다시 셈합니다.`
-        + ' 요금표에 없는 서비스·플랜의 요금은 지어내지 않습니다 — 그 줄에는 service(와 말한 plan)만 적고 price 는 비워 두며, 구독 칸 그 줄의 `요금 조사`(또는 가져오기 칸에 서비스 이름·요금제 주소·파일 경로)가 공식 요금과 요금제 화면을 가져온다고 reply 에 알립니다.';
+        + ' 요금표에 없는 서비스·플랜의 요금은 지어내지 않습니다 — 그 줄에는 service(와 말한 plan)만 적고 price 는 비워 두며, 구독 칸 그 줄의 `요금 조사`(또는 가져오기 칸에 서비스 이름·요금제 주소·파일 경로)가 공식 요금과 요금제 화면을 가져온다고 reply 에 알립니다.'
+        + (fx ? ` 환율(fxRate)은 화면이 오늘 고시 환율을 찾아 넣으니 말한 환율이 있을 때만 고치고 지어내지 않습니다.${rates ? ` 오늘 환율: ${rates}.` : ''}` : '');
     },
     /** 지금의 구독 장부(요금표·환율·사용자 직급) — 검사가 본다. */
     book: () => book,
