@@ -75,6 +75,7 @@ const ADD_HTML = `
   </div>
   <p id="rdgAddMsg" class="rdg-msg" role="status" aria-live="polite"></p>
   <div id="rdgPreview" class="rdg-preview hidden">
+    <p class="rdg-warn"></p>
     <p class="rdg-read"></p>
     <dl class="rdg-meta"></dl>
     <label class="rdg-alias"><span>별칭 <span class="req">필수</span></span><input type="text" id="rdgAlias" autocomplete="off" spellcheck="false" placeholder="별칭 — 예) SSCB" /></label>
@@ -213,7 +214,8 @@ export function createRndGenPanel({
     view: null, loading: null, loaded: false,
     // 더하기 카드 — run 은 지금 도는 일의 번호(닫거나 새 일을 시작하면 올라가 늦게 온 답을 버린다).
     // all 은 "모든 차년도" 로 뽑았을 때만 — { total(몇 차년도까지 · 모르면 0), counted(답에서 읽었나), at(YAML 칸에 연 차년도), years: Year[] }. 그때 text·sum·file 은 비고 warnings 는 공통 경고.
-    add: { open: false, target: null, material: null, text: '', sum: null, known: null, file: '', warnings: [], all: null, busy: false, run: 0 },
+    // auto 는 켜진 차년도가 저절로 켜 둔 것인가(아직 없는 첫 차년도 — 사람이 차년도 단추를 누르면 꺼진다).
+    add: { open: false, target: null, material: null, text: '', sum: null, known: null, file: '', warnings: [], all: null, auto: false, busy: false, run: 0 },
     // 변경사항 카드 — key 는 보고 있는 "과제:차년도"(바뀌면 입력·미리보기를 비운다), files 는 붙인 문서(File), result 는 미리보기.
     rev: { key: '', files: [], result: null, busy: false, run: 0 },
   };
@@ -233,7 +235,7 @@ export function createRndGenPanel({
       const q = (sel) => h.querySelector(sel);
       A = {
         host: h, card: q('.rdg-add'), projects: q('#rdgProjects'), close: q('#rdgAddClose'), drop: q('.rdg-drop'), file: q('#rdgFile'), stage: q('#rdgStage'),
-        manual: q('#rdgManual'), msg: q('#rdgAddMsg'), preview: q('#rdgPreview'), read: q('.rdg-read'), meta: q('.rdg-meta'),
+        manual: q('#rdgManual'), msg: q('#rdgAddMsg'), preview: q('#rdgPreview'), notes: q('.rdg-warn'), read: q('.rdg-read'), meta: q('.rdg-meta'),
         aliasRow: q('.rdg-alias'), alias: q('#rdgAlias'), yamlBox: q('.rdg-yaml'), yamlYear: q('.rdg-yaml-year'), yaml: q('#rdgYaml'),
         apply: q('#rdgApply'), save: q('#rdgSave'), retry: q('#rdgRetry'), cancel: q('#rdgCancel'),
       };
@@ -359,10 +361,13 @@ export function createRndGenPanel({
 
   /** 단추를 누름 — 숫자는 켜고 끄기(여러 개 — 2026-10-19 사용자 "3,4 이렇게 2개만 선택할 수도 있게"), 자동·모두·없는 것만은 그것 하나(숫자는 모두 꺼진다). 숫자가 다 꺼지면 자동. */
   function toggleStage(v) {
+    const { auto } = st.add;
+    st.add.auto = false;
     if (v === '' || v === ALL || v === MISSING) { setStage(v); return; }
     const n = Number(v);
     const cur = stageNumbers(stageValue());
-    setStage((cur.includes(n) ? cur.filter((x) => x !== n) : [...cur, n]).join(','));
+    // 저절로 켜 둔 차년도는 다른 숫자를 누르면 그것으로 바뀐다 — 1차년도 계획서를 넣으려는데 켜져 있던 2차년도까지 함께 뽑지 않게.
+    setStage((cur.includes(n) ? cur.filter((x) => x !== n) : auto ? [n] : [...cur, n]).join(','));
   }
 
   /** 지금 고른 차년도 값 — '' 자동 · ALL · MISSING · '3' · '3,4'. */
@@ -398,8 +403,8 @@ export function createRndGenPanel({
   }
 
   /**
-   * 배지로 대상 과제를 바꾼다 — 재료(넣어 둔 문서)와 뽑은 것은 둔다(같은 문서로 다시 뽑기). 차년도 단추 줄은 그 과제 것으로(숫자·모두·없는 것만을 골라 두었으면 그대로,
-   * 자동이었으면 아직 없는 첫 차년도), 별칭은 그 과제 것(readonly) — 뽑은 것이 있으면 넣을 곳(known)이 정한 별칭이라 두지 않는다. 다음 뽑기(다시 뽑기·새 문서)부터 바뀐 대상.
+   * 배지로 대상 과제를 바꾼다 — 재료(넣어 둔 문서)와 뽑은 것은 둔다(같은 문서로 다시 뽑기). 차년도 단추 줄은 그 과제 것으로(숫자·모두·없는 것만을 사람이 골라 두었으면 그대로,
+   * 자동이거나 저절로 켜 둔 것이었으면 아직 없는 첫 차년도), 별칭은 그 과제 것(readonly) — 뽑은 것이 있으면 넣을 곳(known)이 정한 별칭이라 두지 않는다. 다음 뽑기(다시 뽑기·새 문서)부터 바뀐 대상.
    */
   function retarget(projectId) {
     if (!A || st.add.busy) return;
@@ -407,7 +412,9 @@ export function createRndGenPanel({
     if ((p?.id || '') === (st.add.target?.projectId || '')) return;
     st.add.target = p ? { projectId: p.id, n: 0 } : null;
     const was = stageValue();
-    paintStage(p, was === ALL || was === MISSING || stageNumbers(was).length ? was : p ? String(firstMissing(p)) : '');
+    const keep = !st.add.auto && (was === ALL || was === MISSING || stageNumbers(was).length > 0);
+    paintStage(p, keep ? was : p ? String(firstMissing(p)) : '');
+    st.add.auto = !keep && !!p;
     paintProjects();
     const decided = st.add.all ? st.add.all.years.some((y) => y.state === 'ok') : !!st.add.sum;
     if (!decided) {
@@ -439,6 +446,8 @@ export function createRndGenPanel({
     const s = st.add;
     const all = s.all;
     A.preview.classList.toggle('hidden', !(s.material || s.text || all));
+    // 넣었지만 쓰지 않은 파일 — 알림 줄은 묻는 중·"뽑았습니다" 가 덮으니 여기 남긴다. 둘째 문서도 뽑은 줄 알지 않게.
+    A.notes.textContent = (s.material?.notes || []).join('\n');
     A.read.textContent = s.material?.read || '';
     A.read.classList.toggle('hidden', !s.material?.read);
     paintMeta();
@@ -616,8 +625,8 @@ export function createRndGenPanel({
     if (!A) { rnd?.addManually?.(); return; }
     const p = projectIn(rnd.book(), target?.projectId);
     const t = p ? { projectId: p.id, n: Number(target.n) || 0 } : null;
-    // 이미 같은 대상으로 열려 있으면(아이콘을 한 번 더 누름) 하던 일을 버리지 않는다.
-    if (st.add.open && (st.add.target?.projectId || '') === (t?.projectId || '') && (st.add.target?.n || 0) === (t?.n || 0)) {
+    // 이미 같은 대상으로 열려 있거나(아이콘을 한 번 더 누름) 뽑는 중이면(대상이 다른 칩 줄의 ＋) 하던 일을 버리지 않는다.
+    if (st.add.open && (st.add.busy || ((st.add.target?.projectId || '') === (t?.projectId || '') && (st.add.target?.n || 0) === (t?.n || 0)))) {
       A.host.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
       return;
     }
@@ -627,11 +636,12 @@ export function createRndGenPanel({
     paintProjects();
     // 머리 줄의 차년도 아이콘(과제만, 차년도 없음 — 2026-10-19)이면 아직 없는 첫 차년도(다 있으면 그 다음)를 골라 두고 한 줄 안내한다 — 다른 차년도를 고르면 그것.
     paintStage(p, t?.n ? String(t.n) : p ? String(firstMissing(p)) : '');
+    st.add.auto = !!p && !t.n;
     if (p && !t.n) say('add', PICK_HINT);
     A.alias.value = p?.alias || '';
     A.alias.readOnly = !!p?.alias;
     A.host.classList.remove('hidden');
-    rnd.setOverlay('add', onOverlayClose);
+    rnd.setOverlay('add', onOverlayClose, () => st.add.busy);
     A.host.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   }
 
@@ -685,7 +695,7 @@ export function createRndGenPanel({
 
   /**
    * 고르거나 놓은 파일들 — YAML 은 rnd.intake 로 바로 넣고(들어갔고 문서가 없으면 카드를 닫고 그 과제로 간다),
-   * 문서는 한 개만(둘 이상이면 첫 것만 쓰고 알린다) 읽어 뽑는다. 못 받는 파일(.hwp 등)은 까닭을 알린다.
+   * 문서는 한 개만(둘 이상이면 첫 것만) 읽어 뽑는다. 쓰지 않은 문서와 못 받는 파일(.hwp 등)은 까닭을 미리보기 맨 위에 남긴다(material.notes).
    */
   async function takeFiles(files) {
     if (st.add.busy) { say('add', '지금 하던 일이 끝난 뒤에 넣으세요 — 그만두려면 취소', 'error'); return; }
@@ -693,7 +703,7 @@ export function createRndGenPanel({
     const yamls = files.filter((_, i) => kinds[i] === 'yaml');
     const docs = files.filter((_, i) => DOC_KINDS.has(kinds[i]));
     const notes = files.filter((_, i) => kinds[i] !== 'yaml' && !DOC_KINDS.has(kinds[i])).map(noteOf);
-    if (docs.length > 1) notes.push(`문서는 한 번에 하나씩 뽑습니다 — ${docs[0].name} 만 씁니다`);
+    if (docs.length > 1) notes.push(`문서는 한 번에 하나씩 뽑습니다 — ${docs[0].name} 만 쓰고 ${docs.slice(1).map((f) => f.name).join(' · ')} 는 쓰지 않았습니다`);
     if (!yamls.length && !docs.length) { say('add', notes.join(' / ') || '넣을 파일이 없습니다', 'error'); return; }
     if (yamls.length) {
       const run = ++st.add.run;
@@ -739,12 +749,12 @@ export function createRndGenPanel({
       const bytes = new Uint8Array(await f.arrayBuffer());
       const material = await source.readDocument({ name: f.name, type: f.type || '', bytes }, { engines });
       if (run !== st.add.run) return;
-      st.add.material = notes.length ? { ...material, warnings: [...(material.warnings || []), ...notes] } : material;
+      st.add.material = notes.length ? { ...material, notes } : material;
     } catch (err) {
       if (run !== st.add.run) return;
       setBusy('add', false);
       const why = withName(f.name, err?.message || String(err));
-      say('add', why, 'error');
+      say('add', [why, ...notes].join(' / '), 'error');
       logEvent('rnd', false, `R&D 스냅샷 뽑기 실패: ${why}`, { file: f.name });
       paintAddPreview();
       return;

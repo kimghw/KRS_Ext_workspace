@@ -89,6 +89,7 @@ function setup(over = {}) {
   let aiValue = over.ai === undefined ? { cli: true } : over.ai;
   let overlay = null;
   let overlayClose = null;
+  let overlayBusy = null;
   const hooks = { view: null, add: null };
   const entries = over.entries || {};
   let storeLoaded = false;
@@ -100,7 +101,7 @@ function setup(over = {}) {
     view: () => ({ overlay }),
     onView: (fn) => { rec('onView'); hooks.view = fn; },
     onAdd: (fn) => { rec('onAdd'); hooks.add = fn; },
-    setOverlay: (name, onClose) => { rec('setOverlay', name, typeof onClose); overlay = name; overlayClose = onClose || null; },
+    setOverlay: (name, onClose, isBusy) => { rec('setOverlay', name, typeof onClose); overlay = name; overlayClose = onClose || null; overlayBusy = isBusy || null; },
     addManually: () => { rec('addManually'); overlay = null; },
     intake: async (texts, meta) => {
       rec('intake', texts, meta);
@@ -247,7 +248,7 @@ function setup(over = {}) {
   return {
     window, doc, $, book, panel, rnd, calls, named, logs, hooks, engines, fire, click, pickFiles, drop, view,
     setAi: (v) => { aiValue = v; }, tickClock: (ms) => { clock += ms; },
-    overlay: () => overlay, closeOverlay: () => { const fn = overlayClose; overlay = null; fn?.(); },
+    overlay: () => overlay, closeOverlay: () => { const fn = overlayClose; overlay = null; fn?.(); }, overlayBusy: () => overlayBusy?.(),
     msg: (id = 'rdgAddMsg') => $(id).textContent,
   };
 }
@@ -397,6 +398,47 @@ test('openAdd — 머리 줄의 차년도 아이콘({ projectId }만, 2026-10-19
   assert.deepEqual(stageBtns(s3).slice(1, 4).map((b) => b[3]), [false, false, true], '1·2는 실선, 3은 점선');
 });
 
+test('저절로 골라 둔 차년도 — 다른 숫자를 누르면 그것으로 바뀌고(1차년도를 손으로 적은 과제에 1차년도 계획서를 넣어도 2차년도까지 뽑지 않는다), 그다음부터는 눌러 켜고 끈다. 배지를 바꾸면 그 과제의 첫 빈 차년도로 다시 짚는다', async () => {
+  const book = makeBook();
+  book.projects[0].years[1] = { budget: [{ item: '인건비', plan: 1000 }] };
+  const s = setup({ book });
+  s.panel.wire();
+  s.hooks.add({ projectId: 'p1' });
+  assert.equal(stageOf(s), '2');
+  pickStage(s, '1');
+  assert.equal(stageOf(s), '1');
+  pickStage(s, '3');
+  assert.equal(stageOf(s), '1,3', '사람이 고른 뒤로는 여러 개를 함께');
+  pickStage(s, '3');
+  s.pickFiles('rdgFile', [fakeFile('1차년도 계획서.pdf')]);
+  await until(() => s.named('finalizeExtracted').length > 0 && !s.panel.state().add.busy, '뽑기');
+  assert.deepEqual(s.named('askExtract').map((c) => c[2].stage), [1], '1차년도만 묻는다');
+  // 골라 둔 것을 그대로 눌러 끄면 자동이고, 그 위에 누른 숫자들은 함께 켜진다
+  const t = setup({ book: makeBook() });
+  t.panel.wire();
+  t.hooks.add({ projectId: 'p1' });
+  assert.equal(stageOf(t), '1');
+  pickStage(t, '1');
+  assert.equal(stageOf(t), '');
+  pickStage(t, '3');
+  pickStage(t, '4');
+  assert.equal(stageOf(t), '3,4');
+  // 배지 — 저절로 골라 둔 것은 들고 가지 않고, 사람이 고른 것은 들고 간다
+  const b = setup({ book: Object.assign(makeBook(), { projects: book.projects }) });
+  b.panel.wire();
+  b.hooks.add({ projectId: 'p1' });
+  assert.equal(stageOf(b), '2');
+  pickProj(b, 'p2');
+  assert.equal(stageOf(b), '1', 'PEMFC 는 1차년도부터 비어 있다');
+  pickProj(b, '');
+  assert.equal(stageOf(b), '', '새 과제면 자동');
+  pickProj(b, 'p1');
+  pickStage(b, '3');
+  assert.equal(stageOf(b), '3');
+  pickProj(b, 'p2');
+  assert.equal(stageOf(b), '3');
+});
+
 test('과제 배지(2026-10-19 사용자 "sscb 옆에 더하기 취소하고, 과제 더하기 옆에 과제 뱃지를 선택할 수 있게") — 누르면 대상이 바뀌고 차년도 단추 줄·별칭이 그 과제 것으로, 새 과제면 10칸·별칭 비움 · 재료·미리보기는 둠 · 과제가 없으면 줄 숨김 · 열 개면 새 과제 잠김', async () => {
   const book = makeBook();
   book.projects[0].years[1] = { budget: [{ item: '인건비', plan: 1000 }] };
@@ -412,7 +454,9 @@ test('과제 배지(2026-10-19 사용자 "sscb 옆에 더하기 취소하고, �
   assert.equal(s.$('rdgAlias').value, 'SSCB');
   assert.ok(s.$('rdgAlias').readOnly);
   assert.match(s.msg(), /^SSCB — 차년도를 고르고/);
-  pickStage(s, '4');   // 2·4
+  pickStage(s, '4');
+  assert.equal(stageOf(s), '4', '저절로 골라 둔 2차년도는 함께 켜지지 않고 바뀐다');
+  pickStage(s, '2');   // 2·4 — 사람이 고른 것
   pickProj(s, 'p2');
   assert.deepEqual(s.panel.state().add.target, { projectId: 'p2', n: 0 });
   assert.equal(stageOf(s), '2,4', '골라 둔 숫자는 그대로');
@@ -796,6 +840,26 @@ test('바쁠 때 — host aria-busy · 단추 잠금(닫기·취소·직접 적�
   assert.ok(s.$('rdgAdd').classList.contains('hidden'));
 });
 
+test('뽑는 중에는 덮개가 바쁘다고 답해 과제 칩이 한 번 더 묻게 하고, 칩 줄의 ＋를 눌러도(대상이 달라도) 하던 뽑기를 버리지 않는다', async (t) => {
+  const g = gate();
+  t.after(g.open);   // 도중에 실패해도 초 세기가 멈춰 검사가 끝난다
+  const s = setup({ extract: async (mat, ctx) => { await g.p; return { data: { yaml: snapText({ 과제명: P1_NAME, 차년도: `${ctx.stage}차년도` }), alias: null, stage: ctx.stage }, via: 'cli', note: '' }; } });
+  s.panel.wire();
+  s.hooks.add({ projectId: 'p1', n: 2 });
+  assert.equal(s.overlayBusy(), false, '문서를 넣기 전에는 바로 옮긴다');
+  s.pickFiles('rdgFile', [fakeFile('계획서.pdf')]);
+  await until(() => s.named('askExtract').length === 1, '묻는 중');
+  assert.equal(s.overlayBusy(), true);
+  s.hooks.add({});   // 칩 줄의 ＋ — 대상은 새 과제
+  assert.deepEqual(s.panel.state().add.target, { projectId: 'p1', n: 2 });
+  assert.ok(s.panel.state().add.busy, '하던 뽑기가 이어진다');
+  assert.equal(s.named('setOverlay').length, 1);
+  g.open();
+  await until(() => s.msg().startsWith('뽑았습니다'), '뽑기 끝');
+  assert.match(s.$('rdgYaml').value, /차년도/);
+  assert.equal(s.overlayBusy(), false);
+});
+
 test('끌어 놓기 — 더하기 카드는 놓은 것을 받고 rndpanel 의 탭 전체 받기로 보내지 않는다', async () => {
   const s = setup();
   s.panel.wire();
@@ -825,8 +889,51 @@ test('문서 둘을 넣으면 첫 것만 뽑고 알린다 · YAML 과 문서를 
   assert.equal(s.named('readDocument').length, 1);
   assert.equal(s.named('readDocument')[0][1].name, 'a.pdf');
   assert.equal(s.named('pick').length, 0, '문서가 있으면 닫지 않는다');
-  const warns = [...s.doc.querySelectorAll('.rdg-warns li')].map((li) => li.textContent);
-  assert.ok(warns.includes('문서는 한 번에 하나씩 뽑습니다 — a.pdf 만 씁니다'), warns.join(' | '));
+  assert.equal(unusedOf(s), '문서는 한 번에 하나씩 뽑습니다 — a.pdf 만 쓰고 b.hwpx 는 쓰지 않았습니다');
+});
+
+/** 미리보기 맨 위의 알림 — 넣었지만 쓰지 않은 파일(숨은 미리보기면 ''). */
+const unusedOf = (s) => (s.$('rdgPreview').classList.contains('hidden') ? '' : s.doc.querySelector('#rdgPreview > .rdg-warn')?.textContent || '');
+
+test('넣었지만 쓰지 않은 파일 — 묻는 동안에도 "뽑았습니다"·다시 뽑기·실패 뒤에도 무엇을 쓰고 무엇을 쓰지 않았는지 남고, 새 문서를 넣으면 지워진다', async (t) => {
+  const g = gate();
+  t.after(g.open);
+  let fail = false;
+  const s = setup({ extract: async (mat, ctx, opts) => { await g.p; if (fail) throw new Error('시간 초과'); return allAnswer({ range: 3 })(mat, { ...ctx, stage: ctx.stage || 2 }, opts); } });
+  s.panel.wire();
+  s.hooks.add({});
+  s.drop(s.doc.querySelector('.rdg-drop'), [fakeFile('본문.pdf'), fakeFile('예산.hwp'), fakeFile('붙임1.hwpx'), fakeFile('붙임2.docx')]);
+  const want = ['예산.hwp: 옛 한글(.hwp)은 뽑지 못합니다 — 한글에서 PDF 로 저장해 넣으세요(.hwpx 는 그대로 됩니다)',
+    '문서는 한 번에 하나씩 뽑습니다 — 본문.pdf 만 쓰고 붙임1.hwpx · 붙임2.docx 는 쓰지 않았습니다'].join('\n');
+  await until(() => s.named('askExtract').length === 1, '묻는 중');
+  assert.ok(s.msg().startsWith(ASKING_EXTRACT));
+  assert.equal(unusedOf(s), want, '묻는 동안');
+  g.open();
+  await until(() => s.msg().startsWith('뽑았습니다'), '뽑기 끝');
+  assert.equal(unusedOf(s), want, '끝난 뒤');
+  assert.ok(![...s.doc.querySelectorAll('.rdg-warns li')].some((li) => /본문\.pdf 만|예산\.hwp/.test(li.textContent)), '경고 목록에 같은 말을 또 적지 않는다');
+  pickStage(s, '1');
+  pickStage(s, '2');
+  s.click('rdgRetry');
+  await until(() => s.named('askExtract').length === 3 && !s.panel.state().add.busy, '고른 차년도들 다시');
+  assert.match(s.msg(), /^뽑았습니다 — 시험용 신규 과제 1차년도·2차년도/);
+  assert.equal(unusedOf(s), want, '차년도 여럿을 뽑은 뒤');
+  fail = true;
+  pickStage(s, '');
+  s.click('rdgRetry');
+  await until(() => s.msg().startsWith('스냅샷을 뽑지 못했습니다'), '실패');
+  assert.equal(unusedOf(s), want, '뽑지 못했을 때도');
+  fail = false;
+  s.pickFiles('rdgFile', [fakeFile('붙임1.hwpx')]);
+  await until(() => s.msg().startsWith('뽑았습니다'), '하나만 넣기');
+  assert.equal(unusedOf(s), '');
+  // 첫 문서를 읽지 못하면 까닭 옆에 — 나머지도 읽은 줄 알지 않게
+  const bad = setup({ readDocument: async (file) => { throw new Error(`${file.name}: 암호가 걸린 PDF 입니다`); } });
+  bad.panel.wire();
+  bad.hooks.add({});
+  bad.pickFiles('rdgFile', [fakeFile('본문.pdf'), fakeFile('붙임1.hwpx')]);
+  await until(() => bad.$('rdgAddMsg').classList.contains('error'), '읽기 실패');
+  assert.equal(bad.msg(), '본문.pdf: 암호가 걸린 PDF 입니다 / 문서는 한 번에 하나씩 뽑습니다 — 본문.pdf 만 쓰고 붙임1.hwpx 는 쓰지 않았습니다');
 });
 
 /* ---------------------------------------------------------- 모든 차년도 */

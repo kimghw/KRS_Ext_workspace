@@ -121,7 +121,7 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
   const st = {
     loaded: false, book: normalizeBook(null), research: {},
     // editing 은 고치는 중인 과제 id('new' 는 새 과제). snap 은 그린 시점의 예산 줄 — 계획이 바뀌었는지 이것과 견준다.
-    // overlay 는 머리·몸통을 덮는 카드({ name, close } — rndgen 의 과제 더하기 'add', 2026-10-16). 폼·덮개가 열려 있으면 과제 칩은 어느 것도 켜지지 않고 칩 줄 끝의 ＋ 가 켜진다(대상은 그 카드의 배지에서).
+    // overlay 는 머리·몸통을 덮는 카드({ name, close, busy } — rndgen 의 과제 더하기 'add', 2026-10-16). 폼·덮개가 열려 있으면 과제 칩은 어느 것도 켜지지 않고 칩 줄 끝의 ＋ 가 켜진다(대상은 그 카드의 배지에서).
     editing: null, overlay: null, snap: [], logEdit: null, chEdit: null,
     // Job Id 저절로 찾기(과제 정보 카드 — 2026-10-16 사용자 지정): for 는 찾은 과제 id(같은 과제는 다시 찾지 않는다 — 다시 찾기만), run 은 도는 중인 찾기(다른 과제로 가면 그 답은 버린다),
     // state 는 idle·busy·done·fail, list 는 후보(src/jobid.js rankJobs — 높은 차례), pick 은 고른 후보의 번호, msg/bad 는 알림 줄.
@@ -692,14 +692,14 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
     else openForm('new');
   }
 
-  /** 덮개 켜기(name 'add') · 끄기(null). 켜면 열린 폼은 닫는다 — 폼과 덮개는 하나만. 칩으로 닫을 때는 onClose 를 부른다(pickProject). */
-  function setOverlay(name, onClose) {
+  /** 덮개 켜기(name 'add') · 끄기(null). 켜면 열린 폼은 닫는다 — 폼과 덮개는 하나만. 칩으로 닫을 때는 onClose 를 부른다(pickProject). isBusy 가 참인 동안(뽑는 중)은 칩을 두 번 눌러야 닫힌다. */
+  function setOverlay(name, onClose, isBusy) {
     if (name) {
       if (st.editing != null) {
         st.editing = null;
         el.form.classList.add('hidden');
       }
-      st.overlay = { name: String(name), close: typeof onClose === 'function' ? onClose : null };
+      st.overlay = { name: String(name), close: typeof onClose === 'function' ? onClose : null, busy: typeof isBusy === 'function' ? isBusy : null };
     } else {
       st.overlay = null;
     }
@@ -3357,7 +3357,8 @@ export function createRndPanel({ $, escapeHtml, logEvent, copyText = defaultCopy
       if (!b) return;
       // ＋ — 새 과제를 대상으로 과제 더하기 카드(rndgen). rndgen 이 없으면 새 과제 폼.
       if (b.dataset.add) openAdd({});
-      else pickProject(b.dataset.proj);
+      // 사업계획서에서 뽑는 중이면 한 번 더 눌러야 옮긴다 — 몇 분 걸리는 뽑기가 말없이 버려지지 않게.
+      else if (!st.overlay?.busy?.() || confirmTwice(b, '한 번 더 누르면 뽑기 중단')) pickProject(b.dataset.proj);
     });
     el.emptyAdd.addEventListener('click', () => openAdd({}));
     // 빈 차년도 카드의 "사업계획서에서 이 차년도 뽑기" — 이 과제·차년도로 더하기 카드를 연다.

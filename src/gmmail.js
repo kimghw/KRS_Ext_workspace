@@ -216,7 +216,12 @@ export function consultMailTemplateBody(text) {
 const DATE_LINE = /^[ \t]*(?:2[.)][ \t]*)?자문[ \t]*일자[ \t]*[:：][^\r\n]*$/m;
 const EMPTY_PERIOD = /^([ \t]*(?:2[.)][ \t]*)?)자문[ \t]*일자[ \t]*[:：][ \t]*(?:\[자문기간\]|\{자문기간\})?[ \t]*$/m;
 const DEADLINE_LINE = /^[ \t]*회신[ \t]*기한[ \t]*[:：][ \t]*\{회신기한\}[ \t]*(?:\r?\n|$)/m;
-function deadlineSource(text) {
+// 한 통에 함께 받는 위원의 기한이 비면 이름 옆에 남기는 빈 자리 — '2. 회신 기한: 홍길동 2027. 1. 20. · 이몽룡 [회신기한]'
+const REPLY_BY_BLANK = '[회신기한]';
+const LATE_LINE = /^[ \t]*(?:2[.)][ \t]*)?회신 기한: (.*\[회신기한\])/m;
+const lateNames = (body) => (LATE_LINE.exec(body)?.[1] || '').split(' · ').filter(s => s.endsWith(' ' + REPLY_BY_BLANK))
+  .map(s => s.slice(0, -REPLY_BY_BLANK.length).trim());
+function deadlineSource(text, partial) {
   if (EMPTY_PERIOD.test(text) && (!text.includes(MAIL_REPLY_BY_TOKEN) || DEADLINE_LINE.test(text))) {
     return text.replace(DEADLINE_LINE, '').replace(EMPTY_PERIOD, '$1회신 기한: ' + MAIL_REPLY_BY_TOKEN);
   }
@@ -229,7 +234,11 @@ function deadlineSource(text) {
     if (date) {
       const rest = text.slice(at + date[0].length);
       const due = label[1].startsWith('회신') || /^[ \t]*(?:오전|오후)?[ \t]*(?:\d{1,2}시)?[ \t]*(?:까지)?[ \t]*회신/.test(rest);
-      if (due && !/^[ \t]*(?:[~～–-]|부터)/.test(rest)) return text.slice(0, at) + MAIL_REPLY_BY_TOKEN + rest;
+      if (due && !/^[ \t]*(?:[~～–-]|부터)/.test(rest)) {
+        if (!partial) return text.slice(0, at) + MAIL_REPLY_BY_TOKEN + rest;
+        // 한 통에 기한이 없는 위원도 받으면 적어 둔 날짜가 그 위원의 날짜다. 덮어쓰지 않고 고른 기한을 아래 줄에 더한다.
+        return text.slice(0, at) + text.slice(at).replace(/\r?\n|$/, eol => '\n회신 기한: ' + MAIL_REPLY_BY_TOKEN + eol);
+      }
     }
   }
   if (/^[ \t]*회신[ \t]*기한[ \t]*[:：]/m.test(text)) return text;
@@ -242,8 +251,14 @@ export function consultMailValue(text, person, recipients = [], autoDeadline = f
   let deadline = '';
   if (autoDeadline || text.includes(MAIL_REPLY_BY_TOKEN)) {
     const people = person ? [person] : recipients;
-    deadline = people.filter(p => p.replyBy).map(p => (people.length > 1 ? p.name + ' ' : '') + dotDate(p.replyBy)).join(' · ');
-    if (deadline && autoDeadline) text = deadlineSource(text);
+    const datesOf = list => list.map(p => (people.length > 1 ? p.name + ' ' : '') + (dotDate(p.replyBy) || REPLY_BY_BLANK)).join(' · ');
+    deadline = datesOf(people.filter(p => p.replyBy));
+    if (deadline && autoDeadline) {
+      const source = deadlineSource(text, people.some(p => !p.replyBy));
+      // 빈 자문 일자 줄이 회신 기한으로 바뀌면 기한이 없는 위원은 날짜를 하나도 받지 못한다. 그 이름에 빈 자리를 남겨 보내기 전에 막는다.
+      if (EMPTY_PERIOD.test(text) && !EMPTY_PERIOD.test(source)) deadline = datesOf(people);
+      text = source;
+    }
     // 빈 기본 안내는 한 줄째 뺀다. 직접 쓴 문장에 자리를 끼운 경우에는 문장을 남긴다.
     if (!deadline) text = text.replace(/^[ \t]*(?:회신[ \t]*기한[ \t]*[:：][ \t]*)?\{회신기한\}[ \t]*(?:\r?\n|$)/m, '');
   }
@@ -566,7 +581,7 @@ export function composeMail(kind, draft, ctx = {}, recipe = RECIPE) {
     out.subjectSource = fillTemplate(tpl.subject, { ...varsFor(kind, forTemplate, mailCtx), 자문주제요약: MAIL_SUMMARY_TOKEN }).text;
   }
   out.body = consultMailText(out);
-  if (out.autoDeadline) out.missing = leftMarks(out.missing, out.subject, out.body);
+  if (out.autoDeadline) out.missing = leftMarks([...out.missing, '회신기한'], out.subject, out.body);
   const edits = ctx.edits;
   if (edits?.subject == null && edits?.body == null) return out;
   const keys = mailTemplateKeys(kind, m);
@@ -607,13 +622,16 @@ export function mailProblems({ to, cc = '', subject, body, missing = [], files =
   if (t.list.length + c.list.length > MAX_RECIPIENTS) out.push(`받는 사람·참조는 모두 ${MAX_RECIPIENTS}명까지입니다`);
   if (!String(subject || '').trim()) out.push('제목');
   if (!String(body || '').trim()) out.push('본문');
-  const left = leftMarks([...new Set([...(missing || []), ...MAIL_MARKS])], subject, body);
+  // 한 통에 여러 위원이면 누구의 회신 기한이 비었는지 위원별로 보낼 때처럼 이름을 앞에 적는다.
+  const late = lateNames(body);
+  const left = leftMarks([...new Set([...(missing || []), ...MAIL_MARKS])], subject, body).filter((n) => !late.length || n !== '회신기한');
   if (!draft && left.length) {
     const hint = left.includes('자문주제요약') || left.includes('자문주제목록')
       ? '읽은 내용 탭에서 자문 주제를 입력하거나 자문 파일 탭에 보고서를 추가해 주세요'
       : '자문 칸을 채우거나 글을 고쳐 주세요';
     out.push(`빈 자리 ${left.map((n) => `[${n}]`).join(' ')} — ${hint}`);
   }
+  if (!draft && late.length) out.push(`${late.join('·')} — 빈 자리 ${REPLY_BY_BLANK} — 자문위원 탭에서 회신 기한을 고르거나 읽은 내용 탭에서 자문 일자를 입력해 주세요`);
   return out;
 }
 

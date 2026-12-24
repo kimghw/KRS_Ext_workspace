@@ -1965,6 +1965,45 @@ await ta('훅을 달면 ＋·머리 줄의 차년도 아이콘·과제 없음 �
   assert.equal(panel.view().n, 1);
 });
 
+await ta('사업계획서에서 뽑는 중(덮개가 바쁨)에 과제 칩을 누르면 한 번 더 눌러야 뽑기를 버리고 옮긴다 — 뽑는 중이 아니면 한 번에 옮기고, 넣은 뒤의 pick 은 묻지 않는다', async () => {
+  const test = projId('TEST');
+  const first = () => q('#rdProjects [data-proj]');
+  let busy = true;
+  let closed = 0;
+  const open = () => panel.setOverlay('add', () => { closed++; }, () => busy);
+  // 다른 과제의 칩
+  open();
+  first().click();
+  assert.equal(closed, 0, '첫 누름은 하던 뽑기를 버리지 않는다');
+  assert.equal(panel.view().overlay, 'add');
+  assert.ok(hidden('rdHead') && hidden('rdBody'));
+  assert.equal(first().textContent, '한 번 더 누르면 뽑기 중단');
+  first().click();
+  assert.equal(closed, 1);
+  assert.equal(panel.view().overlay, null);
+  assert.equal(panel.view().project.alias, '차단기 과제');
+  assert.equal(first().textContent, '차단기 과제');
+  // 보고 있던 과제의 칩도 덮개를 닫으므로 같다
+  open();
+  first().click();
+  assert.equal(closed, 1);
+  first().click();
+  assert.equal(closed, 2);
+  assert.ok(!hidden('rdHead'));
+  // 문서를 넣기 전·다 뽑은 뒤 — 한 번에
+  busy = false;
+  open();
+  chipOf('TEST').click();
+  assert.equal(closed, 3);
+  assert.equal(panel.view().project.id, test);
+  // rndgen 이 부르는 pick 은 묻지 않는다
+  busy = true;
+  open();
+  panel.pick(test, 1);
+  assert.equal(closed, 4);
+  assert.deepEqual([panel.view().overlay, panel.view().project.id, panel.view().n], [null, test, 1]);
+});
+
 await ta('빈 차년도 카드의 "사업계획서에서 이 차년도 뽑기" — 그 과제·차년도로 더하기 카드를 연다(훅이 없으면 새 과제 폼)', async () => {
   // 예산 정보가 없는(회색 점선) 차년도가 있는 과제를 찾는다 — 앞의 시험들이 넣은 것에 따라 다르다.
   let mvdc = '';

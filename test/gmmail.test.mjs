@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 
 import {
   addrsOf, emailsIn, consultMailAssignments, composeMail, mailBody, mailTemplateProblem, mailProblems, leftMarks, attachPaths, sendOutlookMail, outlookSettings, bridgeRoot, MAIL_KINDS, mailOf, ccText, SEND_TOOL,
-  attachProblems, stashFiles, dropStash, sendTimeout, MAIL_FILE_MAX, MAIL_TOTAL_MAX, MAIL_FILES_MAX, saveOutlookDraft, DRAFT_TOOL, consultMailPeople, ONE_TABLE_HEADING,
+  attachProblems, stashFiles, dropStash, sendTimeout, MAIL_FILE_MAX, MAIL_TOTAL_MAX, MAIL_FILES_MAX, saveOutlookDraft, DRAFT_TOOL, consultMailPeople, consultMailText, ONE_TABLE_HEADING,
 } from '../src/gmmail.js';
 import { compose } from '../src/gongmun.js';
 import { buildZip, readZip } from '../src/zip.js';
@@ -130,6 +130,59 @@ t('mailProblems — 받는 사람·주소 꼴·제목·본문·남은 빈 자리
   assert.match(mailProblems({ to: 'h@u.ac.kr', subject: e.subject, body: e.body, missing: e.missing }).join(), /빈 자리 \[자문방식장소\]/);
   assert.deepEqual(mailProblems({ to: 'h@u.ac.kr', subject: e.subject, body: e.body.replace('[자문방식장소]', '서면'), missing: e.missing }), []);
   assert.match(mailProblems({ to: 'h@u.ac.kr', ...c, body: '[자문주제목록]' }).join(), /빈 자리 \[자문주제목록\]/);
+});
+t('한 통에 여러 위원 — 자문 일자가 비었는데 몇 명만 회신 기한이 있으면 기한이 빈 위원을 이름으로 막는다. 자문 일자가 있거나 그 위원을 빼면 보낸다. 본문에 적은 날짜는 덮지 않는다', () => {
+  const experts = [
+    { name: '홍길동', email: 'a@example.com', replyBy: '2027-01-20', works: ['w1'] },
+    { name: '이몽룡', email: 'b@example.com', works: ['w1'] },
+    { name: '성춘향', email: 'c@example.com', works: ['w1'] },
+  ];
+  const ctx = { ...CTX, consult: { edited: true, experts, works: [{ id: 'w1', report: '절차.pdf' }], files: [] } };
+  const blank = { ...DRAFT, from: '', to: '' };
+  const hint = '자문위원 탭에서 회신 기한을 고르거나 읽은 내용 탭에서 자문 일자를 입력해 주세요';
+  const check = (c, people = c.people, more = {}) => {
+    const body = consultMailText(c, null, people);
+    return { body, left: mailProblems({ to: people.flatMap((p) => p.to).join(', '), subject: c.subject, body, missing: c.missing, ...more }) };
+  };
+  const c = composeMail('consult', blank, ctx);
+  const all = check(c);
+  assert.match(all.body, /\n2\. 회신 기한: 홍길동 2027\. 1\. 20\. · 이몽룡 \[회신기한\] · 성춘향 \[회신기한\]\n/);
+  assert.deepEqual(all.left, ['이몽룡·성춘향 — 빈 자리 [회신기한] — ' + hint]);
+  assert.deepEqual(c.missing, ['회신기한'], '템플릿 미리보기도 아직 입력하지 않은 항목으로 센다');
+  assert.deepEqual(check(c, c.people, { draft: true }).left, [], '임시저장은 자리를 비워도 된다');
+  // 받는 사람 칸에 남은 위원만 본다 — 기한이 있는 한 명이면 지금처럼, 없는 한 명이면 자문 일자가 빈 자리다.
+  const one = check(c, [c.people[0]]);
+  assert.match(one.body, /\n2\. 회신 기한: 2027\. 1\. 20\.\n/);
+  assert.deepEqual(one.left, []);
+  assert.deepEqual(check(c, [c.people[1]]).left, ['빈 자리 [자문기간] — 자문 칸을 채우거나 글을 고쳐 주세요']);
+  // 다른 빈 자리는 지금 말로 따로 선다.
+  assert.deepEqual(check(composeMail('consult', blank, { ...ctx, preset: {} }), c.people.slice(0, 2)).left,
+    ['빈 자리 [부서] — 자문 칸을 채우거나 글을 고쳐 주세요', '이몽룡 — 빈 자리 [회신기한] — ' + hint]);
+  // 직접 고친 본문·예전 양식에서도 같다.
+  const edited = composeMail('consult', blank, { ...ctx, edits: { body: '안내\n2. 자문 일자: [자문기간]\n3. 자문 방식: 서면' } });
+  assert.match(edited.body, /\n2\. 회신 기한: 홍길동 2027\. 1\. 20\. · 이몽룡 \[회신기한\] · 성춘향 \[회신기한\]\n/);
+  assert.deepEqual(edited.missing, ['회신기한']);
+  // 자문 일자가 있으면 기한을 정한 위원만 적고 그대로 보낸다. 모두 기한이 있으면 일자가 비어도 보낸다.
+  const dated = check(composeMail('consult', DRAFT, ctx));
+  assert.match(dated.body, /\n2\. 자문 일자: 2026\. 11\. 12\. \(1일\)\n[^]*\n회신 기한: 홍길동 2027\. 1\. 20\.\n/);
+  assert.deepEqual(dated.left, []);
+  // 본문에 날짜를 직접 적었으면 기한이 없는 위원에게는 그 날짜가 남고, 기한을 정한 위원의 것은 아래 줄에 선다.
+  const written = (line, pick = (p) => p) => {
+    const w = composeMail('consult', blank, { ...ctx, edits: { body: `안내\n${line}\n3. 자문 방식: 서면` } });
+    const { body, left } = check(w, pick(w.people));
+    assert.deepEqual(left, []);
+    return body.slice(0, body.indexOf('\n3. 자문 방식'));
+  };
+  const reply = '2. 자문 일자: 12월 22일 오전 회신(일정 확인 부탁드립니다)';
+  for (const line of [reply, '2. 회신 기한: 12월 28일 오전']) {
+    assert.equal(written(line), `안내\n${line}\n회신 기한: 홍길동 2027. 1. 20.`);
+    assert.equal(written(line, (p) => p.slice(1)), '안내\n' + line, '기한을 정한 위원이 없으면 적은 그대로');
+  }
+  assert.equal(written(reply, (p) => p.slice(0, 1)), '안내\n2. 자문 일자: 2027. 1. 20. 오전 회신(일정 확인 부탁드립니다)');
+  for (const e of experts) e.replyBy ||= '2027-01-25';
+  assert.equal(written(reply), '안내\n2. 자문 일자: 홍길동 2027. 1. 20. · 이몽룡 2027. 1. 25. · 성춘향 2027. 1. 25. 오전 회신(일정 확인 부탁드립니다)', '모두 정했으면 날짜만 바꾼다');
+  const full = composeMail('consult', blank, ctx);
+  assert.deepEqual([full.missing, check(full).left], [[], []]);
 });
 t('attachPaths — 저장소 위치 + 레시피의 저장소 안 경로, Windows 위치면 \\ 로 잇는다 · 위치를 모르는데 첨부가 있으면 던진다', () => {
   const files = [{ name: 'a.hwp', path: 'recipes/gongmun/x/files/a.hwp', size: 1 }];
@@ -1938,6 +1991,44 @@ await ta('Outlook 작업 중 받은 공통 틀은 작업이 끝난 뒤 적용한
   await settle();
   assert.equal(box.state.sending, false);
   assert.equal($('gmMailSubject').value, '새 공통 제목');
+});
+
+await ta('한 통으로 보낼 때 회신 기한도 자문 일자도 없는 위원이 받는 사람에 있으면 남은 것 줄이 이름을 말하고 메일이 나가지 않는다. 그 위원을 빼거나 자문 일자를 넣으면 보낼 수 있다', async () => {
+  doc.body.innerHTML = block;
+  const draft = { ...DRAFT, from: '', to: '' };
+  const experts = [
+    { name: '홍길동', email: 'a@example.com', replyBy: '2027-01-20', works: ['w1'] },
+    { name: '이몽룡', email: 'b@example.com', works: ['w1'] },
+  ];
+  const ctx = { ...CTX, consult: { edited: true, experts, works: [{ id: 'w1', report: '절차.pdf' }], files: [] } };
+  const runs = [];
+  const box = createMailBox({ doc, current: () => ({ kind: 'consult', draft, ctx }),
+    storage: { get: async () => ({}), set: async () => {} },
+    actions: { build: (action, { input }) => ({ record: { action, input, hash: 'h' } }), run: async record => { runs.push(record); return { ok: true }; } } });
+  await settle();
+  assert.equal($('gmMailTo').value, 'a@example.com, b@example.com');
+  assert.match($('gmMailBody').value, /2\. 회신 기한: 홍길동 2027\. 1\. 20\. · 이몽룡 \[회신기한\]\n/);
+  assert.match($('gmMailNeed').textContent, /^남은 것: 이몽룡 — 빈 자리 \[회신기한\] — /);
+  $('gmMailSend').click();
+  $('gmMailSend').click();
+  await settle();
+  assert.deepEqual([box.state.armed, runs.length], [0, 0]);
+  assert.match($('gmMailStatus').textContent, /^보내지 못합니다 — 이몽룡 — /);
+  type($('gmMailTo'), 'a@example.com');
+  assert.match($('gmMailBody').value, /2\. 회신 기한: 2027\. 1\. 20\.\n/);
+  assert.equal($('gmMailNeed').textContent, '');
+  type($('gmMailTo'), 'a@example.com, b@example.com');
+  assert.match($('gmMailNeed').textContent, /이몽룡 — /);
+  draft.from = draft.to = '2027-01-15';
+  box.update();
+  assert.match($('gmMailBody').value, /2\. 자문 일자: 2027\. 1\. 15\. \(1일\)\n/);
+  assert.equal($('gmMailNeed').textContent, '');
+  $('gmMailSend').click();
+  assert.ok(box.state.armed);
+  $('gmMailSend').click();
+  await settle();
+  assert.match(runs[0].input.body, /회신 기한: 홍길동 2027\. 1\. 20\./);
+  assert.doesNotMatch(runs[0].input.body, /회신기한/);
 });
 
 console.log(`\n통과 ${pass}건`);
