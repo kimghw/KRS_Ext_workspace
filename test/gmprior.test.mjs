@@ -126,6 +126,11 @@ t('priorToPurchase — 품목이 있으면 품목 요지는 첫 품목 외 N건,
   assert.deepEqual(new Set(Object.keys(o)), new Set(Object.keys(blankDraft('order', { me: '김거화' }))));
   assert.equal(o.business, '과제 회의에서 회로도·시험 데이터를 함께 검토할 대화면이 필요함 (용도: 연구 자료 검토용)');
 });
+t('부가세를 빼고 올린 선행 품의면 구매의뢰도 VAT 불포함이다(2026-12-24)', () => {
+  const read = (money) => priorToPurchase(parseBody(['가. 구매 내역', '(1) 구매품 : 계측기', `다. 구매금액 : ${money}`]));
+  assert.deepEqual([read('3,000,000원 (VAT 불포함)').vatMode, read('3,000,000원 (부가세 별도)').vatMode, read('3,000,000원 (VAT 포함)').vatMode], ['VAT 불포함', 'VAT 불포함', 'VAT 포함']);
+  assert.equal(orderFromPurchase(read('3,000,000원 (VAT 불포함)')).vatMode, 'VAT 불포함');
+});
 t('priorProject — Job Id 가 같은 과제, 없으면 과제 개요의 과제명, 없으면 제목의 별명, 그것도 없으면 빈 글', () => {
   const projects = [{ name: 'MW급 10kV 반도체 차단기 개발', job: 'RND00202026', alias: 'SSCB', code: 'RND-20-2026' }, { name: '다른 과제', job: '', alias: '다른', code: '' }];
   assert.equal(priorProject({ job: 'RND00202026', lines: [], title: '' }, projects), 'MW급 10kV 반도체 차단기 개발');

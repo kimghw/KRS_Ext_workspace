@@ -61,6 +61,16 @@ fields:
       null 로 두고 supply 에 적습니다 — 셈해 넣지 않습니다.
     example: 989000
 
+  # 금액의 부가세 — 처음은 VAT 포함이고, 부가세 별도로 적힌 계약서·견적서면 사용자가 VAT 불포함을 켠다(2026-12-24 사용자 지정: "계약서나 견적서의 경우 vat 불포함 옵션을
+  # 사용할 수 있게 … 기본적으로 옵션이며, 일반적으로 vat 포함으로"). 칸을 따로 세우지 않고 total 칸 아래의 체크 하나다(beside). 켜면 문서의 공급가액(supply)을 알 때 그 금액으로
+  # 바뀌고 본문의 {부가세} 가 VAT 불포함이 된다. 한도·비교견적·위임전결·예산은 그대로 부가세를 더한 금액으로 본다(src/gongmun.js exVat·vatSwitched·grossOf).
+  - key: vatMode
+    label: 부가세
+    type: choice
+    options: [VAT 포함, VAT 불포함]
+    from: user
+    beside: total
+
   # 양식의 구매대상구분 체크(PC류·자산·용역·SW·소모품) — 고른 것 하나가 켜진다(../../fieldmap.yaml 의 check 칸 다섯).
   - key: targetType
     label: 구매대상구분

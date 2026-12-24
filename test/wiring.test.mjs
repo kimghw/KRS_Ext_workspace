@@ -1855,6 +1855,32 @@ console.log('공문 탭');
     assert.match(body, /마\. 구매계정 : 연구활동비\(연구실운용비\)/);
     assert.match(doc.getElementById('gmNeed').textContent, /부서\(공문 설정\)/, '부서는 아직 비어 있다');
   });
+  // 2026-12-24 사용자 지정: "계약서나 견적서의 경우 vat 불포함 옵션을 사용할 수 있게 … 기본적으로 옵션이며, 일반적으로 vat 포함으로"
+  const vat = doc.getElementById('gmF_vatMode');
+  const vatTo = (on) => { vat.checked = on; for (const type of ['input', 'change']) vat.dispatchEvent(new window.Event(type, { bubbles: true })); };
+  const totalLabel = () => doc.querySelector('label[for="gmF_total"]').textContent;
+  t('합계 칸 아래에 VAT 불포함 체크가 꺼진 채 선다 — 칸을 따로 세우지 않는다', () => {
+    assert.deepEqual([vat.type, vat.checked, vat.closest('.gm-field').dataset.field, vat.closest('label').hidden], ['checkbox', false, 'total', false]);
+    assert.equal(doc.querySelector('[data-field="vatMode"]'), null);
+    assert.equal(totalLabel(), '합계 (VAT 포함, 원)');
+  });
+  vatTo(true);
+  t('켜면 본문과 칸 이름이 VAT 불포함이 되고, 문서의 공급가액을 모르면 금액은 두고 확인하라고 한다', () => {
+    assert.match(doc.getElementById('gmBody').value, /다\. 구매금액 : 989,000원 \(VAT 불포함\)/);
+    assert.equal(totalLabel(), '합계 (VAT 불포함, 원)');
+    assert.match(doc.getElementById('gmStatus').textContent, /VAT 불포함으로 적습니다 — 합계 989,000원은 그대로 두었습니다/);
+  });
+  type(field('total'), '9,500,000');
+  t('한도는 부가세를 넣은 금액으로 본다 — 9,500,000원(VAT 불포함)은 1,000만원을 넘는다', () => {
+    assert.ok(!doc.getElementById('gmLimit').classList.contains('hidden'));
+    assert.match(doc.getElementById('gmLimit').textContent, /10,450,000원\(VAT 포함\)/);
+  });
+  type(field('total'), '989000');
+  vatTo(false);
+  t('끄면 VAT 포함으로 돌아온다', () => {
+    assert.match(doc.getElementById('gmBody').value, /다\. 구매금액 : 989,000원 \(VAT 포함\)/);
+    assert.equal(totalLabel(), '합계 (VAT 포함, 원)');
+  });
   t('공문·작성 내용·읽은 내용(그 차례 — 2026-10-12 사용자 지정)은 접근성 탭이며 키보드 이동과 선택 클릭은 작업 영역을 펼친다', () => {
     const draft = doc.getElementById('gmViewDraft');
     const documentTab = doc.getElementById('gmViewDoc');

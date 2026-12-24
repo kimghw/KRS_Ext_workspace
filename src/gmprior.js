@@ -18,7 +18,7 @@
 import { ORIGIN } from './config.js';
 import { AuthError, siteFetch, siteFetchBytes } from './net.js';
 import { bodyUrl, RESEARCH_FORM } from './gmlist.js';
-import { gistOf, summaryOf } from './gongmun.js';
+import { gistOf, summaryOf, VAT_MODES } from './gongmun.js';
 
 const LOGIN = '로그인이 필요합니다. eclass 에 로그인한 뒤 다시 시도하세요.';
 const looksLogin = (html) => /id="tbUserId"|Account\/Log(in|out)|You must sign in|loginbyname\.aspx/i.test(html || '');
@@ -79,6 +79,9 @@ export function qtyText(v) {
   return m ? { qty: Number(m[1].replace(/,/g, '')), unit: m[2] || '' } : { qty: null, unit: String(v ?? '').trim() };
 }
 
+/** 부가세를 뺀 금액이라는 표시 — "3,000,000원 (VAT 불포함)"·"(부가세 별도)". */
+const EX_VAT = /(?:VAT|부가세|부가가치세)\s*(?:불포함|미포함|별도)/i;
+
 /**
  * 본문 줄들을 읽는다.
  * @param {string[]} lines bodyLines 의 결과(또는 글을 줄로 나눈 것)
@@ -124,6 +127,7 @@ export function parseBody(lines) {
       if (amount == null) continue;
       const to = target === doc && field === 'amount' ? 'total' : field;
       if (target[to] == null) target[to] = amount;
+      if (to === 'total' && EX_VAT.test(value)) doc.exVat = true;
       put(target, 'currency', currency);
     } else if (field === 'qty') {
       const { qty, unit } = qtyText(value);
@@ -141,7 +145,7 @@ export function parseBody(lines) {
   return {
     items, total, currency, vendor: doc.vendor || first.vendor || '', account: doc.account || items.find((it) => it.account)?.account || '',
     use: doc.use || items.find((it) => it.use)?.use || '', reason: doc.reason || items.find((it) => it.reason)?.reason || '', period: doc.period || first.period || '',
-    overview: doc.overview || '', summary: doc.summary || '', attach,
+    overview: doc.overview || '', summary: doc.summary || '', attach, ...(doc.exVat ? { exVat: true } : {}),
   };
 }
 
@@ -239,7 +243,7 @@ export function priorToPurchase(doc, { title = '' } = {}) {
   }));
   const gist = gistOf(items, titleGist(title || doc?.title || ''));
   return {
-    gist, vendor: doc?.vendor || '', total: doc?.total ?? null, use: doc?.use || '', reason: doc?.reason || '', summary: summaryOf(gist), account: doc?.account || '',
+    gist, vendor: doc?.vendor || '', total: doc?.total ?? null, vatMode: VAT_MODES[doc?.exVat ? 1 : 0], use: doc?.use || '', reason: doc?.reason || '', summary: summaryOf(gist), account: doc?.account || '',
     items, quoteDate: '', supply: null, vat: null, currency: doc?.currency || 'KRW', attach: [],
   };
 }

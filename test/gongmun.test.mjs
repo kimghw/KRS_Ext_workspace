@@ -23,7 +23,7 @@ import { structure, systemPrompt, promptOf, InputError } from '../src/input.js';
 import { checkSpec } from '../tools/gen-input.mjs';
 import { TASKS } from '../src/input.js';
 import { INPUT_SPEC } from '../src/inputspec.js';
-import { DOC_NAMES, whoOf, agentInput, applyAgent, hasAgent, nextYearProject, withRank, rankKey } from '../src/gongmun.js';
+import { DOC_NAMES, whoOf, agentInput, applyAgent, hasAgent, nextYearProject, withRank, rankKey, subscribeAuto, exVat, vatSwitched, VAT_MODES, grossOf, fieldLabel, isVatNote } from '../src/gongmun.js';
 import { gongmunInput, gongmunSetupSmart } from '../src/llm.js';
 
 let pass = 0;
@@ -224,6 +224,95 @@ t('공문의 과제책임자에 직급을 같이 적는다 — 직급을 아는 
   assert.match(compose('purchase', draft, { me: '김거화', project }).body, /과제책임자 : 박기도\n/);
   assert.match(compose('edu', blankDraft('edu', { me: '김거화' }), { me: '김거화', project, ranks }).body, /과제책임자 : 박기도 수석\n/, '과제 개요가 있는 다른 갈래도 같다');
 });
+
+console.log('VAT 불포함 — 금액 칸의 옵션(2026-12-24 사용자 지정: "계약서나 견적서의 경우 vat 불포함 옵션을 사용할 수 있게 … 일반적으로 vat 포함으로")');
+{
+  const QUOTE = { docType: 'quote', vendor: 'OO상사', gist: '모니터', total: 989000, supply: 899091, vat: 89909, items: [{ name: '모니터', qty: 1, amount: 899091 }] };
+  const CONTRACT = { docType: 'other', vendor: 'OO기업', gist: '시험 용역', total: null, supply: 3_000_000, vat: null, items: [] };
+  const on = (d) => vatSwitched({ ...d, vatMode: VAT_MODES[1] });
+  const off = (d) => vatSwitched({ ...d, vatMode: VAT_MODES[0] });
+  const totalField = FIELDS.purchase.find((f) => f.key === 'total');
+  const MY = { form: 'KR_EA_Research_Task', title: '{품목요지}', body: '금액 {합계} (VAT 포함)' };
+  t('처음은 VAT 포함이다 — 부가세 별도로 적힌 문서여도 저절로 켜지 않고, 켜라고 알리기만 한다', () => {
+    for (const k of ['purchase', 'edu', 'order']) assert.deepEqual([blankDraft(k).vatMode, exVat(blankDraft(k))], ['VAT 포함', false], k);
+    const { draft, notes } = fromRecord('purchase', CONTRACT);
+    assert.deepEqual([draft.vatMode, draft.total, draft.supply], ['VAT 포함', null, 3_000_000]);
+    assert.match(notes.join(), /부가세 별도 금액\(공급가액 3,000,000원\).*합계 칸의 VAT 불포함/);
+    assert.ok(notes.some(isVatNote));
+    assert.match(fromRecord('edu', { course: 'A', fee: null, supply: 409091 }).notes.join(), /교육비 칸의 VAT 불포함/);
+  });
+  t('켜면 문서의 공급가액으로, 끄면 부가세를 넣은 금액으로 돌아온다 — 문서의 금액이 아니면(고쳤으면) 그대로', () => {
+    const quote = fromRecord('purchase', QUOTE).draft;
+    assert.equal(on(quote).total, 899091);
+    assert.equal(off(on(quote)).total, 989000);
+    const contract = fromRecord('purchase', CONTRACT).draft;
+    assert.equal(on(contract).total, 3_000_000);
+    assert.equal(off(on(contract)).total, null, '부가세를 모르면 처음 읽었을 때로');
+    assert.equal(on({ ...quote, total: 950000 }).total, 950000, '문서의 합계와 다른 금액은 나누지 않는다');
+    assert.equal(on({ ...blankDraft('purchase'), total: 989000 }).total, 989000, '공급가액을 모르면 그대로');
+    const noVat = fromRecord('purchase', { ...QUOTE, vat: null, items: [] }).draft;
+    assert.deepEqual([on(noVat).total, off(on(noVat)).total], [899091, 989000], '부가세가 안 적혔으면 합계와 공급가액의 차이');
+    const edu = fromRecord('edu', { course: 'A', fee: null, supply: 409091, vat: 40909 }).draft;
+    assert.deepEqual([edu.fee, on(edu).fee, off(on(edu)).fee], [450000, 409091, 450000]);
+  });
+  t('본문·칸 이름이 따라간다 — {부가세} 가 없는 예전 내 양식의 "VAT 포함" 글자도', () => {
+    const d = on(fromRecord('purchase', QUOTE).draft);
+    assert.match(compose('purchase', d, CTX).body, /구매금액 : 899,091원 \(VAT 불포함\)\n/);
+    assert.match(compose('purchase', off(d), CTX).body, /구매금액 : 989,000원 \(VAT 포함\)\n/);
+    assert.equal(compose('purchase', d, CTX, MY).body, '금액 899,091원 (VAT 불포함)');
+    assert.equal(compose('purchase', off(d), CTX, MY).body, '금액 989,000원 (VAT 포함)');
+    assert.equal(MY.body, '금액 {합계} (VAT 포함)', '저장된 양식은 고치지 않는다');
+    assert.deepEqual([fieldLabel(totalField, d), fieldLabel(totalField, off(d))], ['합계 (VAT 불포함, 원)', '합계 (VAT 포함, 원)']);
+    const { vatMode: _none, ...old } = fromRecord('purchase', QUOTE).draft;
+    assert.match(compose('purchase', old, CTX).body, /989,000원 \(VAT 포함\)/, '칸이 없던 예전 초안');
+    assert.match(compose('edu', on(fromRecord('edu', { course: 'A', supply: 409091, vat: 40909 }).draft), CTX).body, /교 육 비 : 409,091원 \(VAT 불포함\)/);
+  });
+  t('한도·비교견적·위임전결은 부가세를 넣은 금액으로 본다', () => {
+    const ex = (total, more = {}) => ({ ...blankDraft('purchase'), vatMode: VAT_MODES[1], total, ...more });
+    assert.equal(grossOf('purchase', ex(3_000_000)), 3_300_000, '부가세를 모르면 10%');
+    assert.equal(grossOf('purchase', ex(3_000_000, { supply: 3_000_000, vat: 0 })), 3_000_000, '문서에 부가세가 0 이면(면세) 그대로');
+    assert.equal(overLimit('purchase', ex(9_090_909)).over, false);
+    assert.deepEqual([overLimit('purchase', ex(9_500_000)).over, overLimit('purchase', ex(9_500_000)).amount], [true, 10_450_000]);
+    assert.equal(overLimit('purchase', { total: 9_500_000 }).over, false);
+    assert.equal(compareQuote('purchase', ex(4_600_000, { gist: '계측기' })).amount, 5_060_000);
+    assert.equal(compareQuote('purchase', { ...blankDraft('purchase'), total: 4_600_000 }), null);
+    const order = { ...blankDraft('order'), vatMode: VAT_MODES[1], total: 19_000_000 };
+    assert.deepEqual([delegationOf('order', order).auto, delegationOf('order', order).basis], ['소장', '20,900,000원(VAT 포함)']);
+    assert.equal(delegationOf('order', { ...order, vatMode: VAT_MODES[0] }).auto, '팀장');
+  });
+  t('구독 줄로 셈하는 초안은 늘 VAT 포함이다 — 그 합계는 줄마다의 부가세까지 셈한 금액', () => {
+    const subs = [{ service: 'ChatGPT', provider: 'OpenAI', plan: 'Pro 100', price: 159000, currency: 'KRW', cycle: 'month', vat: 'excluded', months: 1, seats: 1 }];
+    const d = subscribeAuto({ ...blankDraft('purchase'), vatMode: VAT_MODES[1], subs }).draft;
+    assert.deepEqual([d.total, exVat(d), grossOf('purchase', d)], [174900, false, 174900]);
+    assert.match(compose('purchase', d, CTX).body, /구매금액 : 174,900원 \(VAT 포함\)/);
+  });
+  t('문서를 더 넣어 다시 읽어도 켠 것이 남고 금액은 공급가액이다 — 사용자가 고친 합계는 둔다', () => {
+    const prev = on(fromRecord('purchase', QUOTE).draft);
+    const next = fromRecord('purchase', { ...QUOTE, total: 1_100_000, supply: 1_000_000, vat: 100_000 }).draft;
+    assert.deepEqual(pick(mergeDraft(prev, next, ['vatMode']), ['vatMode', 'total']), { vatMode: 'VAT 불포함', total: 1_000_000 });
+    assert.equal(mergeDraft({ ...prev, total: 850000 }, next, ['vatMode', 'total']).total, 850000);
+  });
+  t('에이전트에게 부가세만 바꾸라고 해도 금액이 따라가고, 금액을 함께 적으면 그 금액이다', () => {
+    const d = fromRecord('purchase', QUOTE).draft;
+    const got = applyAgent('purchase', d, { set: [{ key: 'vatMode', value: 'VAT 불포함' }] });
+    assert.deepEqual([got.draft.total, got.changed], [899091, ['vatMode']]);
+    assert.equal(applyAgent('purchase', d, { set: [{ key: 'vatMode', value: 'VAT 불포함' }, { key: 'total', value: '800000' }] }).draft.total, 800000);
+    assert.match(agentInput('purchase', got.draft, null, { ask: 'x' }), /- total · 합계 \(VAT 불포함, 원\) \[읽은 내용\]: 899091/);
+  });
+  t('구매의뢰로 옮겨도 이어진다 — 구독 품의에서 온 것은 VAT 포함', () => {
+    const o = orderFromPurchase(on(fromRecord('purchase', QUOTE).draft));
+    assert.deepEqual([o.vatMode, o.total], ['VAT 불포함', 899091]);
+    assert.match(compose('order', o, CTX).body, /■ 합계 : 899,091원 \(VAT 불포함\)/);
+    assert.equal(orderFromPurchase({ vatMode: 'VAT 불포함', total: 1, subs: [{ service: 'Claude', plan: 'Max' }] }).vatMode, 'VAT 포함');
+  });
+  t('레시피의 beside 는 선택지가 둘인 칸이 다른 칸을 가리켜야 한다', () => {
+    const raw = readRecipe();
+    const field = raw.forms.flatMap((f) => f.purposes).find((p) => p.id === 'purchase').purpose.fields.find((f) => f.key === 'vatMode');
+    assert.deepEqual(checkRecipe(raw), []);
+    field.beside = '없는칸';
+    assert.match(checkRecipe(raw).join(), /beside\(없는칸\)/);
+  });
+}
 
 console.log('한도');
 t('1,000만원까지 작성 — 딱 1,000만원은 되고, 넘으면 안 된다', () => {

@@ -29,7 +29,7 @@ import {
   templateOf, templateKey, afterAttach, templatesOf, normalizeTemplates, pickTemplate, addTemplate, editTemplate, removeTemplate, MAX_TEMPLATES, normalizePreset, normalizeProjects, normalizeRndExtra, sameProject, fromRecord, blankDraft, summaryOf,
   overLimit, approvalLine, lineText, compose, needs, attachName, whoOf, DOC_NAMES, won, moneyOf, docNoCandidates, ROLE_LABEL,
   mergeDraft, applyReason, REASON_KEYS, agentInput, applyAgent, hasAgent, EMPTY_ROW, eduModeOf, spreadParts, guessParts, attachWithCut, rndProjects, nextYearProject, projectRefs, moreLead, compareQuote, COMPARE_PART, lineRefs, subUserRefs, rankKey,
-  docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_KEY, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase, subscribeAuto,
+  docSettingOf, settingText, settingPatch, delegationOf, RANKS, RANK_KEY, RANK_WHY, SETTING_OPTIONS, dotDate, formsFor, fieldForm, hasRows, outsideAuto, orderAuto, orderFromPurchase, subscribeAuto, exVat, vatSwitched, fieldLabel, isVatNote,
   consultAuto, pricedConsult, refreshConsultOverview, varsFor, casesOf, draftForRecord, tableHtml, isTableLine, cellsOf, consultDetail, CONSULT_DETAIL,
   josa, hasBatchim,
 } from './src/gongmun.js';
@@ -1701,7 +1701,8 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const node = el.root.querySelector(`[data-key="${key}"]`);
     const w = cur();
     const f = (FIELDS[st.kind] || []).find((x) => x.key === key);
-    if (node && w && document.activeElement !== node) node.value = f ? fieldText(f, w.draft[key]) : w.draft[key] ?? '';
+    if (node?.type === 'checkbox') node.checked = !!w && w.draft[key] === f?.options?.[1];
+    else if (node && w && document.activeElement !== node) node.value = f ? fieldText(f, w.draft[key]) : w.draft[key] ?? '';
   }
 
   function paintReasonBtn() {
@@ -2636,7 +2637,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const attach = (w.draft.attach || []).filter((a) => a.files?.length)
       .map((a) => `${a.label}${a.count ? ` ${a.count}부` : a.files.length > 1 ? ` ${a.files.length}장` : ''}`).join(' · ');
     // 외화 문서의 알림 — 합계를 고쳐 원화가 되었으면 고쳐 달라는 말을 거두고, 적은 값을 원화로 본다고 적는다.
-    const notes = (w.notes || []).map((n) => (w.draft.currency === 'KRW' ? n.replace(/합계를 원화로 고쳐 주세요$/, '금액 칸에 적은 값을 원화로 봅니다') : n));
+    const notes = (w.notes || []).filter((n) => !(isVatNote(n) && exVat(w.draft))).map((n) => (w.draft.currency === 'KRW' ? n.replace(/합계를 원화로 고쳐 주세요$/, '금액 칸에 적은 값을 원화로 봅니다') : n));
     // 구독 품의 — 읽은 문서는 첨부하지 않는다는 것과 켜는 단추(파일을 든 사이드패널에서만).
     const docs = SUB_KINDS.has(st.kind) && hasSubs(w.draft.subs) && !st.compareTab ? (w.files || []).filter((f) => isReadDoc(f, w.parts)).length : 0;
     const held = docs > 0 && docsHeld(st.kind, w);
@@ -2891,15 +2892,44 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     // 사유 칸의 단추 — 차년도(다음 차년도의 연구 내용으로 쓰기 — 다음 차년도가 있는 R&D 과제에만 보인다)와 연구 내용으로 쓰기(올해). 글자·보임은 paintReasonBtn.
     const act = REASON_KEYS[st.kind]?.reason === f.key ? '<span class="gm-reason-acts"><button type="button" class="ghost small gm-reason gm-reason-next hidden" data-act="reason-next" aria-pressed="false">차년도</button>'
       + '<button type="button" class="ghost small gm-reason" data-act="reason">과제 내용으로 쓰기</button></span>' : '';
-    return `<div class="gm-field${f.wide ? ' wide' : ''}" data-field="${f.key}"><div class="gm-field-head"><label for="${id}">${escapeHtml(f.label)}</label>${act}</div>${input}</div>`;
+    // 이 칸 아래의 체크(레시피의 beside — 금액 칸의 VAT 불포함). 켜면 선택지의 둘째다. 이름·보임은 paintVat.
+    const opt = (FIELDS[st.kind] || []).find((x) => x.beside === f.key);
+    const check = opt ? `<label class="gm-check" title="부가세 별도로 적힌 계약서·견적서면 켜세요 — 문서의 공급가액을 알면 그 금액으로 바꾸고, 공문에 (${escapeHtml(opt.options[1])})으로 적습니다">`
+      + `<input type="checkbox" id="gmF_${opt.key}" data-key="${opt.key}"${w.draft[opt.key] === opt.options[1] ? ' checked' : ''} />${escapeHtml(opt.options[1])}</label>` : '';
+    return `<div class="gm-field${f.wide ? ' wide' : ''}" data-field="${f.key}"><div class="gm-field-head"><label for="${id}">${escapeHtml(f.label)}</label>${act}</div>${input}${check}</div>`;
+  }
+
+  /** 금액 칸의 이름(VAT 포함·불포함)과 그 아래 체크 — 구독 줄로 셈하는 초안은 줄마다의 부가세로 셈한 합계라 체크가 서지 않는다. */
+  function paintVat(w) {
+    const opt = (FIELDS[st.kind] || []).find((x) => x.beside);
+    const box = opt && el.root.querySelector(`[data-key="${opt.key}"]`);
+    if (!w || !box) return;
+    box.closest('label').hidden = hasSubs(w.draft.subs);
+    const name = el.root.querySelector(`label[for="gmF_${opt.beside}"]`);
+    if (name) name.textContent = fieldLabel(FIELDS[st.kind].find((x) => x.key === opt.beside), w.draft);
+  }
+
+  /** VAT 불포함을 켜고 끈다 — 문서의 공급가액을 알면 금액도 옮기고(src/gongmun.js vatSwitched), 모르면 적힌 금액을 두고 확인하라고 한다. */
+  function onVatToggle(w, f, on) {
+    const before = moneyOf(w.draft[f.beside]);
+    w.draft = vatSwitched({ ...w.draft, [f.key]: f.options[on ? 1 : 0] });
+    w.touched = [...new Set([...(w.touched || []), f.key])];
+    syncField(f.beside);
+    saveWork();
+    paintSource();
+    paintLive();
+    const amount = moneyOf(w.draft[f.beside]);
+    const name = FIELDS[st.kind].find((x) => x.key === f.beside).label.split(' (')[0];
+    setStatus(`${f.options[on ? 1 : 0]}으로 적습니다 — ${amount == null ? `${name} 칸에 금액을 적어 주세요.`
+      : amount !== before ? `${name} ${won(amount)}(문서의 금액).` : `${name} ${won(amount)}은 그대로 두었습니다. ${on ? '부가세를 뺀' : '부가세를 넣은'} 금액인지 확인해 주세요.`}`);
   }
 
   /** 초안의 칸 — 펼쳐 두는 칸(open: 용도·사유)은 위에, 나머지 읽은 칸은 접힌 읽은 문서 안에 그린다. */
   function renderFields() {
     const w = cur();
     const list = FIELDS[st.kind] || [];
-    el.fields.innerHTML = w ? list.filter((f) => f.open).map((f) => fieldHtml(f, w)).join('') : '';
-    el.moreFields.innerHTML = w ? list.filter((f) => !f.open).map((f) => fieldHtml(f, w)).join('') : '';
+    el.fields.innerHTML = w ? list.filter((f) => f.open && !f.beside).map((f) => fieldHtml(f, w)).join('') : '';
+    el.moreFields.innerHTML = w ? list.filter((f) => !f.open && !f.beside).map((f) => fieldHtml(f, w)).join('') : '';
     if (w && st.kind === 'consult') {
       $('gmF_method')?.labels.forEach(label => { label.textContent = '기본 자문 방식'; });
       $('gmF_unit')?.labels.forEach(label => { label.textContent = '기본 단가 (원)'; });
@@ -2912,6 +2942,10 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     const w = cur();
     const f = node && (FIELDS[st.kind] || []).find((x) => x.key === node.dataset.key);
     if (!w || !f) return;
+    if (node.type === 'checkbox') {
+      if (e.type === 'change') onVatToggle(w, f, node.checked);
+      return;
+    }
     if (f.key === 'gist' && w.draft.summary === summaryOf(w.draft.gist)) {
       // 요약을 손대지 않았으면 품목 요지를 따라간다.
       w.draft.summary = summaryOf(node.value);
@@ -3077,6 +3111,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       costsByDraft.set(w.draft, costs);
     }
     paintAcctRow(w);
+    paintVat(w);
     learnLeadRank(w);
     const wasMerged = merged;
     merged = mergePicker.update(st.kind === 'consult' && !st.compareTab ? consultWorks() : [], mailBox.state.all, costs);
@@ -3095,7 +3130,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     }
     st.blocked[st.kind] = blocked;
     if (lim.over) {
-      el.limit.innerHTML = `합계 <strong>${won(lim.amount)}</strong> — 부서 ${escapeHtml(KINDS[st.kind].title)}는 <strong>${manwon(lim.limit)}까지</strong>만 작성합니다. `
+      el.limit.innerHTML = `합계 <strong>${won(lim.amount)}</strong>${exVat(doc?.draft) ? '(VAT 포함)' : ''} — 부서 ${escapeHtml(KINDS[st.kind].title)}는 <strong>${manwon(lim.limit)}까지</strong>만 작성합니다. `
         + (doc?.draft?.subs?.length ? '구독 칸의 가격·인원·기간을 확인해 주세요.' : '합계를 잘못 읽었으면 읽은 문서의 합계 칸을 고쳐 주세요.');
     }
     const account = el.moreFields.querySelector('[data-key="account"]');
@@ -3140,7 +3175,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       el.budget.title = '';
       return;
     }
-    el.budget.innerHTML = escapeHtml(budgetText(c)).replace(/(\d[\d,]*원)/g, '<b>$1</b>');
+    el.budget.innerHTML = escapeHtml(`${budgetText(c)}${amount != null && exVat(w.draft) ? ' · 이번 금액은 VAT 포함' : ''}`).replace(/(\d[\d,]*원)/g, '<b>$1</b>');
     el.budget.title = budgetTitle(c);
   }
 

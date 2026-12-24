@@ -96,6 +96,7 @@ quote_crop:
 #   max     글 길이 한도(넘치면 자른다) — 없으면 200자, area 칸은 1000자
 #   wide · area · open · placeholder  화면 꼴 — wide 는 한 줄을 다 쓰고, area 는 여러 줄, open 은 접지 않고 펼쳐 둔다
 #           (용도·사유만 늘 보이고 읽은 칸은 "읽은 문서" 아래에 접혀 있다 — 2026-10-08 사용자 지정)
+#   beside  선택지가 둘인 choice 를 칸으로 세우지 않고 이 key 의 칸 아래에 체크 하나로 — 켜면 options 의 둘째(vatMode)
 fields:
   - key: gist
     label: 품목 요지 (제목)
@@ -120,6 +121,16 @@ fields:
       부가세를 포함한 최종 합계(결제·청구할 금액). 할인이 있으면 할인을 뺀 금액입니다. 문서에 "부가세 별도" 이고 합계가 공급가액뿐이면
       null 로 두고 supply 에 적습니다 — 셈해 넣지 않습니다.
     example: 989000
+
+  # 금액의 부가세 — 처음은 VAT 포함이고, 부가세 별도로 적힌 계약서·견적서면 사용자가 VAT 불포함을 켠다(2026-12-24 사용자 지정: "계약서나 견적서의 경우 vat 불포함 옵션을
+  # 사용할 수 있게 … 기본적으로 옵션이며, 일반적으로 vat 포함으로"). 칸을 따로 세우지 않고 total 칸 아래의 체크 하나다(beside). 켜면 문서의 공급가액(supply)을 알 때 그 금액으로
+  # 바뀌고 본문의 {부가세} 가 VAT 불포함이 된다. 한도·비교견적·위임전결·예산은 그대로 부가세를 더한 금액으로 본다(src/gongmun.js exVat·vatSwitched·grossOf).
+  - key: vatMode
+    label: 부가세
+    type: choice
+    options: [VAT 포함, VAT 불포함]
+    from: user
+    beside: total
 
   - key: use
     label: 용도

@@ -458,6 +458,9 @@ export function checkRecipe({ delegation, settings, reading, writing, agent, set
         if (x && 'write' in x && !isStr(x.write)) at(fw, 'write 가 비어 있습니다');
         if (x && 'example' in x) { const bad = exampleProblem(x); if (bad) at(fw, bad); }
         if (x && 'online' in x && !(x.key === 'mode' && list(x.online).length && x.online.every(isStr))) at(fw, 'online 은 교육 구분(mode) 칸의 말 목록이어야 합니다');
+        if (x && 'beside' in x && !(typeOf(x) === 'choice' && list(x.options).length === 2 && x.beside !== x.key && keys.includes(x.beside))) {
+          at(fw, `beside(${x.beside})는 선택지가 둘인 choice 칸이 다른 칸의 key 를 가리켜야 합니다`);
+        }
         if (x && 'required' in x) at(fw, 'fields 에는 required 대신 need(남은 것에 뜨는 이름)를 씁니다');
         if (x && 'need' in x && !isStr(x.need)) at(fw, 'need 는 남은 것에 뜨는 이름(글)이어야 합니다');
         if (x && 'max' in x && !(Number.isFinite(x.max) && x.max > 0)) at(fw, 'max 는 양의 수여야 합니다');

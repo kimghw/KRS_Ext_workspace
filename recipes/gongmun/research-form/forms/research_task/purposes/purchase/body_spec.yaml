@@ -33,7 +33,7 @@ body: |-
               - 사용 기간 : {사용기간?}
               - 구매 금액 : {구매금액?}
   {{/구독}}
-      {차례}. 구매금액 : {합계} (VAT 포함)
+      {차례}. 구매금액 : {합계} ({부가세})
       {차례}. 구매처 : {업체}
       {차례}. 구매계정 : {계정}
       {차례}. 용도 : {용도}
@@ -66,6 +66,7 @@ vars:
   업체: { from: vendor, desc: 구매처 }
   견적일: { from: quoteDate, show: date, desc: 견적일 — 2026. 10. 1. }
   합계: { from: total, show: won, desc: 합계 — 989,000원 }
+  부가세: { from: vatMode, desc: VAT 포함 — 합계 칸의 VAT 불포함을 켜면 VAT 불포함 }
   용도: { from: use, desc: 용도 }
   구매사유: { from: reason, desc: 구매사유(과제 내용으로 쓴다) }
   품목수: { from: items, show: count, desc: 품목 수 }

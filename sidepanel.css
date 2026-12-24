@@ -1984,6 +1984,11 @@ body.compare-tab .gongmun #gmWorkspaceBody > .gm-agent-dock { padding: 12px 22px
 .gongmun .gm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .gongmun .gm-field.wide { grid-column: 1 / -1; }
 .gongmun .gm-field label { color: var(--muted); font-size: 12px; }
+/* 금액 칸 아래의 체크 하나(VAT 불포함) */
+.gongmun .gm-field .gm-check { display: inline-flex; align-items: center; align-self: flex-start; gap: 5px; min-height: 24px; cursor: pointer; }
+.gongmun .gm-field .gm-check[hidden] { display: none; }
+.gongmun .gm-field .gm-check:has(input:checked) { color: var(--fg); }
+.gongmun .gm-field .gm-check input { width: 14px; height: 14px; min-height: 0; margin: 0; padding: 0; accent-color: var(--pick); }
 .gongmun .gm-field input, .gongmun .gm-field textarea, .gongmun .gm-field select,
 .gongmun .gm-doc input, .gongmun .gm-doc textarea, .gongmun .gm-mail input[type="text"], .gongmun .gm-mail textarea,
 .gongmun .gm-box input[type="text"], .gongmun .gm-box select, .gongmun .gm-box textarea {

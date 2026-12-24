@@ -25,7 +25,7 @@ body: |-
           - 예상단가 : {단가?}
           - 예상금액 : {금액?}
   {{/품목}}
-  ■ 합계 : {합계} (VAT 포함)
+  ■ 합계 : {합계} ({부가세})
   ■ 구매처 : {업체}
   ■ 선행 품의 : {선행품의?}
       제목 : {선행품의제목?}
@@ -40,6 +40,7 @@ vars:
   업체: { from: vendor, desc: 구매처 }
   견적일: { from: quoteDate, show: date, desc: 견적일 — 2026. 10. 1. }
   합계: { from: total, show: won, desc: 합계 — 989,000원 }
+  부가세: { from: vatMode, desc: VAT 포함 — 합계 칸의 VAT 불포함을 켜면 VAT 불포함 }
   구매대상구분: { from: targetType, desc: 'PC류·자산·용역·SW·소모품 가운데 하나 — 양식의 체크' }
   예산유형: { from: budgetType, desc: '국가수탁과제·일반사업 — 양식의 체크' }
   사업내용: { from: business, desc: 사업내용(목적 포함 — 과제 내용으로 쓴다) }

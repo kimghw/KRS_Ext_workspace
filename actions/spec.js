@@ -3515,6 +3515,16 @@ export const ACTIONS = {
               "example": 989000,
               "min": 0
             },
+            "vatMode": {
+              "type": "enum",
+              "label": "부가세",
+              "desc": "부가세",
+              "read": "부가세 칸",
+              "values": [
+                "VAT 포함",
+                "VAT 불포함"
+              ]
+            },
             "use": {
               "type": "string",
               "label": "용도",
@@ -4027,6 +4037,16 @@ export const ACTIONS = {
               "read": "부가세를 포함해 실제로 낼 교육비 — 할인을 뺀 결제 금액. \"부가세 별도\" 이고 공급가액만 있으면 null 로 두고 supply 에 적습니다 — 셈해 넣지 않습니다.",
               "example": 450000,
               "min": 0
+            },
+            "vatMode": {
+              "type": "enum",
+              "label": "부가세",
+              "desc": "부가세",
+              "read": "부가세 칸",
+              "values": [
+                "VAT 포함",
+                "VAT 불포함"
+              ]
             },
             "from": {
               "type": "date",
@@ -5533,6 +5553,16 @@ export const ACTIONS = {
               "read": "부가세를 포함한 최종 합계(결제·청구할 금액). 할인이 있으면 할인을 뺀 금액입니다. 문서에 \"부가세 별도\" 이고 합계가 공급가액뿐이면 null 로 두고 supply 에 적습니다 — 셈해 넣지 않습니다.",
               "example": 989000,
               "min": 0
+            },
+            "vatMode": {
+              "type": "enum",
+              "label": "부가세",
+              "desc": "부가세",
+              "read": "부가세 칸",
+              "values": [
+                "VAT 포함",
+                "VAT 불포함"
+              ]
             },
             "targetType": {
               "type": "enum",

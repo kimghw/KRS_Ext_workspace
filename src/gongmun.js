@@ -21,7 +21,7 @@ import { RECIPE } from './gmrecipe.js';
 import { currentYear, yearsOf, fileLog, noteLogs, logLines, periodText, yearLabel, supportRefs, MAX_PROJECTS as RND_MAX_PROJECTS } from './rnd.js';
 import { orderBudgetOf, acctRowFor, soleOrderRow } from './eacct.js';
 import { feeSummary, isWritten, WRITTEN, WRITTEN_FEE } from './consultfee.js';
-import { subLinesOf, isBuying, sumSubs, subDocLine, planName as subPlanName, VENDOR_SUFFIX } from './gmsubscribe.js';
+import { subLinesOf, isBuying, sumSubs, subDocLine, hasSubs, planName as subPlanName, VENDOR_SUFFIX, VAT_RATE } from './gmsubscribe.js';
 
 /* ------------------------------------------------------------ 저장소 키 */
 
@@ -550,15 +550,57 @@ export const summaryOf = (gist) => (String(gist ?? '').trim() ? `${josa(String(g
 
 const sum = (list) => list.reduce((a, b) => a + b, 0);
 
+/** 부가세 별도 금액(공급가액)만 적힌 문서의 알림 — name 은 그 금액 칸의 이름(합계·교육비). VAT 불포함을 켜면 패널이 거둔다(isVatNote). */
+const supplyNote = (supply, name) => `문서에 부가세 별도 금액(공급가액 ${won(supply)})만 있습니다 — ${name} 칸의 VAT 불포함을 켜거나, 부가세를 더한 금액을 적어 주세요`;
+export const isVatNote = (note) => /^문서에 부가세 별도 금액\(/.test(String(note ?? ''));
+
 /** 구매의 합계. 문서의 최종 금액이 먼저고, 없으면 공급가액+부가세, 그것도 없으면 품목 금액을 더한다(부가세 포함인지 모른다). */
 export function totalOf(rec) {
   if (Number.isFinite(rec?.total)) return { total: rec.total, note: '' };
   if (Number.isFinite(rec?.supply) && Number.isFinite(rec?.vat)) return { total: rec.supply + rec.vat, note: '' };
   const amounts = (rec?.items || []).map((it) => it?.amount).filter(Number.isFinite);
   if (amounts.length && amounts.length === (rec?.items || []).length) {
-    return { total: sum(amounts), note: '문서에 합계가 없어 품목 금액을 더했습니다 — 부가세가 들었는지 확인해 주세요' };
+    return { total: sum(amounts), note: Number.isFinite(rec?.supply) ? supplyNote(rec.supply, '합계') : '문서에 합계가 없어 품목 금액을 더했습니다 — 부가세가 들었는지 확인해 주세요' };
   }
-  return { total: null, note: '합계를 읽지 못했습니다 — 직접 적어 주세요' };
+  return { total: null, note: Number.isFinite(rec?.supply) ? supplyNote(rec.supply, '합계') : '합계를 읽지 못했습니다 — 직접 적어 주세요' };
+}
+
+/**
+ * 금액 칸의 부가세(레시피 구매·교육·구매의뢰 purpose.yaml 의 vatMode — 2026-12-24 사용자 지정: "계약서나 견적서의 경우 vat 불포함 옵션을 사용할 수 있게 해줘, 기본적으로 옵션이며,
+ * 일반적으로 vat 포함으로"). 첫째가 처음 값(VAT 포함), 둘째가 켰을 때(VAT 불포함)다.
+ */
+export const VAT_MODES = [...(RECIPE.purposes.purchase?.fields.find((f) => f.key === 'vatMode')?.options || ['VAT 포함', 'VAT 불포함'])];
+/** 금액을 부가세 빼고 적는 초안인가. 구독 줄로 셈하는 초안은 아니다 — 그 합계는 줄마다의 부가세 표시로 부가세까지 셈한 금액이다(src/gmsubscribe.js). */
+export const exVat = (draft) => draft?.vatMode === VAT_MODES[1] && !hasSubs(draft.subs);
+/** 칸의 이름 — 'VAT 포함' 이 든 이름(합계·교육비)은 부가세를 빼고 적는 초안이면 'VAT 불포함' 이다. */
+export const fieldLabel = (f, draft) => (exVat(draft) ? String(f?.label ?? '').replace(VAT_MODES[0], VAT_MODES[1]) : f?.label ?? '');
+
+/**
+ * 부가세를 바꾼 초안의 금액 — 문서의 공급가액(supply)을 알 때만 옮긴다: 불포함이면 공급가액으로, 포함으로 되돌리면 공급가액 + 부가세(모르면 처음 읽었을 때처럼 품목의 합)로.
+ * 지금 금액이 문서의 그 금액이 아니면(사람이 고쳤거나 할인이 들었다) 그대로 둔다 — 1.1 로 나눈 금액을 지어 넣지 않는다(면세일 수 있다). 부가세를 모르고 공급가액보다 큰
+ * 합계만 알면 그 차이가 부가세다(되돌릴 수 있게 남긴다).
+ */
+export function vatSwitched(draft = {}) {
+  const key = [...AMOUNT_KEYS].find((k) => k in draft);
+  const supply = moneyOf(draft.supply);
+  if (!key || supply == null || hasSubs(draft.subs)) return draft;
+  const amount = moneyOf(draft[key]);
+  const vat = moneyOf(draft.vat);
+  const gross = totalOf({ supply, vat, items: draft.items }).total;
+  if (!exVat(draft)) return amount === supply ? { ...draft, [key]: gross } : draft;
+  if (amount == null || amount === gross) return { ...draft, [key]: supply };
+  return vat == null && amount > supply ? { ...draft, [key]: supply, vat: amount - supply } : draft;
+}
+
+/**
+ * 부가세를 넣은 금액(원) — 한도·비교견적·위임전결·예산이 보는 금액이다(모두 부가세 포함이 기준 — 2026-12-23 사용자 지정의 1,000만원도). 부가세를 빼고 적은 초안이면 문서의
+ * 부가세를, 모르면 10%(VAT_RATE)를 더한다. 화면과 본문에 적는 금액은 amountOf 다.
+ */
+export function grossOf(kind, draft, costs) {
+  const amount = moneyOf(amountOf(kind, draft, costs));
+  if (amount == null || !exVat(draft)) return amount;
+  const vat = moneyOf(draft.vat);
+  return vat != null && moneyOf(draft.supply) === amount ? amount + vat : Math.round(amount * (1 + VAT_RATE));
 }
 
 /** 제목에 쓸 품목 이름 — 첫 품목에 "외 N건". */
@@ -643,7 +685,7 @@ export function compareQuote(kind, draft) {
   const label = PART_LABEL[kind]?.[COMPARE_PART];
   const d = draft || {};
   if (!rule || !label || !(rule.item_amount > 0) || (d.currency && d.currency !== 'KRW')) return null;
-  const total = moneyOf(amountOf(kind, d));
+  const total = grossOf(kind, d);
   const rows = (Array.isArray(d.items) ? d.items : []).map((r) => ({ item: String(r?.name || '').trim(), amount: itemAmount(r) })).filter((r) => r.amount != null);
   if (rows.length === 1 && total != null) rows[0].amount = Math.max(rows[0].amount, total);
   if (!rows.length && total != null) rows.push({ item: String(d.gist || '').trim(), amount: total });
@@ -1050,12 +1092,16 @@ export function draftForRecord(kind, draft = {}, costs) {
  * 구매는 품목 표·견적일(reads)을 옮기고, 합계가 비면 공급가액+부가세·품목 금액의 합으로, 품목 요지가 비면 첫 품목으로 채운다.
  * 교육은 교육비가 비면 공급가액+부가세로 채우고, 교육 구분(제목)을 교육장소·교육기관으로 정한다.
  */
+/** 문서에 적힌 공급가액·부가세를 초안에 둔다 — VAT 불포함을 켤 때의 금액이다(vatSwitched). */
+const putVat = (d, r) => { d.supply = Number.isFinite(r.supply) ? r.supply : null; d.vat = Number.isFinite(r.vat) ? r.vat : null; };
+
 const FILL = {
   purchase(d, r, notes) {
     d.items = (r.items || []).map((it) => ({
       name: it.name || '', spec: it.spec || '', qty: it.qty ?? null, unit: it.unit || '', unitPrice: it.unitPrice ?? null, amount: it.amount ?? null,
     }));
     d.quoteDate = r.quoteDate || '';
+    putVat(d, r);
     // 구독(2026-12-23) — 읽은 구독 줄 가운데 살 줄(기간·사용자·인원이 적힌 것)만 초안에 든다. 요금만 적힌 줄(요금제 화면)은 패널이 요금표 후보로 든다.
     const read = subLinesOf(r.subs);
     d.subs = read.filter(isBuying);
@@ -1074,8 +1120,9 @@ const FILL = {
     } else if (note) notes.push(note);
   },
   edu(d, r, notes) {
+    putVat(d, r);
     if (d.fee == null && Number.isFinite(r.supply) && Number.isFinite(r.vat)) d.fee = r.supply + r.vat;
-    if (d.fee == null) notes.push('교육비를 읽지 못했습니다 — 직접 적어 주세요');
+    if (d.fee == null) notes.push(Number.isFinite(r.supply) ? supplyNote(r.supply, '교육비') : '교육비를 읽지 못했습니다 — 직접 적어 주세요');
     d.mode = eduModeOf({ ...d, mode: '' });
   },
   // 자문 — 자문 건 표(reads 의 cases)를 옮기고 자문위원·소속직위·자문 주제·전체 예산을 표에서 센다(consultAuto).
@@ -1101,6 +1148,7 @@ const FILL = {
       name: it.name || '', spec: it.spec || '', qty: it.qty ?? null, unit: it.unit || '', unitPrice: it.unitPrice ?? null, amount: it.amount ?? null,
     }));
     d.quoteDate = r.quoteDate || '';
+    putVat(d, r);
     const { total, note } = totalOf(r);
     d.total = total;
     if (note) notes.push(note);
@@ -1277,7 +1325,8 @@ export function mergeDraft(prev, next, touched = []) {
   if ('gist' in out && !touched.includes('summary')) out.summary = summaryOf(out.gist);
   // 교육 구분도 손대지 않았으면 (고쳤을 수도 있는) 교육장소·교육기관을 따라간다.
   if ('mode' in out && !touched.includes('mode')) out.mode = eduModeOf({ ...out, mode: '' });
-  return out;
+  // VAT 불포함을 켜 둔 초안이면 새로 읽은 합계(부가세 포함)도 공급가액으로 — 사용자가 고친 합계는 둔다.
+  return exVat(out) && !touched.some((k) => AMOUNT_KEYS.has(k)) ? vatSwitched(out) : out;
 }
 
 /** 빈 초안 — 문서를 넣지 않고 손으로 쓸 때. */
@@ -1304,6 +1353,7 @@ export function orderFromPurchase(purchaseDraft, { me = '', doc = null } = {}) {
     if (!(key in p) || blank(p[key])) continue;
     out[key] = Array.isArray(p[key]) ? p[key].map((x) => (x && typeof x === 'object' ? { ...x, ...(Array.isArray(x.files) ? { files: [...x.files] } : {}) } : x)) : p[key];
   }
+  if (exVat(p)) out.vatMode = p.vatMode;
   const reason = String(p.reason ?? '').trim();
   const use = String(p.use ?? '').trim();
   out.business = reason ? (use ? `${reason} (용도: ${use})` : reason) : '';
@@ -1321,12 +1371,12 @@ export const amountOf = (kind, draft, costs) => {
 
 /**
  * 한도에 걸렸는가 — limit 까지 쓴다(딱 limit 이면 쓰고, 넘으면 걸린다 — 2026-12-23 사용자 지정: "1000만원 까지 구매작성할 수 있도록").
- * 원화가 아니면 가리지 못한다(unknown) — 합계를 원화로 고치면 다시 본다.
+ * 원화가 아니면 가리지 못한다(unknown) — 합계를 원화로 고치면 다시 본다. amount 는 부가세를 넣은 금액이다(grossOf — VAT 불포함으로 적은 초안도 한도는 부가세 포함으로 본다).
  * @returns {{over: boolean, unknown: boolean, limit: number|null, amount: number|null}}
  */
 export function overLimit(kind, draft, costs) {
   const limit = KINDS[kind]?.limit ?? null;
-  const amount = moneyOf(amountOf(kind, draft, costs));
+  const amount = grossOf(kind, draft, costs);
   if (!limit) return { over: false, unknown: false, limit, amount };
   if (amount == null || (draft?.currency && draft.currency !== 'KRW')) return { over: false, unknown: true, limit, amount };
   return { over: amount > limit, unknown: false, limit, amount };
@@ -1550,10 +1600,10 @@ export function delegationOf(kind, draft = {}, { rank = '', consultCosts } = {})
   let basis = '';
   let unknown = false;
   if (rule.basis === 'amount') {
-    const amount = moneyOf(amountOf(kind, draft, consultCosts));
+    const amount = grossOf(kind, draft, consultCosts);
     unknown = amount == null;
     auto = (unknown ? rule.steps[0] : rule.steps.find((s) => s.max == null || amount <= s.max)).approver;
-    basis = unknown ? '금액 모름' : won(amount);
+    basis = unknown ? '금액 모름' : `${won(amount)}${exVat(draft) ? '(VAT 포함)' : ''}`;
   } else if (rule.basis === 'division') {
     const keys = Object.keys(rule.divisions);
     basis = keys.includes(draft?.[rule.division_field]) ? draft[rule.division_field] : keys[0];
@@ -1910,6 +1960,8 @@ export function varsFor(kind, draft = {}, { me = '', preset = {}, project = null
       if (!consultCosts) d.unit = feeSummary(d.cases.map(r => ({ fee: caseFee(r, d.unit) }))).unit;
     }
   }
+  // 부가세 — 칸이 없던 예전 초안과 구독 품의(부가세까지 셈한 합계)는 VAT 포함이다.
+  if (FIELDS[kind]?.some((f) => f.key === 'vatMode')) d = { ...d, vatMode: VAT_MODES[exVat(d) ? 1 : 0] };
   for (const [name, slot] of Object.entries((RECIPE.purposes[kind] || RECIPE.purposes.purchase).vars)) vars[name] = slotValue(slot, d, me);
   if (kind === 'consult' && !d.cases.length) vars.자문건수 = '0';
   return vars;
@@ -1948,6 +2000,8 @@ export function compose(kind, draft, ctx = {}, tpl = templateOf(kind, null)) {
   // instead — 그 목록에 줄이 있고 이 틀이 그 목록을 쓰면 대신할 목록은 비운다(구독 품의: {{#구독}} 로 적고 {{#품목}} 은 적지 않는다). 틀에 그 자리가 없으면
   // (예전에 등록한 내 양식) 품목 묶음을 그 자리로 바꿔 쓴다(withInstead). 품목 묶음도 없는 틀은 그대로 둔다.
   tpl = { ...tpl, body: withInstead(kind, tpl.body, lists) };
+  // {부가세} 자리가 생기기 전에 등록한 내 양식에는 'VAT 포함' 이 글자로 적혀 있다 — 부가세를 빼고 적는 초안이면 그 글자도 바꿔 쓴다(저장된 양식은 고치지 않는다).
+  if (exVat(draft)) tpl.body = tpl.body.replace(/(VAT|부가세)(\s*)포함/g, '$1$2불포함');
   for (const [name, l] of Object.entries((RECIPE.purposes[kind] || {}).lists || {})) {
     if (l.instead && lists[name]?.length && String(tpl.body || '').includes(`{{#${name}}}`)) lists[l.instead] = [];
   }
@@ -2111,7 +2165,7 @@ export function agentInput(kind, draft = {}, project = null, { ask = '', today =
     usesProjectOf(k) ? nextYearLine(p) : '',
     '',
     '초안의 칸 — key · 이름 [탭]: 지금 값',
-    ...scalars.map((f) => `- ${f.key} · ${f.label} [${where(f)}]: ${agentShown(f, d[f.key])}`),
+    ...scalars.map((f) => `- ${f.key} · ${fieldLabel(f, d)} [${where(f)}]: ${agentShown(f, d[f.key])}`),
     d.currency && d.currency !== 'KRW' ? `- (읽은 문서의 통화: ${d.currency} — 금액 칸은 원화로 적어야 합니다)` : '',
     ...lists.map((f) => `목록 ${f.key}(${f.label}) — 지금 ${Array.isArray(d[f.key]) ? d[f.key].length : 0}줄:\n${clipTo(JSON.stringify(Array.isArray(d[f.key]) ? d[f.key] : []), AGENT_CAP.list)}`),
     attach ? `첨부 목록: ${attach}` : '',
@@ -2199,6 +2253,8 @@ export function applyAgent(kind, draft, data, { touched = [], skip = [] } = {}) 
   if (changed.includes('gist') && !changed.includes('summary') && 'summary' in out && (draft?.summary ?? '') === summaryOf(draft?.gist)) out.summary = summaryOf(out.gist);
   if ((changed.includes('place') || changed.includes('provider')) && 'mode' in out && !changed.includes('mode') && !touched.includes('mode')) out.mode = eduModeOf({ ...out, mode: '' });
   const amount = RECIPE.purposes[kind]?.amount_field;
+  // 부가세만 바꿨으면 금액도 손으로 켤 때처럼 따라간다(금액을 함께 적었으면 그 금액).
+  if (changed.includes('vatMode') && !changed.includes(amount)) Object.assign(out, vatSwitched(out));
   if (amount && changed.includes(amount) && out[amount] != null && out.currency && out.currency !== 'KRW') out.currency = 'KRW';
   return { draft: out, changed, bad, skipped };
 }
