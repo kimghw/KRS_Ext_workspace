@@ -408,7 +408,8 @@ export async function ktxReserve(input = {}, { api = globalThis.chrome, tabId = 
   const seat = ['gen', 'spec'].includes(input.seat) ? input.seat : 'any';
   if (signal?.aborted) return failure('예약 진행을 중지했습니다.', 'RESERVE_CANCELLED');
   if (!api?.tabs?.get || !api.scripting?.executeScript) return failure('코레일 탭을 다룰 수 없어 예약하지 못했습니다.', 'TAB_UNAVAILABLE');
-  if (!Number.isInteger(tabId)) return failure('예약할 코레일 결과 탭이 없습니다. 다시 조회한 뒤 빈자리 대기를 걸어 주세요.', 'RESERVE_NO_TAB');
+  // ‘예약’을 바로 누른 사람도 빈자리 대기를 건 사람도 이 말을 듣는다 — 대기를 다시 걸라고 하지 않고, 두 길 모두 먼저 할 일(다시 조회)을 말한다.
+  if (!Number.isInteger(tabId)) return failure('예약할 코레일 결과 탭이 없습니다. 다시 조회해 주세요.', 'RESERVE_NO_TAB');
   let active = activeReservations.get(api);
   if (!active) { active = new Set(); activeReservations.set(api, active); }
   if (active.has(tabId)) return failure('같은 코레일 탭에서 예약을 진행 중입니다. 현재 예약 확인이 끝난 뒤 다시 진행해 주세요.', 'RESERVE_BUSY');
@@ -416,7 +417,7 @@ export async function ktxReserve(input = {}, { api = globalThis.chrome, tabId = 
   let manual = false;
   try {
     const tab = await Promise.resolve().then(() => api.tabs.get(tabId)).catch(() => null);
-    if (!onKorail(tab, [KORAIL_LIST])) return failure('예약할 코레일 결과 탭이 없습니다. 다시 조회한 뒤 빈자리 대기를 걸어 주세요.', 'RESERVE_NO_TAB');
+    if (!onKorail(tab, [KORAIL_LIST])) return failure('예약할 코레일 결과 탭이 없습니다. 다시 조회해 주세요.', 'RESERVE_NO_TAB');
     const browserInput = typeof api.debugger?.attach === 'function' && typeof api.debugger?.sendCommand === 'function';
     if (browserInput) {
       await api.tabs.update(tabId, { active: true });
@@ -661,7 +662,7 @@ export async function ktxReserve(input = {}, { api = globalThis.chrome, tabId = 
       if (signal?.aborted) return cancelled();
       if (!seen) continue;   // 화면이 넘어가는 중이라 주입이 끊겼다
       if (seen.guard) { if (manual) continue; return stop(seen.guard); }
-      if (seen.login) return { ...failure('코레일 로그인 화면이 나와 예약하지 못했습니다. 그 탭에서 로그인한 뒤 다시 대기를 걸어 주세요.', 'RESERVE_LOGIN'), ...(manual ? { manual: true } : {}) };
+      if (seen.login) return { ...failure('코레일 로그인 화면이 나와 예약하지 못했습니다. 그 탭에서 로그인한 뒤 다시 조회해 주세요.', 'RESERVE_LOGIN'), ...(manual ? { manual: true } : {}) };
       if (['reservation-mismatch', 'condition-mismatch'].includes(seen.why)) {
         return { ...failure('코레일 화면의 열차나 조회 조건이 바뀌어 예약 확인을 멈췄습니다. 현재 예약내역을 확인해 주세요.', 'RESERVE_MISMATCH'), ...(manual ? { manual: true } : {}) };
       }
@@ -747,7 +748,7 @@ function fillSaid(query, page) {
 /**
  * 줄을 눌렀을 때 코레일 화면으로 간다(2026-11-09). 좌석을 읽은 결과 탭(tabId)이 아직 결과 목록이거나 예매를 이어 가는 중(결제 직전)이면 그 탭으로 넘어가고,
  * 전용 창에서 읽었으면(session) 그 창을 앞으로 가져온다.
- * 없거나 닫혔으면 승차권 예매 화면을 사이드패널 옆의 현재 탭에서 열고 조건을 채워 둔다 — 조회 제출은 하지 않는다.
+ * 없거나 닫혔으면 승차권 예매 화면을 사이드패널 옆의 현재 탭에서 열고(그 탭이 좌석을 잡아 둔 코레일 화면이거나 빈자리 대기를 도는 탭이면 새 탭에서) 조건을 채워 둔다 — 조회 제출은 하지 않는다.
  * 조건 없이 부르면 열기만 한다. 현재 탭이 이미 예매 화면이면 다시 불러오지 않고 그 화면에 채운다.
  */
 export async function ktxOpen(input = {}, { api = globalThis.chrome, onStage = () => {}, wait = pause, fillMs = FILL_MS, session = null, tabId = null, openMs = OPEN_MS } = {}) {
@@ -771,7 +772,11 @@ export async function ktxOpen(input = {}, { api = globalThis.chrome, onStage = (
   let tab;
   try {
     const here = wantsFill ? await currentSiteTab(KORAIL_SEARCH, { api }) : null;
-    tab = String(here?.url || '').startsWith(KORAIL_SEARCH) ? here : await openCurrentTab(KORAIL_SEARCH, { api });
+    // 다음 날 열차의 줄은 tabId 없이 온다 — 보고 있는 코레일 탭이 결제를 앞둔 화면이거나 예약하는 중이면 조회 화면으로 덮지 않는다(잡아 둔 좌석의 화면을 잃는다).
+    // 빈자리 대기를 도는 탭도 그대로 둔다 — 덮으면 기다리던 열차가 모두 멈춘다.
+    const held = !!here && (watcher?.tabId === here.id || !!activeReservations.get(api)?.has(here.id) || (onKorail(here, [KORAIL_TICKET]) && !onKorail(here, [KORAIL_MAIN, KORAIL_SEARCH, KORAIL_LIST])));
+    if (held) tab = await api.tabs.create({ url: KORAIL_SEARCH, active: true });
+    else tab = String(here?.url || '').startsWith(KORAIL_SEARCH) ? here : await openCurrentTab(KORAIL_SEARCH, { api });
   } catch (error) {
     return failure(`코레일을 열지 못했습니다. ${String(error?.message || error)}`, 'TAB_OPEN_FAILED');
   }

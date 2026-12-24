@@ -8,7 +8,7 @@
 | `ktx.seats` 좌석 상태 | `ktxbox.js → src/ktx.js ktxSeats → ktxSeatsTab`(옆 탭: `src/korailfill.js` → `src/korailseats.js`) | 20초 안팎 |
 | 〃 예비(옆 탭에서 못 읽었을 때) | `… → com.krs.meetingroom → native/entry.mjs → ktx.mjs → ktx-python/worker.py`(전용 창) | 수십 초 |
 | `ktx.watch` 빈자리 대기 | `ktxbox.js → src/ktx.js ktxWatch`(그 결과 탭을 5초 간격으로 새로고침해 `korailSeatsPage('read')`) | 자리가 날 때까지, 길어야 1시간 |
-| `ktx.open` 줄 누르기 | 결과 탭이 있으면 그 탭으로, 전용 창이면 `브릿지 ktxOpen`, 없으면 `→ src/korailfill.js korailFillPage` | |
+| `ktx.open` 줄 누르기 | 결과 탭이 있으면 그 탭으로, 전용 창이면 `브릿지 ktxOpen`, 없으면 `→ src/korailfill.js korailFillPage`(현재 탭, 좌석을 잡아 두었거나 빈자리를 기다리는 탭이면 새 탭) | |
 
 시간표는 운행 요일·정차역·출발 시각을 메모리에서 검색한다. 결과는 열차 번호·출발/도착·소요 시간이며, 자정을 넘는 구간과 이전 날 출발한 열차의 새벽 정차를 구분한다.
 
@@ -44,7 +44,7 @@
 
 ### 줄 누르기
 
-줄을 누르면 좌석을 읽은 결과 탭으로 넘어간다(그 탭이 아직 결과 목록일 때). 전용 창에서 읽었으면 그 창의 결과 탭을 앞으로 가져온다. 손잡이(tabId·session)는 기록이 아니라 실행 때의 ctx 로 넘긴다. 탭·창이 닫혔거나 좌석을 못 읽었으면 `https://www.korail.com/ticket/search/general`을 사이드패널 옆 현재 탭에서 열고 조건을 채워 둔다. 현재 창에 탭이 없을 때만 새 탭을 연다. 현재 탭이 이미 그 화면이면 다시 불러오지 않는다. 전용 창은 별도 프로필이라 코레일 로그인이 따로 필요하다.
+줄을 누르면 좌석을 읽은 결과 탭으로 넘어간다(그 탭이 아직 결과 목록일 때). 전용 창에서 읽었으면 그 창의 결과 탭을 앞으로 가져온다. 손잡이(tabId·session)는 기록이 아니라 실행 때의 ctx 로 넘긴다. 탭·창이 닫혔거나 좌석을 못 읽었으면 `https://www.korail.com/ticket/search/general`을 사이드패널 옆 현재 탭에서 열고 조건을 채워 둔다. 현재 창에 탭이 없거나, 현재 탭이 좌석을 잡아 둔 코레일 화면(결제 직전)이거나 예약하는 중·빈자리를 기다리는 중일 때만 새 탭을 연다. 현재 탭이 이미 그 화면이면 다시 불러오지 않는다. 전용 창은 별도 프로필이라 코레일 로그인이 따로 필요하다.
 
 ### 코레일 화면에 조건 채워 두기
 

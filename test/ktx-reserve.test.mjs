@@ -216,6 +216,17 @@ test('실행부 — 조건이 다르거나 탭이 없거나 자리가 없어졌�
   }
 });
 
+test('실행부 — 로그인 화면·결과 탭 없음의 까닭은 ‘예약’을 바로 누른 사람에게도 맞는 말이다(대기를 건 적이 없다)', async () => {
+  const login = reserveApi({ settles: [{ login: true }] });
+  const lost = reserveApi({ url: 'https://www.korail.com/ticket/reservation/detail' });
+  for (const [f, tabId, code] of [[login, 7, 'RESERVE_LOGIN'], [lost, 7, 'RESERVE_NO_TAB'], [lost, null, 'RESERVE_NO_TAB']]) {
+    const r = await ktxReserve(TARGET, { api: f.api, tabId, wait: noWait });
+    assert.equal(r.code, code);
+    assert.doesNotMatch(r.error, /대기/);
+    assert.match(r.error, /다시 조회해 주세요\.$/, '로그인하고 나면 그 탭은 결과 목록이 아니다 — 두 길 모두 다시 조회부터');
+  }
+});
+
 test('빈자리 대기 — onFound 를 주면 예약이 끝날 때까지 탭을 다시 읽지 않고 그 답을 싣고, 예약하면 다른 대기를 멈춘다', async () => {
   const empty = { price: '', soldOut: true, soon: false, note: '' };
   const open = { price: '59,800원', soldOut: false, soon: false, note: '' };

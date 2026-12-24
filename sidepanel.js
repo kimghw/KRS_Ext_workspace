@@ -32,6 +32,7 @@ import { ENABLE_KEY as UNCFM_ENABLE_KEY, unconfirmedEnabled } from './src/unconf
 import { TABS_KEY, TAB_MODES, TAB_LABELS, hiddenTabs, tabShown, firstShown, toggleTab, visibleTabs, startMode } from './src/tabpick.js';
 import { fmtTime, todayStr, buildGrid, canDelete } from './src/parse.js';
 import { isFoldedRoom, FOLD_LABEL, sortRooms, setRoomOrder, setRoomFold, movedOrder } from './src/roomorder.js';
+import { carLock } from './src/carfind.js';
 import { createAttendPanel } from './attendpanel.js';
 import { createGongmunPanel } from './gongmunpanel.js';
 import { createRndPanel } from './rndpanel.js';
@@ -372,10 +373,11 @@ function render(day) {
     .map((s) => `<th class="hour" scope="col">${String(Math.floor(s.start / 60)).padStart(2, '0')}</th>`)
     .join('');
 
-  const tipFor = (s) => {
+  const tipFor = (s, shut) => {
     const span = `${fmtTime(s.start)}~${fmtTime(s.end)}`;
     if (s.state === 'busy') return `${span} · 사용 중${s.by ? ` · ${s.by}` : ''}${s.fresh ? ' (방금 예약함)' : s.mine ? ' (내 예약)' : ''}`;
     if (s.state === 'unknown') return `${span} · 확인 불가 (예약 여부를 읽지 못했습니다)`;
+    if (shut) return `${span} · ${shut}`;
     return `${span} 예약 가능`;
   };
 
@@ -385,20 +387,24 @@ function render(day) {
 
   const rows = grid.map((row, ri) => {
     const r = row.room;
+    // 사이트가 이 사람에게 신청을 막은 차량(임원용·사전 협의 차량)은 비어 있어도 잠그고 까닭을 적는다 — 다 적고 보낼 때에야 안 된다고 하지 않게. 말과 꼴은 근태 폼의 차량 조회와 같다.
+    const lock = r.blocked ? carLock(r, '') : '';
     const cells = row.slots.map((s, si) => {
-      const tip = tipFor(s);
+      const tip = tipFor(s, lock && `${lock} — ${r.blocked}`);
       const mine = `${s.mine ? ' mine' : ''}${s.fresh ? ' fresh' : ''}`;
-      const interactive = s.state === 'free' ? ' tabindex="0" role="button" aria-pressed="false"' : '';
-      return `<td class="slot ${s.state}${mine}" data-r="${ri}" data-s="${si}" title="${escapeHtml(tip)}"` +
+      const look = lock && s.state === 'free' ? 'locked' : s.state;
+      const interactive = look === 'free' ? ' tabindex="0" role="button" aria-pressed="false"' : '';
+      return `<td class="slot ${look}${mine}" data-r="${ri}" data-s="${si}" title="${escapeHtml(tip)}"` +
         ` aria-label="${escapeHtml(`${r.name} · ${tip}`)}"${interactive}><span class="slot-fill" aria-hidden="true"></span></td>`;
     }).join('');
     const name = (r.label || r.name).replace(/\s*\(\s*\d+\s*층\s*\)\s*$/, '');
     const meta = [r.floor != null ? `<span>${escapeHtml(r.floor)}층</span>` : '',
-      r.seats ? `<span class="seats">${escapeHtml(r.seats)}석</span>` : ''].filter(Boolean).join('<span aria-hidden="true">·</span>');
+      r.seats ? `<span class="seats">${escapeHtml(r.seats)}석</span>` : '',
+      lock ? `<span class="lock">${escapeHtml(lock)}</span>` : ''].filter(Boolean).join('<span aria-hidden="true">·</span>');
     // 회의실 이름은 끌어서 줄 차례를 바꾸는 손잡이다(Alt+↑↓ 도 같다). 차량 차례는 사이트 그대로.
     const handle = isCar() ? '' : ` data-r="${ri}" draggable="true" tabindex="0"`;
-    const tipName = isCar() ? r.name : `${r.name} — 끌어서 차례 바꾸기(Alt+↑↓)`;
-    return `<tr${folded[ri] ? ' class="folded"' : ''}><th class="room" scope="row"${handle} title="${escapeHtml(tipName)}"><span class="rname">${escapeHtml(name)}</span>` +
+    const tipName = isCar() ? `${r.name}${lock && ` — ${r.blocked}`}` : `${r.name} — 끌어서 차례 바꾸기(Alt+↑↓)`;
+    return `<tr${folded[ri] ? ' class="folded"' : lock ? ' class="locked"' : ''}><th class="room" scope="row"${handle} title="${escapeHtml(tipName)}"><span class="rname">${escapeHtml(name)}</span>` +
       (meta ? `<span class="room-meta">${meta}</span>` : '') + `</th>${cells}</tr>`;
   });
 
@@ -639,6 +645,11 @@ async function reloadFor(run, date, region = state.region) {
 }
 
 function paintPicks() {
+  // 화면이 짧아져 위로 당겨지면(× 로 빼기, 타부서 회의실 접기) 크롬은 옛 자리를 붙들어 두었다가, 다음 칸을 눌러 카드가 서거나 길어지는 순간 그리로 되돌린다
+  // — 누른 칸이 손끝에서 달아나 끌어도 한 칸만 골라진다. 실제로 움직이면 놓으므로, 카드를 그리기 전에 1px 갔다 온다.
+  const at = window.scrollY;
+  if (at > 0 && state.picks.length) { window.scrollTo({ top: at - 1 }); window.scrollTo({ top: at }); }
+
   for (const td of el.grid.querySelectorAll('td.slot')) {
     td.classList.remove('picked');
     if (td.classList.contains('free')) td.setAttribute('aria-pressed', 'false');
@@ -799,6 +810,11 @@ function explainBlocked(room, slot) {
     setStatus('이 칸은 예약 여부를 읽지 못해 고를 수 없습니다.', 'error');
     return;
   }
+  const { blocked } = state.day.grid[room].room;
+  if (blocked && s.state === 'free') {
+    setStatus(`사이트가 이 차량의 신청을 막고 있습니다 — ${blocked}`, 'error');
+    return;
+  }
   if (s.mine) {
     // 사이트에 수정 기능이 따로 있고, 우리는 이어 붙이는 쪽을 안내한다
     const free = nextFreeAfter(room, slot);
@@ -826,6 +842,15 @@ function nextFreeAfter(room, slot) {
     if (slots[i].state === 'busy') break;
   }
   return null;
+}
+
+/**
+ * 칸을 누르고 있는 동안은 세로 막대를 지금 있는 대로 둔다(없으면 없는 대로). 카드가 서며 막대가 새로 생기면 폭이 줄어 표가 밀린다
+ * — 끌어도 한 칸만 골라지거나, 누르기만 했는데 옆 칸까지 골라진다. 손을 떼면 푼다.
+ */
+function holdBar(on) {
+  const page = document.documentElement;
+  page.style.overflowY = !on ? '' : page.scrollHeight > page.clientHeight ? 'scroll' : 'hidden';
 }
 
 function attachDrag() {
@@ -867,6 +892,7 @@ function attachDrag() {
     state.picks = state.picks.filter((p) => p.kind !== 'cancel');
     state.picks.push({ room, from: slot, to: slot, kind: 'book' });
     state.drag = { room, anchor: slot, idx: state.picks.length - 1 };
+    holdBar(true);
     paintPicks();
   });
 
@@ -2937,6 +2963,12 @@ async function applyFound(i) {
   if (!state.day || state.day.date !== r.date) return;
   const ri = state.day.grid.findIndex((g) => g.room.name === r.room.name);
   if (ri < 0) return;
+  // 표에서 잠긴 차량은 찾은 후보로 눌러도 골라 두지 않는다 — 보내면 어차피 거절된다.
+  const { blocked } = state.day.grid[ri].room;
+  if (blocked) {
+    setAskNote(`사이트가 이 차량의 신청을 막고 있습니다 — ${blocked}`, 'error');
+    return;
+  }
 
   // 접어 둔 방이 걸렸으면 펼친다. 골라 놓고 그 줄이 안 보이면 무엇을 고른 것인지 알 수 없다.
   if (!state.foldOpen && isFoldedRoom(state.day.grid[ri].room)) {
@@ -3588,6 +3620,7 @@ async function init() {
 
   // 드래그는 표 밖에서 손을 떼도 끝나야 한다.
   window.addEventListener('mouseup', () => {
+    holdBar(false);   // 누른 채 표를 다시 읽어 끌기가 끊겼어도 푼다
     if (state.drag) {
       state.drag = null;
       normalizePicks();

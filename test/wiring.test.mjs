@@ -2480,10 +2480,11 @@ console.log('공문 탭 — 구매: 구독 품의(2026-12-23 사용자 지정: "
   pick('#gmSubs [data-i="1"] [data-k="planPick"]', 'Max\u0001month');
   type('#gmSubs [data-i="1"] [data-k="months"]', '12');
   await settle();
-  t('외화 플랜을 더하면 환율을 적을 때까지 합계를 셈하지 못해 한도 알림이 선다', () => {
+  t('외화 플랜을 더하면 환율을 적을 때까지 합계를 셈하지 못해 공문이 서지 않는다 — 한도 알림은 띄우지 않는다', () => {
     assert.ok(doc.querySelector('#gmSubs [data-sub="rate"]'));
     assert.equal(doc.querySelector('#gongmun [data-key="total"]').value, '');
-    assert.ok(!doc.getElementById('gmLimit').classList.contains('hidden'));
+    assert.ok(doc.getElementById('gmViewDoc').disabled);
+    assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'), '합계를 모를 때의 한도 알림은 뺐다(2026-12-24)');
     assert.match(doc.querySelector('#gmSubs [data-i="1"] [data-amount]').textContent, /환율 없음\(USD\)/);
     assert.equal(doc.getElementById('gmViewDraft').getAttribute('aria-selected'), 'true', '구독 줄을 적는 중에는 읽은 내용 탭으로 옮기지 않는다 — 환율 칸이 작성 내용 탭에 있다');
   });
@@ -5069,28 +5070,38 @@ console.log('실행자 — 차량 탭의 일은 회의실 사이트로 가지 �
   });
 
   // 사이트가 예약 버튼에서 막는 차량(임원용 그랜저 189오9673 — 그날 비어 있다). 사이트에서는 "문의 바랍니다" 가 뜨고 폼이 열리지 않는다.
-  // 확장은 폼 주소를 바로 열 수 있지만, 목록에서 읽어 둔 막음을 지켜 보내지 않는다.
+  // 확장은 폼 주소를 바로 열 수 있지만, 목록에서 읽어 둔 막음을 지켜 고르게 하지도 않는다(근태 폼의 차량 조회와 같다).
   doc.getElementById('clearPick').click();
+  const press = (td) => {
+    td.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    window.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+  };
   const exec = [...grid.querySelectorAll('tbody tr')].find((tr) => /189오9673/.test(tr.querySelector('th')?.title || ''));
-  exec.querySelector('td.slot.free').dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, button: 0 }));
-  window.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+  press(exec.querySelector('td.slot:not(.busy)'));
   doc.getElementById('fPlace').value = '부산시청';
   const gets = calls.urls.filter((u) => /Admin_View_New/.test(u)).length;
   doc.getElementById('submit').click();
-  await until(() => /막고 있습니다/.test(doc.getElementById('status').textContent));
-  t('사이트가 막는 차량(임원용)은 차량 탭에서 골라도 신청을 보내지 않는다 — 신청 폼을 열지도 않고 사이트의 문구로 말한다', () => {
-    assert.match(doc.getElementById('status').textContent, /1건 실패\. 사이트가 이 차량의 신청을 막고 있습니다 — 차량 이용 시 지원팀/);
+  await new Promise((r) => setTimeout(r, 50));
+  t('사이트가 막는 차량(임원용)은 차량 탭에서 고를 수 없다 — 사이트의 문구로 말하고, 신청 폼을 열지도 보내지도 않는다', () => {
+    assert.match(doc.getElementById('status').textContent, /^사이트가 이 차량의 신청을 막고 있습니다 — 차량 이용 시 지원팀/);
+    assert.ok(doc.getElementById('booking').classList.contains('hidden'));
     assert.equal(posts.length, before.posts);
     assert.equal(calls.urls.filter((u) => /Admin_View_New/.test(u)).length, gets);
   });
-  t('그 실패도 행위 기록으로 남는다 — car.reserve 기록(칸·사전설정·지문)과 결과만, 실행기에 준 한 건(payload)·손잡이·바이트는 없다', () => {
-    const e = (store.activityLog || []).find((x) => x.kind === 'reserve' && !x.ok && /189오9673/.test(x.text || ''));
+
+  // 막지 않은 차량인데 신청 폼이 열리지 않는다 — 흉내 낸 사이트는 폼 자리에도 목록을 준다.
+  press(next);
+  doc.getElementById('submit').click();
+  await until(() => /1건 실패/.test(doc.getElementById('status').textContent));
+  t('실패한 신청도 행위 기록으로 남는다 — car.reserve 기록(칸·사전설정·지문)과 결과만, 실행기에 준 한 건(payload)·손잡이·바이트는 없다', () => {
+    assert.equal(posts.length, before.posts);
+    const e = (store.activityLog || []).find((x) => x.kind === 'reserve' && !x.ok && /181허4309/.test(x.text || ''));
     assert.ok(e, JSON.stringify((store.activityLog || []).map((x) => [x.kind, x.text])));
-    assert.match(e.text, /실패: 사이트가 이 차량의 신청을 막고 있습니다/);
+    assert.match(e.text, /실패: 신청 폼에서 .*제출하지 않았습니다/);
     assert.equal(e.data.record.action, 'car.reserve');
     assert.match(e.data.record.hash, /^[0-9a-f]{8}$/);
     assert.deepEqual([e.data.record.by, e.data.record.input.place, e.data.record.input.date, e.data.submitted], ['ui', '부산시청', '2026-09-16', false]);
-    assert.match(e.data.record.input.car, /189오9673/);
+    assert.match(e.data.record.input.car, /181허4309/);
     assert.ok('me' in e.data.record.preset, '사전설정 키는 값이 비어도 있다');
     assert.equal('payload' in e.data, false);
     assert.equal(/dataUrl|"del"|blocked/.test(JSON.stringify(e.data)), false);

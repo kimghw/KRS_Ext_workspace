@@ -83,12 +83,129 @@ test('차량 — 취소할 예약만 골랐으면 행선지·동승자를 묻지
   assert.deepEqual([p.shown('submit'), p.shown('carFields')], [true, true]);
 });
 
+test('화면이 짧아져 위로 당겨진 뒤(× 로 다 뺐을 때·하나만 뺐을 때·타부서 회의실을 접었을 때), 다음 칸을 누르는 동안 화면이 옛 자리로 튀지 않는다', async () => {
+  const p = await boot('room');
+  // jsdom 에는 배치가 없어 크롬에서 잰 것을 흉내 낸다 — 화면이 짧아지면 위로 당기면서 옛 자리를 붙들어 두었다가 다시 길어지면 그리로 되돌리고, 실제로 스크롤하면 놓는다.
+  let folded = 0;   // 펴 둔 타부서 회의실 줄의 높이
+  const most = () => 75 + folded + (p.shown('booking') ? 224 + 47 * p.rows().length : 0);
+  let top = 0;
+  let held = null;
+  const settle = () => {
+    if (top > most()) { held ??= top; top = most(); }
+    if (held !== null) { top = Math.min(held, most()); if (top === held) held = null; }
+    return top;
+  };
+  Object.defineProperty(p.window, 'scrollY', { configurable: true, get: settle });
+  p.window.scrollTo = (o) => { const to = Math.max(0, Math.min(o.top, most())); if (to !== settle()) held = null; top = to; };
+  p.window.scrollBy = (x, y) => p.window.scrollTo({ top: settle() + y });
+  const mouse = (type, s) => p.cell(s).dispatchEvent(new p.window.MouseEvent(type, { button: 0, bubbles: true }));
+  const bottom = () => { p.window.scrollTo({ top: 9999 }); return p.window.scrollY; };
+
+  p.press(3);
+  assert.equal(bottom(), 346);
+  p.doc.querySelector('#pickList .pk-del').click();
+  assert.deepEqual([p.shown('booking'), p.window.scrollY], [false, 75]);
+  mouse('mousedown', 4);
+  assert.deepEqual([p.rows().length, p.window.scrollY], [1, 75], '누르고 있는 칸이 손끝에서 달아나지 않는다');
+  mouse('mouseup', 4);
+
+  p.press(7);
+  assert.equal(bottom(), 393);
+  p.doc.querySelector('#pickList .pk-del').click();
+  assert.equal(p.window.scrollY, 346);
+  mouse('mousedown', 4);
+  assert.deepEqual([p.rows().length, p.window.scrollY], [2, 346], '하나만 뺐을 때');
+  mouse('mouseup', 4);
+
+  p.$('clearPick').click();
+  folded = 80;
+  assert.equal(bottom(), 155);
+  folded = 0;
+  assert.equal(p.window.scrollY, 75);
+  mouse('mousedown', 4);
+  assert.deepEqual([p.rows().length, p.window.scrollY], [1, 75], '접은 뒤');
+});
+
+test('칸을 누르고 있는 동안은 세로 막대를 지금 있는 대로 둔다 — 카드가 서며 막대가 생기면 표가 밀려 한 칸만, 또는 옆 칸까지 골라진다', async () => {
+  const p = await boot('room');
+  const page = p.doc.documentElement;
+  Object.defineProperty(page, 'clientHeight', { configurable: true, value: 1100 });
+  Object.defineProperty(page, 'scrollHeight', { configurable: true, get: () => (p.shown('booking') ? 1246 : 1100) });
+  const mouse = (type, node) => node.dispatchEvent(new p.window.MouseEvent(type, { button: 0, bubbles: true }));
+  mouse('mousedown', p.cell(3));
+  mouse('mouseover', p.cell(5));
+  assert.deepEqual([p.shown('booking'), page.style.overflowY], [true, 'hidden'], '카드가 서도 막대가 새로 생기지 않는다');
+  mouse('mouseup', p.doc.body);
+  assert.deepEqual([p.rows(), page.style.overflowY], [['예약11:00~14:00'], ''], '표 밖에서 떼도 풀려 카드까지 내려갈 수 있다');
+  mouse('mousedown', p.cell(8));
+  assert.equal(page.style.overflowY, 'scroll', '이미 있는 막대는 그대로 둔다');
+  p.$('tabCar').click();
+  mouse('mouseup', p.doc.body);
+  assert.equal(page.style.overflowY, '', '누른 채 끌기가 끊겨도 풀린다');
+});
+
 /** 살아 있는 화면 — 사이트에서 읽은 것처럼(문서 손잡이 doc 이 있어야 보낼 수 있다). */
 const live = (region, rooms, reservations = []) => ({
   date: TODAY, region, regions: ['부산', '서울'], rooms, reservations, reservationsAllRegions: reservations, confident: true, reason: '',
   doc: {}, grid: buildGrid(rooms, reservations, { start: 8, end: 18 }, { confident: true }),
 });
 const until = async (ok) => { for (let i = 0; i < 60 && !ok(); i++) await sleep(25); };
+
+/** 사이트가 예약 버튼에서 막는 차량(안내가 붙은 것·없는 것)과, 안내는 붙었지만 막지 않는 차량. */
+const WHY = '차량 이용 시 지원팀에 문의 바랍니다.';
+const GATED = [
+  { name: '모형차1', label: '모형차1', value: '1', seats: null, note: '[임원용 차량]', blocked: WHY },
+  { name: '모형차2', label: '모형차2', value: '2', seats: null, note: '', blocked: '<b>문의</b> 바랍니다.' },
+  { name: '모형차3', label: '모형차3', value: '3', seats: null, note: '[협약본부 전용 차량]', blocked: '' }];
+
+test('차량 — 사이트가 신청을 막은 차량은 근태 폼의 차량 조회처럼 표에서 잠겨 보이고, 누르면 그 까닭을 말한다(내 예약은 그대로 취소할 수 있다)', async () => {
+  const p = await boot('car', { [`day|car|${TODAY}`]: { ...day('car', '모형차1'), rooms: GATED } });
+  const heads = [...p.doc.querySelectorAll('#grid tbody th.room')];
+  assert.deepEqual(heads.map((th) => th.title), [`모형차1 — ${WHY}`, '모형차2 — <b>문의</b> 바랍니다.', '모형차3']);
+  assert.deepEqual(heads.map((th) => th.querySelector('.room-meta')?.textContent ?? ''), ['[임원용 차량]', '사이트에서 문의 후 사용', '']);
+  const cells = [0, 1, 2].map((r) => p.doc.querySelector(`#grid td.slot[data-r="${r}"][data-s="4"]`));
+  assert.deepEqual(cells.map((td) => td.className), ['slot locked', 'slot locked', 'slot free']);
+  assert.deepEqual(cells.map((td) => td.title), [`12:00~13:00 · [임원용 차량] — ${WHY}`, '12:00~13:00 · 사이트에서 문의 후 사용 — <b>문의</b> 바랍니다.', '12:00~13:00 예약 가능']);
+  assert.equal(cells[0].getAttribute('aria-label'), `모형차1 · ${cells[0].title}`);
+  assert.deepEqual(cells.map((td) => [td.getAttribute('role'), td.getAttribute('tabindex')]), [[null, null], [null, null], ['button', '0']]);
+
+  p.press(4);
+  p.drag(3, 5);
+  p.key(4);
+  assert.deepEqual([p.rows(), p.shown('booking')], [[], false], '다 적은 뒤에야 안 된다고 하지 않는다');
+  assert.equal(p.$('status').textContent, `사이트가 이 차량의 신청을 막고 있습니다 — ${WHY}`);
+  p.press(1);
+  assert.deepEqual(p.rows(), ['취소09:00~10:00']);
+});
+
+test('차량 — 잠긴 칸의 꼴은 근태 폼의 잠긴 차량과 같다(흐린 이름, 점선)', () => {
+  const css = fs.readFileSync(new URL('../sidepanel.css', import.meta.url), 'utf8');
+  const rule = (selector) => (css.split('\n').find((line) => line.startsWith(`${selector} {`)) || '').trim();
+  assert.match(rule('.attend .at-car.locked'), /dashed/);
+  assert.match(rule('td.slot.locked .slot-fill'), /dashed/);
+  const look = (selector) => rule(selector).slice(selector.length);
+  assert.ok(look('.attend .at-car.locked .at-car-name'));
+  assert.equal(look('table.grid tr.locked .rname'), look('.attend .at-car.locked .at-car-name'));
+});
+
+test('차량 — 말로 찾은 후보가 사이트가 막은 차량이면 골라 두지 않고 까닭을 말한다', async (t) => {
+  const { loadDay } = RUNNERS.car;
+  t.after(() => { Object.assign(RUNNERS.car, { loadDay }); });
+  RUNNERS.car.loadDay = async (date) => ({ ...live(null, GATED), date });
+  const p = await boot('car', { apiKey: 'test-key' });
+  await until(() => p.$('grid').getAttribute('aria-busy') === 'false' && !p.$('askInput').disabled);
+  p.$('askInput').value = '오늘 12시~13시';
+  p.$('askGo').disabled = false;
+  p.$('askGo').click();
+  const found = (name) => [...p.doc.querySelectorAll('#askList li')].find((li) => li.textContent.includes(name));
+  await until(() => found('모형차1') && found('모형차3'));
+  found('모형차1').click();
+  await until(() => /막고 있습니다/.test(p.$('askNote').textContent));
+  assert.deepEqual([p.rows(), p.shown('booking'), p.$('askNote').textContent], [[], false, `사이트가 이 차량의 신청을 막고 있습니다 — ${WHY}`]);
+  found('모형차3').click();
+  await until(() => p.rows().length);
+  assert.equal(p.rows().length, 1, '막지 않은 차량은 전처럼 골라 둔다');
+});
 
 test('거절된 까닭을 Claude 에게 묻는 동안에는 ‘예약하기’가 다시 눌리지 않고, 그 까닭은 자동 갱신이 지우지 않는다', async (t) => {
   const { loadDay, reserve } = RUNNERS.room;

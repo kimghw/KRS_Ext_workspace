@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { KORAIL_SEARCH, KORAIL_LIST, WATCH_LIMIT_MS, ktxSeats, ktxSeatsTab, ktxOpen, ktxWatch, ktxWatchStop, openSeat } from '../src/ktx.js';
+import { KORAIL_SEARCH, KORAIL_LIST, WATCH_LIMIT_MS, ktxSeats, ktxSeatsTab, ktxOpen, ktxReserve, ktxWatch, ktxWatchStop, openSeat } from '../src/ktx.js';
 import { korailFillPage } from '../src/korailfill.js';
 import { korailSeatsPage, shapeSeatRows } from '../src/korailseats.js';
 const require = createRequire(process.env.JSDOM_BASE || import.meta.url);
@@ -158,6 +158,45 @@ test('줄을 누르면 좌석을 읽은 결과 탭으로 넘어가고, 그 탭�
     assert.deepEqual([filled.ok, filled.filled], [true, true]);
     assert.deepEqual(gone.kinds(), ['query', 'fill']);
   }
+});
+
+test('결과 탭 없이 온 줄(다음 날 열차)은 보고 있는 코레일 탭이 좌석을 잡아 둔 화면이거나 예약하는 중이거나 빈자리를 기다리는 중이면 그 탭을 두고 새 탭에서 채운다', async () => {
+  const NEXT = { ...INPUT, date: '2026-11-14' };
+  /** 사이드 패널 옆에서 보고 있는 탭 하나 — 창의 탭 찾기가 그 탭을 준다. */
+  const beside = (url) => {
+    const f = tabsApi({ open: [{ id: 4, url, active: true }] });
+    f.api.tabs.query = async (q) => { f.calls.push(['query', q]); return [f.tabs.get(4)]; };
+    return f;
+  };
+  for (const url of ['https://www.korail.com/ticket/reservation/detail', 'https://www.korail.com/ticket/reservation/list']) {
+    const f = beside(url);
+    const r = await ktxOpen(NEXT, { api: f.api, wait: noWait });
+    assert.deepEqual([r.ok, r.filled, f.tabs.get(4).url], [true, true, url], '결제를 앞둔 화면은 그대로다');
+    assert.deepEqual(f.calls.slice(1), [['create', { url: KORAIL_SEARCH, active: true }], ['script', 500, 'fill']]);
+  }
+  // 예약하는 중 — 아직 결과 목록이지만 좌석을 고르고 있거나 사람이 직접 예매하고 있다.
+  const f = beside(KORAIL_LIST);
+  const { executeScript } = f.api.scripting;
+  let letGo;
+  const working = new Promise((resolve) => { letGo = resolve; });
+  f.api.scripting.executeScript = async (o) => { if (o.func !== korailFillPage) { await working; throw new Error('끝'); } return executeScript(o); };
+  const booking = ktxReserve({ ...INPUT, train: '024', dep: '09:26' }, { api: f.api, tabId: 4, wait: noWait });
+  await ktxOpen(NEXT, { api: f.api, wait: noWait });
+  assert.deepEqual([f.tabs.get(4).url, f.tabs.get(500)?.url], [KORAIL_LIST, KORAIL_SEARCH], '예약하던 탭은 그대로다');
+  letGo();
+  await booking;
+  // 빈자리를 기다리는 중 — 덮으면 기다리던 열차가 모두 멈춘다.
+  const w = beside(KORAIL_LIST);
+  const soon = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+  const waiting = ktxWatch({ ...INPUT, train: '182' }, { api: w.api, tabId: 4, wait: soon });
+  await ktxOpen(NEXT, { api: w.api, wait: noWait });
+  assert.deepEqual([w.tabs.get(4).url, w.tabs.get(500)?.url], [KORAIL_LIST, KORAIL_SEARCH], '기다리던 탭은 그대로다');
+  await ktxWatchStop();
+  assert.equal((await waiting).stopped, true, '멈출 때까지 기다리고 있었다');
+  // 조회만 한 결과 목록은 잃을 것이 없다 — 전처럼 그 탭에서 연다.
+  const list = beside(KORAIL_LIST);
+  assert.equal((await ktxOpen(NEXT, { api: list.api, wait: noWait })).filled, true);
+  assert.deepEqual([list.tabs.size, list.tabs.get(4).url], [1, KORAIL_SEARCH]);
 });
 
 /** 코레일 화면 흉내 — jsdom 은 배치를 하지 않으므로 붙어 있는 것을 보이는 것으로 친다. */
