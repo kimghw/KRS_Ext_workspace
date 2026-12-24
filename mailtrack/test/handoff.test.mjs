@@ -79,7 +79,7 @@ async function mailWith(t, { handoff = null, book = sample(), files = FILES, bui
   t.after(() => { mail.hide(); window.close(); });
   await mail.show();
   await mail.state().bg;
-  return { window, $, store, mail, saved, logs, item: (id) => store.mailtrackBook.items.find((x) => x.id === id) };
+  return { window, $, store, storage, mail, saved, logs, item: (id) => store.mailtrackBook.items.find((x) => x.id === id) };
 }
 
 /** 흉내 송부 — plan 은 행정 담당 홍길동, send 는 받은 기록·ZIP 을 적어 둔다. failFor 의 위원 이름이면 던진다. */
@@ -366,6 +366,211 @@ test('송부 — 채널·검색·선택을 바꿔도 공통 글을 유지하고 
   assert.ok(['s1', 's2'].every(id => item(id).consult.handoffs[0].file === file.name));
   await until(() => find('.status')?.textContent.includes('발송됨 · 2명'));
   assert.equal(send(), null);
+});
+
+/** 두 위원의 서류를 모두 확인해 둔 장부. */
+function confirmedBook() {
+  const book = sample();
+  for (const it of book.items) {
+    const [p] = consultPeople(it);
+    it.consult.confirms = [{ address: p.address, stamp: p.sign, at: '2026-12-19T11:00:00Z' }];
+  }
+  return book;
+}
+const FULL = async () => { throw new Error('저장 공간이 가득 찼습니다'); };
+
+test('송부 — 보냈는데 발송 기록을 저장하지 못하면 창을 닫아도 발송됨으로 보이고, 다시 열면 이미 보냈다고 말한다. 기록만 다시 저장하고 서류는 다시 보내지 않는다', async (t) => {
+  const handoff = fakeHandoff();
+  const { $, item, store, storage, mail, window } = await mailWith(t, { handoff, book: confirmedBook() });
+  const { find } = messageEditor($, window);
+  const person = (id) => $('mtList').querySelector(`.mt-person[data-open="${id}"]`);
+  const count = () => $('mtList').querySelector('.mt-consult-count').textContent;
+  const rows = () => [...$('mail').querySelectorAll('.mt-pop .mt-pop-member')];
+  const open = async (btn) => { btn.click(); await until(() => find('.mt-pop-members'), '송부 창'); };
+  await open($('mtList').querySelector('.mt-item-handoff'));
+  rows()[1].querySelector('input').click();   // 김 위원은 나중에
+  const save = storage.set;
+  storage.set = FULL;
+  find('[data-pop="send"]').click();
+  await until(() => /발송 기록을 저장하지 못했습니다/.test(find('.status')?.textContent), '기록 실패');
+  assert.match(find('.status').textContent, /저장 공간이 가득 찼습니다/);
+  find('.mt-actions [data-pop="close"]').click();
+  assert.equal(handoff.sent.length, 1);
+  assert.equal(item('s1').consult.handoffs, undefined, '장부에는 없다');
+  // 닫은 뒤 — 목록이 보냈다는 것을 안다.
+  assert.equal(person('s1').querySelector('.mt-person-state').textContent, '발송됨');
+  assert.match(person('s1').title, /발송 기록을 저장하지 못했습니다/);
+  assert.equal(person('s2').querySelector('.mt-person-state').textContent, '확인함');
+  assert.match(count(), / · 확인 2 · 발송됨 1 · 발송 기록 저장 안 됨 1$/);
+  // 상세에서 그 위원만 열면 이미 보냈다고 말하고 보내기가 없다.
+  person('s1').querySelector('.mt-person-open').click();
+  await until(() => $('mtDetail').classList.contains('mt-member'), '위원 상세');
+  assert.equal($('mtConsultList').querySelector('.mt-expect-state').textContent, '발송됨');
+  await open($('mtConsultList').querySelector('[data-handoff="0"]'));
+  assert.equal(find('[data-pop="send"]'), null, '보낼 위원이 없으면 보내기가 없다');
+  assert.match(find('.status.error').textContent, /^이가상\(가상대학교\) 발송됨 · 발송 기록을 저장하지 못했습니다. 다시 보내지 마세요.$/);
+  find('.mt-actions [data-pop="close"]').click();
+  $('mtBack').click();
+  // 묶음에서 열면 보낸 위원은 빠져 있고, 자동 송부에도 맡기지 못한다(장부만 보고 보내서 한 번 더 간다).
+  await open($('mtList').querySelector('.mt-item-handoff'));
+  assert.deepEqual(rows().map((r) => r.querySelector('input').checked), [false, true]);
+  assert.match(rows()[0].textContent, /발송됨.*홍길동 · 발송 기록 저장 안 됨/);
+  assert.match(find('.status.error').textContent, /이가상.*다시 보내지 마세요/);
+  assert.ok(find('[data-pop="auto"]').disabled);
+  assert.match(find('[data-auto-error]').textContent, /발송 기록을 먼저 저장/);
+  find('[data-pop="record"]').click();
+  await until(() => /가득 찼습니다/.test(find('.status')?.textContent) && !find('[data-pop="record"]').disabled, '또 실패');
+  storage.set = save;
+  find('[data-pop="record"]').click();
+  await until(() => item('s1').consult.handoffs?.length === 1 && !find('[data-pop="record"]'), '발송 기록');
+  const [h] = item('s1').consult.handoffs;
+  assert.deepEqual([h.address, h.to, h.channel, h.file, h.stamp], [LEE, { id: 'hgd', name: '홍길동' }, 'memo', '자문서류_이가상_가상대.zip', consultPeople(item('s1'))[0].sign]);
+  assert.equal(handoff.sent.length, 1, '서류는 다시 보내지 않는다');
+  assert.match(find('.status').textContent, /발송 기록을 저장했습니다/);
+  assert.equal(find('.status.error'), null);
+  assert.match(rows()[0].textContent, /발송됨/);
+  assert.doesNotMatch(rows()[0].textContent, /저장 안 됨/);
+  assert.match(count(), / · 확인 2 · 발송됨 1$/);
+  // 저장한 뒤에는 그 창에서 바로 남은 위원만 자동 송부로 맡길 수 있다.
+  find('[data-pop="auto"]').click();
+  find('[data-pop="approve"]').click();
+  await until(() => store.mailtrackHandoffJobs?.length === 1, '자동 송부');
+  await mail.state().handoffRun;
+  assert.deepEqual(store.mailtrackHandoffJobs[0].entries.map((e) => e.itemId), ['s2']);
+  $('mtList').querySelector('.mt-item-handoff').click();
+  await until(() => find('[data-pop="cancel-auto"]'), '자동 송부 대기');
+  find('[data-pop="cancel-auto"]').click();
+  await until(() => !store.mailtrackHandoffJobs.length, '자동 송부 해제');
+});
+
+test('송부 — 발송 기록을 저장하지 못한 뒤 그 위원의 서류가 바뀌었으면 보낸 것으로 치지 않고, 다시 확인한 서류를 보낼 수 있다', async (t) => {
+  const handoff = fakeHandoff();
+  const files = [...FILES, ['s1', 'r1', 'a9', '이력서.pdf', '%PDF 이력서 뒤에 온 것']];
+  const { $, item, store, storage, mail, window } = await mailWith(t, { handoff, book: confirmedBook(), files });
+  const { find } = messageEditor($, window);
+  const row = () => find('.mt-pop-member');
+  const state = () => $('mtConsultList').querySelector('.mt-expect-state').textContent;
+  $('mtList').querySelector('.mt-person-open[data-open="s1"]').click();
+  await until(() => $('mtDetail').classList.contains('mt-member'), '위원 상세');
+  const open = async () => { $('mtConsultList').querySelector('[data-handoff="0"]').click(); await until(() => find('.mt-pop-members'), '송부 창'); };
+  await open();
+  const save = storage.set;
+  storage.set = FULL;
+  find('[data-pop="send"]').click();
+  await until(() => find('.status.error'), '기록 실패');
+  storage.set = save;
+  find('.mt-actions [data-pop="close"]').click();
+  assert.equal(state(), '발송됨');
+  // 새 첨부가 와서 다시 확인했다.
+  const it = store.mailtrackBook.items.find((x) => x.id === 's1');
+  it.replies.find((r) => r.id === 'r1').attachments.push({ id: 'a9', name: '이력서.pdf', size: 20, stored: true });
+  it.consult.confirms = [{ address: LEE, stamp: consultPeople(normalizeBook(store.mailtrackBook).items.find((x) => x.id === 's1'))[0].sign, at: '2026-12-19T11:30:00Z' }];
+  await mail.applyPersonalSync();
+  await until(() => state() === '확인함', '바뀐 서류를 확인한 것');
+  await open();
+  assert.match(row().textContent, /발송 후 서류가 바뀜/);
+  assert.equal(find('.mt-pop-member .mt-chip.received'), null);
+  assert.equal(find('[data-pop="record"]'), null, '바뀌기 전 서류의 기록은 남길 수 없다');
+  assert.ok(row().querySelector('input').checked && !find('[data-pop="send"]').disabled);
+  find('[data-pop="send"]').click();
+  await until(() => item('s1').consult.handoffs?.length === 1, '새 서류의 발송 기록');
+  assert.equal(handoff.sent.length, 2);
+  await until(() => /발송됨 · 1명/.test(find('.status')?.textContent), '결과');
+});
+
+test('송부 창을 다시 그려도 초점은 같은 칸에 남고 적던 자리도 그대로다. 그 칸이 없어지면 창에 남아 Tab 과 Esc 가 듣는다', async (t) => {
+  const handoff = fakeHandoff({ teams: true });
+  const { $, item, window } = await mailWith(t, { handoff, book: confirmedBook() });
+  const { find } = messageEditor($, window);
+  const pop = () => $('mail').querySelector('.mt-pop');
+  const at = () => window.document.activeElement;
+  const press = (key, more = {}) => at().dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
+  const hit = (selector) => { const b = find(selector); b.focus(); b.click(); };
+  $('mtList').querySelector('.mt-item-handoff').click();
+  await until(() => find('.mt-pop-editor'), '송부 창');
+  hit('.mt-pop-member input[data-i="1"]');
+  assert.equal(at(), find('.mt-pop-member input[data-i="1"]'), '누른 위원 칸');
+  hit('[data-way="teams"]');
+  assert.equal(at(), find('[data-way="teams"]'), '누른 보내는 길');
+  // 받는 사람을 찾는 동안 본문을 적는다 — 찾은 결과로 창이 다시 그려져도 적던 자리가 남는다.
+  let answer;
+  handoff.find = () => new Promise((r) => { answer = r; });
+  hit('[data-pop="change"]');
+  assert.equal(at(), find('.mt-pop-q'));
+  find('.mt-pop-q').value = '가상';
+  find('[data-pop="find"]').click();
+  const text = find('textarea[data-field="messageBody"]');
+  text.focus();
+  text.value = '자문비 지출을 부탁드립니다.';
+  text.dispatchEvent(new window.Event('input', { bubbles: true }));
+  text.setSelectionRange(4, 6);
+  answer([{ id: 'next', name: '가상담당', dept: '행정팀' }]);
+  await until(() => find('[data-pop="pick"]'), '찾은 사람');
+  assert.notEqual(find('textarea'), text, '창은 다시 그려졌다');
+  assert.equal(at(), find('textarea'));
+  assert.deepEqual([at().value, at().selectionStart, at().selectionEnd], ['자문비 지출을 부탁드립니다.', 4, 6]);
+  hit('[data-pop="pick"]');
+  assert.equal(at(), pop(), '고른 줄은 없어졌다');
+  press('Tab', { shiftKey: true });
+  assert.equal(at(), find('[data-pop="send"]'), '창 밖으로 나가지 않는다');
+  hit('[data-pop="auto"]');
+  assert.equal(at(), pop(), '자동 송부 화면으로 바뀌어도');
+  hit('[data-pop="back"]');
+  hit('[data-pop="send"]');
+  assert.equal(at(), pop(), '보내는 동안');
+  await until(() => item('s1').consult.handoffs && /발송됨 · 1명/.test(find('.status')?.textContent), '발송');
+  assert.ok(pop().contains(at()));
+  press('Escape');
+  assert.ok(pop().classList.contains('hidden'), 'Esc 로 닫힌다');
+  assert.ok(at().matches('.mt-item-handoff'), '연 단추로 돌아간다');
+});
+
+test('받는 사람을 못 찾은 뒤 이름을 고쳐 적으면 그 알림은 없어지고, 보낸 기록의 알림은 남는다', async (t) => {
+  const handoff = fakeHandoff({ why: '담당자를 선택하세요.' });
+  handoff.find = async () => [];
+  const { $, storage, window } = await mailWith(t, { handoff, book: confirmedBook() });
+  const { find } = messageEditor($, window);
+  const type = (value) => { const q = find('.mt-pop-q'); q.value = value; q.dispatchEvent(new window.Event('input', { bubbles: true })); return q; };
+  const open = async () => { $('mtList').querySelector('.mt-item-handoff').click(); await until(() => find('.mt-pop-q'), '찾기 칸'); };
+  await open();
+  type('없는사람');
+  find('[data-pop="find"]').click();
+  await until(() => /'없는사람' 로 찾은 사람이 없습니다/.test(find('.status')?.textContent), '못 찾음');
+  const q = type('없는');
+  assert.equal(find('.status'), null, '고쳐 적으면 앞의 이름을 못 찾았다는 말은 없앤다');
+  assert.equal(find('.mt-pop-q'), q, '적는 동안 칸을 다시 그리지 않는다');
+  // 보냈지만 기록을 못 남긴 것 — 이름을 적는다고 없어지면 안 된다.
+  handoff.find = async () => [{ id: 'hgd', name: '홍길동' }];
+  find('[data-pop="find"]').click();
+  await until(() => find('[data-pop="pick"]'), '찾은 사람');
+  find('[data-pop="pick"]').click();
+  $('mail').querySelector('.mt-pop .mt-pop-member input[data-i="1"]').click();
+  storage.set = FULL;
+  find('[data-pop="send"]').click();
+  await until(() => /발송 기록을 저장하지 못했습니다/.test(find('.status')?.textContent), '기록 실패');
+  find('.mt-actions [data-pop="close"]').click();
+  await open();
+  type('다른 이름');
+  assert.match(find('.status')?.textContent || '', /발송 기록을 저장하지 못했습니다/);
+});
+
+test('답을 받지 못한 발송은 실패라고 하지 않는다 — 이미 갔을 수 있으니 보고 나서 다시 보내게 한다', async (t) => {
+  const handoff = fakeHandoff();
+  const { $, item, window } = await mailWith(t, { handoff, book: confirmedBook() });
+  const { find } = messageEditor($, window);
+  $('mtList').querySelector('.mt-item-handoff').click();
+  await until(() => find('[data-pop="send"]'), '송부 창');
+  const said = async (send) => {
+    handoff.send = send;
+    find('[data-pop="send"]').click();
+    await until(() => find('.status.error') && !find('[data-pop="send"]').disabled, '결과');
+    return find('.status.error').textContent;
+  };
+  const why = 'Teams 가 답하지 않았습니다 — 이미 보냈을 수 있습니다.';
+  assert.equal(await said(async () => { throw Object.assign(new Error(why), { unsure: true }); }), why);
+  assert.equal(await said(async () => ({ ok: false })), '발송 결과를 확인하지 못했습니다. 보낸 내역을 먼저 확인해 주세요.');
+  assert.match(await said(async () => { throw new Error('사이트가 거절했습니다'); }), /^발송 실패 · 사이트가 거절했습니다$/);
+  assert.equal(item('s1').consult.handoffs, undefined);
 });
 
 test('선택한 한 사람의 병합 실패나 ZIP 전체의 Teams 한도 초과는 다른 위원만 몰래 보내지 않는다', async t => {

@@ -527,6 +527,8 @@
 /* 등록 — 메일마다 결과(방금 등록됨 · 건너뜀 · 등록 실패와 까닭), 목록의 '새로 등록' 강조 */
 .mail .mt-chip.reg.added { border-color: var(--free-line); background: color-mix(in srgb, var(--free) 55%, var(--surface)); color: var(--fg); }
 .mail .mt-chip.reg-fail { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); color: var(--danger); }
+/* 건너뛴 까닭은 할 일까지 적힌 긴 글이다 — 좁은 폭에서 한 줄로 잘리지 않게 등록 줄의 이 칩은 줄을 바꾼다. */
+.mail .mt-reg-main .mt-chip.reg { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
 .mail .mt-reg-row.failed label { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
 .mail .mt-reg-why { display: block; margin-top: 4px; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
 .mail .mt-row.mt-new .mt-item { border-color: var(--pick); box-shadow: 0 0 0 2px color-mix(in srgb, var(--pick) 25%, transparent); }

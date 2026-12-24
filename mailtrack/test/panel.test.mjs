@@ -3,6 +3,7 @@
 // 첨부 내려받기/서버에 저장), 양식 병합(양식이 있을 때만 · 고른 첨부 → sync.mergeFiles → 내려받기), 모두 zip, 두 번 눌러 지우기,
 // 설정(MCP 주소는 이 PC 만), 다시 읽기(reload → refresh force)와 오류. sync 는 흉내이고 어디에도 보내지 않는다 — 시각은 2026-10-15 로 못 박는다.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 import { readZip } from '../../src/zip.js';
@@ -1199,11 +1200,70 @@ await ta('새로고침이 로그인 오류로 실패하면(sync.refresh 는 던�
   await until(() => $('mtState').dataset.state === 'auth' && !$('mtRefresh').disabled);
   assert.ok(!hidden('mtAuth'));
   assert.equal($('mtMsg').className, 'status mt-msg error');
-  assert.match($('mtMsg').textContent, /^새로고침 실패: Microsoft 로그인이 풀렸습니다/);
+  assert.equal($('mtMsg').textContent, '새로고침 실패: Microsoft 로그인이 풀렸습니다 — 머리의 열기를 눌러 다시 로그인하세요');
   assert.deepEqual(logs.at(-1), { kind: 'mail', ok: false, text: $('mtMsg').textContent, data: { kind: 'auth' } });
   $('mtAuth').click();
   assert.equal(opened.at(-1), url);
   s.refreshOut = null;
+});
+await ta('로그인 주소를 받지 못해 열기가 없으면 머리의 열기를 누르라고 하지 않고, 누를 수 있는 새로고침을 말한다', async () => {
+  s.refreshOut = { ok: false, fetched: 0, linked: 0, at: clock, error: { kind: 'auth', message: 'Microsoft 로그인이 필요합니다' }, kind: 'auth' };
+  $('mtRefresh').click();
+  await until(() => $('mtState').dataset.state === 'auth' && !$('mtRefresh').disabled);
+  assert.ok(hidden('mtAuth'), '열기가 없다');
+  const text = '새로고침 실패: Microsoft 로그인이 풀렸습니다 — 머리의 새로고침을 누르세요. 열기가 나오지 않으면 MCP 서버에서 로그인한 뒤 다시 누르세요';
+  assert.equal($('mtMsg').textContent, text);
+  assert.deepEqual(logs.at(-1), { kind: 'mail', ok: false, text, data: { kind: 'auth' } });
+  // 새 탭으로 열 수 없는 주소도 열기가 서지 않는다 — 말도 같다.
+  s.refreshOut = { ...s.refreshOut, error: { ...s.refreshOut.error, authUrl: 'javascript:alert(1)' } };
+  $('mtRefresh').click();
+  await until(() => $('mtState').dataset.state === 'auth' && !$('mtRefresh').disabled);
+  assert.ok(hidden('mtAuth'));
+  assert.equal($('mtMsg').textContent, text);
+  s.refreshOut = null;
+});
+await ta('로그인 오류 뒤 서버 확인이 열기를 없애면(설정의 연결 확인 · 탭을 다시 열기) 앞서 적은 알림도 없어진 열기 대신 새로고침을 말한다 — 등록 칸의 글도', async () => {
+  const keep = book.lastSync;
+  const url = 'https://login.microsoftonline.com/x?state=gone';
+  const press = 'Microsoft 로그인이 풀렸습니다 — 머리의 열기를 눌러 다시 로그인하세요';
+  const instead = 'Microsoft 로그인이 풀렸습니다 — 머리의 새로고침을 누르세요. 열기가 나오지 않으면 MCP 서버에서 로그인한 뒤 다시 누르세요';
+  const probe = async () => { $('mtProbe').click(); await until(() => $('mtState').dataset.state === 'ok' && !$('mtProbe').disabled); };
+  const lose = async () => {
+    s.refreshOut = { ok: false, fetched: 0, linked: 0, at: clock, error: { kind: 'auth', message: 'auth_required', authUrl: url }, kind: 'auth', authUrl: url };
+    $('mtRefresh').click();
+    await until(() => !hidden('mtAuth') && !$('mtRefresh').disabled, '열기');
+    assert.equal($('mtMsg').textContent, `새로고침 실패: ${press}`);
+  };
+  await lose();
+  // 열기가 그대로 있으면 말도 그대로다 — 공문 탭이 부른 자문 등록도 로그인 때문에 안 됐다.
+  s.registerConsult = async () => ({ ok: false, error: { kind: 'auth', message: 'auth_required', authUrl: url } });
+  await panel.registerConsult({});
+  delete s.registerConsult;
+  assert.deepEqual([hidden('mtAuth'), $('mtMsg').textContent], [false, `새로고침 실패: ${press}`]);
+  await probe();   // 설정 화면은 닫아도 show() 가 불리지 않는다 — 메일 탭이 그대로 다시 보인다
+  assert.ok(hidden('mtAuth'));
+  assert.deepEqual([$('mtMsg').textContent, $('mtMsg').className], [`새로고침 실패: ${instead}`, 'status mt-msg error']);
+
+  await lose();
+  book.lastSync = { at: clock, ok: false, error: '로그인이 필요합니다', fetched: 0, linked: 0, kind: 'auth' };   // sync.refresh 는 실패도 장부에 적는다
+  panel.hide();
+  await panel.show();
+  await panel.state().bg;
+  assert.deepEqual([$('mtState').dataset.state, hidden('mtAuth')], ['auth', true]);
+  assert.equal($('mtMsg').textContent, `새로고침 실패: ${instead}`);
+  book.lastSync = keep;
+  s.refreshOut = null;
+
+  const { listSent } = s;
+  s.listSent = async () => { throw Object.assign(new Error('auth_required'), { kind: 'auth', authUrl: url }); };
+  $('mtRegister').click();
+  await until(() => !hidden('mtAuth') && $('mtReg').getAttribute('aria-busy') === 'false', '보낸 메일 불러오기 실패');
+  assert.deepEqual([$('mtRegMsg').textContent, $('mtMsg').textContent], [`불러오지 못했습니다: ${press}`, `보낸 메일 불러오기 실패: ${press}`], '열기가 있으면 열기를 말한다');
+  await probe();
+  assert.deepEqual([$('mtRegMsg').textContent, $('mtMsg').textContent], [`불러오지 못했습니다: ${instead}`, `보낸 메일 불러오기 실패: ${instead}`]);
+  s.listSent = listSent;
+  $('mtRegCancel').click();
+  assert.ok(hidden('mtReg'));
 });
 await ta('던진 오류도 같이 다룬다 — rerp/mcp.js 의 tool 오류에 실린 payload.auth_url 도 로그인으로 알아본다', async () => {
   $('mtProbe').click();
@@ -1634,6 +1694,38 @@ await ta('자문 묶음 카드 — 열지 않고 위원마다 이름(소속) | �
   assert.equal(g('mtConsultList').querySelector('tr.mt-exp .mt-state-cell').textContent, '서류 부족');
   g('mtBack').click();
   assert.equal(opened.length, before + 2, '줄을 열 때 Outlook 을 열지 않는다');
+  p.hide();
+});
+
+await ta('자문 묶음 카드의 연결 필요는 어느 위원의 메일인지 짧은 이름을 붙인다 — 여럿이면 외 n명, 긴 이름은 줄이고 모두의 이름은 title 에. 한 통짜리 카드는 그대로', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const g = (id) => window.document.getElementById(id);
+  // 받을 곳에 없는 사람의 회신(key 없음) n 통이 이어진 위원의 메일.
+  const member = (id, address, n = 0) => restat(baseItem(id, '[서면 자문 요청] 점검', at('2026-12-16'), {
+    to: [{ name: '', address }], expect: [exp(`addr:${address}`, 'open', [address])], consult: { requestedAt: 1, assignments: [{ address, topics: ['가'] }], batch: 'b1' },
+    replies: Array.from({ length: n }, (_, i) => reply(`${id}-${i}`, { name: '', address: 'office@z.org' })),
+  }));
+  const names = { 'lee@a.org': { name: '이가상', org: '가상대학교' }, 'long@c.org': { name: 'Alexandria Montgomery', org: '<b>"가상"연구원</b>' } };
+  const b = makeBook();
+  const fs = fakeSync(b);
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock, consultBundle: { expert: async (address) => names[address] || null } });
+  p.wire();
+  const show = async (items) => {
+    b.items = items;
+    p.hide();
+    await p.show();
+    await p.state().bg;
+    await wait(0);
+    return [...g('mtList').querySelectorAll('.mt-item-meta .mt-pending')].map((x) => [x.textContent, x.title]);
+  };
+  const TIP = '받을 곳에 없는 사람의 회신 — 상세에서 받을 곳에 연결하거나 거부하세요';
+  assert.deepEqual(await show([member('P1', 'lee@a.org', 1), member('P2', 'kim@b.org')]), [['연결 필요 1(이가상)', `${TIP}\n이가상(가상대학교)`]]);
+  assert.deepEqual(await show([member('P1', 'lee@a.org'), member('P2', 'kim@b.org', 2)]), [['연결 필요 2(kim)', `${TIP}\nkim@b.org`]], '이름을 모르면 주소의 앞');
+  assert.deepEqual(await show([member('P3', 'long@c.org', 1), member('P1', 'lee@a.org', 2), member('P2', 'kim@b.org')]),
+    [['연결 필요 3(Alexandri… 외 1명)', `${TIP}\nAlexandria Montgomery(<b>"가상"연구원</b>), 이가상(가상대학교)`]]);
+  assert.equal(g('mtList').querySelector('.mt-item-meta b'), null, '이름은 글자로만');
+  assert.deepEqual(await show([member('P1', 'lee@a.org', 1)]), [['연결 필요 1', TIP]], '카드가 곧 그 메일이면 이름을 붙이지 않는다');
   p.hide();
 });
 
@@ -2316,6 +2408,35 @@ await ta('목록 카드(한 통짜리·자문 묶음)와 상세 머리에 메일
   p2.hide();
 });
 
+await ta('메일 등록·메일 더하기를 누르면 초점이 곧바로 그 칸의 검색에 간다 — 목록을 읽는 동안에도 Esc 로 닫힌다', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const d = window.document;
+  const g = (id) => d.getElementById(id);
+  const fs = fakeSync(makeBook());
+  fs.addMail = async () => assert.fail('더하지 않는다');
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock });
+  p.wire();
+  await p.show();
+  await p.state().bg;
+  const closed = () => g('mtReg').classList.contains('hidden');
+  for (const open of [() => g('mtRegister'), () => g('mtList').querySelector('.mt-item-add[data-id="A"]')]) {
+    const reading = gate();
+    fs.listGate = reading.p;
+    open().focus();
+    open().click();
+    assert.ok(!closed() && g('mtReg').getAttribute('aria-busy') === 'true', '읽는 중');
+    assert.equal(d.activeElement, g('mtRegQ'));
+    d.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.ok(closed(), 'Esc 로 닫힌다');
+    fs.listGate = null;
+    reading.open();
+    await wait(0);
+    assert.ok(closed(), '늦게 온 목록이 칸을 다시 열지 않는다');
+  }
+  p.hide();
+});
+
 await ta('메일 더하기 — 등록 칸을 같은 자리에서 "메일 더하기 — 제목" 으로: 뒤에 보낸 메일만, 관련(받는 사람·[머리표])이 위로, 따로 등록된 메일은 옮긴다고, 고른 것을 sync.addMail 로 → 칸을 닫고 더한 메일이 상세에 · 새로고침', async () => {
   const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
   const { createMailPanel } = await import('../panel.js');
@@ -2410,6 +2531,13 @@ await ta('메일 더하기 — 자문 묶음 카드에서 누르면 묶음의 �
   assert.ok(!g('mtReg').classList.contains('hidden'), '건너뛴 것이 있으면 칸을 열어 둔다');
   assert.match(g('mtRegList').textContent, /방금 더함/);
   assert.match(g('mtRegList').textContent, /건너뜀 · 받는 사람에 이 자문의 위원이 없습니다/);
+  // 까닭 뒤에 할 일까지 적힌 긴 글이다 — 칩은 본래 한 줄(nowrap)이지만 좁은 폭에서 잘리지 않게 여기서는 줄이 바뀐다.
+  const style = window.document.createElement('style');
+  style.textContent = readFileSync(new URL('../panel.css', import.meta.url), 'utf8');
+  window.document.head.append(style);
+  const why = [...g('mtRegList').querySelectorAll('.mt-chip')].find((x) => x.textContent.startsWith('건너뜀'));
+  const look = window.getComputedStyle(why);
+  assert.deepEqual([why.textContent, look.whiteSpace, look.overflowWrap], ['건너뜀 · 받는 사람에 이 자문의 위원이 없습니다 — 위원의 메일을 열어 더하세요', 'normal', 'anywhere']);
   assert.match(g('mtMsg').textContent, /위원 1명의 메일에/);
   p.hide();
 });
@@ -2466,6 +2594,63 @@ await ta('고치기 — 목록 카드에서 누르면 상세와 고치기 칸: �
   g('mtEdit').querySelector('[data-act="edit-asks"]').click();
   assert.ok(g('mtEdit').classList.contains('hidden'));
   assert.ok(g('mtAsks').querySelector('[data-act="ask-save"], .mt-ask-row, [data-f="label"]'), '받을 것 고치는 칸');
+  p.hide();
+});
+
+await ta('고치기에서 이름·주소를 바꾸다가 받을 것 고치기를 눌러도 적던 것이 남는다 — 두 칸을 오가도 서로의 적던 것을 지우지 않고, 저장하면 함께 들어간다', async () => {
+  const { window } = new JSDOM('<!doctype html><body><section id="mail" class="mail hidden"></section></body>', { url: 'https://example.org/' });
+  const { createMailPanel } = await import('../panel.js');
+  const { normalizeAsks } = await import('../model.js');
+  const d = window.document;
+  const g = (id) => d.getElementById(id);
+  const b = makeBook();
+  const fs = fakeSync(b);
+  fs.editExpect = async (id, key, patch) => { fs.calls.push(['editExpect', id, key, patch]); return b.items.find((x) => x.id === id); };
+  fs.saveAsks = async (id, list) => { fs.calls.push(['saveAsks', id]); const it = b.items.find((x) => x.id === id); it.asks = normalizeAsks({ list, source: 'manual' }); return it; };
+  const p = createMailPanel({ root: g('mail'), $: g, escapeHtml, sync: fs, logEvent: () => {}, flash: () => {}, now: () => clock });
+  p.wire();
+  await p.show();
+  await p.state().bg;
+  const open = () => !g('mtEdit').classList.contains('hidden');
+  const name = () => g('mtEdit').querySelector('.mt-edit-row[data-key="bar.com"] [data-f="label"]');
+  const more = () => g('mtEdit').querySelector('[data-f="new"]');
+  const typed = () => [open(), name()?.value, more()?.value];
+  const toAsks = () => g('mtEdit').querySelector('[data-act="edit-asks"]').click();
+  const ask = () => g('mtAsks').querySelector('.mt-ask-row [data-f="label"]');
+  g('mtList').querySelector('.mt-item-edit[data-id="A"]').click();
+  name().value = '홍길동';
+  more().value = 'new@example.com';
+  toAsks();
+  assert.ok(g('mtAsks').querySelector('[data-act="ask-save"]'), '받을 것 고치는 칸이 열린다');
+  assert.deepEqual(typed(), [true, '홍길동', 'new@example.com'], '적던 이름·주소가 그대로');
+  // 받을 것을 적다가 다시 눌러도 그쪽에 적던 것이 남는다.
+  g('mtAsks').querySelector('[data-act="ask-add"]').click();
+  ask().value = '사업자등록증';
+  ask().dispatchEvent(new window.Event('input', { bubbles: true }));
+  toAsks();
+  assert.equal(ask()?.value, '사업자등록증');
+  // 상세의 고치기로 돌아와도 칸을 새로 그리지 않는다.
+  g('mtHeader').querySelector('[data-act="edit"]').click();
+  assert.deepEqual(typed(), [true, '홍길동', 'new@example.com']);
+  assert.ok(g('mtEdit').contains(d.activeElement), '초점은 고치기 칸으로');
+  // 받을 것을 저장하면 고치기 칸의 받을 것 수도 맞는다.
+  assert.match(g('mtEdit').querySelector('.mt-edit-asks').textContent, /^받을 것 없음/);
+  g('mtAsks').querySelector('[data-act="ask-save"]').click();
+  await until(() => callsOf(fs, 'saveAsks').length === 1 && !g('mtAsks').querySelector('[data-act="ask-save"]'), '받을 것 저장');
+  assert.match(g('mtEdit').querySelector('.mt-edit-asks').textContent, /^받을 것 1개/);
+  assert.deepEqual(typed(), [true, '홍길동', 'new@example.com']);
+  const refreshed = callsOf(fs, 'refresh').length;
+  g('mtEdit').querySelector('[data-act="edit-save"]').click();
+  await until(() => callsOf(fs, 'refresh').length === refreshed + 1 && !g('mtRefresh').disabled, '고친 뒤 새로고침');
+  assert.deepEqual(callsOf(fs, 'editExpect').map((c) => c.slice(1)), [['A', 'bar.com', { label: '홍길동', changes: [] }]]);
+  assert.deepEqual(callsOf(fs, 'addExpect').map((c) => c.slice(1)), [['A', 'new@example.com']]);
+  assert.ok(!open(), '저장하면 닫는다');
+  // 적은 것이 없으면 다시 누를 때 지금 장부대로 새로 그린다.
+  g('mtHeader').querySelector('[data-act="edit"]').click();
+  assert.deepEqual([open(), more().value], [true, '']);
+  b.items.find((x) => x.id === 'A').expect.find((e) => e.key === 'bar.com').label = '바뀐 이름';
+  g('mtHeader').querySelector('[data-act="edit"]').click();
+  assert.equal(name().value, '바뀐 이름');
   p.hide();
 });
 

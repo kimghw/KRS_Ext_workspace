@@ -10,6 +10,10 @@ export { TEAMS_ZIP_MAX };
 const WAYS = [{ channel: 'teams', label: 'Teams' }, { channel: 'memo', label: '쪽지' }];
 const lower = (s) => String(s || '').trim().toLowerCase();
 const readable = (p) => p.attachments.some((a) => !a.gone);
+/** 지금 서류로 보낸 기록이 장부에 있는가. */
+const recorded = (p) => !!p.handoff && !p.handoffStale;
+/** 보냈지만 기록이 없을 때의 말 — 보낸 직후에도, 창을 다시 열었을 때도 같다. */
+const UNSAVED = '발송됨 · 발송 기록을 저장하지 못했습니다. 다시 보내지 마세요.';
 const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 /**
@@ -19,6 +23,9 @@ const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Ma
  */
 export function createHandoffView({ host, esc, icon = () => '', sync, items, handoff, agent = null, book, bundle, expert = null, nameOf, changed = () => {}, now = () => Date.now(), fmtTime = (x) => String(x) }) {
   let box = null, cur = null, seq = 0;
+  // 보냈지만 장부에 적지 못한 것 — 창을 닫아도 남겨, 목록·상세와 다음에 여는 창이 보냈다는 것을 안다(같은 서류를 두 번 보내지 않게). 패널을 닫으면 사라진다.
+  const left = new Map();
+  const keyOf = (itemId, address) => `${itemId}\u0001${address}`;
   const doc = () => host.ownerDocument;
 
   function ensure() {
@@ -28,6 +35,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
     box.setAttribute('aria-labelledby', 'mtPopTitle');
+    box.tabIndex = -1;   // 누른 칸이 없어지면 초점을 여기 둔다(redraw)
     box.innerHTML = '<div class="mt-pop-card"><div class="mt-pop-head"><strong id="mtPopTitle">자문 서류 송부</strong>'
       + `<button type="button" class="mt-pv-close" data-pop="close" aria-label="송부 닫기" title="닫기 (Esc)">${icon('close')}</button></div>`
       + '<div class="mt-pop-body" aria-live="polite"></div></div>';
@@ -38,6 +46,32 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     host.append(box);
   }
   const body = () => box.querySelector('.mt-pop-body');
+
+  /**
+   * 창 안을 다시 그린다 — 초점이 안에 있었으면 같은 칸(적던 자리까지)에, 그 칸이 없어졌거나 잠겼으면 창 자체에 둔다.
+   * 초점이 창 밖으로 빠지면 Esc 로 닫기와 Tab 가두기가 듣지 않는다. ready 는 초점을 돌리기 전에 할 일(단추 풀기).
+   */
+  function redraw(html, ready = () => {}) {
+    const at = doc().activeElement;
+    const inside = body().contains(at);
+    const { selectionStart: from, selectionEnd: to, selectionDirection: way, scrollTop } = at || {};
+    body().innerHTML = html;
+    ready();
+    if (!inside) return;
+    const same = [...body().querySelectorAll(at.localName)].find((n) => !n.disabled && n.getAttribute('href') === at.getAttribute('href')
+      && ['pop', 'way', 'field', 'i'].every((k) => n.dataset[k] === at.dataset[k]));
+    (same || box).focus({ preventScroll: true });
+    if (same && from != null) {
+      same.setSelectionRange(from, to, way);
+      same.scrollTop = scrollTop;
+    }
+  }
+
+  /** 장부에 없는 송부 — same 은 보낸 서류가 지금 그대로인가. 그 뒤에 바뀌었으면 장부의 '발송 후 서류가 바뀜' 과 같이 본다. */
+  function lostOf(itemId, p) {
+    const r = recorded(p) ? null : left.get(keyOf(itemId, p.address));
+    return r ? { ...r, same: r.stamp === p.sign } : null;
+  }
 
   /**
    * 연다 — ids 의 메일(묶음이면 여럿)에서 위원을 모은다. only 면 그 주소의 위원 하나. trigger 는 닫을 때 초점을 돌릴 단추(또는 그것을 찾는 함수).
@@ -89,10 +123,10 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
         const who = !label || label.includes('@') ? p.address.split('@')[0] : label;
         const subject = plan?.card?.name || it.subject || '';
         const name = pdfName(x?.name && !label.includes('@') ? x : { name: who.split('(')[0] }, p.address);
-        const sent = p.handoff && !p.handoffStale;
+        const lost = lostOf(it.id, p);
         const m = {
-          itemId: it.id, address: p.address, person: p, who, subject, plan, name,
-          pick: !!p.confirm && !sent, state: '', error: '', bytes: null,
+          itemId: it.id, address: p.address, person: p, who, subject, plan, name, lost,
+          pick: !!p.confirm && !recorded(p) && !lost?.same, state: '', error: '', bytes: null,
         };
         c.members.push(m);
         if (cur !== c) return;
@@ -117,10 +151,17 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     c.q = same ? candidates[0].name : '';
     c.hits = ids.size === 1 && (same || !candidates.some(Boolean)) ? plans.find(p => p.hits?.length)?.hits || [] : [];
     if (!c.to && same && plans[0].candidate) c.why = [candidates[0].name, candidates[0].dept].filter(Boolean).join(' · ') + ' — ' + c.why;
+    const lost = c.members.filter(m => m.lost?.same);
+    if (lost.length) {
+      // 열자마자 이미 보냈다고 말한다. 보낼 위원이 남지 않았으면 보낸 뒤의 화면이다 — 기록만 다시 저장한다.
+      c.note = `${handoffGroup(lost).who} ${UNSAVED}`;
+      c.noteBad = true;
+      c.done = !c.members.some(m => m.pick);
+    }
   }
 
   const chosen = c => c.members.filter(m => m.pick && m.person.confirm && m.state !== 'sent');
-  const pending = c => c.members.filter(m => !m.person.handoff);
+  const pending = c => c.members.filter(m => !m.person.handoff && !m.lost);
   const targets = c => c.members.some(m => m.pick) ? chosen(c) : pending(c);
 
   // 사용자 편집은 제목과 본문을 따로 보존하고, 아직 손대지 않은 칸만 선택에 따라 다시 만든다.
@@ -161,7 +202,9 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
   }
 
   const addressLine = to => [to.name, to.title].filter(Boolean).join(' ') + (to.dept ? ' · ' + to.dept : '') + ' (' + to.id + ')';
-  const autoWhy = c => c.scope.why || (c.members.some(m => m.person.handoffStale) ? '이전에 송부한 서류가 변경되었습니다.' :
+  // 자동 송부는 장부만 보고 보낸다 — 기록을 못 남긴 위원이 있으면 한 번 더 가므로 먼저 저장하게 한다.
+  const autoWhy = c => c.scope.why || (c.members.some(m => m.lost?.same) ? '보낸 위원의 발송 기록을 먼저 저장해 주세요.' :
+    c.members.some(m => m.person.handoffStale || m.lost) ? '이전에 송부한 서류가 변경되었습니다.' :
     !pending(c).length ? '모든 위원의 서류를 보냈습니다.' :
     c.members.some(m => !m.plan?.project) || new Set(c.members.map(m => m.plan.project)).size !== 1 ? '같은 과제의 자문 메일인지 확인해 주세요.' :
     !c.to?.id || !c.to.name || c.searching ? '받는 사람을 먼저 지정해 주세요.' : messageError(draft(c, pending(c))));
@@ -179,7 +222,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
       + `<div class="mt-pop-text"><strong>${esc(handoff.title(i))}</strong><pre>${esc(handoff.lines(i).map(x => x?.text ?? x).join('\n'))}</pre></div>`;
     const note = job ? why || '전원의 필수 서류와 파일을 확인하고 있습니다.' :
       '전원의 필수 서류가 도착하면 아래 위원들의 서류를 한 번에 보냅니다. 수동 선택과 관계없이 제외·발송된 위원은 뺍니다.';
-    body().innerHTML = '<div class="mt-auto-info">'
+    redraw('<div class="mt-auto-info">'
       + `<strong>${job ? (job.state === 'waiting' ? '자동 송부 대기 중' : '자동 송부 중지') : '전원 수신 시 자동 송부'}</strong>`
       + `<p>${esc(addressLine(to))} · ${way}</p><p>${esc(note)}</p></div>`
       + (job ? '' : `<p>${esc(c.members[0].plan.project)} · 송부 대상 ${targets.length}명</p>${preview}`
@@ -191,7 +234,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
       + (job ? `<button type="button" class="ghost small" data-pop="close"${disabled}>닫기</button>` +
         (c.only ? '<span>묶음 카드의 송부에서 해제할 수 있습니다.</span>' : `<button type="button" class="small" data-pop="cancel-auto"${disabled}>자동 송부 해제</button>`)
         : `<button type="button" class="ghost small" data-pop="back"${disabled}>돌아가기</button><button type="button" class="primary small" data-pop="approve"${disabled}>자동 송부 켜기</button>`)
-      + '</div>';
+      + '</div>');
   }
 
   async function setAuto(c, enable) {
@@ -239,7 +282,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     const go = chosen(c);
     const why = go.length ? bundleError(c, go) || messageError(draft(c, go)) : '';
     const send = body().querySelector('[data-pop="send"]');
-    if (send) send.disabled = !!(c.sending || !c.to?.id || c.searching || !go.length || why);
+    if (send) send.disabled = !!(c.sending || c.saving || !c.to?.id || c.searching || !go.length || why);
     const hint = body().querySelector('[data-message-error]');
     if (hint) hint.textContent = why;
     const auto = body().querySelector('[data-pop="auto"]');
@@ -265,12 +308,12 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
         + (c.hits.length ? '<ul class="mt-pop-hits">' + c.hits.map((h, i) => `<li><button type="button" class="small ghost" data-pop="pick" data-i="${i}">${esc([h.name, h.title].filter(Boolean).join(' '))}<small>${esc([h.dept, h.id].filter(Boolean).join(' · '))}</small></button></li>`).join('') + '</ul>' : '')
       : '';
     const rows = c.members.map((m, i) => {
-      const sent = m.person.handoff && !m.person.handoffStale;
+      const sent = recorded(m.person) ? m.person.handoff : m.lost?.same ? m.lost : null;
       const why = !m.person.confirm ? (sent ? '' : '확인 전 — 서류를 보고 확인을 누르면 보낼 수 있습니다') : m.error;
       const tag = m.state === 'sending' ? '<span class="mt-chip ready">보내는 중…</span>'
         : m.state === 'sent' || sent ? '<span class="mt-chip received">발송됨</span>' : '';
       const basis = m.person.confirm ? `${fmtTime(m.person.confirm.at)} 확인함` : '';
-      const before = sent ? `${fmtTime(m.person.handoff.at)} · ${m.person.handoff.to?.name || m.person.handoff.to?.id || ''}` : m.person.handoffStale && m.state !== 'sent' ? '발송 후 서류가 바뀜' : '';
+      const before = sent ? `${fmtTime(sent.at)} · ${sent.to?.name || sent.to?.id || ''}${sent === m.lost ? ' · 발송 기록 저장 안 됨' : ''}` : (m.person.handoffStale || m.lost) && m.state !== 'sent' ? '발송 후 서류가 바뀜' : '';
       const info = [m.bytes ? `${m.name} · ${sizeText(m.bytes.length)}` : '', basis, before].filter(Boolean).join(' · ');
       return `<li class="mt-pop-member${!m.person.confirm ? ' off' : ''}"><label><input type="checkbox" data-i="${i}"${m.pick ? ' checked' : ''}${!m.person.confirm || c.sending || c.done ? ' disabled' : ''} />`
         + `<span class="mt-pop-who">${esc(m.who)}</span></label>${tag}`
@@ -284,7 +327,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     const noDocs = c.members.some(m => m.plan?.lookupFailed) ? '기안함을 조회하지 못했습니다.' : '연결된 공문을 찾지 못했습니다.';
     const ways = WAYS.map((w) => `<button type="button" class="small${c.channel === w.channel ? ' on' : ''}" data-pop="way" data-way="${w.channel}" aria-pressed="${c.channel === w.channel}"`
       + `${w.channel === 'teams' && !c.teams ? ` disabled title="${esc(c.teamsWhy || 'Teams MCP 가 연결돼 있지 않습니다')}"` : ''}${c.sending || c.done ? ' disabled' : ''}>${w.label}</button>`).join('');
-    body().innerHTML = '<dl class="mt-pop-meta">'
+    redraw('<dl class="mt-pop-meta">'
       + `<dt>받는 사람</dt><dd>${c.to ? `<span>${esc(toText)}</span>${c.sending || c.done ? '' : ' <button type="button" class="small ghost" data-pop="change">바꾸기</button>'}` : `<span class="mt-pop-why">${esc(c.why)}</span>`}${off}${search}</dd>`
       + (project ? `<dt>과제</dt><dd>${esc(project)}</dd>` : '')
       + `<dt>공문</dt><dd>${docs ? esc(docs) + linked.map(d => `<br>${docLink(d, d.docTitle || '공문 열기')}`).join('') : '<span class="mt-pop-why">' + noDocs + ' 아래 본문에 직접 입력할 수 있습니다.</span>'}</dd>`
@@ -297,9 +340,9 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
       + (c.note ? `<p class="status${c.noteBad ? ' error' : ''}" role="status">${esc(c.note)}</p>` : '')
       + '<div class="mt-actions">'
       + `<button type="button" class="ghost small" data-pop="close"${c.sending ? ' disabled' : ''}>${c.done ? '닫기' : '취소'}</button>`
+      + (c.members.some(m => m.lost?.same) ? `<button type="button" class="small" data-pop="record"${c.sending || c.saving ? ' disabled' : ''}>발송 기록 저장</button>` : '')
       + (c.done ? '' : `<button type="button" class="primary small" data-pop="send" disabled>${c.sending ? '보내는 중…' : `보내기 (${go.length}명)`}</button>`)
-      + '</div>';
-    refreshValidity(c);
+      + '</div>', () => refreshValidity(c));
   }
 
   async function find() {
@@ -312,12 +355,12 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
       const hits = await handoff.find(q);
       if (cur !== c || c.search !== search) return;
       cur.hits = hits || [];
-      cur.note = cur.hits.length ? '' : `'${q}' 로 찾은 사람이 없습니다`;
+      cur.note = cur.miss = cur.hits.length ? '' : `'${q}' 로 찾은 사람이 없습니다`;
       cur.noteBad = !cur.hits.length;
     } catch (e) {
       if (cur !== c || c.search !== search) return;
       cur.hits = [];
-      cur.note = `받는 사람을 찾지 못했습니다 — ${String(e?.message || e).slice(0, 160)}`;
+      cur.note = cur.miss = `받는 사람을 찾지 못했습니다 — ${String(e?.message || e).slice(0, 160)}`;
       cur.noteBad = true;
     }
     paint();
@@ -326,7 +369,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
   /** 한 번의 사용자 확인에 ZIP 한 개, 전송 한 번. 전송 후 기록만 실패한 경우에도 재전송하지 않는다. */
   async function send() {
     const c = cur;
-    if (!c || c.done || c.sending || c.searching || !c.to?.id) return;
+    if (!c || c.done || c.sending || c.saving || c.searching || !c.to?.id) return;
     const go = chosen(c);
     if (!go.length || bundleError(c, go) || messageError(draft(c, go))) return;
     const input = inputOf(c, go);
@@ -339,14 +382,16 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
       const file = { name: input.file, bytes: handoffZip(go, now()) };
       const manual = async () => {
         const r = await handoff.send({ input, file, onStage: text => { c.note = text; paint(); } });
-        if (!r?.ok) throw new Error('발송 결과를 확인하지 못했습니다. 보낸 내역을 먼저 확인해 주세요.');
+        if (!r?.ok) throw Object.assign(new Error('발송 결과를 확인하지 못했습니다. 보낸 내역을 먼저 확인해 주세요.'), { unsure: true });
         c.done = true;
         for (const m of go) m.state = 'sent';
-        const saved = await sync.saveConsultHandoffs(go.map(m => ({
+        const list = go.map(m => ({
           itemId: m.itemId, address: m.address, stamp: m.person.sign,
-          to: input.to, channel: r.channel || input.channel, file: file.name,
-        })));
-        if (!saved) throw new Error('기록을 확인할 수 없습니다.');
+          to: input.to, channel: r.channel || input.channel, file: file.name, at: new Date(now()).toISOString(),
+        }));
+        // 장부에 적기 전에 먼저 기억한다 — 적지 못해도 보냈다는 것은 남는다.
+        for (const x of list) left.set(keyOf(x.itemId, x.address), x);
+        await save(list);
       };
       if (agent) await agent.manual(go, manual);
       else await manual();
@@ -354,12 +399,52 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     } catch (e) {
       if (!c.done) for (const m of go) m.state = '';
       const reason = String(e?.message || e).slice(0, 240);
-      c.note = c.done ? `발송됨 · 발송 기록을 저장하지 못했습니다. 다시 보내지 마세요. ${reason}` : `발송 실패 · ${reason}`;
+      // 답을 받지 못한 것(unsure)은 이미 갔을 수 있어 실패라고 하지 않는다.
+      c.note = c.done ? `${UNSAVED} ${reason}` : e?.unsure ? reason : `발송 실패 · ${reason}`;
       c.noteBad = true;
     }
     c.sending = false;
     changed();
+    recheck(c);
     paint();
+  }
+
+  /** 보낸 것을 장부에 적는다. 적었으면 따로 기억하지 않는다. */
+  async function save(list) {
+    if (!await sync.saveConsultHandoffs(list)) throw new Error('기록을 확인할 수 없습니다.');
+    for (const x of list) left.delete(keyOf(x.itemId, x.address));
+  }
+
+  /** 발송 기록 저장 — 기록만 다시 적는다. 서류는 다시 보내지 않는다. */
+  async function record() {
+    const c = cur;
+    const members = c.members.filter(m => m.lost?.same);
+    if (!members.length || c.sending || c.saving) return;
+    c.saving = true;
+    c.note = '발송 기록을 저장하는 중…';
+    c.noteBad = false;
+    paint();
+    try {
+      await save(members.map(m => m.lost));
+      c.note = `발송 기록을 저장했습니다 · ${members.length}명`;
+    } catch (e) {
+      c.note = `${UNSAVED} ${String(e?.message || e).slice(0, 240)}`;
+      c.noteBad = true;
+    }
+    c.saving = false;
+    changed();
+    recheck(c, members);
+    if (c.scope) c.scope = agent.scope(book(), c.ids);   // 자동 송부를 켤 때 방금 적은 기록과 대조한다
+    if (cur === c) paint();
+  }
+
+  /** 지금 장부로 기록을 못 남긴 위원을 다시 가린다. renew 의 위원은 송부 기록도 장부의 것으로 바꾼다. */
+  function recheck(c, renew = []) {
+    for (const m of c.members) {
+      const p = consultPeople(items().find(it => it.id === m.itemId)).find(x => x.address === m.address);
+      if (p && renew.includes(m)) m.person = { ...m.person, handoff: p.handoff, handoffStale: p.handoffStale };
+      m.lost = p ? lostOf(m.itemId, p) : null;
+    }
   }
 
   function onClick(e) {
@@ -372,6 +457,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     else if (act === 'approve') setAuto(cur, true);
     else if (act === 'cancel-auto') setAuto(cur, false);
     else if (act === 'send') send();
+    else if (act === 'record') record();
     else if (act === 'find') find();
     else if (act === 'reset') {
       cur.edits = {};
@@ -395,6 +481,11 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     if (t.classList.contains('mt-pop-q')) {
       Object.assign(cur, { q: t.value, hits: [], search: null });
       body().querySelector('.mt-pop-hits')?.remove();
+      // 이름을 고쳐 적으면 앞의 이름을 못 찾았다는 말도 지운다. 보내기가 남긴 말은 둔다.
+      if (cur.note && cur.note === cur.miss) {
+        cur.note = '';
+        body().querySelector('[role="status"]')?.remove();
+      }
       return;
     }
     const field = t.dataset.field;
@@ -420,7 +511,7 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     if (!list.length) return;
     const first = list[0], last = list[list.length - 1];
     const at = doc().activeElement;
-    if (e.shiftKey && (at === first || !box.contains(at))) { e.preventDefault(); last.focus(); }
+    if (e.shiftKey && (at === first || at === box || !box.contains(at))) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && (at === last || !box.contains(at))) { e.preventDefault(); first.focus(); }
   }
 
@@ -437,6 +528,9 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
   /** 이 메일의 송부를 보내는 중인가 — 그동안은 완료(파일 지우기)·등록 지우기를 받지 않는다. */
   const busy = (id) => !!cur?.sending && cur.ids.includes(id);
 
+  /** 이 위원의 지금 서류를 보냈는데 장부에는 기록이 없는가 — 목록·상세가 '발송됨' 으로 보인다. */
+  const unsaved = (id, p) => !!lostOf(id, p)?.same;
+
   function updateJob() {
     if (!cur?.job || cur.sending) return;
     cur.job = agent.status(cur.ids);
@@ -445,5 +539,5 @@ export function createHandoffView({ host, esc, icon = () => '', sync, items, han
     paint();
   }
 
-  return { open, close, busy, updateJob, isOpen: () => !!cur };
+  return { open, close, busy, unsaved, updateJob, isOpen: () => !!cur };
 }

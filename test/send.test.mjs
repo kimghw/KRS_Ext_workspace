@@ -172,6 +172,37 @@ await ta('파일을 보내는 도구가 있으면 Teams 로 — 받는 사람 �
   assert.deepEqual(calls.at(-1).params, { name: FILE_TOOL,
     arguments: { recipient_email: 'hong@krs.co.kr', content: '<p>글</p>', content_type: 'html', file_name: '여비증빙_1.pdf', file_base64: 'JVBERg==' } });
 });
+await ta('보내라고 한 뒤 답을 받지 못하면(60초를 넘김 · 도중에 끊김 · 읽지 못한 답) 이미 갔을 수 있다고 말한다 — 보내기 전에 끊긴 것과 서버가 거절한 것은 그대로 말한다', async () => {
+  const msg = { email: 'hong@example.com', html: '<p>x</p>', file: { name: 'a.pdf', bytes: new Uint8Array([1]) } };
+  /** method 를 부를 때만 answer 로 답하는 서버. */
+  const server = (method, answer) => {
+    const rest = fakeMcp([FILE_TOOL]);
+    return (url, init) => { const m = JSON.parse(init.body); return m.method === method ? answer(m) : rest(url, init); };
+  };
+  const timeout = async () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError'); };
+  const cut = async () => { throw new TypeError('Failed to fetch'); };
+  const half = async () => new Response('event: message\ndata: {"jsonrpc":"2.0","id"', { status: 200, headers: { 'mcp-session-id': 's-1' } });
+  const failed = async (fetchFn) => { try { await teamsSendFile(msg, { fetchFn }); } catch (e) { return e; } return assert.fail('던져야 한다'); };
+  for (const answer of [timeout, cut, half]) {
+    const e = await failed(server('tools/call', answer));
+    assert.equal(e.unsure, true);
+    assert.equal(e.message, 'Teams MCP 의 답을 받지 못했습니다 — 이미 보냈을 수 있습니다. Teams 채팅을 확인하고, 가지 않았을 때만 다시 보내 주세요.');
+  }
+  // 서버도 Teams 를 30초만 기다린다 — 글을 보내고 답을 못 받으면 올린 파일과 함께 이렇게 답한다(KR_MS365_mcp 의 send_chat_file).
+  const says = (out) => server('tools/call', async (m) => Response.json({ jsonrpc: '2.0', id: m.id, result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ success: false, ...out }) }] } }));
+  const file = { name: 'a.pdf' };
+  const lost = await failed(says({ error: 'API 요청 오류: TimeoutError', file }));
+  assert.deepEqual([lost.unsure, lost.message], [true, 'Teams 의 답을 받지 못했습니다 — 이미 보냈을 수 있습니다. Teams 채팅을 확인하고, 가지 않았을 때만 다시 보내 주세요.']);
+  for (const out of [{ error: 'API 요청 실패: 403', file }, { error: '받는 사람에게 파일 권한을 주지 못했습니다(메시지는 보내지 않았습니다).', file }, { error: 'API 요청 오류: TimeoutError' }]) {
+    const e = await failed(says(out));
+    assert.deepEqual([e.unsure, e.message], [undefined, out.error], '거절했거나 글을 보내기 전에 끊긴 것은 그대로 실패다');
+  }
+  assert.ok(!(await failed(server('tools/list', timeout))).unsure, '보내라고 하기 전에 끊긴 것은 가지 않았다');
+  const refused = await failed(server('tools/call', async (m) => Response.json({ jsonrpc: '2.0', id: m.id, result: { isError: true, content: [{ type: 'text', text: '받는 사람을 찾지 못했습니다' }] } })));
+  assert.deepEqual([refused.unsure, refused.message], [undefined, '받는 사람을 찾지 못했습니다']);
+  const down = await failed(server('tools/call', async () => new Response('', { status: 400 })));
+  assert.deepEqual([down.unsure, down.message], [undefined, 'Teams MCP 가 HTTP 400 로 답했습니다']);
+});
 
 console.log('과제·계정을 R&D 과제에서 고르기(2026-11-03 사용자 지정)');
 t('고를 것은 과제의 약자(없으면 과제명)이고, 설명은 과제명과 행정 담당이다 — 이름 없는 과제·같은 약자는 한 번만', () => {

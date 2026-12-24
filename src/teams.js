@@ -53,7 +53,7 @@ export async function connect(url, fetchFn, timeoutMs, label = 'Teams MCP') {
   const call = async (method, params, ms) => {
     const id = ++seq;
     const reply = rpcReply(await post({ jsonrpc: '2.0', id, method, params }, ms), id);
-    if (!reply) throw new Error(`${label} 의 답을 읽지 못했습니다`);
+    if (!reply) throw Object.assign(new Error(`${label} 의 답을 읽지 못했습니다`), { unread: true });
     if (reply.error) throw new Error(reply.error.message || `${label} 오류`);
     return reply.result;
   };
@@ -82,21 +82,36 @@ const base64Of = (bytes) => {
   return btoa(bin);
 };
 
+/** 답을 받지 못한 것인가 — 시간을 넘김 · 도중에 끊김 · 읽지 못한 답. 서버가 거절한 것(HTTP·JSON-RPC 오류)은 아니다. */
+const unanswered = (err) => !!err?.unread || ['TimeoutError', 'AbortError', 'TypeError'].includes(err?.name);
+/**
+ * 서버가 글을 보내고 Teams 의 답을 받지 못한 것인가(서버는 30초만 기다린다) — 그때의 답에만 올린 파일(file)과 'API 요청 오류: TimeoutError' 같은 까닭이 같이 온다.
+ * Teams 가 거절한 것은 'API 요청 실패: 403', 글을 보내기 전에 끊긴 것은 file 이 없다.
+ */
+const unconfirmed = (out) => !!out?.file && /^API 요청 오류/.test(out.error || '');
+
 /**
  * 받는 사람과의 Teams 채팅에 파일을 붙여 글을 보낸다(FILE_TOOL). 서버에 그 도구가 없으면 던진다.
+ * 보내라고 한 뒤 답을 받지 못하면(서버의 답이든, 서버가 기다린 Teams 의 답이든) unsure 를 달아 던진다 — 이미 갔을 수 있으니 화면은 실패라고 하지 않는다.
  * @param {{email: string, html: string, file: {name:string, bytes:Uint8Array}}} msg
  */
 export async function teamsSendFile({ email, html, file }, { url = TEAMS_MCP_URL, fetchFn = fetch } = {}) {
   const mcp = await connect(url, fetchFn, PROBE_TIMEOUT_MS);
   const tools = ((await mcp.call('tools/list', {}))?.tools || []).map((t) => t.name);
   if (!tools.includes(FILE_TOOL)) throw new Error('Teams MCP 에 파일을 보내는 도구가 없습니다.');
-  const result = await mcp.call('tools/call', {
-    name: FILE_TOOL,
-    arguments: { recipient_email: email, content: html, content_type: 'html', file_name: file.name, file_base64: base64Of(file.bytes) },
-  }, SEND_TIMEOUT_MS);
+  const args = { recipient_email: email, content: html, content_type: 'html', file_name: file.name, file_base64: base64Of(file.bytes) };
+  // 답이 없다고 실패라 하면 바로 다시 보내 같은 파일이 두 번 간다.
+  const unsure = (who) => Object.assign(new Error(`${who} 의 답을 받지 못했습니다 — 이미 보냈을 수 있습니다. Teams 채팅을 확인하고, 가지 않았을 때만 다시 보내 주세요.`), { unsure: true });
+  let result;
+  try {
+    result = await mcp.call('tools/call', { name: FILE_TOOL, arguments: args }, SEND_TIMEOUT_MS);
+  } catch (err) {
+    throw unanswered(err) ? unsure('Teams MCP') : err;
+  }
   const text = (result?.content || []).map((c) => c.text || '').join('');
   let out = null;
   try { out = JSON.parse(text); } catch { /* 글로 답했다 */ }
+  if (unconfirmed(out)) throw unsure('Teams');
   // 보냈다고 **분명히** 답했을 때만 보낸 것으로 친다 — 읽지 못한 답을 성공으로 넘기지 않는다.
   if (result?.isError || out?.success !== true) throw new Error(out?.error || text.slice(0, 200) || 'Teams 로 보내지 못했습니다.');
   return { messageId: out.message_id || '' };

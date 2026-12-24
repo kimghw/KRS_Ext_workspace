@@ -74,6 +74,9 @@ const BOUNCE_TEXT = '배달 실패';
 /** 사람이 서류를 보고 확인한 위원 · 그 서류를 행정지원에게 보낸 위원의 상태 글자(2026-12-19 — 완료의 한 갈래, 색은 완료와 같다). */
 const CONFIRM_TEXT = '확인함';
 const HANDOFF_TEXT = '발송됨';
+/** 보냈지만 장부에 기록이 없는 위원(handoffview.js unsaved) — 이 패널이 열려 있는 동안만 안다. */
+const UNSAVED_TEXT = '발송 기록 저장 안 됨';
+const UNSAVED_TIP = '보냈지만 발송 기록을 저장하지 못했습니다 — 다시 보내지 말고 송부를 열어 발송 기록을 저장해 주세요';
 /** 목록 카드의 상태별 수를 세우는 차례 — 사람이 볼 것부터, 기다리는 것, 끝난 것, 제외(2026-12-23). */
 const COUNT_ORDER = [BOUNCE_TEXT, HELD_TEXT, DOC_TEXT.review, DOC_TEXT.failed, DOC_TEXT.missing, ASK_MISSING_TEXT, DOC_TEXT.checking, DOC_TEXT.ready, STATE_TEXT.open, STATE_TEXT.done, CONFIRM_TEXT, HANDOFF_TEXT, STATE_TEXT.excluded];
 const FOLD_OPEN = '펼쳐서 받을 곳마다 보기';
@@ -92,6 +95,9 @@ const MINE_TIP = '원 메일을 보낸 뒤에 내가 이 곳에 더 보낸 메�
 /** 목록·머리의 확인 필요 n(받을 곳 수)·연결 필요 n(받을 곳에 없는 사람의 회신 수)의 풀이. */
 const REVIEW_COUNT_TIP = 'Claude 가 정하지 못해 사람이 볼 받을 곳 — 회신의 수락·거부나 서류 확인';
 const LINK_COUNT_TIP = '받을 곳에 없는 사람의 회신 — 상세에서 받을 곳에 연결하거나 거부하세요';
+/** 로그인 오류의 알림이 누르라고 하는 것 — 머리에 열기가 있을 때 · 없을 때(로그인 주소는 새로고침이 받아 온다). */
+const PRESS_LOGIN = '머리의 열기를 눌러 다시 로그인하세요';
+const PRESS_REFRESH = '머리의 새로고침을 누르세요. 열기가 나오지 않으면 MCP 서버에서 로그인한 뒤 다시 누르세요';
 /**
  * 메일 보안(block@krs.co.kr)이 붙잡아 둔 회신(block.js) — 회신 카드로 두지도 세지도 않고 "보안 인증 필요" 알림으로만 보인다(2026-12-16 사용자 지정:
  * "일단 보완메일은 인증 필요하다는 알림 정도만 주면 좋을듯 해"). 원 메일이 이어지면 알림은 사라진다(block.js heldOpen).
@@ -393,7 +399,8 @@ export function createMailPanel({
   /** sync 가 던진 오류를 사람 말로 — kind 는 offline·auth·notool·badurl 이면 머리 칩도 바꾼다. */
   function msgOf(info) {
     if (info.kind === 'offline') return `Outlook MCP 서버가 꺼져 있습니다(${settingsOf().mcpUrl || MCP_URL_DEFAULT})`;
-    if (info.kind === 'auth') return 'Microsoft 로그인이 풀렸습니다 — 머리의 열기를 눌러 다시 로그인하세요';
+    // 로그인 주소를 받지 못했으면 머리에 열기가 없다(setConn) — 없는 단추를 누르라고 하지 않는다.
+    if (info.kind === 'auth') return `Microsoft 로그인이 풀렸습니다 — ${safeUrl(info.authUrl) ? PRESS_LOGIN : PRESS_REFRESH}`;
     if (info.kind === 'notool') return `서버에 필요한 도구가 없습니다${info.missing.length ? `: ${info.missing.join(', ')}` : ` — ${info.message}`}`;
     return info.message;
   }
@@ -432,6 +439,10 @@ export function createMailPanel({
       el.connState.title = el.state.title;
     }
     el.connAuth?.classList.toggle('hidden', !(state === 'auth' && safeUrl(authUrl)));
+    // 서버 확인은 로그인 없이도 돼서 열기를 없앤다(연결 확인 · 탭을 다시 열기) — 앞서 적은 알림이 없어진 열기를 누르라고 하지 않게 그 말만 바꾼다.
+    if (el.auth.classList.contains('hidden')) {
+      for (const line of [el.msg, el.regMsg]) if (line.textContent.includes(PRESS_LOGIN)) line.textContent = line.textContent.replace(PRESS_LOGIN, PRESS_REFRESH);
+    }
   }
 
   function paintSummary() {
@@ -679,6 +690,9 @@ export function createMailPanel({
     el.detail.classList.toggle('hidden', !detail);
     if (detail) paintDetail(itemOf(st.itemId));
     else paintList();
+    // 고치기 칸을 열어 둔 채 받을 것을 고칠 수 있다(onEditClick) — 적던 칸은 두고 받을 것 수만 맞춘다.
+    const count = itemOf(st.edit?.ids[0]) && el.edit.querySelector('.mt-edit-asks span');
+    if (count) count.textContent = asksCount(itemOf(st.edit.ids[0]));
     paintFileButtons();
     lookupExperts();
     // 새 회신은 먼저 수락·거부를 정한다(judge.js — 같은 Claude CLI 차례에서 서류 확인보다 앞선다).
@@ -740,6 +754,8 @@ export function createMailPanel({
     const last = unit.reduce((a, it) => (String(it.sentAt || '') > String(a.sentAt || '') ? it : a), first);
     const atts = (first.attachments || []).filter((a) => !a.isInline).length;
     const badge = done ? '<span class="mt-badge done">완료</span>' : `<span class="mt-badge">${ratioText(true, sum.responded, sum.expected)}</span>`;
+    // 연결 필요는 위원 줄에 서지 않는다 — 어느 위원의 메일을 열어야 하는지 이름으로 알린다.
+    const stray = unit.filter((it) => unplacedOf(it)).map((it) => nameOf(it, it.expect?.[0] || {})).filter(Boolean);
     const shown = [];
     const people = unit.flatMap((it) => {
       const views = keyViews(it);
@@ -750,7 +766,7 @@ export function createMailPanel({
     const subject = first.subject || '(제목 없음)';
     return `<li class="mt-row${fresh ? ' mt-new' : ''}"><div class="mt-item mt-batch${done ? ' done' : ''}${closed ? ' closed' : ''}" title="${esc(first.subject || '')}">`
       + `<span class="mt-item-top">${roundBadge(unit)}<span class="mt-subj">${esc(subject)}</span>${badge}</span>`
-      + `<span class="mt-item-meta">${fresh ? `<span class="mt-chip new">${esc(st.freshText)}</span> ` : ''}${closed ? '닫음 · ' : ''}위원별 ${unit.length}통 · ${esc(fmtDay(last.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${sum.replies}통${more ? ` · 더한 메일 ${more}통` : ''}${reviewText(sum.review, sum.unplaced)}${heldText(sum.held)}</span>`
+      + `<span class="mt-item-meta">${fresh ? `<span class="mt-chip new">${esc(st.freshText)}</span> ` : ''}${closed ? '닫음 · ' : ''}위원별 ${unit.length}통 · ${esc(fmtDay(last.sentAt))} 보냄 · 첨부 ${atts} · 회신 ${sum.replies}통${more ? ` · 더한 메일 ${more}통` : ''}${reviewText(sum.review, sum.unplaced, stray)}${heldText(sum.held)}</span>`
       + `<span class="mt-item-meta mt-consult-count">${consultText(sum)}${handoffText(unit)}</span>`
       + docMarkup(unit)
       + foldMarkup(`batch:${first.consult.batch}`, shown, 'mt-people', people)
@@ -917,11 +933,14 @@ export function createMailPanel({
       const under = state === 'held' ? docStates?.get(e.key) || stateOf(e) : '';
       const p = isConsult ? byAddr.get(lowerAddr(e.addresses?.[0])) : byKey.get(e.key);
       // 자문 위원의 완료 가운데 사람이 지금 서류를 보고 확인한 것은 '확인함', 그 서류를 행정지원에게 보냈으면 '발송됨'(새 회신으로 서류가 바뀌면 풀린다).
-      const mark = isConsult && state === 'done' && p ? (p.handoff && !p.handoffStale ? HANDOFF_TEXT : p.confirm ? CONFIRM_TEXT : '') : '';
+      // 보냈는데 기록만 못 남긴 위원도 '발송됨' — '확인함' 으로 두면 같은 서류를 한 번 더 보낸다.
+      const unsaved = isConsult && !!p && !!handoffView?.unsaved(it.id, p);
+      const mark = isConsult && state === 'done' && p ? (unsaved || (p.handoff && !p.handoffStale) ? HANDOFF_TEXT : p.confirm ? CONFIRM_TEXT : '') : '';
       const word = mark || stateWord(state, notice, isConsult);
       const underWord = under ? shownText(under, isConsult) : '';
       // 회신을 정하지 못해 선 확인 필요의 까닭(위원 줄·칩·상세 상태 칸의 title).
       const why = replyReview ? `정하지 않은 회신 ${asking.length}통 — ${judgeLine(asking[0])?.text || (state === 'checking' ? 'Claude 가 판정하는 중' : '수락하거나 거부해 주세요')}`
+        : unsaved && mark ? UNSAVED_TIP
         : mark === CONFIRM_TEXT ? '사람이 이 위원의 서류를 직접 확인했습니다. 서류가 바뀌면 다시 확인해야 합니다.'
           : isConsult && state === 'done' && !mark ? `${e.manual ? '수동으로 완료 표시했습니다' : '서류가 모두 수신됐습니다'}. 행정지원에게 송부하려면 위원 서류를 열고 확인을 눌러 주세요.` : '';
       return [e.key, {
@@ -1000,12 +1019,13 @@ export function createMailPanel({
 
   /** 확인한 위원 · 송부한 위원 수(2026-12-19) — 목록 카드의 자문 서류 줄 뒤에 붙는다. 둘 다 0 이면 빈 글. */
   function handoffText(units) {
-    const people = units.flatMap((it) => (it.consult ? consultPeople(it) : []));
+    const people = units.flatMap((it) => (it.consult ? consultPeople(it).map((p) => ({ ...p, unsaved: !!handoffView?.unsaved(it.id, p) })) : []));
     const confirmed = people.filter((p) => p.confirm).length;
-    const sent = people.filter((p) => p.handoff && !p.handoffStale).length;
+    const unsaved = people.filter((p) => p.unsaved).length;
+    const sent = people.filter((p) => p.handoff && !p.handoffStale).length + unsaved;
     const job = handoffAgent?.status(units.map(it => it.id));
     const label = job ? (job.state === 'waiting' ? ' · 자동 송부 대기' : ' · 자동 송부 중지') : '';
-    return (confirmed ? ` · 확인 ${confirmed}` : '') + (sent ? ` · ${HANDOFF_TEXT} ${sent}` : '') + label;
+    return (confirmed ? ` · 확인 ${confirmed}` : '') + (sent ? ` · ${HANDOFF_TEXT} ${sent}` : '') + (unsaved ? ` · ${UNSAVED_TEXT} ${unsaved}` : '') + label;
   }
 
   /**
@@ -2331,6 +2351,8 @@ export function createMailPanel({
     el.reg.classList.remove('hidden');
     el.register.setAttribute('aria-expanded', String(mode === 'register'));
     el.reg.scrollIntoView?.({ block: 'nearest' });
+    // 초점이 누른 단추에 남으면 Esc 로 닫히지 않는다 — 목록을 읽기 전에 칸 안으로 옮긴다.
+    el.regQ.focus?.();
     const days = Number(settingsOf().sentDays) || 30;
     setDayOptions(el.regDays, days);
     await loadSent(days);
@@ -2611,12 +2633,20 @@ export function createMailPanel({
     unit = unit.filter(Boolean);
     if (!unit.length) return;
     closeReg();
-    st.edit = { ids: unit.map((it) => it.id), batch: unit.length > 1 ? unit[0].consult?.batch || '' : '' };
-    paintEdit();
+    const ids = unit.map((it) => it.id);
+    // 같은 칸에 적던 것이 있으면 새로 그리지 않고 그 칸으로 간다 — 받을 것을 고치고 돌아와 다시 눌러도 지우지 않게.
+    if (!editTyped() || st.edit.ids.join('\u0001') !== ids.join('\u0001')) {
+      st.edit = { ids, batch: unit.length > 1 ? unit[0].consult?.batch || '' : '' };
+      paintEdit();
+    }
     el.edit.classList.remove('hidden');
     el.edit.scrollIntoView?.({ block: 'nearest' });
     el.edit.querySelector('input')?.focus?.();
   }
+
+  /** 고치기 칸에 적고 아직 저장하지 않은 것이 있는가. */
+  const editTyped = () => !!st.edit && [...el.edit.querySelectorAll('input')].some((x) => x.value !== x.defaultValue);
+  const asksCount = (it) => `받을 것 ${hasAsks(it) ? `${it.asks.list.length}개` : '없음'}`;
 
   function closeEdit() {
     if (!st.edit) return;
@@ -2648,7 +2678,7 @@ export function createMailPanel({
       ? '<label class="mt-edit-new"><span>받을 곳 추가</span><input type="text" inputmode="email" data-f="new" placeholder="새 받을 곳의 메일 주소" autocomplete="off" spellcheck="false" /></label>' : '';
     const asksPart = consultish
       ? '<p class="hint mt-edit-asks">받을 서류는 자문(공문 탭의 자문 카드)에서 고칩니다 — 메일 탭에서는 보기만 합니다.</p>'
-      : `<div class="mt-edit-asks"><span>받을 것 ${hasAsks(first) ? `${first.asks.list.length}개` : '없음'}</span><button type="button" class="small" data-act="edit-asks" title="회신으로 받을 파일·확인할 내용을 고칩니다">받을 것 고치기</button></div>`;
+      : `<div class="mt-edit-asks"><span>${asksCount(first)}</span><button type="button" class="small" data-act="edit-asks" title="회신으로 받을 파일·확인할 내용을 고칩니다">받을 것 고치기</button></div>`;
     el.edit.innerHTML = `<div class="mt-sec-head"><h3 class="mt-h">고치기</h3><span class="mt-section-note" title="${esc(first.subject || '')}">${esc(clip(first.subject || '(제목 없음)', 40))}${unit.length > 1 ? ` · 위원별 ${unit.length}통` : ''}</span></div>`
       + '<p class="hint">받을 곳의 이름과 주소를 고칩니다. 주소를 고치면 그 줄에서 새 주소의 회신을 기다리고, 실제로 보낸 옛 주소는 고침 전으로 남습니다.</p>'
       + `<div class="mt-edit-rows" role="group" aria-label="받을 곳">${rows ? `<div class="mt-edit-cols" aria-hidden="true"><span>이름</span><span>메일 주소</span></div>${rows}` : '<p class="hint mt-none">받을 곳이 없습니다.</p>'}</div>`
@@ -2736,10 +2766,12 @@ export function createMailPanel({
     else if (b.dataset.act === 'edit-asks') {
       // 받을 것 칸(2 의 화면)을 다시 연다 — 그 메일의 상세에서.
       const id = st.edit?.ids?.[0];
-      closeEdit();
+      // 적고 저장하지 않은 이름·주소가 있으면 고치기 칸은 열어 둔다 — 넘어가며 말없이 버리지 않게. 이미 고치던 받을 것도 새로 열지 않는다.
+      if (!editTyped() || !itemOf(id)) closeEdit();
       if (!itemOf(id)) return;
       if (st.view !== 'detail' || st.itemId !== id) openDetail(id);
-      asks.edit(id);
+      if (asks.editing() !== id) asks.edit(id);
+      else el.asks.querySelector('input')?.focus?.();
       el.asks.scrollIntoView?.({ block: 'nearest' });
     }
   }
@@ -3372,9 +3404,10 @@ const repliesOf = (it) => (it?.replies || []).filter((r) => r && r.via !== 'bloc
  */
 const undecidedOf = (it) => (it?.closed ? [] : repliesOf(it).filter((r) => reviewOf(r) === 'pending' && (r.kind === 'reply' || r.kind === 'candidate')));
 const unplacedOf = (it) => undecidedOf(it).filter((r) => !r.key).length;
-/** 목록 둘째 줄의 확인 필요 n · 연결 필요 n. */
-const reviewText = (review, unplaced) => (review ? ` · <span class="mt-pending" title="${REVIEW_COUNT_TIP}">확인 필요 ${review}</span>` : '')
-  + (unplaced ? ` · <span class="mt-pending" title="${LINK_COUNT_TIP}">연결 필요 ${unplaced}</span>` : '');
+/** 목록 둘째 줄의 확인 필요 n · 연결 필요 n. who 는 연결 필요가 든 메일의 위원들(묶음 카드만) — 짧은 이름을 붙이고 모두의 이름은 title 에. */
+const reviewText = (review, unplaced, who = []) => (review ? ` · <span class="mt-pending" title="${REVIEW_COUNT_TIP}">확인 필요 ${review}</span>` : '')
+  + (unplaced ? ` · <span class="mt-pending" title="${escText([LINK_COUNT_TIP, who.join(', ')].filter(Boolean).join('\n'))}">연결 필요 ${unplaced}${
+    who.length ? `(${escText(clip(shortName(who[0]).split('@')[0], 10))}${who.length > 1 ? ` 외 ${who.length - 1}명` : ''})` : ''}</span>` : '');
 /** 아직 풀리지 않은 보안 인증 필요 알림 수 — 닫은 메일은 0. */
 const heldOf = (it) => (it?.closed ? 0 : heldOpen(it).length);
 const heldText = (n) => (n ? ` · <span class="mt-held-count" title="${HELD_TIP}">보안 인증 필요 ${n}</span>` : '');
