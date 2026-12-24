@@ -5546,6 +5546,85 @@ console.log('공문 탭 — 전자결재가 0건을 돌려주면(세션이 사�
   await settle(500);
 }
 
+console.log('공문 탭 — 공문 이력이 로그인이 풀린 것을 알아채 로그인 화면을 열고, 돌아오면 전자결재를 다시 이어 읽는다(2026-12-24 사용자 지정: "eclass 로그인이 자꾸 풀리는데 확인좀 하고 해결해줘")');
+{
+  const { listPage } = await import('./fixtures/gmlist-fixture.mjs');
+  const { blankDraft } = await import('../src/gongmun.js');
+  const Y = String(new Date().getFullYear());
+  const B = { id: `HER-${Y}-000266`, form: 'KR_Outside_Lecture_Report', formName: '외부강의등 신고서', title: '외부강의등 신고서', name: '김거화', dept: '수소전기추진연구팀', date: `${Y}-01-02`, status: '발송', flow: '7' };
+  const C = { id: `HER-${Y}-000300`, form: 'KR_EA_Research_Task', formName: '연구업무품의서', title: '시험 장비 구매 품의', name: '김거화', dept: '수소전기추진연구팀', date: `${Y}-02-03`, status: '발송', flow: '7' };
+  const page = (html, url) => ({ ok: true, status: 200, type: 'basic', url, headers: { get: () => 'text/html; charset=utf-8' }, arrayBuffer: async () => new TextEncoder().encode(html).buffer });
+  // 포털 로그인이 끝난 동안 홈은 로그아웃으로 보내고(redirect), 전자결재는 로그인 화면이 아니라 0건을 준다(2026-12-24 실제 기록). 다시 로그인해도 전자결재는
+  // 옛 세션이라 0건이고, 들어가는 문(loginbyname)을 지나야 문서를 준다.
+  let signedIn = false;
+  let eaAlive = false;
+  let entered = 0;
+  let posts = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (/eClassVer4\/Home\/Index/.test(u)) {
+      return signedIn ? page('<img id="id-navbar-user-image">', u)
+        : { ok: false, status: 0, type: 'opaqueredirect', headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0) };
+    }
+    if (/\/RealEANET\/loginbyname\.aspx/i.test(u)) {
+      entered++;
+      if (signedIn) eaAlive = true;
+      return page(signedIn ? listPage({ rows: [], count: 0 }) : '<form action="loginbyname.aspx"><input id="txtUserName"></form>', u);
+    }
+    const box = (u.match(/\/RealEANet\/AppBoard\/DocList(Finished|Requested|Rejected|Temp)\.aspx/) || [])[1];
+    if (box) {
+      if (init.method === 'POST') posts++;
+      const rows = eaAlive && init.method === 'POST' && box === 'Finished' ? [C, B] : [];
+      return page(listPage({ rows, count: rows.length }), u);
+    }
+    throw new Error('offline');
+  };
+  const at = Date.now() - 11 * 60 * 1000;
+  const { window, store, calls } = await boot({
+    mode: 'gongmun', gongmunKind: 'outside', myName: '김거화', gongmunPreset: { dept: '연구본부 수소전기추진연구팀', head: '노길태' },
+    gongmunHist: { at, from: `${Y}-01-01`, to: `${Y}-12-31`, span: 'y0', rows: [B], reports: { [B.id]: { rank: '책임연구원', contactTel: '', org: '더브릿지전략컨설팅', fee: 200000, yearTotal: 200000, from: `${Y}-01-02` } }, notes: [] },
+    gongmunDraft: { outside: { draft: { ...blankDraft('outside'), from: `${Y}-11-05`, fee: 100000 }, source: { label: '직접 입력' }, notes: [], touched: [] } },
+  }, { fetchImpl });
+  const doc = window.document;
+  const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+  const note = () => doc.getElementById('gmHistNote');
+  const loginTabs = () => calls.tabs.filter((x) => /\/eClassVer4\/Account\/Login/.test(x.url || ''));
+  doc.getElementById('gmHistRefresh').click();
+  for (let i = 0; i < 80 && !note().querySelector('a[data-act="login"]'); i++) await settle(50);
+  t('포털 로그인이 끝났으면 "전자결재 세션"이 아니라 로그인 만료라고 말하고 다시 로그인 고리를 단다 — 읽어 둔 이력은 그대로', () => {
+    assert.match(note().textContent, /eclass 로그인이 만료됐습니다/);
+    assert.doesNotMatch(note().textContent, /전자결재 세션이 풀렸을 수 있습니다/);
+    assert.equal(note().querySelector('a[data-act="login"]')?.textContent, 'eclass 다시 로그인');
+    assert.ok(note().classList.contains('bad'));
+    assert.deepEqual(store.gongmunHist.rows.map((r) => r.id), [B.id]);
+    assert.equal(store.gongmunHist.at, at);
+    assert.equal(posts, 4, '네 함을 한 번씩만');
+    assert.equal(entered, 0, '풀린 채로 전자결재 문을 두드리지 않는다');
+  });
+  t('근태·회의실처럼 로그인 탭을 하나 연다 · 기록에 로그인 문제와 포털 상태가 남는다', () => {
+    assert.equal(loginTabs().length, 1);
+    assert.equal(loginTabs()[0].active, true);
+    assert.ok((store.activityLog || []).some((e) => e.kind === 'gongmun' && e.ok === false && e.data?.auth && e.data?.portal === 'expired'));
+  });
+  // 로그인 폼을 거쳐 홈으로 돌아왔다 — 패널이 그 신호로 이력을 다시 읽는다. 전자결재는 옛 세션이라 처음엔 0건, 문을 지나 다시 읽으면 온다.
+  signedIn = true;
+  for (const hear of calls.tabListeners) hear(2, { status: 'complete' }, { id: 2, url: 'https://eclass.krs.co.kr/eClassVer4/Home/Index' });
+  for (let i = 0; i < 120 && !(store.gongmunHist.rows || []).some((r) => r.id === C.id); i++) await settle(50);
+  await settle(300);
+  t('로그인이 돌아오면 누르지 않아도 이력을 다시 읽는다 — 0건이면 전자결재 세션을 다시 세워(loginbyname 한 번) 한 번 더 읽는다', () => {
+    assert.deepEqual(store.gongmunHist.rows.map((r) => r.id), [C.id, B.id]);
+    assert.ok(store.gongmunHist.at > at, '읽은 때를 새로 적는다');
+    assert.equal(entered, 1);
+    assert.equal(posts, 12, '풀린 때 네 함 · 돌아와서 네 함(0건) · 다시 세운 뒤 네 함');
+    assert.equal(note().querySelector('a[data-act="login"]'), null);
+    assert.doesNotMatch(note().textContent, /로그인|전자결재 세션/);
+    assert.equal(loginTabs().length, 1, '로그인 탭을 또 열지 않는다');
+    assert.ok((store.activityLog || []).some((e) => e.kind === 'gongmun' && e.ok && /공문 이력 읽음 · 2건 .*전자결재 세션을 다시 이음/.test(e.text)));
+    assert.ok((store.activityLog || []).some((e) => e.kind === 'auth' && /다시 조회/.test(e.text)));
+  });
+  await settle(300);
+}
+
 console.log('공문 탭 — 에이전트(공문 검색, 2026-10-12 사용자 지정: "구매/교육/출장/외부활동 옆에 \'에이전트\' 하나 추가해서 공문검색 … 받은공문, 보낸 공문")');
 {
   const { listPage } = await import('./fixtures/gmlist-fixture.mjs');

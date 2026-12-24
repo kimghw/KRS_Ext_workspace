@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 
 import { listPage, reportPage } from './fixtures/gmlist-fixture.mjs';
 import {
-  HIST_KEY, OUTSIDE_FORM, RESEARCH_FORM, PAGE_SIZE, BOXES, BOX_ORDER, INBOX_ORDER, boxGroup, SPANS, SPAN_LABEL, DEFAULT_SPAN, spanFrom, boxUrl, hiddenFields, parseDocList, searchFields, listBox, listBoxes, listMine,
+  HIST_KEY, OUTSIDE_FORM, RESEARCH_FORM, PAGE_SIZE, BOXES, BOX_ORDER, INBOX_ORDER, boxGroup, SPANS, SPAN_LABEL, DEFAULT_SPAN, spanFrom, boxUrl, hiddenFields, parseDocList, searchFields, listBox, listBoxes, listMine, entryUrl, reviveSession, EXPIRED,
   viewUrl, bodyUrl, parseOutsideReport, readOutsideReport, kindOf, stateOf, outsideSummary, outsideHistory, normalizeHist, normalizeRows,
 } from '../src/gmlist.js';
 import { AuthError } from '../src/net.js';
@@ -138,7 +138,7 @@ await ta('내가 기안한 문서 — 네 함을 차례로 읽어 기안일 새 
   assert.deepEqual(got.rows.map((r) => [r.id, r.box, r.status]), [['HER-2026-000700', 'requested', '결재처리중'], ['HER-2026-000266', 'finished', '발송'], ['HER-2026-000128', 'finished', '발송']]);
   assert.deepEqual(got.notes, ['반려함을 읽지 못했습니다 — 500']);
   assert.deepEqual(seen.filter((s) => s.startsWith('on:')), ['on:finished', 'on:requested', 'on:rejected', 'on:temp']);
-  await assert.rejects(listMine({ from: '2024-01-01', to: '2026-10-11', fetch: fakeBox({ rowsByPage: [], count: 0, login: true }).fetch }), AuthError, '로그인 풀림은 그대로 올린다');
+  await assert.rejects(listMine({ from: '2024-01-01', to: '2026-10-11', fetch: fakeBox({ rowsByPage: [], count: 0, login: true }).fetch, portal: async () => 'alive' }), AuthError, '로그인 풀림은 그대로 올린다');
   await assert.rejects(listMine({ from: '2024-01-01', to: '2026-10-11', fetch: async () => { throw new Error('offline'); } }), /기안함을 읽지 못했습니다 — offline/, '한 함도 못 읽으면 0건이 아니라 오류');
 });
 await ta('받은 공문 — 결재함 다섯 함을 차례로(listBoxes), 키워드를 검색 칸에, 같은 문서번호는 앞 함의 것, 한 함도 못 읽으면 "결재함을 읽지 못했습니다"', async () => {
@@ -160,6 +160,86 @@ await ta('받은 공문 — 결재함 다섯 함을 차례로(listBoxes), 키워
   assert.deepEqual(got.notes, []);
   await assert.rejects(listBoxes({ boxes: INBOX_ORDER, from: '2026-07-12', to: '2026-10-12', fetch: async () => { throw new Error('offline'); } }), /결재함을 읽지 못했습니다 — offline/);
   await assert.rejects(listBoxes({ boxes: ['finished', 'reference'], from: '2026-07-12', to: '2026-10-12', fetch: async () => { throw new Error('offline'); } }), /기안함을 읽지 못했습니다/, '섞였으면 기안함');
+});
+
+console.log('문서가 있어야 하는데 안 올 때 — 무엇이 풀렸는지 가려 스스로 잇는다(2026-12-24)');
+/**
+ * 전자결재 흉내 — 세션이 사용자를 잃은 동안(alive false)은 문서함이 0건을 준다(로그인 화면이 아니다). 들어가는 문(loginbyname)을 받으면 enter 대로:
+ * 'revive' 문서함까지 가고 세션이 선다 · 'name' 성명 입력 화면에 머문다 · 'offline' 요청이 막힌다. login 이면 문서함이 로그인 화면을 준다(세션이 서면 멎는다).
+ */
+function fakeEa({ rows = [R2, R1], enter = 'revive', login = false } = {}) {
+  const calls = [];
+  let alive = false;
+  const fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (/loginbyname\.aspx/i.test(u)) {
+      calls.push('enter');
+      if (enter === 'offline') throw new Error('offline');
+      if (enter === 'name') return { html: '<html><body><form action="loginbyname.aspx?ReturnUrl=x"><input type="hidden" name="__VIEWSTATE" value="v"><input id="txtUserName"></form></body></html>', via: 'direct' };
+      alive = true;
+      return { html: listPage({ rows: [], count: 0 }), via: 'direct' };
+    }
+    const box = (u.match(/DocList(\w+)\.aspx/) || [])[1];
+    calls.push(`${init.method || 'GET'}:${box}`);
+    if (login && !alive) return { html: '<html><body><script>alert("You must sign in.");</script></body></html>', via: 'direct' };
+    if (!init.method) return { html: listPage({ rows: [], count: 0 }), via: 'direct' };
+    const show = alive && box === 'Finished' ? rows : [];
+    return { html: listPage({ rows: show, count: show.length }), via: 'direct' };
+  };
+  return { fetch, calls };
+}
+const RANGE = { from: '2024-01-01', to: '2026-10-11' };
+t('들어가는 문 — loginbyname 을 거쳐 그 문서함으로(새 공문 창·문서 보기 창과 같은 길)', () => {
+  const u = new URL(entryUrl('finished'));
+  assert.equal(u.origin + u.pathname, 'https://eclass.krs.co.kr/RealEANET/loginbyname.aspx');
+  assert.match(u.searchParams.get('ReturnUrl'), /^\/RealEANet\/AppBoard\/DocListFinished\.aspx\?/);
+  assert.ok(boxUrl('finished').endsWith(u.searchParams.get('ReturnUrl')), '돌아갈 곳은 문서함 주소 그대로');
+});
+await ta('포털 로그인이 끝났으면 AuthError(portal expired) — 전자결재를 다시 이으려 들지 않는다', async () => {
+  const { fetch, calls } = fakeEa();
+  await assert.rejects(listMine({ ...RANGE, fetch, expect: true, portal: async () => 'expired' }), (err) => err instanceof AuthError && err.portal === 'expired' && err.message === EXPIRED);
+  assert.ok(!calls.includes('enter'), '풀린 채로 들어가는 문을 두드리지 않는다');
+  assert.equal(calls.length, 8, '네 함을 한 번씩만(GET·검색)');
+});
+await ta('포털은 살아 있는데 0건이면 전자결재 세션을 다시 세우고 한 번 더 읽는다 — 읽히면 revived', async () => {
+  const { fetch, calls } = fakeEa();
+  const got = await listMine({ ...RANGE, fetch, expect: true, portal: async () => 'alive' });
+  assert.deepEqual(got.rows.map((r) => r.id), [R1.id, R2.id]);
+  assert.equal(got.revived, true);
+  assert.ok(!got.lost);
+  assert.equal(calls.filter((c) => c === 'enter').length, 1, '들어가는 문은 한 번');
+  assert.equal(calls.indexOf('enter'), 8, '네 함을 다 읽고 나서');
+  assert.equal(calls.length, 17, '네 함 · 문 · 네 함');
+});
+await ta('포털 상태를 모르면(네트워크) 로그인이 풀렸다고 하지 않고 다시 세워 본다', async () => {
+  const got = await listMine({ ...RANGE, fetch: fakeEa().fetch, expect: true, portal: async () => { throw new Error('offline'); } });
+  assert.equal(got.rows.length, 2);
+});
+await ta('다시 세우지 못하면(성명 입력 화면 · 요청 막힘) 로그인 오류가 아니라 lost — 다시 읽지 않는다', async () => {
+  for (const enter of ['name', 'offline']) {
+    const { fetch, calls } = fakeEa({ enter });
+    const got = await listMine({ ...RANGE, fetch, expect: true, portal: async () => 'alive' });
+    assert.deepEqual([got.rows.length, got.lost, got.revived], [0, true, undefined], enter);
+    assert.equal(calls.length, 9, `${enter} — 네 함 · 문`);
+  }
+  assert.equal(await reviveSession({ fetch: fakeEa({ enter: 'name' }).fetch }), false);
+  assert.equal(await reviveSession({ fetch: fakeEa().fetch }), true);
+});
+await ta('다시 세웠는데도 0건이면 lost', async () => {
+  const got = await listMine({ ...RANGE, fetch: fakeEa({ rows: [] }).fetch, expect: true, portal: async () => 'alive' });
+  assert.deepEqual([got.rows.length, got.lost], [0, true]);
+});
+await ta('기대가 없으면(읽어 둔 것이 없음) 0건은 그냥 0건 — 포털도 문도 두드리지 않는다', async () => {
+  const { fetch, calls } = fakeEa();
+  let asked = 0;
+  const got = await listMine({ ...RANGE, fetch, portal: async () => { asked++; return 'alive'; } });
+  assert.deepEqual([got.rows.length, got.lost, asked, calls.includes('enter')], [0, undefined, 0, false]);
+});
+await ta('전자결재가 로그인 화면을 줘도 포털이 살아 있으면 다시 세워 읽는다 · 포털이 끝났으면 expired · 못 세우면 처음 오류 그대로', async () => {
+  const ok = await listMine({ ...RANGE, fetch: fakeEa({ login: true }).fetch, portal: async () => 'alive' });
+  assert.deepEqual([ok.rows.length, ok.revived], [2, true]);
+  await assert.rejects(listMine({ ...RANGE, fetch: fakeEa({ login: true }).fetch, portal: async () => 'expired' }), (err) => err instanceof AuthError && err.portal === 'expired');
+  await assert.rejects(listMine({ ...RANGE, fetch: fakeEa({ login: true, enter: 'name' }).fetch, portal: async () => 'alive' }), (err) => err instanceof AuthError && err.portal === 'unknown');
 });
 
 console.log('외부강의등 신고서');

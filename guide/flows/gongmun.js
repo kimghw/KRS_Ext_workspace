@@ -284,8 +284,13 @@ export default [
         when: (d) => reading(d, '#gmHistRefresh'),
       },
       {
-        id: 'error', at: '#gmHistRefresh', title: '로그인한 뒤 ‘새로고침’을 누르세요', do: 'click', done: () => false,
-        say: '읽지 못한 까닭이 바로 아래에 붉게 적혀 있습니다. 대개 e-Class 로그인이 풀린 것입니다.',
+        id: 'login', at: '#gmHistNote a[data-act="login"]', title: 'e-Class에 로그인하세요', do: 'click', done: () => false,
+        say: '로그인이 풀려 읽지 못했습니다. 누르면 로그인 탭이 열리고, 로그인을 마치면 저절로 다시 읽습니다.',
+        when: (d) => d.shown('#gmHistNote a[data-act="login"]'),
+      },
+      {
+        id: 'error', at: '#gmHistRefresh', title: '까닭을 보고 ‘새로고침’을 누르세요', do: 'click', done: () => false,
+        say: '읽지 못한 까닭이 바로 아래에 붉게 적혀 있습니다. 잠시 뒤 다시 누르면 대개 읽힙니다.',
         when: (d) => d.shown('#gmHistNote.bad'),
       },
       {

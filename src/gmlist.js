@@ -14,7 +14,7 @@
 //   <span id="ctl00_ContentPlaceHolder_Content_…"> 에 있다. 외부강의등 신고서: lblInstituteName(기관명)·lblLectureTopic(주제)·lblPlace·lblStartDate·lblEndDate·
 //   lblStartTime·lblEndTime·lblLectureTextHour·CumulativeCountlbl(당월 누적)·"사례금 총액 : N 원"·CumulativeAmountlbl(당해 연도 사례금 누적 합계)·Etclbl(교통비 등).
 import { ORIGIN } from './config.js';
-import { AuthError, siteFetch } from './net.js';
+import { AuthError, siteFetch, portalState } from './net.js';
 import { RECIPE } from './gmrecipe.js';
 
 /** 읽어 둔 공문 이력(저장소) — { at, from, to, span, rows, reports: { [문서번호]: 신고서 칸 }, notes }. */
@@ -185,8 +185,59 @@ export async function listBoxes({ boxes = BOX_ORDER, from, to, keyword = '', fet
   return { rows, notes, via };
 }
 
-/** 내가 기안한 문서 — 기안함 네 함(완료함·상신함·반려함·임시보관함). 공문 이력이 쓴다. */
-export const listMine = (o = {}) => listBoxes({ ...o, boxes: o.boxes || BOX_ORDER });
+/** 포털 로그인이 끝난 것 — 다시 로그인하면 패널이 이력을 다시 읽는다(sidepanel.js recoverAfterLogin). */
+export const EXPIRED = '로그인이 필요합니다. eclass 로그인이 만료됐습니다(로그인한 뒤 18시간쯤 지나면 풀립니다). 다시 로그인하면 공문 이력을 저절로 다시 읽습니다.';
+/**
+ * 전자결재로 들어가는 문 — 포털 로그인으로 전자결재 세션을 (다시) 세우고 그 문서함으로 보낸다. 새 공문 창·문서 보기 창이 여는 길과 같다
+ * (src/gongmun.js 의 draftUrl · 아래 viewUrl — "세션이 살아 있으면 성명 입력 없이 지나간다").
+ */
+export const entryUrl = (box = 'finished') => `${ORIGIN}/RealEANET/loginbyname.aspx?ReturnUrl=${encodeURIComponent(`/RealEANet/AppBoard/${BOXES[box].page}?${BOXES[box].query}`)}`;
+
+/**
+ * 전자결재 세션을 다시 세운다 — 들어가는 문(entryUrl)을 한 번 받아 문서함 화면까지 갔는지 본다. 포털 로그인이 살아 있을 때만 부른다:
+ * 여기서 성명 입력 화면이 오는 것은 로그인이 풀린 것이 아니라 다시 세우지 못한 것이라 던지지 않고 false 다(부른 쪽이 전처럼 안내한다).
+ * @returns {Promise<boolean>} 문서함 화면까지 갔는가
+ */
+export async function reviveSession({ fetch = siteFetch, box = 'finished' } = {}) {
+  const r = await fetch(entryUrl(box));
+  if (looksLogin(r.html)) return false;
+  const { hidden } = parseDocList(r.html);
+  return '__REAL_StatePersister' in hidden || '__VIEWSTATE' in hidden;
+}
+
+/**
+ * 내가 기안한 문서 — 기안함 네 함(완료함·상신함·반려함·임시보관함). 공문 이력이 쓴다.
+ *
+ * 문서가 있어야 하는데(expect — 같은 기간에 읽어 둔 것이 있다) 하나도 안 오거나 전자결재가 로그인 화면을 주면, 무엇이 풀렸는지 가려 스스로 잇는다
+ * (2026-12-24 사용자 지정: "eclass 로그인이 자꾸 풀리는데 확인좀 하고 해결해줘" — 그날 기록: 포털 로그인이 18시간으로 끝난 것을 공문 이력은 "전자결재 세션이
+ * 풀렸을 수 있음"이라고만 일곱 번 적었고, 다시 로그인한 뒤에도 전자결재는 옛 세션이라 세 번 더 0건이었다).
+ *   포털 로그인이 끝났으면(src/net.js portalState 'expired') → AuthError(portal 'expired') — 패널이 로그인 화면을 연다.
+ *   포털은 살아 있으면 → 전자결재 세션을 다시 세우고(reviveSession) 한 번 더 읽는다. 그래도 없으면 lost: true.
+ * @param {{expect?: boolean, portal?: () => Promise<string>}} o 그 밖은 listBoxes 와 같다. portal 은 검사용
+ * @returns {Promise<{rows: object[], notes: string[], via: string, lost?: boolean, revived?: boolean}>}
+ */
+export async function listMine(o = {}) {
+  const { expect = false, portal = portalState, ...rest } = o;
+  const read = () => listBoxes({ ...rest, boxes: rest.boxes || BOX_ORDER });
+  let got = null;
+  let denied = null;
+  try {
+    got = await read();
+    if (got.rows.length || !expect) return got;
+  } catch (err) {
+    if (!(err instanceof AuthError) || err.portal === 'expired') throw err;
+    denied = err;
+  }
+  const state = await Promise.resolve().then(portal).catch(() => 'unknown');
+  if (state === 'expired') throw new AuthError(EXPIRED, { portal: 'expired' });
+  const revived = await reviveSession({ fetch: rest.fetch }).catch(() => false);
+  if (!revived) {
+    if (denied) throw denied;
+    return { ...got, lost: true };
+  }
+  const again = await read();
+  return again.rows.length || !expect ? { ...again, revived: true } : { ...again, lost: true };
+}
 
 /**
  * 문서 보기 창 주소 — 목록의 더블클릭이 여는 DocumentView. 전자결재는 로그인된 세션이라도 DocumentView 를 바로 열면 튕길 수 있어

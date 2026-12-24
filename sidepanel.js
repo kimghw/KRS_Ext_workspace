@@ -269,7 +269,8 @@ function showLogin(err, extra = '') {
  */
 let recoverTimer = null;
 let loginEpoch = 0;
-const needsRecovery = () => state.authFailed || (isAttend() && attend.authFailed()) || (isMineMode() && state.plans.authError);
+// 공문 이력은 어느 탭을 보고 있든 본다 — 로그인이 풀려 못 읽은 이력은 공문 탭으로 돌아오기 전에 읽어 둔다(2026-12-24).
+const needsRecovery = () => state.authFailed || (isAttend() && attend.authFailed()) || (isMineMode() && state.plans.authError) || gongmun.authFailed();
 function recoverAfterLogin(verified = false) {
   clearTimeout(recoverTimer);
   recoverTimer = setTimeout(async () => {
@@ -279,7 +280,10 @@ function recoverAfterLogin(verified = false) {
     state.authFailed = false;
     if ($('openLogin')) setStatus('');
     logEvent('auth', true, 'eclass 로그인이 돌아온 신호 — 다시 조회');
+    const histLost = gongmun.authFailed();
     await load().catch(() => {});
+    // 공문 탭을 보고 있었으면 위 load(공문 탭 다시 그리기)는 이력을 다시 읽지 않는다 — 로그인이 풀려 못 읽은 이력은 여기서 다시 읽는다.
+    if (histLost) await gongmun.recoverHist().catch(() => {});
     if (!state.authFailed && !(isAttend() && attend.authFailed())) prefetchMonth();
   }, 800);
 }
@@ -2086,7 +2090,7 @@ const COMPARE_KIND = new URLSearchParams(window.location.search).get('compare') 
 
 /** 공문 탭. 화면 조각은 gongmunpanel.js 가 들고 있고, 여기서는 탭을 오갈 때 보이고 숨기기만 한다. */
 const gongmun = createGongmunPanel({
-  $, escapeHtml, logEvent, actions, openSetting: jumpToSetting,
+  $, escapeHtml, logEvent, actions, openSetting: jumpToSetting, portalLogin,
   registerConsultMail: payload => mail.registerConsult(payload),
   consultOpinions: (order, opts) => mail.consultOpinions(order, opts),
   ai: () => ({ apiKey: state.apiKey, cli: state.cli }),

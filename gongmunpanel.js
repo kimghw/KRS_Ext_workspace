@@ -36,6 +36,8 @@ import {
 import {
   HIST_KEY, SPANS, SPAN_LABEL, spanFrom, OUTSIDE_FORM, RESEARCH_FORM, BOXES, normalizeHist, listMine, listBoxes, readOutsideReport, kindOf, stateOf, outsideSummary, outsideHistory, viewUrl,
 } from './src/gmlist.js';
+import { AuthError } from './src/net.js';
+import { PORTAL_HOME_URL } from './src/config.js';
 import { SEARCH_KEY, AGENT_KIND, DIRS, DIR_LABEL, DIR_BOXES, DIR_TITLE, CUSTOM, parseQuery, periodOf, filterRows, sameRead, normalizeSearch } from './src/gmsearch.js';
 import { showTab } from './src/gmwrite.js';
 import { RECIPE } from './src/gmrecipe.js';
@@ -154,7 +156,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
   // 구독 칸의 오늘 환율(src/fxrate.js — 공개 고시 환율). 검사는 갈아 끼운다.
   fxRate = fetchRate,
   // 자문 세부내역 PDF(2026-12-19 — 본문 표에서 뺀 위원 × 대상 보고서). 캔버스로 그리므로 검사는 갈아 끼운다.
-  detailPdf = async (detail) => (await import('./src/consultdetail.js')).detailPdf(detail) }) {
+  detailPdf = async (detail) => (await import('./src/consultdetail.js')).detailPdf(detail),
+  // e-Class 로그인 화면 열기(src/portallogin.js createPortalLogin — 패널이 하나를 같이 쓴다). 공문 이력이 로그인이 풀린 것을 알았을 때 부른다. 없으면 말만 한다.
+  portalLogin = null }) {
   const el = {
     root: $('gongmun'), kinds: $('gmKinds'), projBar: $('gmProjBar'), pick: $('gmPick'), projLabel: $('gmProjLabel'),
     intake: $('gmIntake'), evidenceCount: $('gmEvidenceCount'), evidenceToggle: $('gmEvidenceToggle'), evidenceBody: $('gmEvidenceBody'), file: $('gmFile'), dropLead: $('gmDropLead'), capture: $('gmCapture'),
@@ -242,7 +246,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     filed: {},
     lastProject: '',
     // 공문 이력(src/gmlist.js) — 저장소에 읽어 둔 것(at·from·to·span·rows·reports·notes)에 화면 형편(busy·step·error·all·open·tried)을 얹는다.
-    hist: { ...normalizeHist(null), busy: false, step: '', error: '', all: false, open: '', tried: false },
+    hist: { ...normalizeHist(null), busy: false, step: '', error: '', auth: null, all: false, open: '', tried: false },
     // 에이전트(공문 검색, src/gmsearch.js) — 저장소에 둔 것(on·dir·span·from·to·label·text·keyword·terms·at·read·rows·notes)에 화면 형편(busy·step·error·open)을 얹는다.
     // on 이면 공문 탭이 에이전트 갈래로 열린다(갈래 줄과 검색 카드만). 비교작성 탭에는 없다.
     search: { ...normalizeSearch(null), busy: false, step: '', error: '', open: '' },
@@ -3252,15 +3256,19 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     st.hist.busy = true;
     st.hist.tried = true;
     st.hist.error = '';
+    st.hist.auth = null;
     st.hist.step = '';
     paintHist();
     paintFeeSum();
     try {
-      const got = fresh ? { rows: st.hist.rows, notes: [] }
-        : await listMine({ from, to: now, onBox: (box) => { st.hist.step = `${BOXES[box].label} 읽는 중…`; paintHistState(); } });
       // 전자결재 세션이 사용자를 잃으면(포털 로그인은 살아 있어 로그인 화면이 아님) 기안함이 문서 0건으로 뜬다(2026-10-15 실측 — 미결함은 "페이지를 로드중
-      // 오류"). 같은 기간에 읽어 둔 문서가 있는데 하나도 안 오면 그것이라 보고 읽어 둔 것을 둔다 — 지우면 사례비 누계와 새 신고서의 당해 연도 누적이 틀린다.
-      const lost = !fresh && !got.rows.length && st.hist.rows.some((r) => !r.date || (r.date >= from && r.date <= now));
+      // 오류"). 같은 기간에 읽어 둔 문서가 있는데(expect) 하나도 안 오면 listMine 이 무엇이 풀렸는지 가린다 — 포털 로그인이 끝났으면 AuthError(아래 catch 가
+      // 로그인 화면을 연다), 전자결재만 풀렸으면 다시 이어 한 번 더 읽는다(2026-12-24). 그래도 없으면 읽어 둔 것을 둔다 — 지우면 사례비 누계와 새 신고서의
+      // 당해 연도 누적이 틀린다.
+      const expect = st.hist.rows.some((r) => !r.date || (r.date >= from && r.date <= now));
+      const got = fresh ? { rows: st.hist.rows, notes: [] }
+        : await listMine({ from, to: now, expect, onBox: (box) => { st.hist.step = `${BOXES[box].label} 읽는 중…`; paintHistState(); } });
+      const lost = !fresh && !got.rows.length && expect;
       if (lost) {
         st.hist.notes = ['전자결재가 문서를 하나도 돌려주지 않았습니다 — 전자결재 세션이 풀렸을 수 있습니다. eclass 에서 전자결재를 한 번 연 뒤 새로고침하세요(읽어 둔 것을 그대로 보입니다).'];
       } else {
@@ -3286,10 +3294,13 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       saveHist();
       logEvent('gongmun', !lost, lost ? `공문 이력 — 전자결재가 0건을 돌려줘 읽어 둔 ${st.hist.rows.length}건을 둠(세션이 풀렸을 수 있음) · ${from}부터`
         : fresh ? `외부강의등 신고서 본문 ${todo.length}건 다시 읽음(직급·담당 연락처)`
-          : `공문 이력 읽음 · ${st.hist.rows.length}건 · ${from}부터${got.notes.length ? ` · ${got.notes.join(' / ')}` : ''}`);
+          : `공문 이력 읽음 · ${st.hist.rows.length}건 · ${from}부터${got.revived ? ' · 전자결재 세션을 다시 이음' : ''}${got.notes.length ? ` · ${got.notes.join(' / ')}` : ''}`);
     } catch (err) {
       st.hist.error = err.message;
-      logEvent('gongmun', false, `공문 이력 읽기 실패 · ${err.message}`);
+      // 로그인이 풀린 것이면 근태·회의실처럼 로그인 화면을 연다(포털 만료일 때만 — src/portallogin.js). 로그인이 돌아오면 패널이 recoverHist 를 부른다.
+      st.hist.auth = err instanceof AuthError ? err : null;
+      if (st.hist.auth) portalLogin?.open(err);
+      logEvent('gongmun', false, `공문 이력 읽기 실패 · ${err.message}`, st.hist.auth ? { auth: true, portal: err.portal } : undefined);
     } finally {
       st.hist.busy = false;
       st.hist.step = '';
@@ -3298,6 +3309,22 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
       if (isOutside() && cur()) paintLive();
       else paintFeeSum();
     }
+  }
+
+  /** 공문 이력의 로그인 고리 — 로그인 화면을 연다(포털이 살아 있으면 e-Class 홈). 패널이 로그인 창구를 주지 않았으면(검사) 홈을 새 탭으로. */
+  function onHistNoteClick(e) {
+    const link = e.target instanceof Element ? e.target.closest('a[data-act="login"]') : null;
+    if (!link || !st.hist.auth) return;
+    e.preventDefault();
+    if (portalLogin) portalLogin.open(st.hist.auth, true);
+    else chrome.tabs?.create?.({ url: PORTAL_HOME_URL });
+  }
+  /** 로그인이 풀려 공문 이력을 못 읽었는가 — 패널이 로그인이 돌아온 것을 알면 recoverHist 를 부른다(sidepanel.js recoverAfterLogin). */
+  const histAuthFailed = () => !!st.hist.auth;
+  /** 로그인이 돌아왔다 — 못 읽은 공문 이력을 다시 읽는다. */
+  function recoverHist() {
+    if (!st.hist.auth || st.hist.busy) return Promise.resolve();
+    return loadHist({ force: true });
   }
 
   /** 패널이 남긴 공문 기록(공문 작성이 연 창의 문서번호) 가운데 읽어 둔 공문 이력에 아직 없는 것 — 카드의 `상신 미확인`. 완료 표시한 카드는 보지 않는다. */
@@ -3345,7 +3372,9 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.histAll.setAttribute('aria-pressed', String(h.all));
     el.histAll.classList.toggle('active', h.all);
     el.histRefresh.disabled = h.busy;
-    el.histNote.textContent = h.error || h.notes.join(' · ');
+    // 로그인이 풀려 못 읽었으면 까닭 옆에 로그인 고리(근태·회의실의 안내와 같다) — 누르면 로그인 화면을 연다.
+    if (h.auth) el.histNote.innerHTML = `${escapeHtml(h.error)} <a href="#" data-act="login">${h.auth.portal === 'expired' ? 'eclass 다시 로그인' : 'eclass 열기'}</a>`;
+    else el.histNote.textContent = h.error || h.notes.join(' · ');
     el.histNote.classList.toggle('bad', !!h.error);
     const rows = histRows();
     el.histList.innerHTML = !h.at ? (h.busy ? '<li class="gm-hist-empty">읽는 중…</li>' : '')
@@ -5101,6 +5130,7 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     el.histSpan.addEventListener('click', onHistSpanClick);
     el.histAll.addEventListener('click', toggleHistAll);
     el.histRefresh.addEventListener('click', () => loadHist({ force: true }));
+    el.histNote.addEventListener('click', onHistNoteClick);
     el.histList.addEventListener('click', onHistClick);
     for (const type of ['dragover', 'dragleave']) el.root.addEventListener(type, onDrag);
     el.root.addEventListener('drop', onDrop);
@@ -5190,5 +5220,5 @@ export function createGongmunPanel({ $, escapeHtml, logEvent, ai, me = () => '',
     paintIntake();
   }
 
-  return { wire, show, hide, reload, paintReady, clearConsultFiles, consultCardOf, linkConsultDoc, consultDocCard: it => docCardOf(it), readConsultGroups, readConsultSends, consultRound: it => roundOf(it), consultSeries: it => seriesOf(it), personalSyncReady, state: st, compareTab: st.compareTab };
+  return { wire, show, hide, reload, paintReady, authFailed: histAuthFailed, recoverHist, clearConsultFiles, consultCardOf, linkConsultDoc, consultDocCard: it => docCardOf(it), readConsultGroups, readConsultSends, consultRound: it => roundOf(it), consultSeries: it => seriesOf(it), personalSyncReady, state: st, compareTab: st.compareTab };
 }
