@@ -19,6 +19,28 @@ const nothing = /다 적었습니다|적지 않은 근무일 없음/;
 
 const BOX = { id: 'box', at: '#dwrBox > summary', title: '‘일일 업무’를 펼치세요', say: '접혀 있으면 눌러서 엽니다.', do: 'click', done: (d) => d.open('#dwrBox') };
 const LOGIN = { title: '‘eclass 열기’를 눌러 로그인하세요', do: 'click', say: '로그인이 풀려 읽지 못했습니다. 로그인한 뒤에도 그대로면 머리의 새로고침을 누르세요.' };
+const never = () => false;
+/** 로그인 말고 다른 까닭으로 읽지 못했다. */
+const failed = (d) => d.shown('#dwrMsg.error') && !d.shown('#dwrMsg [data-login]');
+/** 카드가 아직 비어 있을 때 — 처음 읽는 중이거나 읽지 못했다. 그때는 표도 단추도 그려지지 않는다. */
+const EMPTY = [
+  {
+    id: 'wait', at: '#dwrState', title: '일일 업무를 읽는 동안 기다리세요', do: 'look', done: never,
+    say: 'e-Class에서 지금까지 적은 일일 업무를 가져오고 있습니다.',
+    when: (d) => d.says('#dwrState', /읽는 중/),
+  },
+  {
+    id: 'again', at: '#refresh:enabled', title: '새로고침을 누르세요', do: 'click', done: never,
+    say: '일일 업무를 읽지 못했습니다. 까닭은 카드 맨 아래에 붉게 적혀 있습니다. 머리의 둥근 화살표를 누르면 다시 읽습니다.',
+    when: failed,
+  },
+  {
+    // 예약을 찾는 동안에는 새로고침이 잠긴다.
+    id: 'why', at: '#dwrMsg.error', title: '읽지 못한 까닭을 보세요', do: 'look', done: never,
+    say: '예약을 다 찾으면 머리의 새로고침이 풀립니다. 그때 누르면 일일 업무도 다시 읽습니다.',
+    when: (d) => failed(d) && !d.enabled('#refresh'),
+  },
+];
 
 export default [
   {
@@ -48,6 +70,17 @@ export default [
     ],
     steps: [
       { id: 'login', at: ['#dwrPlan [data-login]', '#dwrMsg [data-login]'], ...LOGIN },
+      ...EMPTY,
+      {
+        id: 'days', at: '#dwrPlan .dwr-plan-span', title: '근태를 읽는 동안 기다리세요', do: 'look', done: never,
+        say: '출장·휴가를 보고 어느 날에 무엇을 적을지 짭니다.',
+        when: (d) => d.says('#dwrPlan .dwr-plan-span', /읽는 중/),
+      },
+      {
+        id: 'reread', at: '#dwrPlan [data-plan="reload"]:enabled', title: '근태를 다시 읽으세요', do: 'click', optional: true,
+        say: '근태를 읽지 못했습니다. 까닭은 아래에 붉게 적혀 있습니다. 둥근 화살표를 누르면 다시 읽습니다.',
+        when: (d) => d.shown('#dwrPlan .dwr-msg.error') && !d.shown('#dwrPlan [data-login]'),
+      },
       {
         id: 'goal', at: '#dwrTabWatch', title: '먼저 ‘모니터링’에서 목표를 정하세요', do: 'click',
         say: '목표 % 가 없어 업무를 짜지 못했습니다. 업무마다 % 를 넣고 돌아오면 그 비율로 짭니다.',
@@ -108,6 +141,17 @@ export default [
     ],
     steps: [
       { id: 'login', at: ['#dwrAssign [data-login]', '#dwrMsg [data-login]'], ...LOGIN },
+      ...EMPTY,
+      {
+        id: 'works', at: '#dwrAssign .dwr-plan-span', title: '업무 목록을 읽는 동안 기다리세요', do: 'look', done: never,
+        say: 'e-Class에 있는 내 업무를 가져오고 있습니다.',
+        when: (d) => d.says('#dwrAssign .dwr-plan-span', /읽는 중/),
+      },
+      {
+        id: 'reread', at: '#dwrAssign [data-assign="reload"]:enabled', title: '업무 목록을 다시 읽으세요', do: 'click', optional: true,
+        say: 'e-Class 업무 목록을 읽지 못했습니다. 둥근 화살표를 누르면 다시 읽습니다.',
+        when: (d) => d.shown('#dwrAssign .dwr-msg.error') && !d.shown('#dwrAssign [data-login]'),
+      },
       {
         id: 'link', at: '#dwrAssign .dwr-link-none select:enabled', title: '맞는 e-Class 업무를 고르세요', do: 'select',
         say: '붉은 줄은 짝이 없어 계획에서 빠집니다. 고르면 그 업무 이름으로 적습니다.',
@@ -128,6 +172,11 @@ export default [
         id: 'add', at: '#dwrAssign .dwr-adding [data-save]', title: '✓ 를 눌러 더하세요', do: 'click',
         say: 'Enter를 눌러도 됩니다. 모니터링과 계획에 줄이 하나 생깁니다.',
         when: (d) => d.filled('#dwrNewName'),
+      },
+      {
+        id: 'plan', at: '#dwrTabPlan', title: '‘계획’에서 일일 업무를 짜세요', do: 'click', optional: true,
+        say: '여기서 맞춘 업무로 아직 적지 않은 날을 짜 두었습니다. 확인하고 저장하거나 제출하면 됩니다.',
+        when: (d) => !d.filled('#dwrNewName') && !d.shown('#dwrAssign .dwr-link-none select:enabled'),
       },
     ],
     qa: [
@@ -150,6 +199,18 @@ export default [
     ],
     steps: [
       { id: 'login', at: '#dwrMsg [data-login]', ...LOGIN },
+      ...EMPTY,
+      {
+        // 그 기간에 적은 것이 없으면 과제 줄이 서지 않아 목표를 넣을 칸이 없다.
+        id: 'range', at: '#dwrRanges [data-range="year"]', title: '기간을 ‘올해’로 바꿔 보세요', do: 'click',
+        say: '이 기간에는 적은 업무가 없어 목표를 넣을 줄이 없습니다.',
+        when: (d) => d.shown('#dwrTop .dwr-none') && !d.shown('#dwrTop .dwr-rate') && !d.on('#dwrRanges [data-range="year"]'),
+      },
+      {
+        id: 'none', at: '#dwrTabAssign', title: '‘업무할당’에서 업무를 더하세요', do: 'click', done: never,
+        say: '올해 적은 일일 업무가 없어 목표를 넣을 줄이 없습니다. 업무를 % 와 함께 더하면 줄이 생깁니다.',
+        when: (d) => d.shown('#dwrTop .dwr-none') && !d.shown('#dwrTop .dwr-rate') && d.on('#dwrRanges [data-range="year"]'),
+      },
       {
         id: 'goal', at: '#dwrTop .dwr-rate', title: '업무마다 목표 % 를 적으세요', do: 'type', eg: '30', optional: true,
         say: '막대가 실제 비율이고 회색 금은 참여율, 노란 금은 여기 적는 목표입니다. 계획을 짤 때 이 비율을 씁니다.',
@@ -177,6 +238,16 @@ export default [
       { label: '근태 신청하기', go: 'attend.home' },
     ],
     steps: [
+      {
+        id: 'wait', at: '#status', title: '예약과 근태를 찾는 동안 기다리세요', do: 'look', done: never,
+        say: '날마다 회의실·차량 예약을 훑고 HR의 근태를 읽습니다. 찾는 대로 목록에 담깁니다.',
+        when: (d) => d.shown('#mineWrap[aria-busy="true"]') && !d.shown('#mineList li[data-i]'),
+      },
+      {
+        id: 'unread', at: '#refresh:enabled', title: '새로고침을 누르세요', do: 'click', optional: true,
+        say: '읽지 못한 것이 있습니다. 무엇인지는 목록 아래에 붉게 적혀 있습니다. 머리의 둥근 화살표를 누르면 다시 읽습니다.',
+        when: (d) => d.says('#status.error', /읽지 못했습니다/),
+      },
       {
         id: 'empty', at: '#mineEmpty', title: '확인된 예약·근태가 없습니다', do: 'look',
         say: '있어야 할 예약이 빠졌으면 설정 → 일반의 ‘내 이름’이 예약자 이름과 같은지 보고, 머리의 새로고침을 누르세요.',

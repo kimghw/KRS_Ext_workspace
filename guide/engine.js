@@ -158,15 +158,16 @@ export function createEngine({ flows, look, where, now = () => Date.now(), stric
         look.mark(row.node);
         if (sceneNow(w)?.id === g.id) return toward(w);
       }
+      if (!g.when) row = null;   // 바탕 장면은 그 탭 자체다 — 탭에 왔는데 다른 장면(열어 둔 신청서·조회 실패)이 서 있으면 그것부터 안내한다
     }
     if (row) {
       const v = shown(row);
       return { phase: 'goal', scene: g, ...v, key: `goal:${g.id}:${v.step.id}` };
     }
-    // 여기서는 그 장면으로 가는 단추도 그 장면의 자리도 보이지 않는다 — 어디인지만 알린다. 저절로 서는 장면(칸을 고르면·다 읽으면)이면 지금 화면의
-    // 첫 할 일이 곧 그리로 가는 길이므로 그것을 보인다.
+    // 여기서는 그 장면으로 가는 단추도 그 장면의 자리도 보이지 않는다(과제가 하나도 없는데 참여인력을 보자고 했다) — 어떤 곳인지 알리고 지금 할 일로 잇는다.
+    // 저절로 서는 장면(칸을 고르면·다 읽으면)이면 지금 화면의 첫 할 일이 곧 그리로 가는 길이므로 바로 그것을 보인다.
     goal = '';
-    if (!g.when || g.enter) note = g;
+    if (g.when && g.enter) note = g;
     return null;
   }
 
@@ -184,7 +185,7 @@ export function createEngine({ flows, look, where, now = () => Date.now(), stric
     const scene = sceneNow(w);
     if (!scene) return { phase: 'none', key: 'none' };
     enter(scene);
-    if (note) return { phase: 'note', scene: note, step: { id: 'note', title: note.title, say: note.about }, node: null, can: [], key: `note:${note.id}` };
+    if (note) return { phase: 'note', scene: note, step: { id: 'note', title: note.title, say: `${note.about} 지금은 아직 열 것이 없습니다. ‘안내 이어 보기’를 누르면 먼저 할 일부터 보여 드립니다.` }, node: null, can: [], key: `note:${note.id}` };
     const m = memoOf(scene);
     if (aside) {
       const node = find(look.first, aside.at, scene.id);
@@ -201,7 +202,7 @@ export function createEngine({ flows, look, where, now = () => Date.now(), stric
     const at = rows.findIndex((r) => r.step.id === m.pin);
     const i = at >= 0 ? at : rows.findIndex((r) => !r.done && !m.skip.has(r.step.id));
     if (i < 0 && tour) { tour = ''; return view(); }   // 다 둘러봤다 — 하던 화면으로
-    if (i < 0) return { phase: 'end', scene, step: null, node: null, can, total: rows.length, key: `end:${scene.id}` };
+    if (i < 0) return { phase: 'end', scene, step: null, node: null, can, total: rows.length, fresh: m.fresh, key: `end:${scene.id}` };
     const v = shown(rows[i], { index: i + 1, total: rows.length, fresh: m.fresh, can });
     return { phase: 'step', scene, ...v, key: `step:${scene.id}:${v.step.id}` };
   }

@@ -159,6 +159,8 @@ export function createOverlay({ doc, look, on, wait, still }) {
 
   /* ------------------------------------------------------------ 마우스 */
 
+  /** 마우스와 그것이 문 파일이 옮겨 가는 데 걸리는 시간 — 0 이면 곧바로 선다. */
+  const pace = (ms) => { for (const n of [cursor, file]) n.style.setProperty('--gd-ms', `${ms}ms`); };
   function aim(x, y) {
     tip = { x, y };
     put(cursor, x, y);
@@ -166,9 +168,8 @@ export function createOverlay({ doc, look, on, wait, still }) {
   /** 마우스를 옮긴다 — 먼 곳일수록 조금 오래. 옮긴 뒤에는 그 요소에 붙어 스크롤을 따라간다. */
   async function glide(x, y, node = null) {
     const far = tip ? Math.hypot(x - tip.x, y - tip.y) : 0;
-    const ms = calm() ? 0 : Math.round(clamp(far * 1.7, 240, 900));
-    cursor.style.transitionDuration = `${ms}ms`;
-    file.style.transitionDuration = `${ms}ms`;
+    const ms = Math.round(clamp(far * 1.7, 240, 900));
+    pace(ms);
     const r = node && boxOf(node);
     hold = node ? { node, dx: x - r.left, dy: y - r.top } : null;
     aim(x, y);
@@ -259,8 +260,7 @@ export function createOverlay({ doc, look, on, wait, still }) {
       const s = { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 60) };
       // 바깥(아래 왼쪽)에서 파일을 물고 온다.
       const v = screen();
-      cursor.style.transitionDuration = '0ms';
-      file.style.transitionDuration = '0ms';
+      pace(0);
       hold = null;
       aim(clamp(r.left - 30, 16, v.w - 40), clamp(r.top + r.height + 90, 40, v.h - 20));
       put(file, tip.x + 6, tip.y + 8);
@@ -268,9 +268,9 @@ export function createOverlay({ doc, look, on, wait, still }) {
       await pause(260);
       if (!live()) return;
       put(file, s.x + 6, s.y + 8);
-      const moving = glide(s.x, s.y, node);
+      const landing = glide(s.x, s.y, node);
       put(file, s.x + 6, s.y + 8);
-      await moving;
+      await landing;
       if (!live()) return;
       file.classList.remove('on');
       await press();
@@ -311,12 +311,6 @@ export function createOverlay({ doc, look, on, wait, still }) {
     sweep();
     cursor.classList.remove('down', 'idle');
     if (!tip) aim(screen().w - 60, 30);
-    if (calm()) {
-      const s = spotOf(boxOf(node), view.step.do);
-      hold = null;
-      await glide(s.x, s.y, node);
-      return;
-    }
     const act = ACT[view.step.do] || tap;
     for (let i = 0; i < LOOPS; i++) {
       await act(view.step, node, live);
@@ -347,8 +341,9 @@ export function createOverlay({ doc, look, on, wait, still }) {
     countEl.textContent = phase === 'step' ? `${view.index}/${view.total}` : '';
     body.replaceChildren();
     if (phase === 'end') {
-      body.append(make('strong', 'gd-title', view.total ? '이 화면에서 할 일을 다 봤습니다' : scene.title));
-      if (!view.total && scene.about) body.append(make('p', 'gd-text', scene.about));
+      // 막 왔는데 할 일이 다 되어 있으면(이어 둔 연결 · 채워 둔 칸) 어떤 곳인지부터 말한다.
+      body.append(make('strong', 'gd-title', !view.total ? scene.title : fresh ? '여기서 할 일은 이미 되어 있습니다' : '이 화면에서 할 일을 다 봤습니다'));
+      if ((fresh || !view.total) && scene.about) body.append(make('p', 'gd-text', scene.about));
     } else {
       if (fresh && scene.about) body.append(make('p', 'gd-about', scene.about));
       const title = make('strong', 'gd-title', step.title);
@@ -412,7 +407,7 @@ export function createOverlay({ doc, look, on, wait, still }) {
     if (r && !off) fit(ring, r, 4);
     if (hold?.node.isConnected) {
       const h = boxOf(hold.node);
-      if (!moving) cursor.style.transitionDuration = '0ms';
+      if (!moving) pace(0);
       aim(h.left + hold.dx, h.top + hold.dy);
     }
     const p = placeBubble(off ? null : r, { w: bubble.offsetWidth, h: bubble.offsetHeight }, v);
@@ -459,7 +454,7 @@ export function createOverlay({ doc, look, on, wait, still }) {
     from(x, y) {
       run++;
       sweep();
-      cursor.style.transitionDuration = '0ms';
+      pace(0);
       hold = null;
       aim(x, y);
       at = at && { ...at, view: { ...at.view, key: '' } };   // 다음 show 가 새 시늉을 시작하게

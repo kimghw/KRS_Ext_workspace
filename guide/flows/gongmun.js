@@ -18,6 +18,8 @@ const card = (d) => d.nodes('#gmDraftCards [data-dc="pick"][aria-pressed="true"]
 const working = (d, box) => d.open(box) && d.last(box);
 /** 고른 갈래인가. */
 const isKind = (d, kind) => d.on(`#gmKinds .gm-kind[data-kind="${kind}"]`);
+/** 이력에서 ‘구매의뢰’를 눌러 의뢰 초안이 섰는가 — 이력 칸은 펴진 채이지만 할 일은 초안에 있다. */
+const ordered = (d) => d.last('[data-act="order"]') && isKind(d, 'order') && hasDraft(d);
 /** Claude가 이어져 있어 문서를 읽을 수 있는가. */
 const canRead = (d) => !d.nodes('#gmIntake.off').length;
 /** 이 화면에서 일을 시작했는가 — 갈래는 마지막에 쓰던 것이 늘 눌려 있어 고른 상태로는 알 수 없다. */
@@ -27,10 +29,28 @@ const named = (d) => !!d.nodes('#myName')[0]?.value.trim();
 /** 문서함을 읽는 중인가 — 그동안 단추가 잠긴다. */
 const reading = (d, button) => d.shown(button) && !d.enabled(button);
 
-/** 찾기를 누르거나 Enter를 쳐서 적은 말로 이미 찾았는가 — 상태 줄에 그 말이 선다. 어느 때나 서는 말(받은 · 보낸 · 공문)은 셈에 넣지 않는다. */
+/** 검색이 문서함을 읽는 동안 — 말을 적기 전과 적은 뒤에 하나씩 둔다. 읽는 동안 말을 적으면 앞의 것은 지나친 것이 되기 때문이다. */
+const searching = (id, typed) => ({
+  id, at: '#gmSearchState', title: '문서함을 읽는 동안 기다리세요', do: 'look', done: () => false,
+  say: '함을 하나씩 차례로 읽습니다. 다 읽으면 아래에 줄이 나옵니다.',
+  when: (d) => reading(d, '#gmSearchGo') && d.filled('#gmSearchText') === typed,
+});
+/** 이 기간에 찾은 것이 없는가 — 다시 읽는 동안에는 앞의 결과가 그대로 서 있어 치지 않는다. */
+const nothing = (d) => !reading(d, '#gmSearchGo') && d.says('#gmSearchList .gm-hist-empty', /없습니다/);
+
+/** 상태 줄에 그 글자로 서지 않는 말 — 군더더기와, 다른 말로 바뀌어 서는 방향·기간(저번달 → 지난달). */
+const LOOSE = /^(공문|문서|찾.*|검색.*|보여.*|알려.*|주세요|해줘|중에.*|가운데|관련.*|관한|대한|목록|리스트|내역|이력|있.*|어떤|어느|전부|전체|모두|모든|나온|그리고|내[가게]|나한테|수신|접수|참조.*|미결.*|들어온|결재.*|발송|기안.*|상신.*|올린|작성.*|금년|지난해?|이번|저번.*|전월|[당금]월|요즘|\d년.*)$/;
+/**
+ * 찾기를 누르거나 Enter를 쳐서 적은 말로 이미 찾았는가 — 상태 줄에 받은·보낸, 기간, 따옴표로 묶은 낱말이 선다. 적은 말이 다 거기 있고 거기 있는 낱말이 다 적은 말에
+ * 있어야 한다. 하나라도 어긋나면 앞서 찾은 뒤에 말을 고쳐 적기만 한 것이다. 낱말은 조사와 끝에 붙은 ‘공문’을 떼고 견준다(출장공문을 → 출장).
+ */
 const searched = (d) => {
-  const state = d.text('#gmSearchState');
-  return d.value('#gmSearchText').split(/\s+/).some((word) => word && !/^(받은|보낸|공문)$/.test(word) && state.includes(word));
+  const bare = (text) => text.replace(/\s+/g, '').toLowerCase();
+  const state = bare(d.text('#gmSearchState'));
+  const said = d.value('#gmSearchText');
+  const stem = (word) => word.replace(/(공문|문서|관련)?(에서|으로|을|를|은|는|이|가|과|와|도|만|로)?$/, '');
+  return said.split(/[\s,.;:/·'"()[\]!?~]+/).filter((word) => word.length > 1 && !LOOSE.test(word)).every((word) => [word, stem(word)].some((w) => state.includes(bare(w))))
+    && (state.match(/'[^']+'/g) || []).every((word) => bare(said).includes(word.slice(1, -1)));
 };
 
 /** 표준명을 적어 주어야 하는 줄 — 적고 있는 줄, 아니면 첫 줄. */
@@ -39,6 +59,8 @@ const lost = (d) => {
   return rows.find((row) => row.contains(d.doc.activeElement)) || rows[0] || null;
 };
 const lostCell = (d, at) => lost(d)?.querySelector(at) || null;
+/** 넣은 것 가운데 올릴 것이 있는가 — PDF도 ZIP도 아닌 것은 ‘건너뜀’으로 남기만 한다. */
+const tookStd = (d) => d.nodes('#gmStdList .gm-std-item').some((row) => !/건너뜀/.test(row.querySelector('.gm-hist-st')?.textContent || ''));
 /** 게시판에 올라갔거나(올림 · 이미 있음) 올라갔는지 모르는(확인 못 함) 줄이 있는가 — 다시 할 줄에는 단추가 있다. */
 const settledStd = (d) => d.nodes('#gmStdList .st-done, #gmStdList .st-back').some((row) => !row.querySelector('[data-go]'));
 
@@ -66,11 +88,20 @@ const LEAVE_SEARCH = {
 /** 아래에 접힌 칸까지 — 양식·검색에서 나와 그 칸을 편다. */
 const toBox = (box, title, say) => [LEAVE_FORM, LEAVE_SEARCH, { id: 'open', at: `${box} > summary`, title, say, do: 'click', done: (d) => d.open(box) }];
 
-/** 쓰는 중과 쓴 뒤의 형편은 ‘공문’ 탭에 있다. */
+/** 쓴 뒤의 형편은 ‘공문’ 탭에 있다 — 다른 탭으로 가거나 접을 때마다 다시 가리킨다. */
 const DOC_TAB = {
-  id: 'tab', at: '#gmViewDoc', title: '‘공문’ 탭을 누르세요', do: 'click', when: (d) => !d.shown('#gmDoc'),
+  id: 'tab', at: '#gmViewDoc', title: '‘공문’ 탭을 누르세요', do: 'click', when: (d) => !d.shown('#gmDoc'), done: () => false,
   say: '공문을 어디까지 썼는지와 다음에 누를 단추가 그 탭에 있습니다.',
 };
+/** 쓰기가 붉은 글로 끝났을 때 그 글 — 보지 않는 탭에 있어도 읽는다. */
+const wrote = (d) => d.nodes('#gmWriteState.bad')[0]?.textContent || '';
+/** 새 공문 창이 열리지 않아 아무것도 넣지 못하고 끝났는가. */
+const noWindow = (d) => wrote(d).includes('새 공문 창');
+
+/** 의뢰 초안을 새로 만들면 지금 고른 의뢰 초안의 자리에 덮어쓴다. */
+const OVERWRITES = '쓰던 의뢰 초안이 있으면 그 내용은 지워지고 되돌릴 수 없습니다.';
+/** ‘완료’는 되묻지 않고 비운다. */
+const EMPTIES = '비운 초안과 파일은 되돌릴 수 없습니다.';
 
 /* ------------------------------------------------------------ 문서 넣기 */
 
@@ -84,7 +115,7 @@ export default [
   /* ---------------------------------------------------------- 양식 — 펴면 화면을 덮는다 */
   {
     id: 'gongmun.template', mode: 'gongmun', title: '공문 양식',
-    about: '이 종류의 공문에 들어갈 제목과 본문의 틀을 고치는 곳입니다. 고친 틀은 다음 공문부터 그대로 쓰입니다.',
+    about: '이 종류의 공문에 들어갈 제목과 본문의 틀을 고치는 곳입니다. 고친 틀은 다음 공문에도 그대로 쓰입니다.',
     when: (d) => d.open('#gmTplBox'),
     enter: [
       LEAVE_SEARCH,
@@ -134,7 +165,7 @@ export default [
       },
       {
         id: 'view', at: '#gmTplView', title: '‘미리보기’로 확인하세요', do: 'click',
-        say: '쓰던 초안의 값으로 채운 제목과 본문을 보여 줍니다. 붉은 [ ] 는 아직 비어 있는 칸입니다.',
+        say: '쓰던 초안의 값으로 채워 보여 줍니다. 붉은 [ ] 는 비어 있는 칸이고, 쓰던 초안이 없으면 모두 비어 보입니다.',
         when: (d) => !d.on('#gmTplView'),
       },
       {
@@ -170,14 +201,15 @@ export default [
       { label: '새 공문 쓰기', go: 'gongmun.home' },
     ],
     steps: [
-      {
-        id: 'wait', at: '#gmSearchState', title: '문서함을 읽는 동안 기다리세요', do: 'look', done: () => false,
-        say: '함을 하나씩 차례로 읽습니다. 다 읽으면 아래에 줄이 나옵니다.',
-        when: (d) => reading(d, '#gmSearchGo'),
-      },
+      searching('wait', false),
       {
         id: 'error', at: '#gmSearchNote.bad', title: '읽지 못한 까닭을 보세요', do: 'look',
-        say: '로그인이 풀렸으면 e-Class에 로그인한 뒤 ‘찾기’를 다시 누르세요.',
+        say: '대개 e-Class 로그인이 풀린 것입니다. e-Class를 열어 로그인하고 오세요.',
+      },
+      {
+        id: 'retry', at: '#gmSearchGo', title: '로그인한 뒤 ‘찾기’를 누르세요', do: 'click', done: () => false,
+        say: '아직 문서함을 읽지 못했습니다. 누르면 처음부터 다시 읽습니다.',
+        when: (d) => d.shown('#gmSearchNote.bad') && !reading(d, '#gmSearchGo'),
       },
       {
         id: 'text', at: '#gmSearchText', title: '찾을 공문을 말로 적으세요', do: 'type', eg: '지난달 받은 출장 공문', optional: true,
@@ -187,19 +219,20 @@ export default [
       {
         id: 'go', at: '#gmSearchGo', title: '‘찾기’를 누르세요', do: 'click',
         say: '적은 말을 기간과 제목의 낱말로 풀어 문서함을 다시 읽습니다.',
-        when: (d) => d.filled('#gmSearchText'),
+        when: (d) => d.filled('#gmSearchText') && !reading(d, '#gmSearchGo'),
         done: (d) => !d.last('#gmSearchText') || searched(d),
       },
+      searching('again', true),
       {
-        id: 'wider', at: '#gmSearchSpan', title: '없으면 기간을 넓혀 보세요', do: 'choose', among: '[data-span]',
+        id: 'wider', at: '#gmSearchSpan', title: '없으면 기간을 넓혀 보세요', do: 'choose', among: '[data-span]:not(.active)',
         say: '이 기간에는 그런 공문이 없습니다. 기간을 넓히거나 적은 말을 줄여 다시 찾으세요.',
-        when: (d) => d.says('#gmSearchList .gm-hist-empty', /없습니다/),
+        when: nothing,
         done: (d) => d.on('#gmSearchSpan [data-span="y2"]'),
       },
       {
-        id: 'other', at: '#gmSearchDir', title: '받은 공문과 보낸 공문을 바꿔 보세요', do: 'choose', among: '[data-dir]', optional: true,
+        id: 'other', at: '#gmSearchDir', title: '받은 공문과 보낸 공문을 바꿔 보세요', do: 'choose', among: '[data-dir]:not(.active)', optional: true,
         say: '한쪽에 없으면 다른 쪽 문서함에 있을 수 있습니다.',
-        when: (d) => d.says('#gmSearchList .gm-hist-empty', /없습니다/),
+        when: nothing,
       },
       {
         id: 'row', at: '#gmSearchList .gm-hist-item .gm-hist-head', title: '볼 공문을 누르세요', do: 'click',
@@ -221,7 +254,7 @@ export default [
   {
     id: 'gongmun.history', mode: 'gongmun', title: '공문 이력',
     about: '내가 올린 공문을 e-Class에서 읽어 결재가 어디까지 갔는지 보여 줍니다. 고른 종류의 것만 먼저 보입니다.',
-    when: (d) => working(d, '#gmHistBox'),
+    when: (d) => working(d, '#gmHistBox') && !ordered(d),
     enter: toBox('#gmHistBox', '‘공문 이력’을 펼치세요', '아래에 접혀 있습니다. 펴면 e-Class에서 저절로 읽어 옵니다.'),
     can: [
       { label: '모든 종류 보기', at: '#gmHistAll', say: '고른 종류만이 아니라 내가 올린 공문이 모두 나옵니다.' },
@@ -237,6 +270,15 @@ export default [
         care: 'e-Class 임시보관함에서 실제로 지워집니다.',
       },
       {
+        id: 'deleting', at: '#gmHistList [data-act="del"]:disabled', title: '지우는 동안 기다리세요', do: 'look', done: () => false,
+        say: 'e-Class 임시보관함에서 지운 뒤 다시 읽어 확인합니다. 끝나면 이 줄이 사라집니다.',
+      },
+      {
+        id: 'prior', at: '#gmStatus', title: '품의를 읽는 동안 기다리세요', do: 'look', done: () => false,
+        say: '품목과 금액, 견적서를 e-Class에서 가져옵니다. 다 읽으면 위에 의뢰 초안이 열립니다.',
+        when: (d) => d.last('[data-act="order"]') && d.says('#gmStatus', /선행 품의.*읽는 중/),
+      },
+      {
         id: 'wait', at: '#gmHistState', title: '읽는 동안 기다리세요', do: 'look', done: () => false,
         say: '완료·상신·반려·임시보관함을 차례로 읽습니다. 그동안 위에서 공문을 써도 됩니다.',
         when: (d) => reading(d, '#gmHistRefresh'),
@@ -247,14 +289,19 @@ export default [
         when: (d) => d.shown('#gmHistNote.bad'),
       },
       {
+        id: 'part', at: '#gmHistRefresh', title: '다 읽지 못했으면 ‘새로고침’을 누르세요', do: 'click', optional: true, done: () => false,
+        say: '못 읽은 것이 바로 아래에 적혀 있습니다. e-Class에서 전자결재를 한 번 연 뒤 누르면 대개 다시 읽힙니다.',
+        when: (d) => d.shown('#gmHistNote:not(.bad)') && !reading(d, '#gmHistRefresh'),
+      },
+      {
         id: 'all', at: '#gmHistAll', title: '‘전체’를 누르세요', do: 'click',
         say: '이 기간에는 고른 종류의 공문이 없습니다. 누르면 다른 종류까지 모두 보입니다.',
         when: (d) => d.says('#gmHistList .gm-hist-empty', /없습니다/),
         done: (d) => d.on('#gmHistAll'),
       },
       {
-        id: 'wider', at: '#gmHistSpan', title: '더 예전 것까지 넓혀 보세요', do: 'choose', among: '[data-span]',
-        say: '이 기간에 올린 공문이 없습니다. ‘올해’나 그보다 앞의 해를 누르세요.',
+        id: 'wider', at: '#gmHistSpan', title: '더 예전 것까지 넓혀 보세요', do: 'choose', among: '[data-span]:not(.active)',
+        say: '이 기간에는 보일 공문이 없습니다. ‘올해’, ‘1y’, ‘2y’로 갈수록 더 예전 것까지 봅니다.',
         when: (d) => d.says('#gmHistList .gm-hist-empty', /없습니다/),
         done: (d) => d.on('#gmHistSpan [data-span="y2"]'),
       },
@@ -268,18 +315,17 @@ export default [
         say: '그 공문이 새 탭에 열립니다. 임시보관한 것이면 거기서 마저 고쳐 상신할 수 있습니다.',
       },
       {
-        id: 'order', at: '#gmHistList .gm-hist-item.open [data-act="order"]', title: '‘구매의뢰’로 이어 쓰세요', do: 'click', optional: true,
-        say: '이 품의의 품목·금액·구매처와 견적서로 총무팀에 보낼 구매요청서 초안을 만듭니다.',
-        care: '쓰던 의뢰 초안이 있으면 새 초안으로 바뀝니다.',
+        id: 'order', at: '#gmHistList .gm-hist-item.open:is(.st-done, .st-going) [data-act="order"]', title: '‘구매의뢰’로 이어 쓰세요', do: 'click', optional: true,
+        say: '이 품의의 품목·금액·구매처와 견적서로 총무팀에 보낼 구매요청서 초안을 만듭니다.', care: OVERWRITES,
       },
       {
-        id: 'del', at: '#gmHistList .gm-hist-item.open [data-act="del"]:not(.armed)', title: '안 쓸 것이면 ‘삭제’를 두 번 누르세요', do: 'click', optional: true,
+        id: 'del', at: '#gmHistList .gm-hist-item.open [data-act="del"]:enabled:not(.armed)', title: '안 쓸 것이면 ‘삭제’를 두 번 누르세요', do: 'click', optional: true,
         say: '한 번 누르면 붉어지고, 3초 안에 한 번 더 누르면 지워집니다. 상신하지 않은 공문에만 있습니다.',
         care: 'e-Class 임시보관함에서 실제로 지워집니다.',
       },
     ],
     qa: [
-      { q: '방금 쓴 공문이 안 보여요', a: '공문 창에서 임시저장하거나 상신해야 여기에 나옵니다. 저장했으면 ‘새로고침’을 누르고, 그래도 없으면 ‘전체’를 눌러 보세요.' },
+      { q: '방금 쓴 공문이 안 보여요', a: '‘새로고침’을 누르면 다시 읽고, 그래도 없으면 ‘전체’를 눌러 보세요. 줄 앞이 ‘문서작성중’이면 공문 창에서 아직 임시저장하지 않은 것입니다.' },
       { q: '올린 공문을 여기서 취소할 수 있나요?', a: '여기서는 보기와, 상신하지 않은 공문을 지우는 것만 됩니다. 이미 올린 공문은 ‘eclass 에서 열기’로 열어 전자결재에서 처리하세요.' },
       { q: '받은 공문은 어디서 보나요?', a: '공문 종류 줄의 맨 끝에 있는 ‘검색’에서 봅니다. 여기에는 내가 올린 공문만 나옵니다.' },
     ],
@@ -294,7 +340,7 @@ export default [
     can: [
       { label: '작성자 이름 바꾸기', at: '#gmStdWriter', do: 'choose', say: '글의 작성자를 부서 이름으로 보일지 내 이름으로 보일지 고릅니다. 고른 대로 기억합니다.' },
       { label: '게시판 열기', at: '#gmStdOpen', say: '작성자 줄 오른쪽 끝의 화살표 아이콘입니다. 게시판이 새 탭에 열립니다.' },
-      { label: '끝난 줄 지우기', at: '#gmStdClear', say: '이 목록에서만 사라집니다. 게시판에 올라간 글은 그대로 있습니다.' },
+      { label: '끝난 줄 지우기', at: '#gmStdClear', say: '이 목록에서만 사라지고 게시판의 글은 그대로 있습니다. 아직 올리지 못한 줄도 함께 사라집니다.' },
       { label: '새 공문 쓰기', go: 'gongmun.home' },
     ],
     steps: [
@@ -307,7 +353,7 @@ export default [
         id: 'drop', at: 'label.gm-drop[for="gmStdFile"]', title: '표준 PDF나 ZIP을 넣으세요', do: 'drop',
         say: '여러 개를 한꺼번에 넣어도 됩니다. 표지에서 표준번호와 이름을 읽고, ZIP은 풀어서 하나씩 올립니다.',
         care: '넣는 즉시 게시판에 글이 실제로 올라갑니다.',
-        done: (d) => d.shown('#gmStdList .gm-std-item'),
+        done: tookStd,
       },
       {
         id: 'number', at: (d) => lostCell(d, '[data-fix="designation"]'), title: '표준번호를 적으세요', do: 'type', eg: 'IEC 00000:2024',
@@ -321,7 +367,7 @@ export default [
       },
       {
         id: 'post', at: (d) => lostCell(d, '[data-go]'), title: '‘올리기’를 누르세요', do: 'click', done: () => false,
-        say: '적은 번호와 이름으로 이 파일만 올립니다.',
+        say: '적은 번호와 이름이 그대로 글의 제목이 됩니다. 틀린 글자가 없는지 보고 누르세요.',
         care: '게시판에 글이 실제로 올라갑니다.',
       },
       {
@@ -343,6 +389,7 @@ export default [
     qa: [
       { q: '이미 있는 표준을 또 넣으면요?', a: '올리지 않고 ‘이미 있음’으로 표시한 뒤 있는 글의 번호를 보여 줍니다. 번호를 누르면 그 글이 열립니다.' },
       { q: '어떤 파일을 넣을 수 있나요?', a: 'PDF와 ZIP만 올립니다. ZIP 안의 PDF는 하나씩 따로 올라가고, 그 밖의 파일은 ‘건너뜀’으로 나옵니다.' },
+      { q: '표준번호를 잘못 적었는데 칸이 없어요', a: '올리기 전이면 ‘지우기’로 목록을 비우고 그 파일을 다시 넣어 적으세요. 이미 올라간 글은 이 패널에서 고칠 수 없으니, 줄의 #번호를 눌러 게시판에서 처리하세요.' },
     ],
   },
 
@@ -353,7 +400,7 @@ export default [
     when: (d) => working(d, '#gmPresetBox'),
     enter: toBox('#gmPresetBox', '‘공문 설정’을 펼치세요', '맨 아래에 접혀 있습니다. 접힌 줄에 지금 부서장 이름이 보입니다.'),
     can: [
-      { label: '부서장 바꾸기', at: '#gmHead', do: 'type', say: '이름만 고치면 다음 공문부터 결재선에 새 이름이 섭니다.' },
+      { label: '부서장 바꾸기', at: '#gmHead', do: 'type', say: '이름만 고치면 쓰던 초안과 다음 공문의 결재선에 새 이름이 섭니다.' },
       { label: '과제 더하기', at: '#gmProjAdd', say: 'R&D 탭에 과제가 있으면 그 탭으로 가고, 하나도 없으면 여기에 적는 칸이 생깁니다.' },
       { label: '과제 개요 적기', at: '.gm-proj-linked [data-x="about"]', do: 'type', say: '본문 첫 줄에 들어갈 한 문장입니다. 비우면 과제명으로 저절로 씁니다.' },
       { label: '내 이름 적기', go: 'settings.general' },
@@ -412,7 +459,7 @@ export default [
       },
       {
         id: 'me', at: '#settingsShortcut', title: '설정에서 내 이름도 적으세요', do: 'click',
-        say: '머리의 톱니를 누르면 맨 위에 ‘내 이름’이 있습니다. 비어 있으면 공문을 쓸 수 없습니다.',
+        say: '머리의 톱니를 누르고 ‘일반’에서 ‘내 이름’을 적은 뒤 ‘닫기’로 돌아오세요. 비어 있으면 공문을 쓸 수 없습니다.',
         when: (d) => !named(d),
       },
       {
@@ -428,7 +475,7 @@ export default [
     ],
     qa: [
       { q: '소장과 본부장도 꼭 적어야 하나요?', a: '아니요. 금액이나 공문 종류에 따라 그분들까지 결재받을 때만 씁니다. 필요한 공문이면 결재선 자리에 이름을 넣으라고 붉게 나옵니다.' },
-      { q: '참조자는 어디에 적나요?', a: '과제마다 다릅니다. R&D 탭의 ‘참여인력’에서 공문에 참조할 사람을 고르면 그 과제의 공문에 들어갑니다.' },
+      { q: '참조자는 어디에 적나요?', a: '과제마다 다릅니다. R&D 탭의 ‘참여인력’에서 행정지원 사람을 적고 ‘공문 참조’를 켜면 그 과제의 공문에 들어갑니다.' },
       { q: '문서번호 코드를 모르겠어요', a: '비워 두면 부서 이름으로 찾습니다. 하나로 정하지 못하면 바로 아래에 고르는 목록이 나오니 거기서 내 부서를 고르세요.' },
     ],
   },
@@ -437,13 +484,12 @@ export default [
   {
     id: 'gongmun.writing', mode: 'gongmun', title: '공문 쓰는 중',
     about: '뒤 탭에 새 공문 창을 열어 제목·본문·결재선·첨부를 넣고 있습니다.',
-    when: (d) => inDraft(d, '#gmWriteState.busy'),
-    key: card,
+    // 쓰는 동안에도 다른 초안을 채울 수 있다 — 지금 쓰고 있는 것이 보이는 ‘공문’ 탭에서만 선다.
+    when: (d) => d.shown('#gmWriteState.busy'),
     can: [
-      { label: '그만 쓰기', at: '#gmDone.danger', say: '남은 일을 멈추고 쓰던 공문 창을 닫습니다. 적어 둔 초안은 그대로 남습니다.', care: 'e-Class에 생긴 ‘문서작성중’ 공문도 함께 지워집니다.' },
+      { label: '그만 쓰기', at: '#gmDone.danger', say: '남은 일을 멈추고 쓰던 공문 창을 닫습니다. 적어 둔 초안은 그대로 남습니다.', care: 'e-Class에 생긴 ‘문서작성중’ 공문도 지웁니다. 남아 있으면 ‘공문 이력’에서 지우세요.' },
     ],
     steps: [
-      DOC_TAB,
       {
         id: 'wait', at: '#gmWriteState.busy', title: '다 쓸 때까지 기다리세요', do: 'look', done: () => false,
         say: '지금 무엇을 넣고 있는지 이 줄에 나옵니다. 뒤에 열린 공문 창은 닫지 마세요.',
@@ -451,7 +497,7 @@ export default [
       {
         id: 'stop', at: '#gmDone.danger', title: '그만두려면 ‘작성 취소’를 누르세요', do: 'click', optional: true,
         say: '쓰던 공문 창을 닫습니다. 적어 둔 초안은 그대로 남아 고쳐서 다시 쓸 수 있습니다.',
-        care: 'e-Class에 생긴 ‘문서작성중’ 공문도 함께 지워집니다.',
+        care: 'e-Class에 생긴 ‘문서작성중’ 공문도 지웁니다. 남아 있으면 ‘공문 이력’에서 지우세요.',
       },
     ],
     qa: [
@@ -460,15 +506,60 @@ export default [
     ],
   },
   {
+    id: 'gongmun.unopened', mode: 'gongmun', title: '공문 창이 열리지 않았을 때',
+    about: '새 공문 창이 끝까지 뜨지 않아 아무것도 넣지 못했습니다. 적어 둔 초안은 그대로 있습니다.',
+    when: (d) => inDraft(d, '#gmShowDoc.primary') && noWindow(d),
+    key: card,
+    steps: [
+      DOC_TAB,
+      {
+        id: 'show', at: '#gmShowDoc.primary', title: '‘공문 보기’로 창부터 확인하세요', do: 'click',
+        say: '열다 만 창이 앞으로 나옵니다. 로그인이나 성명을 물으면 마치고 이 패널로 돌아오세요.',
+      },
+      {
+        id: 'again', at: '#gmWrite', title: '‘공문 작성’을 다시 누르세요', do: 'click',
+        say: '새 공문 창을 열어 처음부터 넣습니다. 왜 멈췄는지는 단추 아래에 붉게 적혀 있습니다.',
+        care: '전자결재에 ‘문서작성중’인 공문이 실제로 만들어집니다.',
+      },
+    ],
+    qa: [
+      { q: '왜 창이 열리지 않나요?', a: '대개 전자결재에 로그인되어 있지 않거나 화면이 늦게 뜬 것입니다. e-Class에 로그인한 뒤 ‘공문 작성’을 다시 누르세요.' },
+    ],
+  },
+  {
+    id: 'gongmun.closed', mode: 'gongmun', title: '공문 창이 닫혔을 때',
+    about: '쓴 공문 창이 닫혀 여기서는 다시 열 수 없습니다. 저장하거나 상신한 공문은 전자결재에 그대로 있습니다.',
+    when: (d) => hasDraft(d) && wrote(d).startsWith('공문 창이 닫혔습니다'),
+    key: card,
+    can: [
+      { label: '저장한 공문 열기', go: 'gongmun.history' },
+    ],
+    steps: [
+      DOC_TAB,
+      {
+        id: 'finish', at: '#gmDone', title: '저장했거나 올렸으면 ‘완료’를 누르세요', do: 'click',
+        say: '이 초안과 넣은 파일만 비웁니다. 그 공문은 아래의 ‘공문 이력’에서 열 수 있습니다.', care: EMPTIES,
+      },
+      {
+        id: 'again', at: '#gmWrite', title: '저장하지 않았으면 다시 쓰세요', do: 'click',
+        say: '‘공문 작성’을 누르면 새 공문 창을 열어 처음부터 넣습니다.',
+        care: '전자결재에 ‘문서작성중’인 공문이 실제로 만들어집니다.',
+      },
+    ],
+    qa: [
+      { q: '저장했는지 모르겠어요', a: '‘공문 이력’을 펴고 ‘새로고침’을 누르세요. 그 공문이 임시저장이나 진행 중으로 보이면 저장된 것이고, ‘문서작성중’이면 저장되지 않은 것입니다.' },
+    ],
+  },
+  {
     id: 'gongmun.written', mode: 'gongmun', title: '공문을 쓴 뒤',
-    about: '공문 창에 내용을 다 넣었습니다. 창을 열어 확인하고 임시저장한 뒤 직접 상신합니다.',
+    about: '뒤에 연 공문 창에 초안을 옮겨 적었습니다. 그 창을 열어 확인하고 임시저장한 뒤 직접 상신합니다.',
     when: (d) => inDraft(d, '#gmShowDoc.primary'),
     key: card,
     can: [
       { label: '고쳐서 다시 쓰기', at: '#gmWrite', say: '초안을 고친 뒤 누르면 새 공문 창에 처음부터 다시 씁니다. 먼저 쓴 공문은 따로 남으니 안 쓰면 지우세요.', care: '전자결재에 ‘문서작성중’인 공문이 하나 더 생깁니다.' },
       { label: '결재 상태 보기', go: 'gongmun.history' },
-      { label: '구매의뢰 이어 쓰기', at: '#gmOrder', say: '이 품의의 품목과 금액으로 총무팀에 보낼 구매요청서 초안을 만듭니다. 쓰던 의뢰 초안은 바뀝니다.' },
-      { label: '다른 공문 더 쓰기', at: '#gmDraftCards [data-dc="add"]', say: '이 초안은 카드로 남겨 두고 같은 종류의 새 초안을 시작합니다.' },
+      { label: '구매의뢰 이어 쓰기', at: '#gmOrder', say: '이 품의의 품목과 금액으로 총무팀에 보낼 구매요청서 초안을 만듭니다.', care: OVERWRITES },
+      { label: '다른 공문 더 쓰기', at: '#gmDraftCards [data-dc="add"]:enabled', say: '이 초안은 카드로 남겨 두고 같은 종류의 새 초안을 시작합니다.' },
     ],
     steps: [
       DOC_TAB,
@@ -483,11 +574,11 @@ export default [
       },
       {
         id: 'order', at: '#gmOrder', title: '총무팀에 보낼 의뢰도 쓰세요', do: 'click', optional: true,
-        say: '‘구매의뢰 작성’을 누르면 이 품의의 품목과 금액으로 구매요청서 초안을 만듭니다. 쓰던 의뢰 초안은 바뀝니다.',
+        say: '‘구매의뢰 작성’을 누르면 이 품의의 품목과 금액으로 구매요청서 초안을 만듭니다.', care: OVERWRITES,
       },
       {
         id: 'finish', at: '#gmDone', title: '다 올렸으면 ‘완료’를 누르세요', do: 'click',
-        say: '이 초안과 넣은 파일을 비웁니다. 열려 있는 공문 창과 e-Class의 공문은 그대로입니다.',
+        say: '이 초안과 넣은 파일을 비웁니다. 열려 있는 공문 창과 e-Class의 공문은 그대로입니다.', care: EMPTIES,
       },
     ],
     qa: [
@@ -504,7 +595,7 @@ export default [
     steps: [
       {
         id: 'page', at: '#gmCapture [data-pick="part"]', title: '페이지에서 찍을 곳을 누르세요', do: 'look', done: () => false,
-        say: '마우스를 따라 테두리가 서는 칸을 하나 이상 누르고, 페이지 위쪽의 ‘캡처’를 누르세요. 그만두려면 이 단추를 누릅니다.',
+        say: '마우스를 따라 테두리가 서는 칸을 하나 이상 누르고, 페이지 위쪽의 ‘…개 캡처’를 누르세요. 그만두려면 ‘고르기 취소’를 누릅니다.',
       },
     ],
     qa: [
@@ -513,17 +604,27 @@ export default [
   },
   {
     id: 'gongmun.reading', mode: 'gongmun', title: '문서 읽는 중',
-    about: '넣은 문서를 Claude가 읽어 공문에 쓸 값을 뽑고 있습니다.',
+    about: '넣은 문서나 찍은 페이지를 Claude가 읽어 공문에 쓸 값을 뽑습니다.',
     // 읽는 동안에도 다른 초안은 쓸 수 있다 — 초안이나 카드·종류를 만졌으면 그 초안의 안내다.
     when: (d) => d.nodes('#gmIntake[aria-busy="true"]').length > 0 && !(hasDraft(d) && ['#gmWorkspace', '#gmDraftCards', '#gmKinds'].some((box) => d.last(box))),
     steps: [
       {
+        id: 'crop', at: '#gmStatus', title: '새 창에서 넣을 부분을 고르세요', do: 'look', done: () => false,
+        say: '보던 PDF가 새 창에 떠 있습니다. 마우스로 끌어 네모를 그리고 Enter를 치세요. Esc를 누르면 그만둡니다.',
+        when: (d) => d.says('#gmStatus', /새 창에서 캡처할 부분/),
+      },
+      {
+        id: 'shoot', at: '#gmStatus', title: '찍는 동안 그 페이지를 그대로 두세요', do: 'look', done: () => false,
+        say: '화면을 넘기며 차례로 찍습니다. 다른 브라우저 탭으로 옮기면 엉뚱한 화면이 찍힙니다.',
+        when: (d) => d.says('#gmStatus', /캡처하는 중/),
+      },
+      {
         id: 'wait', at: ['#gmIntake', '#gmEvidence'], title: '문서를 읽는 동안 기다리세요', do: 'look', done: () => false,
-        say: '다 읽으면 아래에 초안이 열립니다. 쪽수가 많으면 더 걸립니다.',
+        say: '다 읽으면 문서를 넣은 종류에 초안이 열립니다. 쪽수가 많으면 더 걸립니다.',
       },
     ],
     qa: [
-      { q: '읽는 동안 다른 공문을 봐도 되나요?', a: '네. 다른 종류로 옮겨도 계속 읽고, 다 읽은 초안은 넣었던 종류에 만들어집니다.' },
+      { q: '읽는 동안 다른 공문을 봐도 되나요?', a: '네. 다른 종류로 옮겨도 계속 읽고, 다 읽은 초안은 넣었던 종류에 만들어집니다. 웹페이지를 찍는 동안에만 그대로 두세요.' },
     ],
   },
 
@@ -541,7 +642,17 @@ export default [
         say: '누르면 그 공문을 쓰는 화면이 나옵니다.', done: (d) => !d.shown('#gmSearch') && !d.shown('#gmConsultCards'),
       },
       {
-        id: 'new', at: '#gmDraftCards [data-dc="add"]', title: '새로 쓰려면 ‘새 초안’을 누르세요', do: 'click',
+        id: 'busy', at: ['#gmWriteState.busy', '#gmIntake[aria-busy="true"]', '#gmDraftCards'], title: '하던 일이 끝날 때까지 기다리세요', do: 'look',
+        say: '공문을 쓰거나 문서를 읽는 동안에는 새 초안을 열 수 없습니다. 끝나면 이어서 안내합니다.',
+        when: hasDraft, done: (d) => !d.nodes('#gmWriteState.busy, #gmIntake[aria-busy="true"]').length,
+      },
+      {
+        id: 'full', at: '#gmDraftCards', title: '다 쓴 초안부터 지우세요', do: 'choose', among: '[data-dc="del"]',
+        say: '초안은 여섯 개까지 둡니다. 카드의 ‘삭제’를 두 번 누르면 자리가 나 새로 쓸 수 있습니다.', care: '지운 초안과 넣은 파일은 되돌릴 수 없습니다.',
+        when: (d) => d.count('#gmDraftCards [data-dc="pick"]') >= 6, done: (d) => !hasDraft(d),
+      },
+      {
+        id: 'new', at: '#gmDraftCards [data-dc="add"]:enabled', title: '새로 쓰려면 ‘새 초안’을 누르세요', do: 'click',
         say: '쓰던 초안은 카드로 남습니다. 그 초안을 이어 쓰려면 이 안내를 그만두면 됩니다.', done: (d) => !hasDraft(d),
       },
     ],
@@ -589,7 +700,7 @@ export default [
       },
       {
         id: 'capture', at: '#gmCapture', title: '웹페이지는 찍어서 넣으세요', do: 'choose', among: '[data-pick]', optional: true, fold: true, when: canRead,
-        say: '왼쪽에 보이는 페이지를 읽습니다. ‘전체’는 통째로, ‘부분’은 고른 칸만 찍습니다.',
+        say: '왼쪽에 보이는 페이지를 읽습니다. ‘전체’는 통째로, ‘부분’은 고른 칸만 찍습니다. 처음 한 번은 크롬이 사이트 접근을 묻는데, 허용해야 찍힙니다.',
       },
       {
         id: 'subscribe', at: '#gmSubStart', title: '구독이면 ‘구독 품의 쓰기’를 누르세요', do: 'click', optional: true, fold: true, when: (d) => isKind(d, 'purchase'),

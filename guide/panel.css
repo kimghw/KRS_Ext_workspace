@@ -6,14 +6,16 @@
 
 .gd-layer { position: fixed; inset: 0; z-index: 900; overflow: hidden; pointer-events: none; }
 .gd-layer > * { position: absolute; top: 0; left: 0; }
+/* 시늉을 이루는 움직임에는 !important 를 붙인다 — 움직임 줄이기로 보이는 PC(원격 데스크톱으로 접속하면 늘 그렇다)에서 sidepanel.css 가 모든 움직임을 끄는데,
+   가이드는 움직여 보이는 것이 하는 일이다. 끝없이 도는 것(gd-breathe · gd-nod · gd-caret)에는 붙이지 않아 거기서는 멈춘다. */
 
 /* 가리키는 칸의 고리 */
-.gd-ring { border: 2px solid var(--pick); border-radius: 11px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--pick) 18%, transparent); transition: transform .22s ease, width .22s ease, height .22s ease; animation: gd-breathe 1.9s ease-in-out infinite; }
+.gd-ring { border: 2px solid var(--pick); border-radius: 11px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--pick) 18%, transparent); transition: transform .22s ease, width .22s ease, height .22s ease !important; animation: gd-breathe 1.9s ease-in-out infinite; }
 @keyframes gd-breathe { 50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--pick) 9%, transparent); } }
 
 /* 마우스 — transform 의 자리가 화살표 끝이다. */
-.gd-layer .gd-cursor { width: 27px; height: 29px; margin: -3px 0 0 -4px; overflow: visible; stroke: none; filter: drop-shadow(0 2px 3px rgb(0 0 0 / 38%)); transition: transform .5s cubic-bezier(.3, .75, .25, 1), opacity .2s; }
-.gd-arrow { fill: #111; stroke: #fff; stroke-width: 1.5; stroke-linejoin: round; transform-origin: 4px 3px; transition: transform .12s ease; }
+.gd-layer .gd-cursor { width: 27px; height: 29px; margin: -3px 0 0 -4px; overflow: visible; stroke: none; filter: drop-shadow(0 2px 3px rgb(0 0 0 / 38%)); transition: transform var(--gd-ms, .5s) cubic-bezier(.3, .75, .25, 1), opacity .2s !important; }
+.gd-arrow { fill: #111; stroke: #fff; stroke-width: 1.5; stroke-linejoin: round; transform-origin: 4px 3px; transition: transform .12s ease !important; }
 .gd-cursor.down .gd-arrow { transform: scale(.82); }
 .gd-cursor.idle .gd-arrow { animation: gd-nod 1.6s ease-in-out infinite; }
 @keyframes gd-nod { 50% { transform: translate(3px, 3px); } }
@@ -23,28 +25,28 @@
 /* 누름 물결 */
 .gd-wave { width: 0; height: 0; }
 .gd-wave::after { content: ""; position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; border: 3px solid var(--pick); border-radius: 50%; opacity: 0; }
-.gd-wave.go::after { animation: gd-wave .55s ease-out; }
+.gd-wave.go::after { animation: gd-wave .55s ease-out !important; }
 @keyframes gd-wave { from { transform: scale(.25); opacity: .9; } to { transform: scale(1.25); opacity: 0; } }
 
 /* 시늉: 고르기의 짚은 선택지 · 끌기의 자국 · 적기/펼친 선택지의 글 · 끌어 오는 파일 */
 .gd-pick, .gd-trail, .gd-ghost, .gd-file { opacity: 0; }
 .gd-pick.on, .gd-trail.on, .gd-ghost.on, .gd-file.on { opacity: 1; }
 .gd-pick { border: 2px dashed var(--pick); border-radius: 9px; transition: opacity .15s; }
-.gd-trail { border-radius: 7px; background: color-mix(in srgb, var(--pick) 30%, transparent); transition: transform .5s ease, width .5s ease, height .5s ease; }
+.gd-trail { border-radius: 7px; background: color-mix(in srgb, var(--pick) 30%, transparent); transition: transform .5s ease, width .5s ease, height .5s ease !important; }
 .gd-ghost { display: flex; align-items: center; padding: 0 9px; overflow: hidden; border-radius: 8px; background: var(--pick-soft); color: var(--pick); font-size: 14px; line-height: 1.3; white-space: nowrap; }
 .gd-ghost.on:not(.drop)::after { content: ""; width: 1.5px; height: 1.1em; margin-left: 1px; background: currentColor; animation: gd-caret .8s steps(1) infinite; }
 @keyframes gd-caret { 50% { opacity: 0; } }
 .gd-ghost.drop { padding: 7px 11px; border: 1px solid color-mix(in srgb, var(--pick) 40%, var(--line)); background: var(--surface); box-shadow: 0 6px 18px rgb(0 0 0 / 18%); }
-.gd-file { display: grid; place-items: center; width: 30px; height: 34px; border-radius: 6px; background: var(--surface); color: var(--pick); box-shadow: 0 4px 12px rgb(0 0 0 / 25%); transition: transform .5s cubic-bezier(.3, .75, .25, 1), opacity .2s; }
+.gd-file { display: grid; place-items: center; width: 30px; height: 34px; border-radius: 6px; background: var(--surface); color: var(--pick); box-shadow: 0 4px 12px rgb(0 0 0 / 25%); transition: transform var(--gd-ms, .5s) cubic-bezier(.3, .75, .25, 1), opacity .2s !important; }
 
 /* 말풍선 */
-.gd-layer .gd-bubble { display: flex; flex-direction: column; width: min(300px, calc(100vw - 20px)); max-height: calc(100vh - var(--helpbar-h, 0px) - 20px); padding: 9px 11px 11px; border: 1px solid color-mix(in srgb, var(--pick) 38%, var(--line)); border-radius: 13px; background: var(--surface); box-shadow: 0 10px 30px rgb(0 0 0 / 20%); font-size: 13px; line-height: 1.5; pointer-events: auto; transition: transform .28s cubic-bezier(.3, .75, .25, 1); }
+.gd-layer .gd-bubble { display: flex; flex-direction: column; width: min(300px, calc(100vw - 20px)); max-height: calc(100vh - var(--helpbar-h, 0px) - 20px); padding: 9px 11px 11px; border: 1px solid color-mix(in srgb, var(--pick) 38%, var(--line)); border-radius: 13px; background: var(--surface); box-shadow: 0 10px 30px rgb(0 0 0 / 20%); font-size: 13px; line-height: 1.5; pointer-events: auto; transition: transform .28s cubic-bezier(.3, .75, .25, 1) !important; }
 .gd-tail { position: absolute; width: 11px; height: 11px; margin-left: -6px; border: solid color-mix(in srgb, var(--pick) 38%, var(--line)); border-width: 0 1px 1px 0; background: var(--surface); }
 .gd-bubble[data-side="above"] .gd-tail { bottom: -6px; transform: rotate(45deg); }
 .gd-bubble[data-side="below"] .gd-tail { top: -6px; transform: rotate(225deg); }
 .gd-bubble[data-side="dock"] .gd-tail { display: none; }
 .gd-head { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11.5px; cursor: grab; touch-action: none; user-select: none; }
-.gd-bubble.held { transition: none; }
+.gd-layer .gd-bubble.held { transition: none !important; }
 .gd-bubble.held .gd-head { cursor: grabbing; }
 .gd-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--pick); }
 .gd-count { flex: none; font-variant-numeric: tabular-nums; }

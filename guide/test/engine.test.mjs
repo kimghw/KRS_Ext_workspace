@@ -219,6 +219,7 @@ test('설정에서 꺼 둔 탭이면 어디서 켜는지 알리고, 가는 단�
   engine.go('car.box');
   const v = engine.view();
   assert.deepEqual([v.phase, v.scene.id, v.node], ['note', 'car.box', null]);
+  assert.match(v.step.say, /^상자 안입니다\. .*‘안내 이어 보기’/);
   engine.next();
   assert.equal(engine.view().scene.id, 'car.main');
 });
@@ -232,6 +233,22 @@ test('저절로 서는 장면으로 가자고 하면 그 탭까지 가서 첫 �
   assert.deepEqual([engine.view().phase, engine.view().scene.id, engine.view().step.id], ['step', 'room.main', 'kind']);
   $('popup').hidden = false;
   assert.equal(engine.view().scene.id, 'room.popup', '그 일이 생기면 그 장면이 선다');
+});
+
+test('탭 자체로 가자고 했는데 다른 장면이 서 있으면(떠 있는 창·조회 실패) 그것부터 안내한다 — 길에서 멈춰 있지 않는다', () => {
+  const { engine, at, $, pick } = boot();
+  $('popup').hidden = false;
+  engine.go('room.main');
+  assert.deepEqual([engine.view().phase, engine.view().scene.id], ['step', 'room.popup']);
+  $('popup').hidden = true;
+  assert.equal(engine.view().scene.id, 'room.main');
+  at.mode = 'car';
+  engine.go('room.main');
+  assert.equal(engine.view().step.id, 'tab');
+  pick('a');
+  $('name').value = '주간 회의';
+  at.mode = 'room';
+  assert.deepEqual([engine.view().phase, engine.view().scene.id, engine.view().step.id], ['step', 'room.main', 'hours'], '앞의 것을 이미 했으면 그 다음부터');
 });
 
 test('펴 둔 채 다른 곳을 만지던 칸으로 가자고 하면 그 칸을 만진 것으로 치고 그 장면이 선다 — 다른 곳을 만지면 돌아간다', () => {
