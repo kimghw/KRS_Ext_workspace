@@ -3474,7 +3474,7 @@ console.log('공문 탭 — 구매: 읽은 문서는 읽은 내용 탭에, 작�
     assert.ok(doc.getElementById('gmReadView').hidden, '비교작성이 아니면 읽은 내용은 탭을 골라야 보인다');
     assert.match(doc.getElementById('gmViewRead').title, /^주문 화면 · \(주\)인프랩 · 첨부 견적서 · 강의 내용$/);
     assert.deepEqual([...doc.querySelectorAll('#gmFields [data-key]')].map((n) => n.dataset.key), ['use', 'reason']);
-    assert.deepEqual([...doc.querySelectorAll('#gmMoreFields [data-key]')].map((n) => n.dataset.key), ['gist', 'vendor', 'total', 'summary', 'account']);
+    assert.deepEqual([...doc.querySelectorAll('#gmMoreFields [data-key]')].map((n) => n.dataset.key), ['gist', 'vendor', 'total', 'vatMode', 'summary', 'account']);
     assert.ok(doc.querySelector('#gmReadView #gmCut img'));
     assert.equal(doc.getElementById('gmReadView').closest('#gmDraft'), null);
     assert.ok(doc.getElementById('gmIntake').classList.contains('compact'));

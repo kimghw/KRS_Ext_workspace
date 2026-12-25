@@ -13,7 +13,7 @@ fields:
   form:    { from: domain }
   title:   { from: domain }
   body:    { from: domain }
-  # 초안 — 레시피 edu/purpose.yaml 의 fields(course·provider·fee·from·to·place·mode·hours·topics·attendees·purpose·reason·account)와 reads(supply·vat)를 생성기가 펼치고 currency·attach 를 더한다.
+  # 초안 — 레시피 edu/purpose.yaml 의 fields(course·provider·fee·vatMode·from·to·place·mode·hours·topics·attendees·purpose·reason·account)와 reads(supply·vat)를 생성기가 펼치고 currency·attach 를 더한다.
   # 위임전결(교육비 2천만원 이하 팀장·초과 소장 — 연구비집행)은 writePlan 이 draft.fee 로 정한다.
   draft:
     type: object

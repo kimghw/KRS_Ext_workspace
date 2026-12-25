@@ -21,7 +21,7 @@ fields:
     desc: 자문 전(before — 자문을 받겠다는 품의)·자문 후(after — 자문을 마치고 자문의견서를 붙여 자문료 지급을 품의). 공문작성 탭의 단추가 정한다
     read: 자문을 마친 뒤의 공문이라고 했을 때만 after
     llm: false
-  # 초안 — 레시피 consult/purpose.yaml 의 fields(subject·expert·affiliation·from·to·method·place·fee·purpose·reason·account)를 생성기가 펼치고 currency·attach 를 더한다.
+  # 초안 — 레시피 consult/purpose.yaml 의 fields(subject·expert·affiliation·from·to·method·place·unit·fee·purpose·reason·account)와 reads(cases — 자문 건)를 생성기가 펼치고 currency·attach 를 더한다.
   # 위임전결(자문료 2천만원 이하 팀장·초과 소장 — 연구비집행)은 writePlan 이 draft.fee 로 정한다.
   draft:
     type: object

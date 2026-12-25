@@ -3485,7 +3485,7 @@ export const ACTIONS = {
         "draft": {
           "type": "object",
           "label": "초안",
-          "desc": "초안 칸(레시피 purpose.yaml 의 fields·reads — 생성기가 펼친다). 읽은 문서(gongmun.purchase)와 과제 내용으로 쓴 사유(gongmunReason.purchase)가 채우고 사람이 고친다",
+          "desc": "초안 칸(레시피 purpose.yaml 의 fields·reads — 생성기가 펼친다). 읽은 문서(gongmun.purchase)와 과제 내용으로 쓴 사유(gongmunReason.purchase)가 채우고 사람이 고친다. 구독 품의면 구독 줄(subs)과 환율(fxRate)로 품목·합계를 셈한다. 금액은 VAT 포함이 기본이고 vatMode 로 VAT 불포함을 고른다",
           "read": "읽은 문서와 과제 내용으로 채운 초안",
           "llm": true,
           "ui": true,
@@ -3782,7 +3782,7 @@ export const ACTIONS = {
         "rank": {
           "type": "enum",
           "label": "전결권자",
-          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
+          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육·수당·자문은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
           "read": "사용자가 전결권자(팀장·소장·본부장)를 말했을 때만. 그 밖에는 null(규정대로)",
           "llm": true,
           "ui": true,
@@ -3804,7 +3804,7 @@ export const ACTIONS = {
         "refs": {
           "type": "tags",
           "label": "참조자",
-          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
+          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장), 그 뒤에 구독 줄의 사용자 가운데 기안자가 아닌 사람(구매의 구독 품의 — 2026-12-23). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
           "read": "참조자 이름들",
           "llm": false,
           "ui": true
@@ -3882,7 +3882,7 @@ export const ACTIONS = {
         "attach": {
           "type": "list",
           "label": "첨부",
-          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다",
+          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다. 구독 품의는 구독 요금제(플랜) 화면만 든다(읽은 문서는 '첨부하기' 를 눌렀을 때만)",
           "read": "첨부할 문서의 파일 이름 목록. 지어내지 않습니다",
           "llm": false,
           "ui": true,
@@ -4181,7 +4181,7 @@ export const ACTIONS = {
         "rank": {
           "type": "enum",
           "label": "전결권자",
-          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
+          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육·수당·자문은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
           "read": "사용자가 전결권자(팀장·소장·본부장)를 말했을 때만. 그 밖에는 null(규정대로)",
           "llm": true,
           "ui": true,
@@ -4203,7 +4203,7 @@ export const ACTIONS = {
         "refs": {
           "type": "tags",
           "label": "참조자",
-          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
+          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장), 그 뒤에 구독 줄의 사용자 가운데 기안자가 아닌 사람(구매의 구독 품의 — 2026-12-23). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
           "read": "참조자 이름들",
           "llm": false,
           "ui": true
@@ -4281,7 +4281,7 @@ export const ACTIONS = {
         "attach": {
           "type": "list",
           "label": "첨부",
-          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다",
+          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다. 구독 품의는 구독 요금제(플랜) 화면만 든다(읽은 문서는 '첨부하기' 를 눌렀을 때만)",
           "read": "첨부할 문서의 파일 이름 목록. 지어내지 않습니다",
           "llm": false,
           "ui": true,
@@ -4524,7 +4524,7 @@ export const ACTIONS = {
         "rank": {
           "type": "enum",
           "label": "전결권자",
-          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
+          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육·수당·자문은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
           "read": "사용자가 전결권자(팀장·소장·본부장)를 말했을 때만. 그 밖에는 null(규정대로)",
           "llm": true,
           "ui": true,
@@ -4546,7 +4546,7 @@ export const ACTIONS = {
         "refs": {
           "type": "tags",
           "label": "참조자",
-          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
+          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장), 그 뒤에 구독 줄의 사용자 가운데 기안자가 아닌 사람(구매의 구독 품의 — 2026-12-23). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
           "read": "참조자 이름들",
           "llm": false,
           "ui": true
@@ -4624,7 +4624,7 @@ export const ACTIONS = {
         "attach": {
           "type": "list",
           "label": "첨부",
-          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다",
+          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다. 구독 품의는 구독 요금제(플랜) 화면만 든다(읽은 문서는 '첨부하기' 를 눌렀을 때만)",
           "read": "첨부할 문서의 파일 이름 목록. 지어내지 않습니다",
           "llm": false,
           "ui": true,
@@ -4858,7 +4858,7 @@ export const ACTIONS = {
         "rank": {
           "type": "enum",
           "label": "전결권자",
-          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
+          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육·수당·자문은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
           "read": "사용자가 전결권자(팀장·소장·본부장)를 말했을 때만. 그 밖에는 null(규정대로)",
           "llm": true,
           "ui": true,
@@ -4880,7 +4880,7 @@ export const ACTIONS = {
         "refs": {
           "type": "tags",
           "label": "참조자",
-          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
+          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장), 그 뒤에 구독 줄의 사용자 가운데 기안자가 아닌 사람(구매의 구독 품의 — 2026-12-23). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
           "read": "참조자 이름들",
           "llm": false,
           "ui": true
@@ -4958,7 +4958,7 @@ export const ACTIONS = {
         "attach": {
           "type": "list",
           "label": "첨부",
-          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다",
+          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다. 구독 품의는 구독 요금제(플랜) 화면만 든다(읽은 문서는 '첨부하기' 를 눌렀을 때만)",
           "read": "첨부할 문서의 파일 이름 목록. 지어내지 않습니다",
           "llm": false,
           "ui": true,
@@ -5297,7 +5297,7 @@ export const ACTIONS = {
         "rank": {
           "type": "enum",
           "label": "전결권자",
-          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
+          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육·수당·자문은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
           "read": "사용자가 전결권자(팀장·소장·본부장)를 말했을 때만. 그 밖에는 null(규정대로)",
           "llm": true,
           "ui": true,
@@ -5319,7 +5319,7 @@ export const ACTIONS = {
         "refs": {
           "type": "tags",
           "label": "참조자",
-          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
+          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장), 그 뒤에 구독 줄의 사용자 가운데 기안자가 아닌 사람(구매의 구독 품의 — 2026-12-23). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
           "read": "참조자 이름들",
           "llm": false,
           "ui": true
@@ -5397,7 +5397,7 @@ export const ACTIONS = {
         "attach": {
           "type": "list",
           "label": "첨부",
-          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다",
+          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다. 구독 품의는 구독 요금제(플랜) 화면만 든다(읽은 문서는 '첨부하기' 를 눌렀을 때만)",
           "read": "첨부할 문서의 파일 이름 목록. 지어내지 않습니다",
           "llm": false,
           "ui": true,
@@ -5784,7 +5784,7 @@ export const ACTIONS = {
         "rank": {
           "type": "enum",
           "label": "전결권자",
-          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
+          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육·수당·자문은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
           "read": "사용자가 전결권자(팀장·소장·본부장)를 말했을 때만. 그 밖에는 null(규정대로)",
           "llm": true,
           "ui": true,
@@ -5806,7 +5806,7 @@ export const ACTIONS = {
         "refs": {
           "type": "tags",
           "label": "참조자",
-          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
+          "desc": "결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장), 그 뒤에 구독 줄의 사용자 가운데 기안자가 아닌 사람(구매의 구독 품의 — 2026-12-23). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음",
           "read": "참조자 이름들",
           "llm": false,
           "ui": true
@@ -5884,7 +5884,7 @@ export const ACTIONS = {
         "attach": {
           "type": "list",
           "label": "첨부",
-          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다",
+          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다. 구독 품의는 구독 요금제(플랜) 화면만 든다(읽은 문서는 '첨부하기' 를 눌렀을 때만)",
           "read": "첨부할 문서의 파일 이름 목록. 지어내지 않습니다",
           "llm": false,
           "ui": true,
@@ -6186,7 +6186,7 @@ export const ACTIONS = {
         "rank": {
           "type": "enum",
           "label": "전결권자",
-          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
+          "desc": "이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육·수당·자문은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)",
           "read": "사용자가 전결권자(팀장·소장·본부장)를 말했을 때만. 그 밖에는 null(규정대로)",
           "llm": true,
           "ui": true,
@@ -6269,7 +6269,7 @@ export const ACTIONS = {
         "attach": {
           "type": "list",
           "label": "첨부",
-          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다",
+          "desc": "첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다. 구독 품의는 구독 요금제(플랜) 화면만 든다(읽은 문서는 '첨부하기' 를 눌렀을 때만)",
           "read": "첨부할 문서의 파일 이름 목록. 지어내지 않습니다",
           "llm": false,
           "ui": true,

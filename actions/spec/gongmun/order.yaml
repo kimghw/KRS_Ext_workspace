@@ -39,7 +39,7 @@ fields:
     read: 본문 틀을 채운 글
     llm: false
     when: form!=KR_Purchase_Order
-  # 초안 — 레시피 order/purpose.yaml 의 fields(gist·vendor·total·targetType·budgetType·business·demandDate·place·feature·subjectCode·subjectName·ioCode·ioName·budgetAmount·sourceDoc·sourceTitle·attachNote)와
+  # 초안 — 레시피 order/purpose.yaml 의 fields(gist·vendor·total·vatMode·targetType·budgetType·business·demandDate·place·feature·subjectCode·subjectName·ioCode·ioName·budgetAmount·sourceDoc·sourceTitle·attachNote)와
   # reads(items·quoteDate·supply·vat)를 생성기가 펼치고 currency·attach 를 더한다(§14.2). 읽는 법(read)·쓰는 법(write)·보기(example)는 레시피에 있다. 양식 칸에 넣는 값은 writePlan 의 draftValue
   # (체크는 초안 값이 on 과 같을 때, 날짜는 그대로)와 rows(표 — items 는 줄마다 한 행, 예산 내역은 평평한 칸으로 한 행)가 고른다.
   draft:

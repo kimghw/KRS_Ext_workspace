@@ -4,7 +4,7 @@
 # 백그라운드에서"). 임시저장·상신은 사람이 창에서 한다. 무엇을 넣을지는 src/gongmun.js writePlan 이 레시피(recipes/gongmun — src/gmrecipe.js RECIPE)로 정한다.
 # 공문 설정(부서·부서장·소장·본부장·문서번호 부서) 자체는 갈래 공통 사전설정 setup(storage:gongmunPreset)이다 — 그것을 말로 채우던 채팅 칸은 2026-10-09 에 뺐다.
 #
-# LLM 작업은 여기서 만들지 않는다(mode recipe — §3.4): 문서 읽기(gongmun.<종류>)·사유 쓰기(gongmunReason.<종류>)는 레시피 생성기
+# LLM 작업은 여기서 만들지 않는다(mode recipe — §3.4): 문서 읽기(gongmun.<종류>)·사유 쓰기(gongmunReason.<종류>)·채팅 칸의 에이전트(gongmunAgent.<종류> — 2026-12-23)는 레시피 생성기
 # (tools/gen-gongmun.mjs)가 RECIPE.tasks 에 만든다(2026-10-09 사용자 지정: 키마다 어떻게 뽑을지의 프롬프트는 레시피에). 종류 파일의 llm.tasks 가 그 이름을 가리키고,
 # 초안 칸(draft)은 레시피의 fields·reads 를 생성기가 펼친다(§3.5·§14.2) — 같은 칸을 세 벌로 적지 않는다(§10).
 #
@@ -55,7 +55,7 @@ fields:
     type: enum
     values: [팀장, 소장, 본부장]
     label: 전결권자
-    desc: 이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)
+    desc: 이 공문에서 사람이 고른 전결권자 직책(registries/delegation.yaml 의 ranks). 비면 규정대로(레시피 purpose.yaml 의 rule_key — 구매·구매의뢰·교육·수당·자문은 연구비집행 금액 구간, 출장은 국내·해외, 외부활동은 팀장). 고르면 그것이 이긴다(delegationOf 의 overridden)
     read: '사용자가 전결권자(팀장·소장·본부장)를 말했을 때만. 그 밖에는 null(규정대로)'
   # 결재선의 합의자·참조자 — 공문 작성 단추를 누를 때 문서설정의 결재선 줄에 보이던 사람(2026-10-16 사용자 지정: "구매공문에서는 참조할 사람이 있거든.. 과제 별로
   # 동일한 사람이 들어 갈 수 있도록", "과제 책임자가 아니면.. 합의도 들어 가야 함 … 같으면 입력은 하지 않도록", "참여연구자 및 행정 지원.. 으로 해서 행정지원 사람
@@ -71,7 +71,7 @@ fields:
   refs:
     type: tags
     label: 참조자
-    desc: 결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음
+    desc: 결재선의 참조자 — R&D 탭 참여인력에서 공문 참조를 켠 사람과 계획서 YAML 의 공문.참조자.<갈래>(구매·교육·출장), 그 뒤에 구독 줄의 사용자 가운데 기안자가 아닌 사람(구매의 구독 품의 — 2026-12-23). 결재선에 이미 선 사람은 뺀다. 빈 목록이면 참조 없음
     read: 참조자 이름들
     llm: false
   # 문서설정에서 이 공문만 바꾼 값 — src/gongmun.js settingPatch 가 받는 키 전부(§14.2). 레시피 defaults < 프로파일(purpose.yaml 의 document_setting — 연구품의 10년·기안 팀 채번·내부결재·키워드 {과제별명},
@@ -97,7 +97,7 @@ fields:
     type: list
     max: 5
     label: 첨부
-    desc: 첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다
+    desc: 첨부 파일 이름(바이트는 ctx.files — 이름으로 잇는다). 읽은 문서를 첨부 목록의 문서마다 PDF 로 묶은 것과 원본 첨부. 견적서를 오렸으면(cut) 오린 그림이 앞에 온다. 구독 품의는 구독 요금제(플랜) 화면만 든다(읽은 문서는 '첨부하기' 를 눌렀을 때만)
     read: 첨부할 문서의 파일 이름 목록. 지어내지 않습니다
     llm: false
     item:
