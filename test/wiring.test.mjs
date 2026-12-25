@@ -2534,7 +2534,7 @@ console.log('공문 탭 — 구매: 구독 품의(2026-12-23 사용자 지정: "
     assert.equal(doc.getElementById('gmTitle').value, 'ChatGPT Pro 100·Claude Max 구독 구매 품의');
     assert.ok(doc.getElementById('gmLimit').classList.contains('hidden'));
     const kept = store.gongmunDraft.purchase.draft;
-    assert.deepEqual(kept.subs.map((l) => `${l.service} ${l.plan} ${l.months} ${l.user} ${l.rank}`), ['ChatGPT Pro 100 6 김거화 책임연구원', 'Claude Max 12  ']);
+    assert.deepEqual(kept.subs.map((l) => `${l.service} ${l.plan} ${l.months} ${l.user} ${l.rank}`), ['ChatGPT Pro 100 6 김거화 책임연구원', 'Claude Max 12 김거화 책임연구원'], '＋ 구독 줄로 더한 줄도 내 이름·직급으로 선다(2026-12-26)');
     assert.equal(kept.fxRate, 1450);
     assert.equal(kept.items.length, 2);
     assert.equal(store.gongmunSubPlans.rate, 1450);

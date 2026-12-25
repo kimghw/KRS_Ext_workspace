@@ -115,7 +115,7 @@ await ta('남겨 둔 환율은 다음 초안의 첫 외화 줄에 저절로 든�
 });
 
 // 2026-12-23 사용자 지정: "추가 하면,, 1개가 아니라 2개 이상 다른 종을 추가해서 넣을 수 있게 해줘, 그리고 사용자도 추가할 수 있게 해줘, 같은 요금제에 … 구독줄을 접었다 편ㅆ다 할 수 있게 해줘"
-await ta('＋ 구독 줄은 다른 종을 넣는 새 줄이다 — 서비스사를 비우고 앞 줄의 기간·시작월만 잇는다. 여러 종의 합계를 셈한다', async () => {
+await ta('＋ 구독 줄은 다른 종을 넣는 새 줄이다 — 서비스사를 비우고 앞 줄의 기간·시작월만 잇는다(사용자는 내 이름). 여러 종의 합계를 셈한다', async () => {
   const { sub, state, box, q, pick, type, click } = await boot();
   sub.start();
   pick('[data-i="0"] [data-k="servicePick"]', 'Google AI');
@@ -124,7 +124,7 @@ await ta('＋ 구독 줄은 다른 종을 넣는 새 줄이다 — 서비스사�
   click('[data-act="sub-add"]');
   assert.equal(box.querySelectorAll('.gm-sub').length, 2);
   const added = state.w.draft.subs[1];
-  assert.deepEqual([added.service, added.plan, added.price, added.months, added.start, added.user], ['', '', null, 3, '2027-02-01', '']);
+  assert.deepEqual([added.service, added.plan, added.price, added.months, added.start, added.user], ['', '', null, 3, '2027-02-01', '홍길동']);
   assert.equal(q('[data-i="1"] [data-k="servicePick"]').value, '', '서비스사를 고르게 비어 있다');
   // 적어 둔 줄과 새 줄이 갈린다 — 번호가 붙고, 서비스를 고르기 전의 줄만 강조색 '새 구독'이다.
   assert.deepEqual([...box.querySelectorAll('.gm-sub')].map((li) => [li.querySelector('.gm-sub-no').textContent, li.querySelector('.gm-sub-name').textContent, li.querySelector('.gm-sub-name').classList.contains('new'), li.querySelector('details').open]),
@@ -150,7 +150,7 @@ await ta('줄의 사용자 단추는 같은 요금제에 사용자만 비운 줄
   // 첫 줄(Google AI Plus)에 사용자를 더한다 — ChatGPT 줄 앞, 첫 줄 바로 아래에 선다.
   click('[data-i="0"] [data-act="sub-user"]');
   assert.equal(box.querySelectorAll('.gm-sub').length, 3);
-  assert.deepEqual(state.w.draft.subs.map((l) => `${l.service} ${l.plan} ${l.months} ${l.user}${l.rank}`), ['Google AI Plus 3 홍길동책임연구원', 'Google AI Plus 3 ', 'ChatGPT Pro 100 3 ']);
+  assert.deepEqual(state.w.draft.subs.map((l) => `${l.service} ${l.plan} ${l.months} ${l.user}${l.rank}`), ['Google AI Plus 3 홍길동책임연구원', 'Google AI Plus 3 ', 'ChatGPT Pro 100 3 홍길동책임연구원']);
   assert.match(q('[data-i="0"] [data-act="sub-user"]').textContent, /사용자/);
   assert.match(q('[data-i="0"] [data-act="sub-user"]').getAttribute('aria-label'), /같은 요금제에 사용자 더하기/);
   click('[data-i="2"] [data-act="sub-del"]');
@@ -302,13 +302,14 @@ await ta('사용자 이름을 적으면 직급을 찾아 넣는다 — 하나면
   type('[data-i="1"] [data-k="user"]', '오류');
   await wait();
   assert.equal(state.w.draft.subs[1].rank, '');
-  // 직급을 이미 적은 줄은 묻지 않고, 적어 둔 사람은 조회 없이 바로 든다.
+  // 직급을 이미 적은 줄은 묻지 않고(사용자보다 직급을 먼저 적은 줄), 적어 둔 사람은 조회 없이 바로 든다.
+  type('[data-i="1"] [data-k="user"]', '');
   const before = asked.length;
   type('[data-i="1"] [data-k="rank"]', '원급');
   type('[data-i="1"] [data-k="user"]', '윤세웅');
   await wait();
   assert.deepEqual([state.w.draft.subs[1].rank, asked.length], ['원급', before], '적은 직급을 덮지 않는다');
-  click('[data-act="sub-add"]');
+  click('[data-i="1"] [data-act="sub-user"]');
   type('[data-i="2"] [data-k="user"]', '윤세웅');
   assert.deepEqual([state.w.draft.subs[2].rank, asked.length], ['원급', before], '마지막에 적어 둔 직급이 조회 없이 든다');
   // 찾는 사이 사용자를 바꾸면 넣지 않는다.
@@ -319,6 +320,38 @@ await ta('사용자 이름을 적으면 직급을 찾아 넣는다 — 하나면
   type('[data-i="3"] [data-k="user"]', '없는사람');
   await wait();
   assert.deepEqual([state.w.draft.subs[3].user, state.w.draft.subs[3].rank, slow.isConnected], ['없는사람', '', true]);
+});
+
+// 2026-12-26 사용자 지정: "기본 eclass 로그인한 사용자 넣고,, 직급은 자동 조회 되지?"
+await ta('새 줄의 사용자는 로그인한 나로 서고 직급을 찾아 넣는다 — 첫 줄도 ＋ 구독 줄도. 줄의 사용자 단추로 더한 줄은 비워 둔다', async () => {
+  const asked = [];
+  const ranks = async (name) => { asked.push(name); return { 홍길동: ['수석'], 윤세웅: ['책임'] }[name] || []; };
+  const wait = () => new Promise((r) => setTimeout(r, 10));
+  const { sub, state, store, q, pick, type, click } = await boot({ more: { ranks } });
+  sub.start();
+  await wait();
+  assert.deepEqual([state.w.draft.subs[0].user, state.w.draft.subs[0].rank, q('[data-i="0"] [data-k="rank"]').value, asked], ['홍길동', '수석', '수석', ['홍길동']]);
+  assert.deepEqual(store[SUB_BOOK_KEY].people, { 홍길동: '수석' });
+  pick('[data-i="0"] [data-k="servicePick"]', 'Claude');
+  // ＋ 구독 줄 — 다른 종의 줄도 내 이름·직급으로 선다(알아 둔 직급은 다시 묻지 않는다).
+  click('[data-act="sub-add"]');
+  assert.deepEqual([state.w.draft.subs[1].user, state.w.draft.subs[1].rank, q('[data-i="1"] [data-k="user"]').value, q('[data-i="1"] [data-k="rank"]').value, asked.length], ['홍길동', '수석', '홍길동', '수석', 1]);
+  // 같은 요금제에 사람을 더하는 줄은 다른 사람의 자리다 — 비워 둔다.
+  click('[data-i="0"] [data-act="sub-user"]');
+  assert.deepEqual([state.w.draft.subs[1].user, state.w.draft.subs[1].rank], ['', '']);
+  // 사용자를 다른 사람으로 고치면 내 직급이 따라가지 않는다 — 그 사람의 직급을 찾아 넣고, 내 이름으로 되돌리면 내 직급이 바로 든다.
+  type('[data-i="2"] [data-k="user"]', '윤세웅');
+  assert.equal(state.w.draft.subs[2].rank, '', '찾기 전에는 비어 있다');
+  await wait();
+  assert.deepEqual([state.w.draft.subs[2].rank, q('[data-i="2"] [data-k="rank"]').value], ['책임', '책임']);
+  assert.deepEqual(store[SUB_BOOK_KEY].people, { 홍길동: '수석', 윤세웅: '책임' }, '내 직급이 다른 사람의 것으로 남지 않는다');
+  type('[data-i="2"] [data-k="user"]', '홍길동');
+  assert.deepEqual([state.w.draft.subs[2].rank, q('[data-i="2"] [data-k="rank"]').value], ['수석', '수석']);
+  // 내 이름을 모르면(설정의 내 이름이 비었다) 비운 줄이고 묻지 않는다.
+  const none = await boot({ more: { ranks, me: () => '' } });
+  none.sub.start();
+  await wait();
+  assert.deepEqual([none.state.w.draft.subs[0].user, none.state.w.draft.subs[0].rank, asked.filter((n) => !n).length], ['', '', 0]);
 });
 
 await ta('사용자와 직급을 적어 두면 다음에 이름만 적어도 직급이 든다', async () => {

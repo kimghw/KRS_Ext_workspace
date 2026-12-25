@@ -19,6 +19,8 @@
 // 줄 더하기·접기·합계(2026-12-23 사용자 지정: "추가 하면,, 1개가 아니라 2개 이상 다른 종을 추가해서 넣을 수 있게 해줘, 그리고 사용자도 추가할 수 있게 해줘, 같은 요금제에 …
 // 구독줄을 접었다 편ㅆ다 할 수 있게 해줘" · "월까지만 표기 해도 되고, 원화/ 달러와.. 만약 달러로 받는다면 병기해주고, 월/년단위 합계도 표기해줘"):
 //   ＋ 구독 줄    다른 종 — 서비스사를 비운 새 줄(기간·시작월만 잇는다)       줄의 `사용자`   같은 요금제에 사용자만 비운 줄을 바로 아래에
+//   사용자 기본값  첫 줄과 ＋ 구독 줄의 사용자는 e-Class 에 로그인한 나, 직급은 적어 둔 것 — 없으면 e-Class 인명에서 찾는다(2026-12-26 사용자 지정:
+//                 "기본 eclass 로그인한 사용자 넣고,, 직급은 자동 조회 되지?"). 사용자를 다른 사람으로 고치면 직급도 그 사람 것으로 바뀐다
 //   접기          줄은 details 다 — 접힌 줄은 플랜 · 사용자 · 기간 · 금액 한 줄이고 `사용자`·`삭제` 는 접힌 줄에도 있다. 줄을 더하면 셈이 끝난 다른 줄은 접힌다
 //   시작월        월까지만 고른다(초안에는 그 달 1일로)                         병기·합계    외화 줄은 원화 옆에 외화 금액을, 줄 아래에 월 합계·연 합계·합계를
 // 환율(2026-12-24 사용자 지정: "달러 환율은 에이전트가 찾아서 입력하고") — 외화 줄이 있고 환율이 비었으면 패널이 건넨 길(fx — src/fxrate.js 의 고시 환율)로 오늘 환율을 찾아
@@ -486,6 +488,14 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
     refresh(w);
   }
 
+  /**
+   * 새 줄의 사용자 기본값 — e-Class 에 로그인한 나(패널이 건넨 me)와 적어 둔 직급(2026-12-26 사용자 지정: "기본 eclass 로그인한 사용자 넣고,, 직급은 자동 조회 되지?").
+   * 직급을 적어 둔 적이 없으면 줄을 세운 뒤 mineRank 가 e-Class 인명에서 찾아 넣는다.
+   */
+  const myself = () => { const user = String(me() || '').trim(); return { user, rank: book.people[user] || '' }; };
+  /** 내 이름으로 세운 줄(i)의 직급이 비었으면 찾아 넣는다 — 이름을 손으로 적었을 때와 같은 길(fillRank). */
+  const mineRank = (w, i) => { const l = subLinesOf([raw(w)[i]])[0]; if (ranks && l?.user && !l.rank) fillRank(w, i, l.user); };
+
   /** 요금표의 줄에서 요금을 베낀다. */
   const priced = (l, p) => ({ ...l, service: p.service, provider: p.provider, plan: p.plan, price: p.price, currency: p.currency, cycle: p.cycle, vat: p.vat });
 
@@ -511,7 +521,23 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
     const i = +li.dataset.i;
     // 시작월은 그 달 1일로 둔다(기간 글은 월까지만 적힌다 — src/gmsubscribe.js periodText).
     const value = k === 'months' || k === 'seats' || k === 'price' ? numOf(node.value) : k === 'start' ? (/^\d{4}-\d{2}$/.test(node.value) ? `${node.value}-01` : '') : node.value;
-    const list = raw(w).map((x, n) => (n === i ? { ...x, [k]: value } : x));
+    const patch = { [k]: value };
+    if (k === 'user') {
+      // 직급은 사람을 따라간다 — 줄이 내 이름·내 직급으로 서므로, 사용자를 다른 사람으로 고치면 앞사람의 것으로 알던 직급은 비우고 그 사람의 직급을 다시 넣는다
+      // (적어 둔 것은 바로, 없으면 칸을 떠날 때 e-Class 인명에서 — onChangeEvent). 사용자 없이 손으로 먼저 적은 직급은 둔다.
+      const was = subLinesOf([raw(w)[i]])[0];
+      const name = String(value).trim();
+      const stale = !!was?.rank && !!was.user && was.user !== name && book.people[was.user] === was.rank;
+      if (stale || !was?.rank) {
+        const rank = book.people[name] || '';
+        if (stale || rank) {
+          patch.rank = rank;
+          const rankNode = li.querySelector('[data-k="rank"]');
+          if (rankNode) rankNode.value = rank;
+        }
+      }
+    }
+    const list = raw(w).map((x, n) => (n === i ? { ...x, ...patch } : x));
     commit(w, list);
     refresh(w);
   }
@@ -591,15 +617,15 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
     };
     if (act === 'sub-add') {
       if (list.length >= MAX_LINES) return;
-      // 다른 종 — 서비스사를 비운 새 줄. 앞 줄의 기간·시작월만 잇는다(같은 요금제에 사람을 더하는 것은 그 줄의 '사용자'). 첫 줄은 내 이름으로.
+      // 다른 종 — 서비스사를 비운 새 줄. 앞 줄의 기간·시작월만 잇는다(같은 요금제에 사람을 더하는 것은 그 줄의 '사용자'). 사용자는 어느 줄이든 내 이름으로 시작한다.
       const prev = list.length ? subLinesOf([list.at(-1)])[0] : null;
-      const user = prev ? '' : String(me() || '').trim();
-      const line = prev ? newLine(null, { months: prev.months || 12, start: prev.start }) : newLine(null, { user, rank: book.people[user] || '' });
+      const line = newLine(null, { ...(prev ? { months: prev.months || 12, start: prev.start } : {}), ...myself() });
       open = true;
       foldOthers(list.length);
       commit(w, [...list, line]);
       paint();
       box.querySelector(`[data-i="${list.length}"] select, [data-i="${list.length}"] input`)?.focus();
+      mineRank(w, list.length);
     } else if (act === 'sub-user') {
       const i = +btn.closest('[data-i]').dataset.i;
       if (list.length >= MAX_LINES || !list[i]) return;
@@ -672,12 +698,11 @@ export function createSubBox({ box, escapeHtml, work, me = () => '', today = () 
       const w = work();
       if (!w) return;
       open = true;
-      if (!raw(w).length) {
-        const user = String(me() || '').trim();
-        commit(w, [newLine(null, { user, rank: book.people[user] || '' })]);
-      }
+      const fresh = !raw(w).length;
+      if (fresh) commit(w, [newLine(null, myself())]);
       paint();
       box.querySelector('[data-i="0"] select')?.focus();
+      if (fresh) mineRank(w, 0);
     },
     /** 칸만 편다 — 줄은 세우지 않는다(견적서로 읽은 품목이 있는 초안: 첫 줄을 세우면 품목 표가 구독 줄을 따라가 읽은 품목이 지워진다). */
     open() {
