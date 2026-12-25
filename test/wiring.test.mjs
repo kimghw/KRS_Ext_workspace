@@ -160,6 +160,14 @@ console.log('회의실 모드로 시작');
     assert.equal(doc.getElementById('connNoteUrl').textContent, 'http://localhost:5005/mcp');
     assert.equal(doc.getElementById('connTeamsState').textContent, '확인 전');
   });
+  t('연결 — 맨 위에 MCP 서버 카드(2026-12-25): 저장소·설치 폴더·배지와 확인·설치·업데이트·서버 시작 단추. 다리가 없으면(검사에는 다리가 없다) ‘확인’만 보인다', () => {
+    const c = doc.getElementById('mcpServer');
+    assert.equal(c.closest('#setConn').querySelector('.set-block'), c, '연결 갈래의 첫 카드');
+    for (const id of ['mcpRepo', 'mcpDir', 'mcpState', 'mcpNote', 'mcpCheck', 'mcpInstall', 'mcpUpdate', 'mcpStart']) assert.ok(c.querySelector(`#${id}`), id);
+    for (const id of ['mcpCheck', 'mcpInstall', 'mcpUpdate', 'mcpStart']) assert.ok(wired.get(id)?.has('click'), `${id} click`);
+    assert.deepEqual(['mcpCheck', 'mcpInstall', 'mcpUpdate', 'mcpStart'].map((id) => doc.getElementById(id).hidden), [false, true, true, true]);
+    assert.match(doc.getElementById('mcpState').textContent, /^(확인 전|브릿지 없음)$/, '연결 갈래를 열어 물었으면 브릿지 없음');
+  });
   t('CLI 다시 확인 버튼', () => assert.ok(wired.get('cliCheck')?.has('click')));
   t('API 키 입력', () => assert.ok(wired.get('apiKey')?.has('change') || wired.get('apiKey')?.has('input')));
   t('회의실 탭 클릭', () => assert.ok(wired.get('tabRoom')?.has('click')));

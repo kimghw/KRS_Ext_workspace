@@ -69,7 +69,7 @@ export default [
       },
       {
         id: 'server', at: '#mtConnState[data-state="offline"]', title: '메일 서버부터 켜세요', do: 'look',
-        say: '이 PC의 KR_MS365_mcp 서버가 꺼져 있습니다. 서버를 켠 뒤 ‘연결 확인’을 다시 누르세요.',
+        say: '이 PC의 KR_MS365_mcp 서버가 꺼져 있습니다. 맨 위 ‘MCP 서버’의 ‘서버 시작’을 누른 뒤 ‘연결 확인’을 다시 누르세요.',
       },
       {
         id: 'outlook', at: '#mtProbe', title: 'Outlook의 ‘연결 확인’을 누르세요', do: 'click',
@@ -83,7 +83,7 @@ export default [
       },
     ],
     qa: [
-      { q: '연결 확인에서 ‘닿지 않음’이 나와요', a: '이 PC의 서버(KR_MS365_mcp)가 꺼져 있는 것입니다. 서버를 켠 뒤 ‘연결 확인’을 다시 누르세요.' },
+      { q: '연결 확인에서 ‘닿지 않음’이 나와요', a: '이 PC의 서버(KR_MS365_mcp)가 꺼져 있는 것입니다. 맨 위 ‘MCP 서버’에서 ‘서버 시작’(처음이면 ‘설치’)을 누른 뒤 ‘연결 확인’을 다시 누르세요.' },
       { q: '서버 주소를 바꿔도 되나요?', a: 'Outlook 주소만 바꿀 수 있고, 이 PC(localhost · 127.0.0.1)의 주소만 됩니다. Teams·OneNote는 정해진 주소를 씁니다.' },
     ],
   },

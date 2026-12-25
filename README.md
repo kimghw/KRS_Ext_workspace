@@ -39,7 +39,7 @@ eclass 회의실 현황을 사이드 패널에서 **시간 단위**로 보고, �
 설정은 패널 머리의 **톱니(⚙)** 로 엽니다(2026-10-16 사용자 지정: "설정을 클릭하면 전체 설정만 볼 수 있게 … 일반/LLM/연결 이렇게 3가지로"). 열면 탭 줄과
 탭 내용이 숨고 설정 화면만 서며, 톱니를 다시 누르거나 `닫기`·Esc 로 보던 탭으로 돌아갑니다(홈 카드에서 건을 눌러 탭이 불리면 저절로 닫히고, 설정 안의 보이는 탭에서 보던 탭을 꺼도 설정은 열린 채 뒤의 탭만 옮깁니다. 글 칸 안의 Esc 는 고치던 값을 되돌릴 뿐이고 갈래는 ←·→ 로도 옮깁니다). 갈래는 넷입니다 —
 **일반**(보이는 탭 · Help Chat 줄의 **패널 캡처** 단추 스위치(2026-10-17, `src/panelcap.js` — 아래 "패널 캡처") · 머리의 **Teams (나)** 단추 스위치(2026-11-05, 기본 켬 `teamsNotes` — 누르면 지금 탭 바로 옆에 Teams 웹의 나와의 채팅, `src/config.js` 의 `TEAMS_NOTES_URL`) · 내 이름 · 켜고 끄기 네 줄 · **행위 명세** — 2026-10-16, `src/specview.js`: 갈래(근태·여비계산서·공문·R&D …) → 종류(공통이 먼저, 예정(planned)은 점선) → `actions/spec` 의 YAML 원본을 읽기만 · 활동 로그 · 페이지 구조 캡처), **LLM**(Claude 에 닿는 길 전부 — 로컬 Claude CLI · Anthropic API 키 · 쓰는 모델 · **다리가 하는 일** 표 — 2026-10-16, `src/bridgeuse.js`: Claude 호출·첨부 글자 먼저 뽑기·GitHub 새 커밋·활동 로그의 다리 기록 네 줄이 지금 어느 길로 가는지(다리 / API 키·브라우저 / 없음)),
-**연결**(이 PC 의 KR_MS365_mcp 서버 — Outlook MCP 주소·내 메일 주소(메일 탭의 것) · Teams · OneNote 와 `연결 확인`), **Plus**(2026-10-25 — R&D 탭의 **공유 (SharePoint)** 를 kr_ext_rerp 의 공유 (Plus) 탭과 같은 짜임으로 옮긴 것, 아래 R&D 탭의 "공유"). 마지막에 본 갈래로 다시 엽니다(`settingsPane`).
+**연결**(이 PC 의 KR_MS365_mcp 서버 — 맨 위 **MCP 서버** 카드에서 그 서버를 받아 `설치`·`서버 시작`·`업데이트`(2026-12-25, 아래 「MCP 서버 설치」), 그 아래 Outlook MCP 주소·내 메일 주소(메일 탭의 것) · Teams · OneNote 와 `연결 확인`), **Plus**(2026-10-25 — R&D 탭의 **공유 (SharePoint)** 를 kr_ext_rerp 의 공유 (Plus) 탭과 같은 짜임으로 옮긴 것, 아래 R&D 탭의 "공유"). 마지막에 본 갈래로 다시 엽니다(`settingsPane`).
 설정과 활동 로그는 브라우저 프로필마다 따로 저장돼 다른 사람과 섞이지 않습니다.
 크롬과 엣지에 둘 다 불러오면 프로필이 달라 설정도 따로 갑니다.
 
@@ -2193,7 +2193,7 @@ PDF 는 쪽 그림(앞 30쪽, 나머지와 크게 보기는 파일마다 새 탭
 - **양식 병합** — 보낸 첨부의 xlsx·docx 가 양식이고, 같은 종류의 회신 첨부를 골라 **한 파일로** 합쳐 내려받습니다(`제목_병합_20261015.xlsx`). 엑셀은 양식의 머리 행(자동 또는 1~5행)
   아래로 회신의 행을 쌓고 **출처 열**(받을 곳 · 이름 <주소> · 날짜)을 붙이며, 워드는 회신마다 쪽을 나눠 **쌓거나**(기본) 양식의 표에 회신의 행을 **모읍니다**. 수식은 값만,
   그림·개체는 `[그림 생략]`, 엑셀 표 서식·calcChain 은 지웁니다. 옛 `.xls`·`.doc`·매크로·서식 파일(`.xlsm`·`.dotx` …)은 합치지 못하고 병합 칸에 잠긴 줄로 까닭을 보입니다.
-- **서버가 있어야 합니다** — 서버가 꺼져 있으면 머리 칩이 `MCP 서버가 꺼져 있습니다(:5001)`, Microsoft 로그인이 풀렸으면 `Microsoft 로그인 필요` 와 `열기`(로그인 창).
+- **서버가 있어야 합니다** — 없거나 꺼져 있으면 `설정 → 연결` 의 **MCP 서버** 카드에서 `설치`·`서버 시작`(「MCP 서버 설치」). 서버가 꺼져 있으면 머리 칩이 `MCP 서버가 꺼져 있습니다(:5001)`, Microsoft 로그인이 풀렸으면 `Microsoft 로그인 필요` 와 `열기`(로그인 창).
   기록은 활동 로그에 `mail` 로 한 일마다 한 줄 남습니다. 2026-10-15 에는 서버가 꺼져 있어 **가짜 서버로만 검사**했습니다(살아 있는 서버에서 볼 것은 `mailtrack/README.md`).
 
 ## 말로 찾는 회의실/차량
@@ -2452,6 +2452,26 @@ rERP 확장 쪽의 연결 방법은 그 저장소의 `CLAUDE.md` 가 정본이�
 같은 날 재서 고친 것: CLI 의 꼭 필요하지 않은 통신(사용 통계·업데이트 확인)을 다리가 띄우는 호출에서만 끄고(`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` — 한 번에 1초쯤 줄고,
 그 통신이 늦을 때 같이 기다리지 않습니다), 글 작업(말로 찾기 등)도 사용자 설정(MCP 서버·훅)을 싣지 않는 빠른 길로 부릅니다(6초대 → 3초대).
 
+### MCP 서버 설치 (설정 → 연결의 MCP 서버 카드)
+
+메일 탭(Outlook 5001)·여비증빙 Teams 송부(5003)·OneNote 연결 확인(5005)은 이 PC 에서 도는 **KR_MS365_mcp** 서버를 씁니다. 그 서버의 깃 정보를 브릿지에 두고,
+패널에서 받아 설치하고 켭니다(2026-12-25 사용자 지정: "mcp 서버 깃 정보를 이 프로젝트 브릿지에 두고, 연결해 두고 설치할 수 있게 해줘").
+
+- **깃 정보**: `native/mcp-server.json` — 저장소 주소(`https://github.com/kimghw/KR_MS365_mcp.git`)·가지(`main`)·쓰는 서버 셋(이름·포트·스크립트)·`.env` 에 꼭 있어야 하는 값의 이름.
+  확장이 다리에 넘기는 값은 없습니다 — 무엇을 할지(형편 보기·설치·업데이트·서버 시작)만 고릅니다.
+- **받는 곳**: 확장 폴더의 옆(`<확장 폴더의 위>\KR_MS365_mcp`). 다른 곳에 두려면 `node native/mcpserver.mjs install --path <폴더>` —
+  그 PC 의 `native/mcp-server.local.json`(깃 제외)에 적힙니다.
+- **설치**가 하는 일: 없으면 `git clone` → `uv sync --frozen`(`.venv` — uv 는 PATH·`~/.local/bin`·KTX 실행 환경이 받아 둔 것 차례로 찾습니다) →
+  `.env` 준비(없으면 `.env.example` 에서 만들고, 이 확장의 주소 `chrome-extension://<ID>` 를 `MCP_ALLOWED_ORIGINS` 에 더합니다 — 없으면 서버가 403 으로 거절합니다) → 서버 켜기.
+  **Azure 앱 값(`AZURE_CLIENT_ID`·`AZURE_CLIENT_SECRET`·`AZURE_TENANT_ID`)은 비밀이라 이 저장소에 없습니다** — 그 PC 의 `.env` 에 직접 적습니다.
+  비어 있으면 서버를 켜지 않고 카드가 `설치됨 · .env 값 필요` 와 파일 자리를 보입니다. 적은 뒤 `서버 시작`. `.env` 의 값은 읽어서 비었는지만 보고 기록·응답에 싣지 않습니다.
+- **서버 시작**: 꺼진 서버만 켭니다(PC 를 다시 켠 뒤). **업데이트**: 새 커밋을 빨리 감기로만 받고(고치던 파일과 부딪치면 받지 않음 — git 아이콘과 같은 규칙)
+  받은 것이 있으면 켜져 있던 서버를 다시 켭니다. 다시 켤 때 끄는 것은 그 포트를 듣는 프로세스의 명령줄이 그 서버의 스크립트일 때뿐입니다.
+- **카드의 배지**: `설치 안 됨` → `설치` · `설치됨 · .env 값 필요` · `설치됨 · 확장 주소 미등록` → `확장 연결` · `꺼짐 — Outlook · Teams` → `서버 시작` · `실행 중 · <커밋>`.
+  작업은 다리가 떼어 띄운 실행기가 하고(패널을 닫아도 끝까지), 카드는 2초마다 형편을 다시 묻습니다. 서버의 말은 `native/mcp-runtime/logs/`(깃 제외, 14일).
+- **명령줄**: `node native/mcpserver.mjs status | install | update | start`. 브릿지 등록 때 같이 받으려면 `native\install.ps1 -ExtensionId <ID> -WithMcp`.
+- Microsoft 로그인은 전처럼 서버가 합니다(첫 도구 호출 때 브라우저 — 메일 탭의 `열기`). 검사는 `node --test test/mcpserver.test.mjs`.
+
 ### Help Chat (패널 맨 아래 줄)
 
 2026-10-24 사용자 지정: "rerp의 help chat 위치를 똑같이 넣어주고 LLM 설정 탭에서 안보이게 할 수 있도록" · "help chat을 두고.. 잘 안되는 부분을 디버깅 하거나 개선해야할 점을 직접 수정할 수 있다. 깃 커밋/푸쉬/포크등을 할 수 있다".
@@ -2609,6 +2629,7 @@ node native\gitclient-setup.mjs remove E:\dev\ubob   # 해제 — 남은 확장�
 | `background.js` | 아이콘 클릭 시 사이드 패널 열기, 홈 카드의 부탁 처리 — "패널 열어 달라", "근태를 읽어 달라"(HR 작업 탭을 열어 읽고, 자기가 연 탭은 닫는다) · 사후정산 입력 화면의 부탁 처리 — "증빙 한 장을 읽어 달라"(`receiptRead`, 로컬 CLI → API 키) · 홈 카드의 출장 줄에 넣은 증빙 받기(`evidenceKeep` — 읽어서 보관함에 담는다, `src/intake.js`)와 보관함 줄여 적기(`evidenceMarks`) · 홈 카드가 그 증빙을 사후정산에 올릴 때 보관함에서 꺼내 주기(`evidenceGiven`·`evidenceFile`), 올린 뒤 표시 걷기(`evidenceDone`), 활동 기록 남기기(`tripLog`) · 홈 카드의 출퇴근 기록 읽기(`hrCommuteWeek` — 근태 읽기와 HR 작업 탭을 같이 씀) |
 | `sidepanel.html/css/js` | 화면과 상호작용(격자 렌더, 드래그 선택, 예약 폼) |
 | `gitsync.js` | 패널 머리의 git 아이콘: 확인 결과 → 모양(`gitView` — 같음·새 커밋 수·겹침·갈라짐), 받은 결과의 말(`pullSaid`), 10분마다 확인·누르면 받기·다시 불러오기(`createGitSync`). git 은 다리의 `native/gitsync.mjs`(받아 오기·비교·줄 부딪침 검사·빨리 감기 받기 `merge --ff-only --autostash`) |
+| `native/mcp-server.json` · `native/mcpserver.mjs` · `src/mcpserver.js` | MCP 서버(KR_MS365_mcp) 설치(2026-12-25): 깃 정보(저장소·가지·서버 셋) · 다리의 `mcpStatus`·`mcpInstall`·`mcpStart`(받기·`uv sync`·`.env`·서버 켜기, 떼어 띄운 실행기와 `native/mcp-runtime/job.json`) · 설정 → 연결 카드의 글(`mcpServerView`) |
 | `native/gitclient.mjs` · `native/gitclient-setup.mjs` | 다른 확장(ubob 등)이 빌려 쓰는 받기 다리(2026-11-13): 호스트 `com.krs.gitsync`(`gitclient-bridge.bat`) — 부른 쪽 주소로 등록 표(`gitclients.json`)에서 폴더를 찾아 `gitStatus`·`gitPull` 만 한다. 등록은 `gitclient-setup.mjs add <확장 폴더>`(확장 ID 셈·표·매니페스트·레지스트리) |
 | `attendpanel.js` | 근태 탭 화면: 종류·갈래 고르기, 며칠간 칩과 달력, 빈 칸 표시, 말로 채우기, 올리기, 반차 알람(출근이 정시가 아닌 날 — 유연근무를 먼저 올리고 쓰기는 사람이 고름), 연차현황 한 줄(HR), 유연의 출퇴근 위반(어긴 시각 붉게 · 줄마다 `변경` — 출퇴근기록 변경신청)(4W·8W·3M·6M·12M), 연차 안의 기념일 지원 체크박스(결재요청 뒤 복지기금 신청 화면을 새 탭에 열어 채우기·신청 화면만 열기·신청 현황), 신청 내역(두 줄 카드·펼치기·기간 조회)과 수정·변경·회수·취소신청 |
 | `src/mailgrab.js` | 메일 읽기(2026-10-15): 주소로 메일 사이트를 가리고(`mailSiteOf` — Outlook 웹·eClass 쪽지), 열린 메일의 제목·보낸 사람·받는 사람·날짜·본문과 첨부 목록(`mailProbe` — Outlook 은 카드의 dragstart 가 싣는 `attachment` JSON 으로 이름·크기·ID), 첨부 카드·메일 칸 표시(`data-krs-attach`·`data-krs-cap="mail"`), 첨부 원본 받기(`mailFetch` — 페이지 세계에서 blob 내려받기를 가로채 파일째), 끌어 놓은 첨부 받기(`parseDrop`·`grabDropped`), 탭 단위 `probeTab`·`grabTab`·`fetchTab`·`unmarkTab` — `webpick.js` 의 전체·부분이 부른다 |
