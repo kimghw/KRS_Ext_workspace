@@ -12,6 +12,7 @@ import { TEAMS_MCP_URL, FILE_TOOL, connect as mcpConnect } from './src/teams.js'
 const ONENOTE_MCP_URL = 'http://localhost:5005/mcp';
 import { bridgeGuide, bridgeRoot, findPeer } from './src/bridgeguide.js';
 import { bridgeUses } from './src/bridgeuse.js';
+import { askMcpServer, mcpServerSpec, mcpServerView } from './src/mcpserver.js';
 import { specGroups, yamlLines } from './src/specview.js';
 import { ACTIONS } from './actions/spec.js';
 import { createLogbook, formatEntries, buildLogReport, stamp } from './src/logbook.js';
@@ -95,6 +96,7 @@ const el = {
   settingsBox: $('settingsBox'), settingsShortcut: $('settingsShortcut'), settingsTabs: $('settingsTabs'), settingsClose: $('settingsClose'), llmModel: $('llmModel'),
   connTeamsUrl: $('connTeamsUrl'), connTeamsState: $('connTeamsState'), connTeamsCheck: $('connTeamsCheck'),
   connNoteUrl: $('connNoteUrl'), connNoteState: $('connNoteState'), connNoteCheck: $('connNoteCheck'),
+  mcpRepo: $('mcpRepo'), mcpDir: $('mcpDir'), mcpState: $('mcpState'), mcpNote: $('mcpNote'), mcpCheck: $('mcpCheck'), mcpInstall: $('mcpInstall'), mcpUpdate: $('mcpUpdate'), mcpStart: $('mcpStart'),
   setNote: $('setNote'), logBox: $('logBox'), logCount: $('logCount'), logOut: $('logOut'),
   logCopy: $('logCopy'), logSave: $('logSave'), logClear: $('logClear'),
 };
@@ -2389,6 +2391,7 @@ function choosePane(name, { save = true } = {}) {
   if (save) chrome.storage.local.set({ [SETTINGS_PANE_KEY]: pane });
   if (pane === 'general') paintLog();
   if (pane === 'conn') mail.loadSettings();   // 메일 탭을 한 번도 열지 않았어도 저장된 MCP 주소·내 메일 주소가 보이게
+  if (pane === 'conn' && state.settingsOpen) refreshMcpServer();   // 설정을 열어 연결 갈래가 보일 때만 다리에 묻는다(패널을 띄울 때마다 묻지 않게)
   if (pane === 'plus') rnd.showPlus();        // R&D 탭을 한 번도 열지 않았어도 공유 형편을 읽고 rERP 확장의 설정을 물어 그린다
 }
 
@@ -2570,6 +2573,53 @@ async function checkMcp(which) {
     badge.classList.remove('checking');
     btn.disabled = false;
   }
+}
+
+/**
+ * 연결 갈래의 MCP 서버 카드 — 세 연결이 쓰는 KR_MS365_mcp 서버를 이 PC 에 설치·업데이트하고 켠다(2026-12-25). 일은 다리가 떼어 띄운 실행기가 하고
+ * (native/mcpserver.mjs), 여기는 형편을 물어 그린다(글은 src/mcpserver.js 의 mcpServerView). 작업이 도는 동안은 2초마다 다시 묻는다 — 연결 갈래가 보일 때만.
+ */
+const mcpServer = { timer: 0, running: '', spec: null };
+function paintMcpServer(s) {
+  const v = mcpServerView(s);
+  el.mcpRepo.textContent = v.repo || mcpServer.spec?.repo || '—';
+  el.mcpDir.textContent = v.dir || '—';
+  el.mcpState.textContent = v.badge;
+  el.mcpState.title = v.title;
+  el.mcpState.classList.remove('on', 'off', 'checking');
+  if (v.tone) el.mcpState.classList.add(v.tone);
+  el.mcpNote.textContent = v.note;
+  el.mcpNote.hidden = !v.note;
+  el.mcpNote.classList.toggle('bad', v.bad);
+  el.mcpInstall.hidden = !v.install;
+  if (v.install) el.mcpInstall.textContent = v.install;
+  el.mcpUpdate.hidden = !v.update;
+  el.mcpStart.hidden = !v.start;
+  for (const b of [el.mcpCheck, el.mcpInstall, el.mcpUpdate, el.mcpStart]) b.disabled = v.busy;
+}
+async function refreshMcpServer() {
+  clearTimeout(mcpServer.timer);
+  if (!mcpServer.spec) mcpServerSpec().then((spec) => { mcpServer.spec = spec; if (spec && el.mcpRepo.textContent === '—') el.mcpRepo.textContent = spec.repo; });
+  const s = await askMcpServer('mcpStatus');
+  paintMcpServer(s);
+  const job = s?.job;
+  if (job?.state === 'running') {
+    mcpServer.running = job.id;
+    if (state.settingsOpen && state.settingsPane === 'conn') mcpServer.timer = setTimeout(refreshMcpServer, 2000);
+  } else if (mcpServer.running && job?.id === mcpServer.running) {
+    // 보고 있던 작업이 끝났다 — 결과를 활동 로그에 한 줄.
+    mcpServer.running = '';
+    logEvent('setting', job.state === 'done', `MCP 서버 ${job.kind} — ${job.state === 'done' ? (job.lines?.at(-1) || '끝남') : job.error}`);
+  }
+}
+async function runMcpServer(task, extra = {}) {
+  for (const b of [el.mcpCheck, el.mcpInstall, el.mcpUpdate, el.mcpStart]) b.disabled = true;
+  const r = await askMcpServer(task, extra);
+  if (r?.ok) mcpServer.running = r.id;
+  else if (r?.kind !== 'busy') logEvent('setting', false, `MCP 서버 ${task} — ${r?.error || '실패'}`);
+  await refreshMcpServer();
+  // 띄우지 못한 까닭(다리 없음·실행기 실패)은 형편에 남지 않으니 여기서 적는다.
+  if (r && !r.ok && r.kind !== 'busy' && r.bridge !== false && !r.old) { el.mcpNote.textContent = r.error || '요청하지 못했습니다'; el.mcpNote.hidden = false; el.mcpNote.classList.add('bad'); }
 }
 
 /* ------------------------------------------------------------ 내 예약 */
@@ -3603,6 +3653,10 @@ async function init() {
   });
   el.connTeamsCheck.addEventListener('click', () => checkMcp('teams'));
   el.connNoteCheck.addEventListener('click', () => checkMcp('onenote'));
+  el.mcpCheck.addEventListener('click', refreshMcpServer);
+  el.mcpInstall.addEventListener('click', () => runMcpServer('mcpInstall'));
+  el.mcpUpdate.addEventListener('click', () => runMcpServer('mcpInstall', { update: true }));
+  el.mcpStart.addEventListener('click', () => runMcpServer('mcpStart'));
   el.logCopy.addEventListener('click', copyLog);
   el.logSave.addEventListener('click', saveLog);
   el.logClear.addEventListener('click', clearLog);

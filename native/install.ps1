@@ -1,6 +1,8 @@
 ﻿<#
   기존 로컬 브릿지를 등록하고 KTX 실행 환경과 메일 첨부의 PDF 변환 환경(LibreOffice — setup-office.ps1)을 준비한다.
   KTX·PDF 변환 설치 실패는 기존 등록에 영향을 주지 않는다. PDF 변환 환경이 없는 PC 는 메일 탭이 예전처럼(원본 미리보기·원본 ZIP) 동작한다.
+  -WithMcp 를 주면 메일·Teams·OneNote 가 쓰는 MCP 서버(KR_MS365_mcp — 깃 정보는 mcp-server.json)까지 받아 설치한다(mcpserver.mjs install).
+  주지 않아도 나중에 패널의 설정 → 연결 → MCP 서버에서 설치할 수 있다.
 
   크롬과 엣지는 매니페스트 형식과 origin(chrome-extension://…)이 같고 레지스트리 키만 다르다.
   같은 폴더에서 불러오면 확장 ID 도 같으므로 매니페스트 하나를 두 키에 같이 건다.
@@ -13,7 +15,8 @@
 param(
   [Parameter(Mandatory = $true)][string]$ExtensionId,
   [switch]$SkipKtx,
-  [switch]$SkipOffice
+  [switch]$SkipOffice,
+  [switch]$WithMcp
 )
 
 $ErrorActionPreference = 'Stop'
@@ -116,4 +119,19 @@ if ($SkipOffice) {
     Write-Warning '기존 브릿지 등록은 완료되었습니다. 메일 탭은 원본으로 미리 보고 ZIP 에 원본을 담으며, PDF 변환만 다시 설치하면 됩니다.'
     Write-Host '  powershell -ExecutionPolicy Bypass -File native/setup-office.ps1'
   }
+}
+
+# MCP 서버(2026-12-25 사용자 지정: "mcp 서버 깃 정보를 이 프로젝트 브릿지에 두고 … 설치할 수 있게 해줘")는 Azure 앱 값이 있어야 쓰는 선택 기능이라
+# 달라고 할 때만(-WithMcp) 여기서 받는다. 보통은 패널의 설정 → 연결 → MCP 서버의 ‘설치’ 로 한다 — 같은 일을 한다(native/mcpserver.mjs).
+if ($WithMcp) {
+  try {
+    & node (Join-Path $here 'mcpserver.mjs') install
+    if ($LASTEXITCODE -ne 0) { throw "mcpserver.mjs install 종료 코드 $LASTEXITCODE" }
+  } catch {
+    Write-Warning "MCP 서버 설치 실패: $($_.Exception.Message)"
+    Write-Warning '기존 브릿지 등록은 완료되었습니다. MCP 서버만 다시 설치하면 됩니다.'
+    Write-Host '  node native/mcpserver.mjs install'
+  }
+} else {
+  Write-Host 'MCP 서버(메일·Teams·OneNote)는 패널의 설정 → 연결 → MCP 서버에서 설치합니다 (또는 node native/mcpserver.mjs install).'
 }

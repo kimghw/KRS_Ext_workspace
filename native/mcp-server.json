@@ -1,0 +1,18 @@
+{
+  "name": "KR_MS365_mcp",
+  "repo": "https://github.com/kimghw/KR_MS365_mcp.git",
+  "branch": "main",
+  "folder": "KR_MS365_mcp",
+  "sync": ["sync", "--frozen"],
+  "env": {
+    "file": ".env",
+    "example": ".env.example",
+    "required": ["AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID"],
+    "origins": "MCP_ALLOWED_ORIGINS"
+  },
+  "servers": [
+    { "name": "outlook", "label": "Outlook", "port": 5001, "script": "mcp_outlook/mcp_server/server_stream.py" },
+    { "name": "teams", "label": "Teams", "port": 5003, "script": "mcp_teams/mcp_server/server_stream.py" },
+    { "name": "onenote", "label": "OneNote", "port": 5005, "script": "mcp_onenote/mcp_server/server_stream.py" }
+  ]
+}

@@ -380,6 +380,9 @@ button.pk-del:hover { color: var(--danger); }
 .badge.conn-state.on { border-color: color-mix(in srgb, var(--free-line) 65%, var(--line)); background: color-mix(in srgb, var(--free) 46%, var(--surface)); }
 .badge.conn-state.on::before { background: color-mix(in srgb, var(--free-line) 40%, var(--fg)); }
 .badge.conn-state.off::before { background: var(--danger); }
+/* MCP 서버 카드의 아래 한 줄 — 다음에 할 일·방금 끝난 작업의 결과(실패면 붉게). */
+.settings .conn-note { margin: 10px 0 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.settings .conn-note.bad { color: var(--danger); }
 /* 라벨을 칸 위로 올리는 폭도 Outlook 칸(mailtrack/panel.css 의 380px)과 같게. */
 @media (max-width: 380px) {
   .conn-field { flex-wrap: wrap; gap: 6px; }

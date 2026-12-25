@@ -1303,7 +1303,16 @@
       <div id="setConn" class="set-pane" role="tabpanel" data-pane="conn" aria-labelledby="setTabConn" hidden>
         <div class="set-intro">
           <h2>서비스 연결</h2>
-          <p class="hint set-lead">메일·Teams·OneNote에 사용할 이 PC의 <strong>KR_MS365_mcp</strong> 서버를 확인합니다. Microsoft 로그인은 각 서버에서 진행합니다.</p>
+          <p class="hint set-lead">메일·Teams·OneNote에 사용할 이 PC의 <strong>KR_MS365_mcp</strong> 서버를 설치하고 연결을 확인합니다. Microsoft 로그인은 각 서버에서 진행합니다.</p>
+        </div>
+        <!-- MCP 서버(2026-12-25 사용자 지정: "mcp 서버 깃 정보를 이 프로젝트 브릿지에 두고, 연결해 두고 설치할 수 있게 해줘"): 아래 세 연결이 쓰는 KR_MS365_mcp 서버를 이 PC 에 받아 설치하고 켠다.
+             깃 정보는 native/mcp-server.json, 일은 다리(native/mcpserver.mjs)가 하고 여기는 형편과 단추만 — 글은 src/mcpserver.js(mcpServerView), 배선은 sidepanel.js(paintMcpServer). -->
+        <div class="set-block" id="mcpServer">
+          <div class="set-block-head"><strong>MCP 서버</strong><span class="summary-detail">KR_MS365_mcp — Outlook · Teams · OneNote</span></div>
+          <div class="conn-field"><span>저장소</span><code id="mcpRepo" class="conn-addr" title="받아 오는 곳 — native/mcp-server.json">—</code></div>
+          <div class="conn-field"><span>설치 폴더</span><code id="mcpDir" class="conn-addr" title="이 PC 에 받는 곳">—</code></div>
+          <div class="conn-row"><span id="mcpState" class="badge conn-state" role="status" aria-live="polite">확인 전</span><button id="mcpCheck" type="button" class="ghost small">확인</button><button id="mcpUpdate" type="button" class="ghost small" title="새 커밋을 받고, 받은 것이 있으면 서버를 다시 켭니다" hidden>업데이트</button><button id="mcpStart" type="button" class="ghost small" title="꺼진 서버를 켭니다" hidden>서버 시작</button><button id="mcpInstall" type="button" class="ghost small" title="저장소를 받고 실행 환경과 .env 를 준비한 뒤 서버를 켭니다" hidden>설치</button></div>
+          <p id="mcpNote" class="hint conn-note" hidden></p>
         </div>
         <div class="set-block">
           <div class="set-block-head"><strong>Outlook MCP</strong><span class="summary-detail">메일 탭 — 보낸 메일의 회신 추적</span></div>

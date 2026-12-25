@@ -19,6 +19,7 @@ import * as helpChat from './helpchat.mjs';
 import { stash as stashFile, unstash as unstashGroup } from './mailstash.mjs';
 import { topdf as wordToPdf, stashRead as readStashed, officeCheck as checkOffice } from './topdf.mjs';
 import { fileRead as readLocal } from './localfile.mjs';
+import { status as mcpStatus, launchJob as mcpLaunch } from './mcpserver.mjs';
 
 // 2026-10-05 사용자 지정: "모두 opus 5.5로 변경해줘" — 그 전에는 빨리 답하는 claude-haiku-4-5 였다(2026-10-03).
 const MODEL = 'claude-opus-5-5';
@@ -545,10 +546,13 @@ async function extractText(input, files) {
  * @param {object} msg
  * fileRead 는 공문 탭 구독 칸이 경로로 받은 파일(PDF·그림)을 읽어 갈 때 부른다(native/localfile.mjs) — 첫 조각과 거절만 남긴다.
  *
- * @param {{ run?: Function, log?: Function, tail?: Function, text?: Function, git?: {status: Function, pull: Function}, help?: {ask: Function, job: Function, cancel: Function}, file?: Function }} [deps] 테스트가 갈아 끼운다
+ * mcpStatus·mcpInstall·mcpStart 는 설정 → 연결의 「MCP 서버」 카드가 부른다(native/mcpserver.mjs — 깃 정보는 native/mcp-server.json 에 고정돼 있고 확장은 무엇을 할지만 고른다).
+ * 형편 보기는 작업 중 2초마다 와서 남기지 않고, 설치·업데이트·서버 시작은 남긴다(실제 일은 떼어 띄운 실행기가 한다).
+ *
+ * @param {{ run?: Function, log?: Function, tail?: Function, text?: Function, git?: {status: Function, pull: Function}, help?: {ask: Function, job: Function, cancel: Function}, file?: Function, mcp?: {status: Function, launch: Function} }} [deps] 테스트가 갈아 끼운다
  */
 export async function handle(msg, { run = runClaude, log = writeLog, tail = tailLogs, text = extractText, git = { status: gitStatus, pull: gitPull }, help = helpChat,
-  stash = stashFile, unstash = unstashGroup, topdf = wordToPdf, readStash = readStashed, office = checkOffice, file = readLocal } = {}) {
+  stash = stashFile, unstash = unstashGroup, topdf = wordToPdf, readStash = readStashed, office = checkOffice, file = readLocal, mcp = { status: mcpStatus, launch: mcpLaunch } } = {}) {
   // help: 이 다리가 Help Chat 을 아는가 — 다른 폴더(옛 사본)의 다리가 등록돼 있으면 없다.
   if (msg?.task === 'ping') return { ok: true, pong: true, help: true };
   if (msg?.task === 'helpJob') return help.job(msg);
@@ -589,6 +593,13 @@ export async function handle(msg, { run = runClaude, log = writeLog, tail = tail
     if (!r.ok || !Number(msg.offset)) {
       log({ task: 'fileRead', ok: !!r.ok, path: clip(String(msg.path ?? ''), 300), ...(r.ok ? { size: r.file.size, type: r.file.type } : { error: r.error }) });
     }
+    return r;
+  }
+  if (msg?.task === 'mcpStatus') return mcp.status();
+  if (msg?.task === 'mcpInstall' || msg?.task === 'mcpStart') {
+    const kind = msg.task === 'mcpStart' ? 'start' : msg.update === true ? 'update' : 'install';
+    const r = mcp.launch(kind);
+    log({ task: msg.task, kind, ok: !!r.ok, ...(r.ok ? { id: r.id } : { error: r.error }) });
     return r;
   }
   if (msg?.task === 'gitStatus') return git.status();
